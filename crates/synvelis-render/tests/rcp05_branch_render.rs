@@ -1516,41 +1516,10 @@ fn exact_local_branch_artifacts_supply_verified_audition_pcm_without_writes() {
         (fixture.target(set, right), &pins[1]),
     ];
 
-    let artifacts = [left, right]
-        .into_iter()
-        .enumerate()
-        .map(|(index, branch)| {
-            let v = view(&fixture, &store, set, branch, &req);
-            let (recipe, key) = resolved_parts(&v);
-            let mut draft = draft_for(key, recipe, CLIP_FRAMES);
-            draft.temporal = req.temporal.clone();
-            let mut bytes = wav_i16(usize::try_from(CLIP_FRAMES).unwrap());
-            if index == 1 {
-                for sample in bytes[44..].chunks_exact_mut(2) {
-                    let n = i16::from_le_bytes([sample[0], sample[1]]) / 2;
-                    sample.copy_from_slice(&n.to_le_bytes());
-                }
-            }
-            match publish_artifact(
-                &mut store,
-                &draft,
-                &bytes,
-                &PublishExpectation {
-                    frame_count: CLIP_FRAMES,
-                    sample_rate_hz: RATE,
-                    channels: 2,
-                    codec: "pcm".into(),
-                    container: "wav".into(),
-                },
-                None,
-                None,
-                None,
-            ) {
-                PublishOutcome::Published { artifact, .. } => artifact,
-                other => panic!("expected Published, got {other:?}"),
-            }
-        })
-        .collect::<Vec<_>>();
+    let artifacts = [
+        publish_audition_fixture(&fixture, &mut store, set, left, &req, false),
+        publish_audition_fixture(&fixture, &mut store, set, right, &req, true),
+    ];
     assert_ne!(artifacts[0], artifacts[1]);
     let both = assert_read_only(&fixture, &store, || {
         read_verified_audition_pair(live, branches, &store, &req).unwrap()
@@ -1584,4 +1553,43 @@ fn exact_local_branch_artifacts_supply_verified_audition_pcm_without_writes() {
         read_verified_audition_pair(live, branches, &store, &req),
         Err(AuditionArtifactError::Unavailable)
     ));
+}
+
+fn publish_audition_fixture(
+    fixture: &BranchFixture,
+    store: &mut InMemoryArtifactStore,
+    set: VariantSetId,
+    branch: BranchId,
+    req: &BranchRenderProjectionRequest<'_>,
+    quieter: bool,
+) -> RenderArtifactId {
+    let v = view(fixture, store, set, branch, req);
+    let (recipe, key) = resolved_parts(&v);
+    let mut draft = draft_for(key, recipe, CLIP_FRAMES);
+    draft.temporal = req.temporal.clone();
+    let mut bytes = wav_i16(usize::try_from(CLIP_FRAMES).unwrap());
+    if quieter {
+        for sample in bytes[44..].chunks_exact_mut(2) {
+            let n = i16::from_le_bytes([sample[0], sample[1]]) / 2;
+            sample.copy_from_slice(&n.to_le_bytes());
+        }
+    }
+    match publish_artifact(
+        store,
+        &draft,
+        &bytes,
+        &PublishExpectation {
+            frame_count: CLIP_FRAMES,
+            sample_rate_hz: RATE,
+            channels: 2,
+            codec: "pcm".into(),
+            container: "wav".into(),
+        },
+        None,
+        None,
+        None,
+    ) {
+        PublishOutcome::Published { artifact, .. } => artifact,
+        other => panic!("expected Published, got {other:?}"),
+    }
 }

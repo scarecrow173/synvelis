@@ -11,7 +11,7 @@ use super::{
     CodecClass, IntendedUse, RenderArtifactId, TrustScope, port_digest, resolve_branch_render_view,
     verify_manifest,
 };
-use crate::recipe::{ClockDependency, PcmFormat, RecipeResolution};
+use crate::recipe::{ClockDependency, OutputPortContract, PcmFormat, RecipeResolution};
 
 /// Maximum decoded frames in one prepared comparison side (ten seconds).
 pub const AUDITION_MAX_FRAMES: usize = 480_000;
@@ -101,93 +101,104 @@ pub fn read_verified_audition_pair(
         return Err(AuditionArtifactError::UnsupportedWindow);
     }
 
-    let read = |(target, pin): (RenderBranchTarget<'_>, &BranchRevisionRef)| {
-        let view = resolve_branch_render_view(live, target, store, request)
-            .map_err(|_| AuditionArtifactError::Unavailable)?;
-        if view.authority.variant_set != pin.variant_set
-            || view.authority.branch != pin.branch
-            || view.authority.branch_revision != pin.revision
-        {
-            return Err(AuditionArtifactError::Stale);
-        }
-        let RecipeResolution::Resolved { key, recipe, .. } = view.recipe else {
-            return Err(AuditionArtifactError::Unavailable);
-        };
-        if recipe
-            .target
-            .branch
-            .as_ref()
-            .map(|target| target.scope_digest)
-            != Some(pin.content_digest)
-        {
-            return Err(AuditionArtifactError::Stale);
-        }
-        let BranchArtifactProjection::Evaluated {
-            coverage: BranchRenderCoverage::Exact { artifact },
-            ..
-        } = view.artifact
-        else {
-            return Err(AuditionArtifactError::Unavailable);
-        };
-        let raw = store
-            .read_manifest(&artifact)
-            .map_err(|_| AuditionArtifactError::Unavailable)?
-            .ok_or(AuditionArtifactError::Unavailable)?;
-        let m =
-            verify_manifest(&artifact, &raw).map_err(|_| AuditionArtifactError::MaterialChanged)?;
-        let [m_port] = m.ports.as_slice() else {
-            return Err(AuditionArtifactError::UnsupportedWindow);
-        };
-        if store.is_quarantined(&artifact)
-            || m.recipe_key != key
-            || m.temporal != *geometry
-            || m.frame_count
-                != u64::try_from(frames).map_err(|_| AuditionArtifactError::UnsupportedWindow)?
-            || m_port.port != port.port
-            || m_port.channels != 2
-            || m_port.channel_offset != 0
-            || m_port.format != PcmFormat::F32
-            || m.cut_frames != 0
-            || m.latency_frames != 0
-            || m.byte_len > MAX_WAVE_BYTES
-            || m.trust.is_some()
-            || m.codec.container != "wav"
-            || m.codec.codec != "pcm"
-            || m.codec.class != CodecClass::Lossless
-        {
-            return Err(AuditionArtifactError::UnsupportedWindow);
-        }
-        let blob = store
-            .read_blob(&m.content_digest)
-            .map_err(|_| AuditionArtifactError::Unavailable)?
-            .ok_or(AuditionArtifactError::Unavailable)?;
-        if u64::try_from(blob.len()).ok() != Some(m.byte_len)
-            || ContentDigest::sha256(&blob) != m.content_digest
-        {
-            return Err(AuditionArtifactError::MaterialChanged);
-        }
-        let decoded = decode_audition_blob(&blob, m.frame_count)
-            .map_err(|_| AuditionArtifactError::MaterialChanged)?;
-        if decoded.container != "wav"
-            || decoded.codec != "pcm"
-            || decoded.sample_rate_hz != 48_000
-            || decoded.channels != 2
-            || decoded.frames != m.frame_count
-            || decoded.planes.len() != 2
-            || decoded
-                .planes
-                .iter()
-                .any(|plane| plane.len() != frames || plane.iter().any(|s| !s.is_finite()))
-            || port_digest(&decoded.planes, 0, 2) != m_port.digest
-        {
-            return Err(AuditionArtifactError::MaterialChanged);
-        }
-        let planes = decoded
-            .planes
-            .try_into()
-            .map_err(|_| AuditionArtifactError::MaterialChanged)?;
-        Ok(VerifiedAuditionPcm { artifact, planes })
-    };
     let [left, right] = branches;
-    Ok([read(left)?, read(right)?])
+    Ok([
+        read_verified_side(live, left, store, request, frames, port)?,
+        read_verified_side(live, right, store, request, frames, port)?,
+    ])
+}
+
+fn read_verified_side(
+    live: &Project,
+    (target, pin): (RenderBranchTarget<'_>, &BranchRevisionRef),
+    store: &dyn ArtifactStore,
+    request: &BranchRenderProjectionRequest<'_>,
+    frames: usize,
+    port: &OutputPortContract,
+) -> Result<VerifiedAuditionPcm, AuditionArtifactError> {
+    let geometry = &request.temporal;
+    let view = resolve_branch_render_view(live, target, store, request)
+        .map_err(|_| AuditionArtifactError::Unavailable)?;
+    if view.authority.variant_set != pin.variant_set
+        || view.authority.branch != pin.branch
+        || view.authority.branch_revision != pin.revision
+    {
+        return Err(AuditionArtifactError::Stale);
+    }
+    let RecipeResolution::Resolved { key, recipe, .. } = view.recipe else {
+        return Err(AuditionArtifactError::Unavailable);
+    };
+    if recipe
+        .target
+        .branch
+        .as_ref()
+        .map(|target| target.scope_digest)
+        != Some(pin.content_digest)
+    {
+        return Err(AuditionArtifactError::Stale);
+    }
+    let BranchArtifactProjection::Evaluated {
+        coverage: BranchRenderCoverage::Exact { artifact },
+        ..
+    } = view.artifact
+    else {
+        return Err(AuditionArtifactError::Unavailable);
+    };
+    let raw = store
+        .read_manifest(&artifact)
+        .map_err(|_| AuditionArtifactError::Unavailable)?
+        .ok_or(AuditionArtifactError::Unavailable)?;
+    let m = verify_manifest(&artifact, &raw).map_err(|_| AuditionArtifactError::MaterialChanged)?;
+    let [m_port] = m.ports.as_slice() else {
+        return Err(AuditionArtifactError::UnsupportedWindow);
+    };
+    if store.is_quarantined(&artifact)
+        || m.recipe_key != key
+        || m.temporal != *geometry
+        || m.frame_count
+            != u64::try_from(frames).map_err(|_| AuditionArtifactError::UnsupportedWindow)?
+        || m_port.port != port.port
+        || m_port.channels != 2
+        || m_port.channel_offset != 0
+        || m_port.format != PcmFormat::F32
+        || m.cut_frames != 0
+        || m.latency_frames != 0
+        || m.byte_len > MAX_WAVE_BYTES
+        || m.trust.is_some()
+        || m.codec.container != "wav"
+        || m.codec.codec != "pcm"
+        || m.codec.class != CodecClass::Lossless
+    {
+        return Err(AuditionArtifactError::UnsupportedWindow);
+    }
+    let blob = store
+        .read_blob(&m.content_digest)
+        .map_err(|_| AuditionArtifactError::Unavailable)?
+        .ok_or(AuditionArtifactError::Unavailable)?;
+    if u64::try_from(blob.len()).ok() != Some(m.byte_len)
+        || ContentDigest::sha256(&blob) != m.content_digest
+    {
+        return Err(AuditionArtifactError::MaterialChanged);
+    }
+    let decoded = decode_audition_blob(&blob, m.frame_count)
+        .map_err(|_| AuditionArtifactError::MaterialChanged)?;
+    if decoded.container != "wav"
+        || decoded.codec != "pcm"
+        || decoded.sample_rate_hz != 48_000
+        || decoded.channels != 2
+        || decoded.frames != m.frame_count
+        || decoded.planes.len() != 2
+        || decoded
+            .planes
+            .iter()
+            .any(|plane| plane.len() != frames || plane.iter().any(|s| !s.is_finite()))
+        || port_digest(&decoded.planes, 0, 2) != m_port.digest
+    {
+        return Err(AuditionArtifactError::MaterialChanged);
+    }
+    let planes = decoded
+        .planes
+        .try_into()
+        .map_err(|_| AuditionArtifactError::MaterialChanged)?;
+    Ok(VerifiedAuditionPcm { artifact, planes })
 }

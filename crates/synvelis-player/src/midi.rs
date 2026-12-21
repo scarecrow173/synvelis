@@ -227,6 +227,21 @@ pub fn compile_midi_events(
     compile_midi_events_with_override(project, plan, mapping, frame_base, fallback_channel, None)
 }
 
+pub(crate) struct CompiledMidi {
+    pub(crate) events: Vec<(i64, MidiEvent)>,
+    pub(crate) terminal_panic: std::ops::Range<usize>,
+}
+
+pub(crate) fn compile_midi_audition_events(
+    project: &Project,
+    plan: &MidiPlaybackPlan,
+    mapping: &TickTimeMapping,
+    frame_base: TimeBase,
+    fallback_channel: u8,
+) -> Result<CompiledMidi, MidiCompileError> {
+    compile_midi_with_terminal(project, plan, mapping, frame_base, fallback_channel, None)
+}
+
 /// Lower an actual clip's prepared musical plan, including any authored SMF
 /// Note On velocity edits. Only the clip route may consume its own overlays.
 ///
@@ -312,6 +327,25 @@ fn compile_midi_events_with_override(
     fallback_channel: u8,
     note_overrides: Option<&NoteWireOverrides>,
 ) -> Result<Vec<(i64, MidiEvent)>, MidiCompileError> {
+    compile_midi_with_terminal(
+        project,
+        plan,
+        mapping,
+        frame_base,
+        fallback_channel,
+        note_overrides,
+    )
+    .map(|compiled| compiled.events)
+}
+
+fn compile_midi_with_terminal(
+    project: &Project,
+    plan: &MidiPlaybackPlan,
+    mapping: &TickTimeMapping,
+    frame_base: TimeBase,
+    fallback_channel: u8,
+    note_overrides: Option<&NoteWireOverrides>,
+) -> Result<CompiledMidi, MidiCompileError> {
     let note_override = |note: Option<(SourceId, NoteId)>| {
         note.and_then(|id| note_overrides.and_then(|map| map.get(&id)))
     };
@@ -348,6 +382,7 @@ fn compile_midi_events_with_override(
 
     // Pass 2: emit wire events in plan order.
     let mut out: Vec<(i64, MidiEvent)> = Vec::with_capacity(plan.events.len());
+    let mut terminal_panic = 0..0;
     for (index, event) in plan.events.iter().enumerate() {
         let frame = mapping
             .tick_to_media(event.at, frame_base.numerator(), frame_base.denominator())
@@ -392,6 +427,7 @@ fn compile_midi_events_with_override(
                 out.push((frame, voice_event(channel, chase_kind(controller, value)?)?));
             }
             MidiPlanAction::AllNotesOff => {
+                let panic_start = out.len();
                 let controller = MidiController::new(ALL_NOTES_OFF_CONTROLLER)?;
                 for channel in &sounded_channels {
                     out.push((
@@ -405,8 +441,12 @@ fn compile_midi_events_with_override(
                         )?,
                     ));
                 }
+                terminal_panic = panic_start..out.len();
             }
         }
     }
-    Ok(out)
+    Ok(CompiledMidi {
+        terminal_panic,
+        events: out,
+    })
 }
