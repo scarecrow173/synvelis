@@ -293,7 +293,7 @@ fn voice_65_fails_the_block_without_stealing_or_advancing() {
         .unwrap()
         .notes = (0u8..65)
         .map(|key| {
-            let id = NoteId::new(u64::from(key) + 1);
+            let id = NoteId::new(u128::from(key) + 1);
             let start = i64::from(key == 64);
             (
                 id,
