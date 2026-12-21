@@ -200,7 +200,7 @@ describe("CI workflow: Linux-only shared lint with native OS-L1 coverage", () =>
     const load = name => readFileSync(new URL("../.github/workflows/" + name, import.meta.url), "utf8");
     for (const [id, yaml, guard, writer] of [
       ...["verify", "verify-macos", "gw10-verify", "msrv-verify"].map(id => [
-        id, job(id), "Verify actual checkout SHA (v8)", ["verify", "verify-macos"].includes(id),
+        id, job(id), "Verify actual checkout SHA (v9)", ["verify", "verify-macos"].includes(id),
       ]),
       ["Daily", load("daily-ci.yml"), "Verify actual dispatcher checkout", false],
     ]) {
