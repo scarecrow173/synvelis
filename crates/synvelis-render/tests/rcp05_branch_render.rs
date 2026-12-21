@@ -21,14 +21,15 @@ use synvelis_project::snapshot::{ContentDigest, SnapshotCancel, SnapshotResolver
 use synvelis_project::store::{InMemoryStore, SCHEMA_VERSION};
 use synvelis_project::time::{MediaDuration, MediaTimeValue, SourceFrame};
 use synvelis_project::variant::{
-    AdoptIntent, AdoptSources, BranchEditIntent, FakeDomainAdapter, InMemoryBranchContentStore,
-    RuntimePublish, RuntimePublishEvidence, RuntimePublishRequest, RuntimePublishState,
-    VariantScope, adopt_branch, edit_branch, fork_variant_set, scope_digest,
+    AdoptIntent, AdoptSources, BranchEditIntent, ComparisonOrchestrator, FakeDomainAdapter,
+    InMemoryBranchContentStore, RuntimePublish, RuntimePublishEvidence, RuntimePublishRequest,
+    RuntimePublishState, VariantScope, adopt_branch, edit_branch, fork_variant_set, scope_digest,
 };
 use synvelis_project::{
     BranchId, ClipId, RENDER_INPUT_SCHEMA_VERSION, SourceId, SourceState, StripId, VariantSetId,
     render_input::{RenderBranchTarget, resolve_render_project},
 };
+use synvelis_render::artifact::audition::{AuditionArtifactError, read_verified_audition_pair};
 use synvelis_render::artifact::gc::{GcPolicy, sweep};
 use synvelis_render::artifact::lookup::{
     BranchArtifactProjection, BranchRenderCoverage, BranchRenderProjectionRequest,
@@ -1476,5 +1477,121 @@ mod late_attachment {
             slot.attach(&fresh, &current, artifact, &mut store).unwrap(),
             Attachment::Ineligible
         );
+    }
+}
+
+#[test]
+fn exact_local_branch_artifacts_supply_verified_audition_pcm_without_writes() {
+    let (controller, fx, _) = base();
+    let mut fixture = BranchFixture::new(controller);
+    let fork = fixture.fork(audio_scope(fx.clip));
+    let (set, left, right) = (fork.variant_set, fork.adopted, fork.candidate);
+    fixture.edit(
+        set,
+        right,
+        ProjectOp::SetClipMuted {
+            clip_id: fx.clip,
+            muted: true,
+        },
+    );
+    let live = fixture.controller.live();
+    let rf = render_fixture(live);
+    let mut req = request(
+        &rf,
+        fixture.controller.live_revision(),
+        FrameInterval::new(0, CLIP_FRAMES).unwrap(),
+    );
+    req.temporal.tail_frames = 0;
+    req.temporal.lookahead_frames = 0;
+    req.temporal.pdc_frames = 0;
+    let mut store = InMemoryArtifactStore::new();
+    let orchestrator = ComparisonOrchestrator::new(0);
+    let pins = [left, right].map(|branch| {
+        orchestrator
+            .pin_branch(live, &fixture.store, set, branch)
+            .unwrap()
+    });
+    let branches = [
+        (fixture.target(set, left), &pins[0]),
+        (fixture.target(set, right), &pins[1]),
+    ];
+
+    let artifacts = [
+        publish_audition_fixture(&fixture, &mut store, set, left, &req, false),
+        publish_audition_fixture(&fixture, &mut store, set, right, &req, true),
+    ];
+    assert_ne!(artifacts[0], artifacts[1]);
+    let both = assert_read_only(&fixture, &store, || {
+        read_verified_audition_pair(live, branches, &store, &req).unwrap()
+    });
+    assert_eq!(both[0].artifact(), artifacts[0]);
+    assert_eq!(both[1].artifact(), artifacts[1]);
+    for channel in 0..2 {
+        let frame = 63;
+        assert_eq!(
+            both[0].planes()[channel][frame],
+            f32::from(sample(frame, channel)) / 32_768.0
+        );
+        assert_eq!(
+            both[1].planes()[channel][frame],
+            f32::from(sample(frame, channel) / 2) / 32_768.0
+        );
+    }
+    let swapped = [branches[1], (branches[0].0, &pins[1])];
+    assert!(matches!(
+        read_verified_audition_pair(live, swapped, &store, &req),
+        Err(AuditionArtifactError::Stale)
+    ));
+    req.requested_span = FrameInterval::new(1, CLIP_FRAMES).unwrap();
+    assert!(matches!(
+        read_verified_audition_pair(live, branches, &store, &req),
+        Err(AuditionArtifactError::UnsupportedWindow)
+    ));
+    req.requested_span = req.temporal.interval;
+    store.quarantine(&artifacts[1], "independent qualification");
+    assert!(matches!(
+        read_verified_audition_pair(live, branches, &store, &req),
+        Err(AuditionArtifactError::Unavailable)
+    ));
+}
+
+fn publish_audition_fixture(
+    fixture: &BranchFixture,
+    store: &mut InMemoryArtifactStore,
+    set: VariantSetId,
+    branch: BranchId,
+    req: &BranchRenderProjectionRequest<'_>,
+    quieter: bool,
+) -> RenderArtifactId {
+    let v = view(fixture, store, set, branch, req);
+    let (recipe, key) = resolved_parts(&v);
+    let mut draft = draft_for(key, recipe, CLIP_FRAMES);
+    draft.temporal = req.temporal.clone();
+    let mut bytes = wav_i16(usize::try_from(CLIP_FRAMES).unwrap());
+    if quieter {
+        let (samples, []) = bytes[44..].as_chunks_mut::<2>() else {
+            panic!("fixture must contain whole PCM16 samples");
+        };
+        for sample in samples {
+            *sample = (i16::from_le_bytes(*sample) / 2).to_le_bytes();
+        }
+    }
+    match publish_artifact(
+        store,
+        &draft,
+        &bytes,
+        &PublishExpectation {
+            frame_count: CLIP_FRAMES,
+            sample_rate_hz: RATE,
+            channels: 2,
+            codec: "pcm".into(),
+            container: "wav".into(),
+        },
+        None,
+        None,
+        None,
+    ) {
+        PublishOutcome::Published { artifact, .. } => artifact,
+        other => panic!("expected Published, got {other:?}"),
     }
 }

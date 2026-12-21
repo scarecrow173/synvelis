@@ -155,10 +155,14 @@ impl ProjectSession {
         &self.controller
     }
 
-    /// Mutable controller access for undo/redo/save flows.
+    /// Mutable controller access for undo/redo/save flows. This unrestricted
+    /// borrow can also move out the owner, so ongoing read-side leases retire
+    /// before exposing it. Use the session's ordinary commands when a failed
+    /// edit must leave a live observation intact.
     #[must_use]
     pub fn controller_mut(&mut self) -> &mut ProjectController {
         self.control.retire_automation_merge_basis();
+        self.controller.retire_revision_lease();
         &mut self.controller
     }
 

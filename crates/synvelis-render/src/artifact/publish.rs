@@ -19,6 +19,7 @@
 
 use std::io::Cursor;
 
+use ruviform_audio_core::ChannelLayout;
 use ruviform_exec::CancellationToken;
 use ruviform_media_core::StreamKind;
 use ruviform_media_io::{CodecId, DecodeMode, Demuxer, Error as MediaError, ErrorKind};
@@ -206,6 +207,17 @@ fn decode_err(detail: impl Into<String>) -> MediaError {
 /// [`MediaError`] — undecodable, multi-stream, non-audio or truncated
 /// content.
 pub fn decode_blob(bytes: &[u8]) -> Result<DecodedBlob, MediaError> {
+    decode_blob_inner(bytes, None)
+}
+
+pub(super) fn decode_audition_blob(bytes: &[u8], frames: u64) -> Result<DecodedBlob, MediaError> {
+    decode_blob_inner(bytes, Some(frames))
+}
+
+fn decode_blob_inner(
+    bytes: &[u8],
+    audition_frames: Option<u64>,
+) -> Result<DecodedBlob, MediaError> {
     let demuxer = ruviform_io_symphonia::open_demuxer(Cursor::new(bytes.to_vec()))?;
     let (stream_id, codec_kind) = {
         let streams = demuxer.streams();
@@ -229,6 +241,16 @@ pub fn decode_blob(bytes: &[u8]) -> Result<DecodedBlob, MediaError> {
     let (container, sample_rate_hz, channels) = {
         let metadata = reader.metadata();
         let canonical = metadata.canonical;
+        if audition_frames.is_some()
+            && (metadata.container.format.name() != "wav"
+                || codec_kind.name() != "pcm"
+                || canonical.sample_rate.get() != 48_000
+                || canonical.layout != ChannelLayout::Stereo)
+        {
+            return Err(decode_err(
+                "audition requires canonical 48 kHz stereo PCM WAV",
+            ));
+        }
         (
             metadata.container.format.name().to_owned(),
             canonical.sample_rate.get(),
@@ -241,10 +263,18 @@ pub fn decode_blob(bytes: &[u8]) -> Result<DecodedBlob, MediaError> {
     loop {
         let mut views: Vec<&mut [f32]> = scratch.iter_mut().map(Vec::as_mut_slice).collect();
         let outcome = reader.read_planar(&mut views, DECODE_CHUNK)?;
+        let next = frames
+            .checked_add(u64::try_from(outcome.frames).map_err(|_| decode_err("frame overflow"))?)
+            .ok_or_else(|| decode_err("frame overflow"))?;
+        if audition_frames.is_some_and(|limit| next > limit) {
+            return Err(decode_err(
+                "decoded audition exceeds its declared frame budget",
+            ));
+        }
         for (plane, src) in planes.iter_mut().zip(&scratch) {
             plane.extend_from_slice(&src[..outcome.frames]);
         }
-        frames += outcome.frames as u64;
+        frames = next;
         if outcome.eof || outcome.frames == 0 {
             break;
         }
