@@ -22,7 +22,7 @@ use super::scanner::confirmation::{
     CatalogConfirmationPreview, CatalogConfirmationReceipt, ConfirmationCancellation,
     ConfirmationError,
 };
-use super::scanner::jobs::{CancelRelay, RuntimePacket};
+use super::scanner::jobs::{CancelRelay, RuntimePacket, scan_cancellation_relay};
 use super::scanner::{ApprovedScanGrant, PreparedScan, ScanCompletion};
 use super::{
     MAX_WAIT, PluginCatalog, ScanRejection, explicit_file_path, measure, parse_scan_request,
@@ -554,6 +554,17 @@ impl SynvelisApp {
         }
     }
 
+    pub(in crate::plugin_catalog) fn commit_plugin_catalog_receipt(
+        &mut self,
+        receipt: CatalogConfirmationReceipt,
+    ) -> Result<(), ConfirmationError> {
+        let (result, retry_preview) = self
+            .plugin_catalog_mut()
+            .commit_confirmation_for_owner(receipt);
+        self.plugin_scan.preview = retry_preview;
+        result
+    }
+
     fn drain_confirmation_work(&mut self) {
         enum ConfirmationDrain {
             None,
@@ -583,10 +594,7 @@ impl SynvelisApp {
                     let _ = self.plugin_catalog_mut().cancel(active.generation);
                     send_owner_decision(&mut active.decision, CatalogWorkDecision::Cancelled);
                 } else {
-                    match self
-                        .plugin_catalog_mut()
-                        .commit_isolated_confirmation(receipt)
-                    {
+                    match self.commit_plugin_catalog_receipt(receipt) {
                         Ok(()) => {
                             send_owner_decision(&mut active.decision, CatalogWorkDecision::Applied);
                         }
@@ -782,17 +790,8 @@ fn run_scan_job(
     deadline: Instant,
 ) -> Result<Value, ErrorBody> {
     let runtime = ctx.cancel_token();
-    if runtime.is_cancelled() {
-        cancelled.store(true, Ordering::Release);
-    }
-    let relay_runtime = runtime.clone();
-    let relay_cancelled = Arc::clone(cancelled);
-    let relay = CancelRelay::start(
-        "synvelis-plugin-scan-cancel",
-        move || relay_runtime.is_cancelled(),
-        move || relay_cancelled.store(true, Ordering::Release),
-    )
-    .map_err(|_| ErrorBody::new(codes::WORKER_FAILED, "scan cancellation relay unavailable"))?;
+    let probe = runtime.clone();
+    let relay = scan_cancellation_relay(cancelled, move || probe.is_cancelled())?;
 
     let measured = measure_grants(selection, deadline, cancelled);
     let failure = measured.as_ref().err().copied();
