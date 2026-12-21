@@ -966,3 +966,48 @@ fn source_admission_distinguishes_disabled_from_enabled_zero() {
         assert_eq!(actual.to_bits(), before.host_normalized.to_bits());
     }
 }
+
+#[test]
+fn live_revision_leases_are_owned_and_never_revive() {
+    let mut c = controller();
+    let first = c.revision_lease();
+    assert!(c.owns_revision_lease(&first));
+    assert!(!controller().owns_revision_lease(&first));
+    assert!(!c.undo().unwrap());
+    assert!(!c.redo().unwrap());
+    assert!(
+        c.apply(cmd(
+            &c,
+            ProjectOp::RemoveTrack {
+                track_id: TrackId::new(999),
+            },
+        ))
+        .is_err()
+    );
+    assert!(first.is_live());
+
+    c.apply(cmd(&c, ProjectOp::AddTrack { name: "a".into() }))
+        .unwrap();
+    assert!(!first.is_live());
+    let after_edit = c.revision_lease();
+    assert!(c.undo().unwrap());
+    assert!(!after_edit.is_live());
+    let after_undo = c.revision_lease();
+    assert!(c.redo().unwrap());
+    assert!(!after_undo.is_live());
+
+    let before_load = c.revision_lease();
+    let mut store = InMemoryStore::new();
+    assert!(c.load(&store).is_err());
+    assert!(before_load.is_live());
+    c.save(&mut store).unwrap();
+    assert!(c.owns_revision_lease(&before_load));
+    let revision = c.live_revision();
+    c.load(&store).unwrap();
+    assert_eq!(c.live_revision(), revision);
+    assert!(!before_load.is_live());
+    let last = c.revision_lease();
+    assert!(!c.owns_revision_lease(&first));
+    drop(c);
+    assert!(!last.is_live());
+}
