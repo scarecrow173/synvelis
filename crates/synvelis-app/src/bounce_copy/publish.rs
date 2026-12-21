@@ -1,0 +1,170 @@
+//! Durable same-parent publication for an explicitly approved bounce.
+use std::{
+    ffi::OsStr,
+    io::{self, Write},
+    num::NonZeroU64,
+};
+
+use ruviform_io_file::{
+    Durability, DurabilityEvidence, FileError, FileErrorKind, PublishFailure, PublishMode,
+    PublishOptions, PublishParent, ReadLeafParent, rooted::RelativePath,
+};
+use synvelis_project::ContentDigest;
+use synvelis_render::ExportJob;
+
+use super::{BounceApplied, ExistingBounce, ExistingBounceError, digest_leaf, verify_reader};
+use crate::SynvelisApp;
+
+/// A verified live edit, plus the sync evidence of this ticket's new blob, if any.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct BounceDelivery {
+    /// Asset, source, clip and the resulting live revision.
+    pub applied: BounceApplied,
+    /// None for a previously existing verified blob; it is not a durability
+    /// claim about a file this call did not create.
+    pub publication: Option<DurabilityEvidence>,
+}
+
+/// Publication/adoption failure; a failed publish is never treated as success.
+#[derive(Debug)]
+#[non_exhaustive]
+pub enum PublishBounceError {
+    /// Existing protection refused the project edit, or input/output hash changed.
+    Adoption(ExistingBounceError),
+    /// The held-parent cap or single-leaf read failed (including Unsupported).
+    File(FileError),
+    /// Anonymous staging write failed before publication.
+    StageWrite(io::Error),
+    /// The native attempt failed. The underlying failure retains the publication
+    /// effect and durability; the App neither adopts nor retries in this call.
+    Publish(Box<PublishFailure>),
+    /// The strict publish unexpectedly supplied no file-and-directory sync proof.
+    MissingDurability,
+}
+
+impl From<ExistingBounceError> for PublishBounceError {
+    fn from(error: ExistingBounceError) -> Self {
+        Self::Adoption(error)
+    }
+}
+
+impl From<FileError> for PublishBounceError {
+    fn from(error: FileError) -> Self {
+        Self::File(error)
+    }
+}
+
+impl SynvelisApp {
+    /// Publish the exact prepared WAV in the active bundle's SHA-256 directory,
+    /// then apply the same verified copy operation as existing-blob adoption.
+    ///
+    /// A missing leaf is created atomically without replacement and both file
+    /// and directory are synced. Read back the final leaf through that same
+    /// held parent and require the independently render-verified WAV hash.
+    /// Reuse an existing valid leaf without overwriting or claiming durability.
+    /// A successfully published but unadopted blob remains unreferenced.
+    ///
+    /// # Errors
+    /// Stale/cancelled tickets, changed input, altered destination, unsupported
+    /// storage, failed publication or changed final bytes leave Project and
+    /// Saved HEAD untouched. A failed publish can have an indeterminate or
+    /// published filesystem effect; inspect it if needed. No fallback writes.
+    pub fn publish_and_adopt_bounce(
+        &mut self,
+        ticket: &mut ExistingBounce,
+        job: &ExportJob,
+    ) -> Result<BounceDelivery, PublishBounceError> {
+        if self.verify_bounce_ticket(ticket, job)?.is_some() {
+            let applied = self.adopt_existing_bounce(ticket, job)?;
+            return Ok(ticket.delivery.unwrap_or(BounceDelivery {
+                applied,
+                publication: None,
+            }));
+        }
+
+        let (selected, _) = self.bounce_store()?;
+        let child = RelativePath::new("media/blobs/sha256")?;
+        let (publisher, reader) =
+            PublishParent::open_selected_child_with_leaf_read(selected, &ticket.root, &child)?;
+        reader.verify_expected_directory(&ticket.dir)?;
+
+        let audio = ticket.prepared.audio();
+        let digest = audio.evidence().wav_sha256;
+        let leaf_name = digest.to_string();
+        let leaf = OsStr::new(digest_leaf(&leaf_name)?);
+        let bytes = audio.wav_bytes();
+        let len = bytes.len();
+        let publication = match readback(&reader, leaf, digest, len, job) {
+            Err(PublishBounceError::File(e)) if e.kind() == FileErrorKind::NotFound => {
+                Some(publish_new(&publisher, leaf, bytes, job)?)
+            }
+            other => {
+                other?;
+                None
+            }
+        };
+        let replay = self.verify_bounce_ticket(ticket, job)?;
+        readback(&reader, leaf, digest, len, job)?;
+        let applied = self.commit_verified_bounce(ticket, replay, job)?;
+        let delivery = BounceDelivery {
+            applied,
+            publication,
+        };
+        ticket.delivery = Some(delivery);
+        Ok(delivery)
+    }
+}
+
+fn readback(
+    reader: &ReadLeafParent,
+    leaf: &OsStr,
+    digest: ContentDigest,
+    len: usize,
+    job: &ExportJob,
+) -> Result<(), PublishBounceError> {
+    let (mut stream, file_len) = reader.open_regular_leaf(leaf)?;
+    if Some(file_len) != u64::try_from(len).ok() {
+        return Err(ExistingBounceError::ChangedBlob.into());
+    }
+    verify_reader(&mut stream, digest, Some(len), job)?;
+    Ok(())
+}
+
+fn publish_new(
+    parent: &PublishParent,
+    leaf: &OsStr,
+    bytes: &[u8],
+    job: &ExportJob,
+) -> Result<DurabilityEvidence, PublishBounceError> {
+    if job.cancel.is_cancelled() {
+        return Err(ExistingBounceError::Cancelled.into());
+    }
+    let limit = u64::try_from(bytes.len())
+        .ok()
+        .and_then(NonZeroU64::new)
+        .ok_or(ExistingBounceError::ChangedBlob)?;
+    let mut stage = parent.stage_create_new(leaf, limit)?;
+    for chunk in bytes.chunks(8192) {
+        if job.cancel.is_cancelled() {
+            return Err(ExistingBounceError::Cancelled.into());
+        }
+        stage
+            .write_all(chunk)
+            .map_err(PublishBounceError::StageWrite)?;
+    }
+    if job.cancel.is_cancelled() {
+        return Err(ExistingBounceError::Cancelled.into());
+    }
+    let receipt = stage
+        .seal()
+        .publish(PublishOptions::new(
+            PublishMode::CreateNew,
+            Durability::FileAndDirectorySync,
+        ))
+        .map_err(|failure| PublishBounceError::Publish(Box::new(failure)))?;
+    let evidence = receipt.durability();
+    if evidence != DurabilityEvidence::FileAndDirectorySynced {
+        return Err(PublishBounceError::MissingDurability);
+    }
+    Ok(evidence)
+}

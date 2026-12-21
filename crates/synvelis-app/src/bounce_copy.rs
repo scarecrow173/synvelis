@@ -1,5 +1,5 @@
-//! Explicit adoption of **already published** bounce bytes in the selected local bundle.
-//! No file creation, fallback store, implicit save, GUI or realtime callback.
+//! Explicit verification and adoption of a bus bounce in the selected local bundle.
+//! No fallback store, implicit save, GUI or realtime callback.
 
 use std::{cell::Cell, collections::BTreeSet, io::Read, path::Path};
 
@@ -25,15 +25,20 @@ use crate::{
     app::{LibraryImportBinding, project_mutation_gate},
 };
 
+mod publish;
 mod register;
+
+pub use publish::{BounceDelivery, PublishBounceError};
 
 /// A ticket tied to the App's selected controller and held, existing SHA-256 directory.
 /// Cannot be deserialized, forged from a digest, or applied to an injected store.
 pub struct ExistingBounce {
     prepared: PreparedBounceCopy,
+    root: RootedDir,
     dir: RootedDir,
     frames: i64,
     applied: Option<BounceApplied>,
+    delivery: Option<BounceDelivery>,
 }
 
 impl ExistingBounce {
@@ -80,8 +85,7 @@ pub enum ExistingBounceError {
     Project(synvelis_project::Error),
 }
 
-fn selected_dir(root: &Path) -> Result<RootedDir, ExistingBounceError> {
-    let bundle = RootedDir::open(root).map_err(|_| ExistingBounceError::Unavailable)?;
+fn selected_dir(bundle: &RootedDir) -> Result<RootedDir, ExistingBounceError> {
     let rel =
         RelativePath::new("media/blobs/sha256").map_err(|_| ExistingBounceError::Unavailable)?;
     bundle
@@ -96,12 +100,8 @@ fn verify(
     job: &ExportJob,
 ) -> Result<(), ExistingBounceError> {
     let named = digest.to_string();
-    let leaf = RelativePath::new(
-        named
-            .strip_prefix("sha256:")
-            .ok_or(ExistingBounceError::ChangedBlob)?,
-    )
-    .map_err(|_| ExistingBounceError::ChangedBlob)?;
+    let leaf =
+        RelativePath::new(digest_leaf(&named)?).map_err(|_| ExistingBounceError::ChangedBlob)?;
     let mut file = dir.open_regular(&leaf, FollowMode::NoFollow).map_err(|e| {
         if e.kind() == FileErrorKind::NotFound {
             if output_len.is_some() {
@@ -118,6 +118,21 @@ fn verify(
     {
         return Err(ExistingBounceError::ChangedBlob);
     }
+    verify_reader(&mut file, digest, output_len, job)
+}
+
+fn digest_leaf(named: &str) -> Result<&str, ExistingBounceError> {
+    named
+        .strip_prefix("sha256:")
+        .ok_or(ExistingBounceError::ChangedBlob)
+}
+
+fn verify_reader(
+    file: &mut impl Read,
+    digest: ContentDigest,
+    output_len: Option<usize>,
+    job: &ExportJob,
+) -> Result<(), ExistingBounceError> {
     let mut h = Sha256::new();
     let mut buf = [0_u8; 8192];
     let mut seen = 0_u64;
@@ -140,7 +155,9 @@ fn verify(
         h.update(&buf[..n]);
     }
     let actual: [u8; 32] = h.finalize().into();
-    if &actual != digest.as_bytes() {
+    if output_len.is_some_and(|len| u64::try_from(len).ok() != Some(seen))
+        || &actual != digest.as_bytes()
+    {
         return Err(ExistingBounceError::ChangedBlob);
     }
     Ok(())
@@ -171,7 +188,8 @@ impl SynvelisApp {
         job: &ExportJob,
     ) -> Result<ExistingBounce, ExistingBounceError> {
         let (root, media) = self.bounce_store()?;
-        let dir = selected_dir(root)?;
+        let root = RootedDir::open(root).map_err(|_| ExistingBounceError::Unavailable)?;
+        let dir = selected_dir(&root)?;
         let frames = source
             .range
             .end
@@ -188,9 +206,11 @@ impl SynvelisApp {
         .map_err(ExistingBounceError::Prepare)?;
         Ok(ExistingBounce {
             prepared,
+            root,
             dir,
             frames,
             applied: None,
+            delivery: None,
         })
     }
 
@@ -207,19 +227,79 @@ impl SynvelisApp {
         ticket: &mut ExistingBounce,
         job: &ExportJob,
     ) -> Result<BounceApplied, ExistingBounceError> {
+        let replay = self.verify_bounce_ticket(ticket, job)?;
+        let evidence = ticket.prepared.audio().evidence();
+        verify(
+            &ticket.dir,
+            evidence.wav_sha256,
+            Some(ticket.prepared.audio().wav_bytes().len()),
+            job,
+        )?;
+        self.commit_verified_bounce(ticket, replay, job)
+    }
+
+    fn commit_verified_bounce(
+        &mut self,
+        ticket: &mut ExistingBounce,
+        replay: Option<BounceApplied>,
+        job: &ExportJob,
+    ) -> Result<BounceApplied, ExistingBounceError> {
+        if let Some(receipt) = replay {
+            return Ok(receipt);
+        }
+        let evidence = ticket.prepared.audio().evidence();
+        let source_region = SourceRange::try_new(
+            SourceFrame::new(0).map_err(ExistingBounceError::Project)?,
+            SourceFrame::new(ticket.frames).map_err(ExistingBounceError::Project)?,
+        )
+        .map_err(ExistingBounceError::Project)?;
+        let ids = Cell::new(None);
+        let op = register::VerifiedCopy {
+            digest: evidence.wav_sha256,
+            lane: ticket.prepared.destination().lane,
+            placement: ticket.prepared.placement(),
+            playback: ClipPlayback {
+                source_region,
+                mapping: PlaybackMapping::Natural,
+            },
+            ids: &ids,
+        };
+        if job.cancel.is_cancelled() {
+            return Err(ExistingBounceError::Cancelled);
+        }
+        let rev = self
+            .workspace
+            .session_mut()
+            .apply(op, evidence.snapshot.live_revision)
+            .map_err(ExistingBounceError::Project)?;
+        let (asset, source, clip) = register::committed_ids(&ids);
+        let receipt = BounceApplied {
+            asset,
+            source,
+            clip,
+            revision: rev,
+        };
+        ticket.applied = Some(receipt);
+        Ok(receipt)
+    }
+
+    fn verify_bounce_ticket(
+        &self,
+        ticket: &ExistingBounce,
+        job: &ExportJob,
+    ) -> Result<Option<BounceApplied>, ExistingBounceError> {
         let session = self.workspace.session();
         let controller = session.controller();
         if job.cancel.is_cancelled() {
             return Err(ExistingBounceError::Cancelled);
         }
         let (root, _) = self.bounce_store()?;
-        let same_dir = selected_dir(root)?
-            .dir_identity()
-            .map_err(|_| ExistingBounceError::Unavailable)?
-            == ticket
-                .dir
-                .dir_identity()
-                .map_err(|_| ExistingBounceError::Unavailable)?;
+        let current_root = RootedDir::open(root).map_err(|_| ExistingBounceError::Unavailable)?;
+        if directory_identity(&current_root)? != directory_identity(&ticket.root)? {
+            return Err(ExistingBounceError::Stale);
+        }
+        let same_dir =
+            directory_identity(&selected_dir(&current_root)?)? == directory_identity(&ticket.dir)?;
         if !same_dir || !ticket.prepared.same_baseline(controller) {
             return Err(ExistingBounceError::Stale);
         }
@@ -256,48 +336,13 @@ impl SynvelisApp {
         for input in inputs {
             verify(&ticket.dir, input, None, job)?;
         }
-        let evidence = ticket.prepared.audio().evidence();
-        verify(
-            &ticket.dir,
-            evidence.wav_sha256,
-            Some(ticket.prepared.audio().wav_bytes().len()),
-            job,
-        )?;
-        if let Some(receipt) = replay {
-            return Ok(receipt);
-        }
-        let source_region = SourceRange::try_new(
-            SourceFrame::new(0).map_err(ExistingBounceError::Project)?,
-            SourceFrame::new(ticket.frames).map_err(ExistingBounceError::Project)?,
-        )
-        .map_err(ExistingBounceError::Project)?;
-        let ids = Cell::new(None);
-        let op = register::VerifiedCopy {
-            digest: evidence.wav_sha256,
-            lane: ticket.prepared.destination().lane,
-            placement: ticket.prepared.placement(),
-            playback: ClipPlayback {
-                source_region,
-                mapping: PlaybackMapping::Natural,
-            },
-            ids: &ids,
-        };
-        if job.cancel.is_cancelled() {
-            return Err(ExistingBounceError::Cancelled);
-        }
-        let rev = self
-            .workspace
-            .session_mut()
-            .apply(op, evidence.snapshot.live_revision)
-            .map_err(ExistingBounceError::Project)?;
-        let (asset, source, clip) = register::committed_ids(&ids);
-        let receipt = BounceApplied {
-            asset,
-            source,
-            clip,
-            revision: rev,
-        };
-        ticket.applied = Some(receipt);
-        Ok(receipt)
+        Ok(replay)
     }
+}
+
+fn directory_identity(
+    dir: &RootedDir,
+) -> Result<ruviform_io_file::rooted::NodeId, ExistingBounceError> {
+    dir.dir_identity()
+        .map_err(|_| ExistingBounceError::Unavailable)
 }

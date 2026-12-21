@@ -349,6 +349,16 @@ fn identical_blob_copy_in_a_replaced_directory_is_not_the_selected_store() {
 
 #[test]
 fn saved_bounce_reads_back_bit_exact_in_the_actual_player_on_its_own() {
+    saved_bounce_pcm(false);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn first_durable_bounce_reads_back_bit_exact_in_the_actual_player_on_its_own() {
+    saved_bounce_pcm(true);
+}
+
+fn saved_bounce_pcm(create: bool) {
     use ruviform_audio_core::{AudioFormat, ChannelLayout, SampleFormat, SampleRate};
     use ruviform_media_reader::PrefetchConfig;
     use synvelis_player::{
@@ -357,11 +367,45 @@ fn saved_bounce_reads_back_bit_exact_in_the_actual_player_on_its_own() {
     };
     let mut f = fixture();
     let mut t = prep(&f);
-    publish(&f, &t);
-    let receipt = f
-        .app
-        .adopt_existing_bounce(&mut t, &ExportJob::new())
-        .unwrap();
+    let before = f.app.workspace().session().project().clone();
+    let saved_head = fs::read(f.root.0.join("HEAD")).unwrap();
+    let job = ExportJob::new();
+    let receipt = if create {
+        let output = leaf(
+            &f.root.0,
+            &t.preview().audio().evidence().wav_sha256.to_string(),
+        );
+        assert!(!output.exists());
+        let result = f.app.publish_and_adopt_bounce(&mut t, &job).unwrap();
+        assert_eq!(
+            result.publication,
+            Some(ruviform_io_file::DurabilityEvidence::FileAndDirectorySynced)
+        );
+        assert_eq!(fs::read(&output).unwrap(), t.preview().audio().wav_bytes());
+        assert_eq!(
+            f.app.publish_and_adopt_bounce(&mut t, &job).unwrap(),
+            result
+        );
+        let after = f.app.workspace().session().project().clone();
+        assert_eq!(after.clips.len(), before.clips.len() + 1);
+        assert_eq!(after.routing, before.routing);
+        assert_eq!(after.control, before.control);
+        assert_eq!(after.clips[&result.applied.clip].lane_id, f.dest.lane);
+        assert_eq!(
+            f.app.workspace().session().revision(),
+            result.applied.revision
+        );
+        assert_eq!(fs::read(f.root.0.join("HEAD")).unwrap(), saved_head);
+        let session = f.app.workspace_mut().session_mut();
+        assert!(session.undo().unwrap());
+        assert_eq!(session.project(), &before);
+        assert!(session.redo().unwrap());
+        assert_eq!(session.project(), &after);
+        result.applied
+    } else {
+        publish(&f, &t);
+        f.app.adopt_existing_bounce(&mut t, &job).unwrap()
+    };
     f.app.project_save().unwrap();
     let mut reopened = app();
     reopened.project_open(f.root.0.to_str().unwrap()).unwrap();
@@ -414,4 +458,75 @@ fn saved_bounce_reads_back_bit_exact_in_the_actual_player_on_its_own() {
             );
         }
     }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn first_bounce_refuses_cancelled_foreign_swapped_and_corrupt_without_mutation() {
+    use synvelis_app::bounce_copy::PublishBounceError as P;
+    let mut f = fixture();
+    let mut ticket = prep(&f);
+    let before = f.app.workspace().session().project().clone();
+    let saved_head = fs::read(f.root.0.join("HEAD")).unwrap();
+    let output = leaf(
+        &f.root.0,
+        &ticket.preview().audio().evidence().wav_sha256.to_string(),
+    );
+    let cancelled = ExportJob::new();
+    cancelled.cancel.cancel();
+    assert!(matches!(
+        f.app.publish_and_adopt_bounce(&mut ticket, &cancelled),
+        Err(P::Adoption(E::Cancelled))
+    ));
+    let mut other = app();
+    other.project_open(f.root.0.to_str().unwrap()).unwrap();
+    let job = ExportJob::new();
+    assert!(matches!(
+        other.publish_and_adopt_bounce(&mut ticket, &job),
+        Err(P::Adoption(E::Stale))
+    ));
+    let dir = output.parent().unwrap();
+    let parked = dir.with_file_name("original-sha256");
+    fs::rename(dir, &parked).unwrap();
+    fs::create_dir(dir).unwrap();
+    assert!(matches!(
+        f.app.publish_and_adopt_bounce(&mut ticket, &job),
+        Err(P::Adoption(E::Stale))
+    ));
+    assert!(fs::read_dir(dir).unwrap().next().is_none());
+    assert!(!parked.join(output.file_name().unwrap()).exists());
+    fs::remove_dir(dir).unwrap();
+    fs::rename(&parked, dir).unwrap();
+
+    let mut data = ticket.preview().audio().wav_bytes().to_vec();
+    *data.last_mut().unwrap() ^= 1;
+    fs::write(&output, &data).unwrap();
+    assert!(matches!(
+        f.app.publish_and_adopt_bounce(&mut ticket, &job),
+        Err(P::Adoption(E::ChangedBlob))
+    ));
+    assert_eq!(fs::read(&output).unwrap(), data, "must not overwrite");
+    assert_eq!(f.app.workspace().session().project(), &before);
+    assert_eq!(other.workspace().session().project(), &before);
+    assert_eq!(fs::read(f.root.0.join("HEAD")).unwrap(), saved_head);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn durable_bounce_reuses_preexisting_exact_blob_without_claiming_a_new_write() {
+    let mut f = fixture();
+    let mut ticket = prep(&f);
+    let output = publish(&f, &ticket);
+    let current = fs::metadata(&output).unwrap();
+    let job = ExportJob::new();
+    let result = f.app.publish_and_adopt_bounce(&mut ticket, &job).unwrap();
+    assert_eq!(result.publication, None);
+    assert_eq!(
+        fs::metadata(&output).unwrap().modified().unwrap(),
+        current.modified().unwrap()
+    );
+    assert_eq!(
+        f.app.publish_and_adopt_bounce(&mut ticket, &job).unwrap(),
+        result
+    );
 }
