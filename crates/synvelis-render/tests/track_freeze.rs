@@ -13,10 +13,10 @@ use synvelis_project::{
     BusKind, ClipExtent, ClipPlacement, ClipPlayback, Command, CounterIdGenerator, LaneId,
     MediaDuration, MediaTimeValue, PlaybackMapping, PortDirection, PortRole, ProcessorBinding,
     Project, ProjectController, ProjectId, ProjectOp, SemanticPortId, SendTap, SourceFrame,
-    SourceId, SourceRange, StripId, TimeAnchor, TrackId,
+    SourceId, SourceRange, StripId, TimeAnchor, TrackId, store::InMemoryStore,
 };
 use synvelis_render::export::stems::{Stem, StemSet, export_stems};
-use synvelis_render::track_freeze::{FreezeError, FreezeIntent};
+use synvelis_render::track_freeze::{FreezeError, FreezeIntent, FreezeStageError};
 use synvelis_render::{ExportJob, ExportRequest, OfflineRenderSupport, RenderSnapshot, TailPolicy};
 
 const ENGINE: EngineConfig = EngineConfig {
@@ -524,4 +524,54 @@ fn freeze_stage_rechecks_owned_sealed_bytes_and_handles_cancel_without_publishin
         assert!(!destination.exists());
     }
     assert_eq!(fs::read_dir(&directory).unwrap().count(), 0);
+}
+
+#[test]
+fn staged_freeze_requires_the_original_live_controller_baseline() {
+    let mut fixture = Fixture::new();
+    let cancel = CancellationToken::new();
+    let pin = fixture.prepare(&cancel).unwrap();
+    let destination = fixture.temp.0.join("must-not-publish.wav");
+    let mut stage = pin.stage_wav(&destination, &cancel).unwrap();
+
+    let mut store = InMemoryStore::new();
+    fixture.control.save(&mut store).unwrap();
+    // A save alone preserves authority for this unchanged original.
+    pin.recheck(&fixture.control, &cancel).unwrap();
+    stage.verify_for(&fixture.control, &cancel).unwrap();
+    let before = fixture.control.live().clone();
+    let revision = fixture.control.live_revision();
+    let wrong = ProjectController::new_at_revision(
+        before.clone(),
+        revision,
+        Box::new(CounterIdGenerator::new(1)),
+    );
+    assert_eq!(wrong.live(), fixture.control.live());
+    assert_eq!(wrong.live_revision(), revision);
+    assert!(matches!(
+        pin.recheck(&wrong, &cancel),
+        Err(FreezeError::Stale)
+    ));
+    assert!(matches!(
+        stage.verify_for(&wrong, &cancel),
+        Err(FreezeStageError::Intent(FreezeError::Stale))
+    ));
+    assert!(matches!(
+        stage.detach_for(&wrong, u64::MAX, &cancel),
+        Err(FreezeStageError::Intent(FreezeError::Stale))
+    ));
+
+    fixture.control.load(&store).unwrap();
+    assert_eq!(fixture.control.live(), &before);
+    assert_eq!(fixture.control.live_revision(), revision);
+    assert!(matches!(
+        stage.detach_for(&fixture.control, u64::MAX, &cancel),
+        Err(FreezeStageError::Intent(FreezeError::Stale))
+    ));
+    assert!(!destination.exists());
+    fixture
+        .prepare(&cancel)
+        .unwrap()
+        .recheck(&fixture.control, &cancel)
+        .unwrap();
 }

@@ -1212,6 +1212,37 @@ impl PluginStateCaptureComposition {
         Some(self.bind_with_endpoints(project, generation, endpoints))
     }
 
+    /// Reads provenance for an exact endpoint of the still-active generation.
+    /// This queries an already hosted instance and never creates one.
+    pub(crate) fn preset_target_provenance(
+        &self,
+        generation: u64,
+        endpoint: PluginStateEndpoint,
+    ) -> Result<Box<PluginProvenance>, HostError> {
+        if !self
+            .endpoints
+            .active_plugin_state_endpoints()
+            .is_some_and(|(current, endpoints)| {
+                current == generation
+                    && endpoints.iter().any(|live| {
+                        live.processor == endpoint.processor && live.handle == endpoint.handle
+                    })
+            })
+        {
+            return Err(HostError::InvalidHandle);
+        }
+        let HostReply::Provenance { provenance } =
+            self.host
+                .borrow_mut()
+                .execute(HostCommand::QueryProvenance {
+                    handle: endpoint.handle,
+                })?
+        else {
+            return Err(HostError::PluginFailed);
+        };
+        Ok(provenance)
+    }
+
     /// Builds a fresh generation-scoped port for attach-time restore.
     /// Unlike save capture, this accepts a published-but-not-yet-RT-active
     /// generation: endpoint existence is routing evidence, while RT
