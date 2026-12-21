@@ -146,8 +146,8 @@ for (const [generation, checkout, inventory] of [
 
   test(generation + " packed required checkout, retained RT/native/GW10/MSRV checks and exact job set fail closed", () => {
     const all = packedRows();
-    assert.equal(Object.values(inventory).flat().length, generation === "v5" ? 43 : generation === "v6" ? 40 : generation === "v7" ? 49 : 55);
-    const otherCheckout = generation === "v5" ? V6_CHECKOUT_STEP : V5_CHECKOUT_STEP;
+    assert.equal(Object.values(inventory).flat().length, generation === "v5" ? 43 : generation === "v6" ? 40 : generation === "v7" ? 49 : generation === "v8" ? 55 : 57);
+    const otherCheckout = generation === "v9" ? V8_CHECKOUT_STEP : generation === "v5" ? V6_CHECKOUT_STEP : V5_CHECKOUT_STEP;
     const mixed = structuredClone(all);
     mixed[0].steps[0].name = otherCheckout;
     assert.notEqual(evaluatePacked(mixed).outcome, "verified");

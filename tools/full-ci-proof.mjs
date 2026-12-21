@@ -240,7 +240,7 @@ export async function readFullCiAttempt(requestPage, repo, run, { allowPriorAtte
     // For the opt-in packed generation, do not inherit older green jobs
     // across such a gap: the missing attempt could contain a newer failure.
     // verifyScope already guarantees every attempt is between 1 and current.
-    if (all.some(job => job.steps.some(step => [V5_CHECKOUT_STEP, V6_CHECKOUT_STEP, V7_CHECKOUT_STEP, V8_CHECKOUT_STEP].includes(step?.name))) &&
+    if (all.some(job => job.steps.some(step => [V5_CHECKOUT_STEP, V6_CHECKOUT_STEP, V7_CHECKOUT_STEP, V8_CHECKOUT_STEP, V9_CHECKOUT_STEP].includes(step?.name))) &&
         new Set(all.map(job => job.run_attempt)).size !== run.attempt) {
       throw new Error("packed Full CI history is missing an attempt");
     }
