@@ -44,7 +44,7 @@ env = { MISE_ENV = "ci", MISE_ENABLE_TOOLS = "rust,node,cargo-nextest", CARGO_IN
 run = "mise exec -- node tools/ci/preflight.mjs"
 
 [tasks.verify-pr-fast]
-description = "Strict locked validation of selected packages, real product link and merge queue checks"
+description = "Strict locked validation of selected packages and the real product link"
 run = "node tools/ci/verify-pr-fast.mjs"
 
 # tools/test-tmp.bash の直接回帰テスト。--test-tmp の parse/export 契約
