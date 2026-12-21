@@ -639,3 +639,6 @@ fn cb09_app_project_switch_clears_variant_diff_state() {
 
 #[path = "cb09_variant_diff/monitor_output_lifetime.rs"]
 mod monitor_output_lifetime;
+
+#[path = "cb09_variant_diff/artifact_audition.rs"]
+mod artifact_audition;
