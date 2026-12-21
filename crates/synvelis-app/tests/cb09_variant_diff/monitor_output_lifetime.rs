@@ -14,7 +14,7 @@ use synvelis_player::{
     monitor_rt::output::{MonitorAuditionBasis, MonitorAuditionError, MonitorOutputCallback},
 };
 use synvelis_project::{
-    ClockEpochId, ContentDigest, ProjectId, ProjectOp,
+    ClockEpochId, ContentDigest, CounterIdGenerator, ProjectController, ProjectId, ProjectOp,
     variant::{
         AlignmentPolicy, BranchContentRef, CompareSide, ComparisonOrchestrator, ComparisonSession,
         MonitoringPolicy, SessionOptions, SignalAlignment,
@@ -502,6 +502,46 @@ fn app_pending_audition_is_silent_when_authoring_retires_its_revision() {
     ));
     assert_eq!(pcm, [[0.0; FRAMES]; 2]);
     assert!(block.receipt().is_none());
+    let bundle = f.bundle.clone();
+    drop(f);
+    std::fs::remove_dir_all(bundle).unwrap();
+}
+
+#[test]
+fn app_pending_audition_rejects_same_revision_controller_ownership_transfer() {
+    let mut f = fixture();
+    let (clock, mut callback) = setup(&mut f);
+    let material = Material::new(&f, clock);
+    let selection = MonitorAuditionBasis::default();
+    let source = material.selected(&f, CompareSide::Left, &selection);
+    let tile = MonitorAuditionTile {
+        sequence: 0,
+        start: 257,
+        frames: FRAMES,
+    };
+    let block = f.app.submit_monitor_audition(&source, tile).unwrap();
+    let session = f.app.workspace_mut().session_mut();
+    let revision = session.revision();
+    let replacement = ProjectController::new_at_revision(
+        session.project().clone(),
+        revision,
+        Box::new(CounterIdGenerator::new(1)),
+    );
+    let old = std::mem::replace(session.controller_mut(), replacement);
+    assert_eq!(old.live_revision(), f.app.workspace().session().revision());
+    assert!(matches!(
+        f.app.submit_monitor_audition(&source, tile),
+        Err(MonitorAuditionSubmissionError::Inactive)
+    ));
+    let mut pcm = [[1.0_f32; FRAMES]; 2];
+    let [left, right] = &mut pcm;
+    assert!(matches!(
+        callback.process_audition(&block, &mut [left, right]),
+        Err(MonitorAuditionError::Expired)
+    ));
+    assert_eq!(pcm, [[0.0; FRAMES]; 2]);
+    assert!(block.receipt().is_none());
+    drop(old);
     let bundle = f.bundle.clone();
     drop(f);
     std::fs::remove_dir_all(bundle).unwrap();

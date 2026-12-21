@@ -218,7 +218,9 @@ impl ProjectController {
             .is_some_and(|owner| Arc::ptr_eq(&owner.0, &lease.0) && lease.is_live())
     }
 
-    fn retire_revision_lease(&mut self) {
+    /// Retire witnesses before handing out unrestricted mutable controller
+    /// access that could move this controller without dropping it.
+    pub fn retire_revision_lease(&mut self) {
         drop(self.revision_lease.take());
     }
 
