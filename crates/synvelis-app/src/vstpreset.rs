@@ -1,16 +1,26 @@
-//! Read-only, control-plane inspection of an explicitly selected VST3 preset.
-//! Inspection never loads a plugin, restores a state, or authorizes a commit.
+//! Control-plane inspection and explicit CreateNew export for a selected VST3.
+//! Neither operation loads a plugin, applies a state, or edits the project.
 
-use std::io::{self, Read};
+use std::ffi::OsStr;
+use std::io::{self, Read, Write};
+use std::num::NonZeroU64;
 
+use ruviform_io_file::{
+    Durability, FileError, PublishFailure, PublishMode, PublishOptions, PublishParent,
+    PublishReceipt,
+};
 use ruviform_plugin_core::{
     PluginArtifactIdentity, PluginInstanceIdentity, PluginProvenance, ProvenanceAuthority,
     ProvenanceField,
 };
 use ruviform_plugin_host::HostError;
-use ruviform_plugin_vst3::preset::{PresetClassId, PresetError, PresetLayout, decode_v1};
+use ruviform_plugin_vst3::preset::{
+    PresetClassId, PresetError, PresetLayout, decode_v1, encode_v1,
+};
+use synvelis_player::plugin_state::PluginStateHost;
 use synvelis_project::{
-    PluginInstanceId, PluginStateBinding, PluginStatePort, ProcessorId, ProjectRevision,
+    CaptureMode, PluginInstanceId, PluginStateBinding, PluginStateCapture, PluginStateCaptureError,
+    PluginStatePort, ProcessorId, ProjectRevision,
 };
 
 use crate::app::SynvelisApp;
@@ -69,6 +79,60 @@ pub struct Vst3PresetPreview {
     pub decoded_state_digest: String,
 }
 
+/// Typed refusal of an explicitly requested file export.
+#[derive(Debug)]
+#[non_exhaustive]
+pub enum Vst3PresetExportError {
+    /// Selection could not be verified against the live graph.
+    Selection(Vst3PresetPreviewError),
+    /// The existing instance did not provide a state capture.
+    Capture(PluginStateCaptureError),
+    /// Capture was not exact and stable; nothing was staged.
+    NotQuiescent,
+    /// The SDK refused to encode this state.
+    Encode(PresetError),
+    /// The complete encoded file exceeds the product bound.
+    TooLarge,
+    /// The selected directory/leaf or readback handle was unavailable.
+    Stage(FileError),
+    /// Writing the staged file failed.
+    Write(io::Error),
+    /// Reading or decoding the sealed staged file failed.
+    Readback(Vst3PresetPreviewError),
+    /// Staged bytes or decoded state differ from the captured evidence.
+    ReadbackMismatch,
+    /// The active selection changed before the publish boundary.
+    SelectionChanged,
+    /// Publication failed. Preserve the SDK's actual effect and recovery evidence.
+    Publish(Box<PublishFailure>),
+}
+
+/// Exact capture and publication receipt; no project or live state was applied.
+#[derive(Debug)]
+pub struct Vst3PresetExportReceipt {
+    /// Selected stable instance.
+    pub instance_id: PluginInstanceId,
+    /// Revision at which the state was captured.
+    pub base_revision: ProjectRevision,
+    /// Digest of captured opaque bytes.
+    pub captured_state_digest: String,
+    /// Digest of the complete read-back file.
+    pub file_digest: String,
+    /// Filesystem effect and durability evidence.
+    pub publication: PublishReceipt,
+}
+
+#[derive(PartialEq, Eq)]
+struct VerifiedPresetTarget {
+    processor: ProcessorId,
+    instance_id: PluginInstanceId,
+    artifact_digest: String,
+    component_class_id: PresetClassId,
+    binding: PluginStateBinding,
+    host_instance: PluginInstanceIdentity,
+    base_revision: ProjectRevision,
+}
+
 impl SynvelisApp {
     /// Inspects an explicitly chosen preset reader for an already registered
     /// and active instance. Must run outside the audio callback. The caller
@@ -85,6 +149,79 @@ impl SynvelisApp {
         proposed_layout: PresetLayout,
         input: impl Read,
     ) -> Result<Vst3PresetPreview, Vst3PresetPreviewError> {
+        let (target, _) = self.bind_vst3_preset_target(selected, registered)?;
+        let (input_digest, decoded_state_digest) =
+            inspect_input(input, target.component_class_id, proposed_layout)?;
+        Ok(Vst3PresetPreview {
+            processor: target.processor,
+            instance_id: target.instance_id,
+            artifact_digest: target.artifact_digest,
+            component_class_id: target.component_class_id,
+            proposed_layout,
+            binding: target.binding,
+            host_instance: target.host_instance,
+            base_revision: target.base_revision,
+            input_digest,
+            decoded_state_digest,
+        })
+    }
+
+    /// Captures the selected existing VST3 at a host-observed stable boundary
+    /// and explicitly saves to one new leaf under the caller-held directory.
+    /// It does not stop audio, load a module, apply a state, or replace a file.
+    /// The pinned SDK supports held publication on Linux only. The proposed
+    /// topology is used for lossless encoding, not inferred from empty Cont.
+    ///
+    /// # Errors
+    /// Refuses an unverified binding, absent stable capture, changed selection,
+    /// non-round-tripping state, or unavailable CreateNew publication.
+    pub fn export_selected_vst3_preset(
+        &self,
+        selected: PluginInstanceId,
+        registered: &PluginRegistryEntry,
+        proposed_layout: PresetLayout,
+        parent: &PublishParent,
+        leaf: &OsStr,
+    ) -> Result<Vst3PresetExportReceipt, Vst3PresetExportError> {
+        use Vst3PresetExportError as E;
+
+        if !matches!(
+            proposed_layout,
+            PresetLayout::Single | PresetLayout::Distributed
+        ) {
+            return Err(E::Selection(Vst3PresetPreviewError::InvalidSelection));
+        }
+        let (target, mut port) = self
+            .bind_vst3_preset_target(selected, registered)
+            .map_err(E::Selection)?;
+        let capture = port
+            .capture(target.processor, CaptureMode::Quiescent)
+            .map_err(E::Capture)?;
+        let (publication, file_digest) = publish_captured_preset(
+            parent,
+            leaf,
+            &capture,
+            target.component_class_id,
+            proposed_layout,
+            || {
+                self.bind_vst3_preset_target(selected, registered)
+                    .is_ok_and(|(live, _)| live == target)
+            },
+        )?;
+        Ok(Vst3PresetExportReceipt {
+            instance_id: target.instance_id,
+            base_revision: target.base_revision,
+            captured_state_digest: sha256_hex(&capture.blob),
+            file_digest,
+            publication,
+        })
+    }
+
+    fn bind_vst3_preset_target(
+        &self,
+        selected: PluginInstanceId,
+        registered: &PluginRegistryEntry,
+    ) -> Result<(VerifiedPresetTarget, PluginStateHost), Vst3PresetPreviewError> {
         use Vst3PresetPreviewError as E;
 
         if registered.format != PluginArtifactFormat::Vst3 {
@@ -127,19 +264,18 @@ impl SynvelisApp {
             .preset_target_provenance(bound.generation, endpoint)
             .map_err(E::Host)?;
         let (digest, class, live_instance) = exact_target(registered, &provenance)?;
-        let (input_digest, decoded_state_digest) = inspect_input(input, class, proposed_layout)?;
-        Ok(Vst3PresetPreview {
-            processor: *processor,
-            instance_id: selected,
-            artifact_digest: digest.to_owned(),
-            component_class_id: class,
-            proposed_layout,
-            binding,
-            host_instance: live_instance.clone(),
-            base_revision: controller.live_revision(),
-            input_digest,
-            decoded_state_digest,
-        })
+        Ok((
+            VerifiedPresetTarget {
+                processor: *processor,
+                instance_id: selected,
+                artifact_digest: digest.to_owned(),
+                component_class_id: class,
+                binding,
+                host_instance: live_instance.clone(),
+                base_revision: controller.live_revision(),
+            },
+            bound.port,
+        ))
     }
 }
 
@@ -216,6 +352,13 @@ fn inspect_input(
     if !matches!(layout, PresetLayout::Single | PresetLayout::Distributed) {
         return Err(E::InvalidSelection);
     }
+    let bytes = read_bounded(input)?;
+    let decoded = decode_v1(&bytes, class, layout).map_err(E::Decode)?;
+    Ok((sha256_hex(&bytes), sha256_hex(&decoded)))
+}
+
+fn read_bounded(input: impl Read) -> Result<Vec<u8>, Vst3PresetPreviewError> {
+    use Vst3PresetPreviewError as E;
     let mut bytes = Vec::new();
     input
         .take(MAX_VSTPRESET_BYTES as u64 + 1)
@@ -224,8 +367,55 @@ fn inspect_input(
     if bytes.len() > MAX_VSTPRESET_BYTES {
         return Err(E::TooLarge);
     }
-    let decoded = decode_v1(&bytes, class, layout).map_err(E::Decode)?;
-    Ok((sha256_hex(&bytes), sha256_hex(&decoded)))
+    Ok(bytes)
+}
+
+fn publish_captured_preset(
+    parent: &PublishParent,
+    leaf: &OsStr,
+    capture: &PluginStateCapture,
+    class: PresetClassId,
+    layout: PresetLayout,
+    still_selected: impl FnOnce() -> bool,
+) -> Result<(PublishReceipt, String), Vst3PresetExportError> {
+    use Vst3PresetExportError as E;
+
+    if !capture.achieved.exact_eligible()
+        || capture.observation.processing
+        || !capture.observation.stable_boundary
+    {
+        return Err(E::NotQuiescent);
+    }
+    let encoded = encode_v1(&capture.blob, class, layout).map_err(E::Encode)?;
+    if encoded.len() > MAX_VSTPRESET_BYTES {
+        return Err(E::TooLarge);
+    }
+    let mut staged = parent
+        .stage_create_new(
+            leaf,
+            NonZeroU64::new(MAX_VSTPRESET_BYTES as u64).expect("positive bound"),
+        )
+        .map_err(E::Stage)?;
+    staged.write_all(&encoded).map_err(E::Write)?;
+    let mut sealed = staged.seal();
+    let readback = read_bounded(sealed.open_readback().map_err(E::Stage)?).map_err(E::Readback)?;
+    let decoded = decode_v1(&readback, class, layout)
+        .map_err(Vst3PresetPreviewError::Decode)
+        .map_err(E::Readback)?;
+    if readback != encoded || decoded != capture.blob {
+        return Err(E::ReadbackMismatch);
+    }
+    if !still_selected() {
+        return Err(E::SelectionChanged);
+    }
+    let digest = sha256_hex(&readback);
+    let published = sealed
+        .publish(PublishOptions::new(
+            PublishMode::CreateNew,
+            Durability::FileAndDirectorySync,
+        ))
+        .map_err(|error| E::Publish(Box::new(error)))?;
+    Ok((published, digest))
 }
 
 #[cfg(test)]

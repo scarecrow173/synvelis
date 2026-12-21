@@ -128,3 +128,77 @@ fn verified_input_is_bounded_and_keeps_independent_byte_and_state_digests() {
         Err(Vst3PresetPreviewError::TooLarge)
     ));
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn explicit_linux_export_checks_both_layouts_and_never_replaces() {
+    use synvelis_project::{
+        CaptureObservation, PluginStateExternalDependencyEvidence, StateCaptureQuality,
+    };
+
+    struct Scratch(PathBuf);
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    let scratch = Scratch(
+        synvelis_test_support::test_tmp_dir()
+            .join(format!("sv1065-preset-export-{}", std::process::id())),
+    );
+    std::fs::create_dir(&scratch.0).unwrap();
+    let parent = PublishParent::open_selected(&scratch.0).unwrap();
+    let class = PresetClassId([3; 16]);
+    for (layout, control, name) in [
+        (PresetLayout::Single, &b""[..], "single.vstpreset"),
+        (
+            PresetLayout::Distributed,
+            &b"ctrl"[..],
+            "distributed.vstpreset",
+        ),
+    ] {
+        let mut blob = 4u32.to_le_bytes().to_vec();
+        blob.extend_from_slice(b"comp");
+        blob.extend_from_slice(&u32::try_from(control.len()).unwrap().to_le_bytes());
+        blob.extend_from_slice(control);
+        let mut capture = PluginStateCapture {
+            blob,
+            achieved: StateCaptureQuality::BestEffort,
+            observation: CaptureObservation {
+                stable_boundary: false,
+                processing: true,
+            },
+            external_dependencies: PluginStateExternalDependencyEvidence::Unknown,
+            detail: None,
+        };
+        let leaf = OsStr::new(name);
+        let path = scratch.0.join(name);
+
+        assert!(matches!(
+            publish_captured_preset(&parent, leaf, &capture, class, layout, || true),
+            Err(Vst3PresetExportError::NotQuiescent)
+        ));
+        assert!(!path.exists());
+        capture.achieved = StateCaptureQuality::Quiescent;
+        capture.observation = CaptureObservation {
+            stable_boundary: true,
+            processing: false,
+        };
+        assert!(matches!(
+            publish_captured_preset(&parent, leaf, &capture, class, layout, || false),
+            Err(Vst3PresetExportError::SelectionChanged)
+        ));
+        assert!(!path.exists());
+        let (_, digest) =
+            publish_captured_preset(&parent, leaf, &capture, class, layout, || true).unwrap();
+        let bytes = std::fs::read(&path).unwrap();
+        assert_eq!(digest, sha256_hex(&bytes));
+        assert_eq!(decode_v1(&bytes, class, layout).unwrap(), capture.blob);
+        assert!(matches!(
+            publish_captured_preset(&parent, leaf, &capture, class, layout, || true),
+            Err(Vst3PresetExportError::Publish(_))
+        ));
+        assert_eq!(std::fs::read(&path).unwrap(), bytes);
+    }
+}
