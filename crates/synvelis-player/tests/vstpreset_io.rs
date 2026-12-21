@@ -1,10 +1,10 @@
 //! Real first-party VST3 preset file exchange through the existing Player state port.
 //! This does not provide a product preset command or any authority to load a module.
 //!
-//! Build only the tracked `ruviform-plugin-test-vst3` cdylib from the exact RF
-//! lock revision below; verify its SHA-256 independently. Supply that explicit
-//! path, digest and build revision, then use `cargo test --locked -p synvelis-player
-//! --test vstpreset_io -- --ignored --test-threads=1`. There is no path discovery.
+//! Run `mise run test-vstpreset-current-lock <clean Ruviform checkout>`.
+//! The lane builds the tracked VST3 cdylib from the exact Cargo.lock revision
+//! and passes its independent SHA-256, explicit path, and build revision.
+//! There is no artifact path discovery inside the tests.
 
 #![cfg(target_os = "linux")]
 
@@ -30,7 +30,6 @@ use sha2::{Digest, Sha256};
 use synvelis_player::plugin_state::PluginStateHost;
 use synvelis_project::{CaptureMode, PluginRef, PluginStatePort, ProcessorId, StateCaptureQuality};
 
-const PINNED_RF: &str = "d1604faabbbb1c66aaa4745aa42a55972c1e5e28";
 const FRAMES: usize = 64;
 const BLOCK: u32 = 64;
 const PROCESSOR: ProcessorId = ProcessorId::new(1);
@@ -87,6 +86,24 @@ impl Drop for Scratch {
     }
 }
 
+fn current_ruviform_revision() -> &'static str {
+    let mut revisions = include_str!("../../../Cargo.lock")
+        .lines()
+        .filter_map(|line| {
+            line.strip_prefix("source = \"git+https://github.com/scarecrow173/ruviform.git#")
+                .and_then(|rest| rest.strip_suffix('"'))
+        });
+    let revision = revisions.next().expect("locked Ruviform revision");
+    assert_eq!(revision.len(), 40);
+    assert!(
+        revision
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || matches!(byte, b'a'..=b'f'))
+    );
+    assert!(revisions.all(|other| other == revision));
+    revision
+}
+
 struct LiveFixture {
     host: Rc<RefCell<PluginHost>>,
     state: PluginStateHost,
@@ -95,7 +112,10 @@ struct LiveFixture {
 
 impl LiveFixture {
     fn load(class: FixtureClass) -> Self {
-        assert_eq!(env::var("SV1065_RF_FIXTURE_REVISION").unwrap(), PINNED_RF);
+        assert_eq!(
+            env::var("SV1065_RF_FIXTURE_REVISION").unwrap(),
+            current_ruviform_revision()
+        );
         let path = PathBuf::from(env::var_os("SV1065_VST3_MODULE").unwrap())
             .canonicalize()
             .unwrap();
@@ -310,13 +330,13 @@ fn exercise(class: FixtureClass, other: FixtureClass) {
 }
 
 #[test]
-#[ignore = "requires the exact source-built pinned first-party Linux VST3 fixture receipt"]
+#[ignore = "requires a current-lock source-built first-party Linux VST3 fixture receipt"]
 fn real_single_component_preset_restores_live_state_and_pcm() {
     exercise(SINGLE, DISTRIBUTED);
 }
 
 #[test]
-#[ignore = "requires the exact source-built pinned first-party Linux VST3 fixture receipt"]
+#[ignore = "requires a current-lock source-built first-party Linux VST3 fixture receipt"]
 fn real_distributed_preset_restores_live_state_and_pcm() {
     exercise(DISTRIBUTED, SINGLE);
 }

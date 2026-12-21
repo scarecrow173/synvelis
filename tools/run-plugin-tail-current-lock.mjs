@@ -55,7 +55,7 @@ export function resolveArtifact(messages, manifest, format, kind) {
   return paths[0];
 }
 
-function cargoArtifacts(checkout, target, args) {
+export function cargoArtifacts(checkout, target, args) {
   return output("cargo", ["build", "--locked", "--profile", "ci", "--target-dir", target,
     "--message-format=json-render-diagnostics", ...args], checkout)
     .split(/\r?\n/u).filter(Boolean).map((line) => JSON.parse(line));
