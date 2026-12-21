@@ -61,7 +61,7 @@ function normalize(raw, verdict) {
   if (verdict.outcome === "verified") {
     // Only the explicit packed generation may carry a proven observed-only
     // failure through the shared Daily/Tracker success vocabulary.
-    return ["v5", "v6"].includes(verdict.generation) && raw.conclusion === "failure" ? { ...raw, conclusion: "success" } : raw;
+    return ["v5", "v6", "v7"].includes(verdict.generation) && raw.conclusion === "failure" ? { ...raw, conclusion: "success" } : raw;
   }
   if (verdict.outcome === "failure") return { ...raw, conclusion: "failure" };
   if (verdict.outcome === "unknown") return { ...raw, conclusion: null };
