@@ -14,6 +14,7 @@ use ruviform_plugin_core::{
     AdapterIdentity, ArtifactSha256, DeclaredTail, L1ArtifactLaunch, TailFact, wire,
 };
 use ruviform_plugin_host::L1ArtifactLauncher;
+use std::collections::BTreeMap;
 use synvelis_project::{ContentDigest, RoutingFault, RuntimeInstanceId};
 use synvelis_render::error::{ExportError, PreflightError};
 use synvelis_render::export::{
@@ -102,6 +103,7 @@ struct Fixture {
     digest: ArtifactSha256,
     snapshot: RenderSnapshot,
     processor: ProcessorId,
+    parallel: Option<ProcessorId>,
     source_id: SourceId,
     source_digest: String,
 }
@@ -143,14 +145,61 @@ impl Fixture {
             digest,
             snapshot,
             processor,
+            parallel: None,
             source_id,
             source_digest,
         }
     }
 
+    fn add_parallel_silent_processor(&mut self) {
+        let descriptor = self.subject.scope().descriptor;
+        let mut controller = ProjectController::new(
+            self.snapshot.project.clone(),
+            Box::new(CounterIdGenerator::new(10_000)),
+        );
+        apply(
+            &mut controller,
+            ProjectOp::AddTrack {
+                name: "parallel silence".into(),
+            },
+        );
+        let track_id = *controller.live().tracks.keys().next_back().unwrap();
+        apply(&mut controller, ProjectOp::AddTrackStrip { track_id });
+        let strip_id = controller
+            .live()
+            .routing
+            .strip_of_track(track_id)
+            .unwrap()
+            .id;
+        apply(
+            &mut controller,
+            ProjectOp::InsertProcessor {
+                strip_id,
+                index: 0,
+                name: "second dedicated stateful fixture".into(),
+                binding: ProcessorBinding::Resolved(PluginRef {
+                    descriptor: descriptor.id.into(),
+                    version: descriptor.version.into(),
+                    capability_revision: 0,
+                }),
+                sidechain_input: false,
+            },
+        );
+        let processor = *controller
+            .live()
+            .routing
+            .processors
+            .keys()
+            .next_back()
+            .unwrap();
+        assert_ne!(processor, self.processor);
+        self.parallel = Some(processor);
+        self.snapshot = RenderSnapshot::freeze(&controller, self.snapshot.media_root.clone());
+    }
+
     fn host(
         &self,
-        plan: Arc<TransportPlan<EventKind>>,
+        plans: BTreeMap<ProcessorId, Arc<TransportPlan<EventKind>>>,
         capture: Option<L1TailExportCapture>,
         case: Case,
     ) -> PluginHostProcessors {
@@ -222,7 +271,7 @@ impl Fixture {
                     source_id,
                     &source_digest,
                     cfg.frame_base,
-                    plan.as_ref(),
+                    plans[&req.processor.id].as_ref(),
                     scope.span,
                 );
                 Some(fixture_attestation(
@@ -246,35 +295,49 @@ impl Fixture {
     }
 
     fn render(&self, request: &ExportRequest, case: Case, job: &ExportJob) -> ExportOutcome {
-        let base = TimeBase::sample_rate(RATE).unwrap();
-        let mut builder = TransportPlanBuilder::new(base, PlanGeneration::new(1));
-        if matches!(case, Case::MutateState) {
-            // Do not return the gain to its initial value. The actual
-            // processed state must be different at the terminal capture.
-            builder
-                .event(
-                    MediaTime::new(137, base),
-                    0,
-                    EventKind::ParamValue(ParamEvent {
-                        param_id: ParamId(0),
-                        value: ParamValue::new(0.375).unwrap(),
-                    }),
-                )
-                .unwrap();
-        }
-        let plan = Arc::new(builder.build());
+        let mutation = if matches!(case, Case::MutateState) {
+            Some(self.parallel.unwrap_or(self.processor))
+        } else {
+            None
+        };
+        let plans = std::iter::once(self.processor)
+            .chain(self.parallel)
+            .map(|processor| (processor, tail_program(mutation == Some(processor))))
+            .collect::<BTreeMap<_, _>>();
+        let programs = plans
+            .iter()
+            .map(|(&processor, plan)| OfflineTransportEventProgram {
+                processor,
+                plan: Arc::clone(plan),
+            })
+            .collect::<Vec<_>>();
         let capture = matches!(case, Case::WrongGeneration).then(L1TailExportCapture::default);
-        let mut host = self.host(Arc::clone(&plan), capture.clone(), case);
-        let programs = [OfflineTransportEventProgram {
-            processor: self.processor,
-            plan,
-        }];
+        let mut host = self.host(plans, capture.clone(), case);
         if let Some(capture) = capture {
             export_master_with_l1_tail(&self.snapshot, request, &programs, capture, job, &mut host)
         } else {
             export_master_with_observed_l1_tail(&self.snapshot, request, &programs, job, &mut host)
         }
     }
+}
+
+fn tail_program(mutate: bool) -> Arc<TransportPlan<EventKind>> {
+    let base = TimeBase::sample_rate(RATE).unwrap();
+    let mut builder = TransportPlanBuilder::new(base, PlanGeneration::new(1));
+    if mutate {
+        // Do not return gain to its original bytes before terminal capture.
+        builder
+            .event(
+                MediaTime::new(137, base),
+                0,
+                EventKind::ParamValue(ParamEvent {
+                    param_id: ParamId(0),
+                    value: ParamValue::new(0.375).unwrap(),
+                }),
+            )
+            .unwrap();
+    }
+    Arc::new(builder.build())
 }
 
 fn assert_independent_pcm(wav: &[u8]) {
@@ -328,6 +391,18 @@ fn live_tail_gate_keeps_last_good_on_real_state_mutation() {
     let scratch = Scratch::new("guarded-vst3-mutated");
     let fixture = Fixture::new(&scratch.0, Subject::Vst3);
     require_last_good_on_state_change(&fixture, &scratch.0);
+
+    // Two real dedicated instances feed the same master on parallel
+    // branches. Branch two has no input and changes only its own state:
+    // the first branch's numerical PCM must still match the WAV oracle,
+    // and a stale proof for the second owner must prevent publication.
+    let parallel = Scratch::new("guarded-parallel-vst3-second-owner-mutation");
+    let mut pair = Fixture::new(&parallel.0, Subject::Vst3);
+    pair.add_parallel_silent_processor();
+    require_last_good_on_state_change(&pair, &parallel.0);
+    println!(
+        "two independently attested VST3 owners: exact PCM, second-owner mutation retained last-good"
+    );
 }
 
 fn require_last_good_on_state_change(fixture: &Fixture, root: &Path) {
