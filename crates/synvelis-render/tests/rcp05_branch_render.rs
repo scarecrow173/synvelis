@@ -1569,9 +1569,10 @@ fn publish_audition_fixture(
     draft.temporal = req.temporal.clone();
     let mut bytes = wav_i16(usize::try_from(CLIP_FRAMES).unwrap());
     if quieter {
-        for sample in bytes[44..].chunks_exact_mut(2) {
-            let n = i16::from_le_bytes([sample[0], sample[1]]) / 2;
-            sample.copy_from_slice(&n.to_le_bytes());
+        let (samples, remainder) = bytes[44..].as_chunks_mut::<2>();
+        assert!(remainder.is_empty());
+        for sample in samples {
+            *sample = (i16::from_le_bytes(*sample) / 2).to_le_bytes();
         }
     }
     match publish_artifact(
