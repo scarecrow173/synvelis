@@ -38,12 +38,8 @@ description = "Check formatting without rewriting"
 run = "node tools/cargo-fmt-batched.mjs --check"
 
 [tasks.verify-pr-fast]
-description = "Pre-merge formatting, strict workspace Clippy with native GPUI, and synvelis-native product link"
-run = [
-  "mise run fmt-check",
-  'cargo clippy --locked --workspace --all-targets --features synvelis-app/native{% if env.MISE_ENV is defined and env.MISE_ENV == "ci" %} --profile ci{% endif %} -- -D warnings',
-  'cargo build --locked -p synvelis-app --features native --bin synvelis-native{% if env.MISE_ENV is defined and env.MISE_ENV == "ci" %} --profile ci{% endif %}',
-]
+description = "Strict locked validation of selected packages, real product link and merge queue checks"
+run = "node tools/ci/verify-pr-fast.mjs"
 
 # tools/test-tmp.bash の直接回帰テスト。--test-tmp の parse/export 契約
 # (ゼロ引数・flag のみ・空白/glob・`--` 前後・継承 env との優先度)を
@@ -616,7 +612,7 @@ set -euo pipefail
 . tools/test-tmp.bash
 test_tmp_parse ${1+"$@"}
 set -- ${TEST_TMP_ARGS[@]+"${TEST_TMP_ARGS[@]}"}
-node --test tools/document-locations.test.mjs tools/tracked-inputs.test.mjs tools/full-ci-proof.test.mjs tools/ci-issue-tracker-reconcile.test.mjs tools/ci-lane-policy.test.mjs tools/check-msrv-toolchain.test.mjs ${1+"$@"}
+node --test tools/document-locations.test.mjs tools/tracked-inputs.test.mjs tools/full-ci-proof.test.mjs tools/ci-issue-tracker-reconcile.test.mjs tools/ci-lane-policy.test.mjs tools/check-msrv-toolchain.test.mjs tools/ci/pr-scope.test.mjs tools/ci/scoped-nextest.test.mjs tools/ci/verify-pr-fast.test.mjs ${1+"$@"}
 '''
 # Issue #167: consumer 側 reconcile 入口契約(共有 pin 単一性・mode 分離・
 # guard・入口 trigger・既存入口不変)を静的に pin する。

@@ -29,16 +29,13 @@ const runners = [
   ["synvelis-plugin-test-clap-l1-runner", "SYNVELIS_TIM03_L1_CLAP_RUNNER"],
 ];
 
-export function runFixtureTest(lane, profile, {
+export function withLockedFixtureEnvironment(profile, execute, {
   env = process.env,
   readLock = () => readFileSync(resolve(root, "Cargo.lock"), "utf8"),
   buildFixtures = build,
   isFile = (path) => statSync(path).isFile(),
   copyArtifacts = copyArtifactsPrivate,
-  runTest = run,
-  extraArgs = [],
 } = {}) {
-  if (!Object.hasOwn(lanes, lane)) throw new Error("expected workspace, app or app-gpui");
   if (profile !== undefined && profile !== "ci") throw new Error("expected default or ci profile");
   const profileArgs = profile === "ci" ? ["--profile", "ci"] : [];
   const privateDirs = [];
@@ -88,7 +85,7 @@ export function runFixtureTest(lane, profile, {
     }
   }
   try {
-    return runTest(["test", "--locked", ...lanes[lane], ...profileArgs, ...extraArgs], childEnv);
+    return execute(childEnv);
   } finally {
     for (const dir of privateDirs) {
       try {
@@ -96,6 +93,15 @@ export function runFixtureTest(lane, profile, {
       } catch { /* a still-running child may lock the copy; the temp OS reaps it */ }
     }
   }
+}
+
+export function runFixtureTest(lane, profile, {
+  runTest = run, extraArgs = [], ...fixtureDependencies
+} = {}) {
+  if (!Object.hasOwn(lanes, lane)) throw new Error("expected workspace, app or app-gpui");
+  const profileArgs = profile === "ci" ? ["--profile", "ci"] : [];
+  return withLockedFixtureEnvironment(profile, (childEnv) =>
+    runTest(["test", "--locked", ...lanes[lane], ...profileArgs, ...extraArgs], childEnv), fixtureDependencies);
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
