@@ -528,6 +528,10 @@ set -- ${TEST_TMP_ARGS[@]+"${TEST_TMP_ARGS[@]}"}
 node tools/run-tim04.mjs real ${1+"$@"}
 '''
 
+[tasks.test-tim04-ci-counted]
+description = "Run exact hosted TIM-04 state and offline PCM real ABI acceptance"
+run = "node tools/run-tim04-ci-counted.mjs"
+
 [tasks.test-tim04-offline-export-l1]
 description = "Build the TIM-04 L1 runner/fixtures and run full offline export VST3/CLAP tests"
 raw_args = true
@@ -668,7 +672,7 @@ set -euo pipefail
 test_tmp_parse ${1+"$@"}
 set -- ${TEST_TMP_ARGS[@]+"${TEST_TMP_ARGS[@]}"}
 bash tools/test-tmp.test.bash
-node --test tools/cargo-fmt-batched.test.mjs tools/run-plugin-tail-current-lock.test.mjs tools/run-pc-c4-l1-counted.test.mjs tools/run-tim03-ci-counted.test.mjs tools/document-locations.test.mjs tools/tracked-inputs.test.mjs tools/full-ci-proof.test.mjs tools/ci-issue-tracker-reconcile.test.mjs tools/ci-lane-policy.test.mjs tools/check-msrv-toolchain.test.mjs tools/ci/pr-scope.test.mjs tools/ci/scoped-nextest.test.mjs tools/ci/preflight.test.mjs tools/ci/verify-pr-fast.test.mjs ${1+"$@"}
+node --test tools/cargo-fmt-batched.test.mjs tools/run-plugin-tail-current-lock.test.mjs tools/run-pc-c4-l1-counted.test.mjs tools/run-tim03-ci-counted.test.mjs tools/run-tim04-ci-counted.test.mjs tools/document-locations.test.mjs tools/tracked-inputs.test.mjs tools/full-ci-proof.test.mjs tools/ci-issue-tracker-reconcile.test.mjs tools/ci-lane-policy.test.mjs tools/check-msrv-toolchain.test.mjs tools/ci/pr-scope.test.mjs tools/ci/scoped-nextest.test.mjs tools/ci/preflight.test.mjs tools/ci/verify-pr-fast.test.mjs ${1+"$@"}
 '''
 # Issue #167: consumer 側 reconcile 入口契約(共有 pin 単一性・mode 分離・
 # guard・入口 trigger・既存入口不変)を静的に pin する。
