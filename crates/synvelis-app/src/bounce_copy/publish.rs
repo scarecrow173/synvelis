@@ -94,7 +94,7 @@ impl SynvelisApp {
         if ticket.publish_uncertain {
             return Err(PublishBounceError::PriorPublishUncertain);
         }
-        if ticket.applied.is_some() {
+        if self.verify_bounce_ticket(ticket, job)?.is_some() {
             let applied = self.adopt_existing_bounce(ticket, job)?;
             return Ok(ticket.delivery.unwrap_or(BounceDelivery {
                 applied,
