@@ -146,5 +146,5 @@ jobs:
         run: |
           set -o pipefail
           mise run test-tim03-stateful-boundary | tee "$RUNNER_TEMP/syn1065-real-vst3.log"
-          test "$(grep -Fxc 'synvelis-vstpreset-real-vst3 inspection=Pass processing-export-refusal=Pass quiescent-export=NotRun' "$RUNNER_TEMP/syn1065-real-vst3.log")" -eq 1
+          test "$(grep -Exc '(test vst3_stateful_boundary [.]{3} )?synvelis-vstpreset-real-vst3 inspection=Pass processing-export-refusal=Pass quiescent-export=NotRun' "$RUNNER_TEMP/syn1065-real-vst3.log")" -eq 1
           git diff --exit-code -- Cargo.lock
