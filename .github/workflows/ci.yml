@@ -133,6 +133,7 @@ jobs:
         run: mise run fmt-check
 
       - name: Type-check workspace (mise run check-full)
+        if: matrix.os != 'ubuntu-latest'
         id: check
         run: mise run check-full
 
@@ -147,7 +148,7 @@ jobs:
 
       # Issue #377 (SV-CI-L1-01): synvelis-app 非既定 Feature の OS-L1
       # lane を既存 verify leg へ追加する。`native` feature の
-      # check(3 OS)/Clippy(Linux) と `synvelis-native` bin の Build/Link、
+      # check(Windows/macOS)/Clippy(Linux) と `synvelis-native` bin の Build/Link、
       # `gpui-test` feature の headless scenario/contract test を
       # 3 OS で実走させる。共通LintはLinuxのみに集約する。gpui-test は native を内包するが、bin の
       # link 検証は native feature のみで行う。job/leg は増やさず
@@ -201,6 +202,7 @@ jobs:
             pkg-config libfontconfig-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev libasound2-dev
 
       - name: Check synvelis-app native feature (mise run check-app-native)
+        if: matrix.os != 'ubuntu-latest'
         id: check-native
         run: mise run check-app-native
 
@@ -214,6 +216,7 @@ jobs:
         run: mise run build-app-native
 
       - name: Check synvelis-app gpui-test feature (mise run check-app-gpui)
+        if: matrix.os != 'ubuntu-latest'
         id: check-gpui
         run: mise run check-app-gpui
 

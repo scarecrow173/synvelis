@@ -116,6 +116,27 @@ test("packed v5 is dormant without the pinned observer and older Mac obligations
   }
 });
 
+test("packed v5 Linux proof uses Clippy as type-check evidence while Windows keeps cargo check", () => {
+  const linux = V5_PACKED_STEPS["verify (ubuntu-latest)"];
+  const windows = V5_PACKED_STEPS["verify (windows-latest)"];
+  for (const check of [
+    "Type-check workspace (mise run check-full)",
+    "Check synvelis-app native feature (mise run check-app-native)",
+    "Check synvelis-app gpui-test feature (mise run check-app-gpui)",
+  ]) {
+    assert.ok(!linux.includes(check), check);
+    assert.ok(windows.includes(check), check);
+  }
+  for (const lint of [
+    "Lint workspace (mise run lint-full)",
+    "Lint synvelis-app native feature (mise run lint-app-native)",
+    "Lint synvelis-app gpui-test feature (mise run lint-app-gpui)",
+  ]) {
+    assert.ok(linux.includes(lint), lint);
+    assert.ok(!windows.includes(lint), lint);
+  }
+});
+
 test("packed required checkout, retained RT/native/GW10/MSRV checks and exact job set fail closed", () => {
   const all = v5Rows();
   for (const [name, expected] of Object.entries(V5_PACKED_STEPS)) {

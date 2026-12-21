@@ -29,6 +29,11 @@ export const V5_REQUIRED_JOBS = Object.freeze([
   "gw10-verify (ubuntu-latest)", "gw10-verify (windows-latest)", "msrv-verify",
 ]);
 export const V5_OBSERVED_JOB = "verify-macos";
+const V5_CHECK_STEPS_COVERED_BY_LINUX_LINT = Object.freeze([
+  "Type-check workspace (mise run check-full)",
+  "Check synvelis-app native feature (mise run check-app-native)",
+  "Check synvelis-app gpui-test feature (mise run check-app-gpui)",
+]);
 const V5_VERIFY_CHECKS = Object.freeze([
   "Verify shared Ruviform dependency contract",
   "Type-check workspace (mise run check-full)",
@@ -42,6 +47,9 @@ const V5_VERIFY_CHECKS = Object.freeze([
   "Assert Cargo.lock unchanged",
   "Record lane evidence",
 ]);
+const V5_LINUX_VERIFY_CHECKS = Object.freeze(V5_VERIFY_CHECKS.filter(
+  (step) => !V5_CHECK_STEPS_COVERED_BY_LINUX_LINT.includes(step),
+));
 const V5_GW10_CHECKS = Object.freeze([
   "Verify shared Ruviform dependency contract",
   "Run GW-10 evidence-gated harness (mise run gw10)",
@@ -49,7 +57,7 @@ const V5_GW10_CHECKS = Object.freeze([
 ]);
 export const V5_PACKED_STEPS = Object.freeze({
   "verify (ubuntu-latest)": Object.freeze([
-    ...V5_VERIFY_CHECKS,
+    ...V5_LINUX_VERIFY_CHECKS,
     "Fetch deps with locked lockfile",
     "Check config files with prek",
     "Lint workflows (mise run lint-actions)",
