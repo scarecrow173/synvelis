@@ -200,3 +200,52 @@ fn cancelled_or_superseded_expired_receipt_never_reissues() {
         assert_eq!(catalog.entries(), old.as_slice());
     }
 }
+
+#[test]
+fn product_owner_accepts_fresh_confirm_after_a_timed_out_receipt_only() {
+    use crate::app::SynvelisApp;
+    use ruviform_ui::{BackendReport, CallOutcome};
+    use serde_json::json;
+
+    let f = Fixtures::new();
+    let mut app = SynvelisApp::new(BackendReport::available("test", "0".to_owned()));
+    let catalog = app.plugin_catalog_mut();
+    f.seed_prior(catalog);
+    let old = catalog.entries().to_vec();
+    let now = Instant::now();
+    let ticket = catalog
+        .begin_isolated_scan(&[f.grant(0)], now, now + WAIT)
+        .unwrap()
+        .remove(0);
+    let generation = ticket.generation();
+    let completion = f.completion(catalog, &ticket, 0, "retry-through-owner");
+    let shown = catalog
+        .capture_isolated_confirmation(vec![completion])
+        .unwrap();
+    let plan = catalog
+        .prepare_isolated_confirmation(shown, Instant::now() + WAIT)
+        .unwrap();
+    let old_cancellation = plan.cancellation();
+    let mut receipt = plan.revalidate();
+    receipt.deadline = Instant::now();
+
+    assert_eq!(
+        app.commit_plugin_catalog_receipt(receipt),
+        Err(ConfirmationError::TimedOut)
+    );
+    assert_eq!(app.plugin_catalog().entries(), old.as_slice());
+    assert!(!old_cancellation.cancel());
+    assert!(
+        app.plugin_catalog_confirm_call(&json!({"generation": generation - 1}))
+            .is_err()
+    );
+    assert!(matches!(
+        app.plugin_catalog_confirm_call(&json!({"generation": generation})),
+        Ok(CallOutcome::Job(_))
+    ));
+    assert!(
+        app.plugin_catalog_confirm_call(&json!({"generation": generation}))
+            .is_err()
+    );
+    assert_eq!(app.plugin_catalog().entries(), old.as_slice());
+}

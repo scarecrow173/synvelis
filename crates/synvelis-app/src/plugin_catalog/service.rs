@@ -554,6 +554,17 @@ impl SynvelisApp {
         }
     }
 
+    pub(in crate::plugin_catalog) fn commit_plugin_catalog_receipt(
+        &mut self,
+        receipt: CatalogConfirmationReceipt,
+    ) -> Result<(), ConfirmationError> {
+        let (result, retry_preview) = self
+            .plugin_catalog_mut()
+            .commit_confirmation_for_owner(receipt);
+        self.plugin_scan.preview = retry_preview;
+        result
+    }
+
     fn drain_confirmation_work(&mut self) {
         enum ConfirmationDrain {
             None,
@@ -583,11 +594,7 @@ impl SynvelisApp {
                     let _ = self.plugin_catalog_mut().cancel(active.generation);
                     send_owner_decision(&mut active.decision, CatalogWorkDecision::Cancelled);
                 } else {
-                    let (result, retry_preview) = self
-                        .plugin_catalog_mut()
-                        .commit_confirmation_for_owner(receipt);
-                    self.plugin_scan.preview = retry_preview;
-                    match result {
+                    match self.commit_plugin_catalog_receipt(receipt) {
                         Ok(()) => {
                             send_owner_decision(&mut active.decision, CatalogWorkDecision::Applied);
                         }
