@@ -243,7 +243,10 @@ impl PluginCatalog {
         &mut self,
         receipt: CatalogConfirmationReceipt,
     ) -> Result<(), ConfirmationError> {
-        self.commit_confirmation(&receipt)
+        let result = self.commit_confirmation(&receipt);
+        // This public entry consumes its one-shot receipt on every outcome.
+        drop(receipt);
+        result
     }
 
     /// Product owner recovery for a checked timeout only. The expired attempt
