@@ -8,7 +8,8 @@ use synvelis_player::{
     monitor_rt::output::MonitorAuditionPermit,
 };
 use synvelis_project::{
-    ClockEpochId, ContentDigest, ProjectId, ProjectRevision,
+    ClockEpochId, ContentDigest, ProjectController, ProjectId, ProjectRevision,
+    controller::ProjectRevisionLease,
     variant::{
         BranchRevisionRef, CompareSide, ComparisonSession, SignalAlignment,
         match_audition::{MatchKey, MatchUnavailable, MonitorPcm, MonitorWindow},
@@ -133,12 +134,35 @@ pub struct PreparedAuditionSource {
     original_pcm: [[u8; 32]; 2],
     stereo: [Vec<f32>; 2],
     output_lifetime: Option<MonitorAuditionPermit>,
+    project_lifetime: Option<ProjectRevisionLease>,
+    selection_lifetime: Option<MonitorAuditionPermit>,
 }
 
 impl PreparedAuditionSource {
-    pub(super) fn bind_output_lifetime(mut self, lifetime: MonitorAuditionPermit) -> Self {
-        self.output_lifetime = Some(lifetime);
+    pub(super) fn bind_app_lifetimes(
+        mut self,
+        output: MonitorAuditionPermit,
+        project: ProjectRevisionLease,
+    ) -> Self {
+        self.output_lifetime = Some(output);
+        self.project_lifetime = Some(project);
         self
+    }
+
+    pub(super) fn bind_selection_lifetime(mut self, selection: MonitorAuditionPermit) -> Self {
+        self.selection_lifetime = Some(selection);
+        self
+    }
+
+    pub(super) fn queue_lifetimes(
+        &self,
+        controller: &ProjectController,
+    ) -> Option<([MonitorAuditionPermit; 2], ProjectRevisionLease)> {
+        let output = self.output_lifetime.as_ref()?;
+        let project = self.project_lifetime.as_ref()?;
+        let selection = self.selection_lifetime.as_ref()?;
+        (output.is_live() && selection.is_live() && controller.owns_revision_lease(project))
+            .then(|| ([output.clone(), selection.clone()], project.clone()))
     }
 
     /// The exact content window (not the native/output stream clock).
@@ -171,6 +195,10 @@ impl PreparedAuditionSource {
         self.output_lifetime
             .as_ref()
             .is_none_or(MonitorAuditionPermit::is_live)
+            && self
+                .project_lifetime
+                .as_ref()
+                .is_none_or(ProjectRevisionLease::is_live)
             && self.context
                 == (Context {
                     project,
@@ -264,6 +292,8 @@ pub(super) fn prepare_source(
         original_pcm: digests,
         stereo,
         output_lifetime: None,
+        project_lifetime: None,
+        selection_lifetime: None,
     })
 }
 

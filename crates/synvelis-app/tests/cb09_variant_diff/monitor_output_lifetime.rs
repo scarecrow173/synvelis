@@ -2,13 +2,16 @@
 
 use ruviform_audio_core::{AudioFormat, ChannelLayout, SampleFormat, SampleRate};
 use serde_json::json;
-use synvelis_app::monitoring::audition_source::{
-    AuditionSourceRefusal, AuditionSourceRequest, PreparedAuditionSource, TrustedAuditionPcm,
-    canonical_audition_pcm_sha256,
+use synvelis_app::monitoring::{
+    MonitorAuditionSubmissionError, MonitorAuditionTile,
+    audition_source::{
+        AuditionSourceRefusal, AuditionSourceRequest, PreparedAuditionSource, TrustedAuditionPcm,
+        canonical_audition_pcm_sha256,
+    },
 };
 use synvelis_player::{
     MonitorRoute, MonitorRtNodeConfig, MonitorRtSchedule, MonitorRtSegment,
-    monitor_rt::output::MonitorOutputCallback,
+    monitor_rt::output::{MonitorAuditionBasis, MonitorAuditionError, MonitorOutputCallback},
 };
 use synvelis_project::{
     ClockEpochId, ContentDigest, ProjectId, ProjectOp,
@@ -168,6 +171,27 @@ impl Material {
 
     fn prepare(&self, f: &DiffFixture) -> PreparedAuditionSource {
         self.prepare_on(f, self.clock).unwrap()
+    }
+
+    fn selected(
+        &self,
+        f: &DiffFixture,
+        side: CompareSide,
+        scope: &MonitorAuditionBasis,
+    ) -> PreparedAuditionSource {
+        f.app
+            .prepare_selected_monitor_audition(
+                &AuditionSourceRequest {
+                    comparison: &self.comparison,
+                    window: self.window,
+                    clock: self.clock,
+                    alignment: SignalAlignment::Aligned,
+                    side,
+                },
+                &self.planes(),
+                scope.permit(),
+            )
+            .unwrap()
     }
 
     fn current(&self, prepared: &PreparedAuditionSource) -> bool {
@@ -359,6 +383,115 @@ fn check_candidate_payload(replacement: Option<&[u8]>) {
     assert_eq!(serde_json::to_vec(session.project()).unwrap(), project);
     assert_eq!(session.controller().history_states().count(), history_count);
     assert_eq!(f.app.op_monitoring_state(), monitor);
+    let bundle = f.bundle.clone();
+    drop(f);
+    std::fs::remove_dir_all(bundle).unwrap();
+}
+
+#[test]
+fn app_selected_audition_queues_then_copies_the_exact_matched_tile() {
+    let mut f = fixture();
+    let (clock, mut callback) = setup(&mut f);
+    let mut material = Material::new(&f, clock);
+    material.comparison.monitor.blind = true;
+    let passive = material.prepare(&f);
+    let tile = MonitorAuditionTile {
+        sequence: 0,
+        start: 257,
+        frames: FRAMES,
+    };
+    assert!(matches!(
+        f.app.submit_monitor_audition(&passive, tile),
+        Err(MonitorAuditionSubmissionError::Inactive)
+    ));
+
+    let snapshot = |f: &DiffFixture| {
+        let session = f.app.workspace().session();
+        (
+            session.revision(),
+            serde_json::to_vec(session.project()).unwrap(),
+            session.controller().history_states().count(),
+        )
+    };
+    let before = snapshot(&f);
+    let original = material.samples.clone();
+    let mut outputs = Vec::new();
+    for (sequence, side) in [CompareSide::Left, CompareSide::Right].into_iter().enumerate() {
+        let selection = MonitorAuditionBasis::default();
+        let source = material.selected(&f, side, &selection);
+        let tile = MonitorAuditionTile {
+            sequence: u64::try_from(sequence).unwrap(),
+            ..tile
+        };
+        assert!(matches!(
+            f.app.submit_monitor_audition(
+                &source,
+                MonitorAuditionTile {
+                    start: 96_000,
+                    ..tile
+                },
+            ),
+            Err(MonitorAuditionSubmissionError::OutsideWindow)
+        ));
+        let block = f.app.submit_monitor_audition(&source, tile).unwrap();
+        assert!(block.receipt().is_none());
+        let mut pcm = [[0.0_f32; FRAMES]; 2];
+        let [left, right] = &mut pcm;
+        let receipt = callback.process_audition(&block, &mut [left, right]).unwrap();
+        assert_eq!(receipt.sequence, tile.sequence);
+        assert_eq!(receipt.frames, FRAMES);
+        assert_eq!(block.receipt(), Some(receipt));
+        assert_eq!(
+            pcm[0].map(f32::to_bits).as_slice(),
+            source.monitor_planes()[0][257..257 + FRAMES]
+                .iter()
+                .copied()
+                .map(f32::to_bits)
+                .collect::<Vec<_>>(),
+        );
+        assert_eq!(pcm[0], pcm[1]);
+        outputs.push(pcm[0]);
+    }
+    assert!(outputs[0].iter().any(|sample| *sample != 0.0));
+    assert!(
+        outputs[0]
+            .iter()
+            .zip(outputs[1])
+            .all(|(left, right)| (left - right).abs() < 1e-6)
+    );
+    assert_eq!(snapshot(&f), before);
+    assert_eq!(material.samples, original);
+    let bundle = f.bundle.clone();
+    drop(f);
+    std::fs::remove_dir_all(bundle).unwrap();
+}
+
+#[test]
+fn app_pending_audition_is_silent_when_authoring_retires_its_revision() {
+    let mut f = fixture();
+    let (clock, mut callback) = setup(&mut f);
+    let material = Material::new(&f, clock);
+    let selection = MonitorAuditionBasis::default();
+    let source = material.selected(&f, CompareSide::Left, &selection);
+    let tile = MonitorAuditionTile {
+        sequence: 0,
+        start: 257,
+        frames: FRAMES,
+    };
+    let block = f.app.submit_monitor_audition(&source, tile).unwrap();
+    apply_op(&mut f.app, ProjectOp::AddTrack { name: "edit".into() });
+    assert!(matches!(
+        f.app.submit_monitor_audition(&source, tile),
+        Err(MonitorAuditionSubmissionError::Inactive)
+    ));
+    let mut pcm = [[1.0_f32; FRAMES]; 2];
+    let [left, right] = &mut pcm;
+    assert!(matches!(
+        callback.process_audition(&block, &mut [left, right]),
+        Err(MonitorAuditionError::Expired)
+    ));
+    assert_eq!(pcm, [[0.0; FRAMES]; 2]);
+    assert!(block.receipt().is_none());
     let bundle = f.bundle.clone();
     drop(f);
     std::fs::remove_dir_all(bundle).unwrap();

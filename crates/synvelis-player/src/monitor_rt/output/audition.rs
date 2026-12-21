@@ -6,6 +6,7 @@ use std::sync::{
 };
 
 use ruviform_audio_core::ChannelLayout;
+use synvelis_project::controller::ProjectRevisionLease;
 use synvelis_recording::MonitorRoute;
 
 use super::{
@@ -15,6 +16,21 @@ use crate::monitor_rt::{
     MonitorRtControlError, MonitorRtSchedule, MonitorRtSegment, cue::CueBlock,
 };
 
+struct AuditionGuards {
+    scopes: [MonitorAuditionPermit; 2],
+    revision: Option<ProjectRevisionLease>,
+}
+
+impl AuditionGuards {
+    fn is_live(&self) -> bool {
+        self.scopes.iter().all(MonitorAuditionPermit::is_live)
+            && self
+                .revision
+                .as_ref()
+                .is_none_or(ProjectRevisionLease::is_live)
+    }
+}
+
 /// A block owned off RT and borrowed by only its negotiated audio callback.
 pub struct MonitorAuditionBlock {
     planes: [Box<[f32]>; 2],
@@ -22,7 +38,7 @@ pub struct MonitorAuditionBlock {
     tag: u64,
     ordinal: u64,
     live: Arc<AtomicBool>,
-    guards: Option<[MonitorAuditionPermit; 2]>,
+    guards: Option<AuditionGuards>,
     rendered: AtomicBool,
 }
 
@@ -103,18 +119,47 @@ impl MonitorOutputControl {
         planes: [Box<[f32]>; 2],
         guards: [MonitorAuditionPermit; 2],
     ) -> Result<MonitorAuditionBlock, MonitorAuditionError> {
-        if !guards.iter().all(MonitorAuditionPermit::is_live) {
-            return Err(MonitorAuditionError::Expired);
-        }
-        self.queue_audition_inner(sequence, planes, Some(guards))
+        self.queue_audition_inner(
+            sequence,
+            planes,
+            Some(AuditionGuards {
+                scopes: guards,
+                revision: None,
+            }),
+        )
+    }
+
+    /// Same guarded queue, additionally bound to the current project epoch.
+    /// The caller still validates the origin, selected source and PCM.
+    ///
+    /// # Errors
+    /// A retired guard/epoch or the ordinary queue refusal.
+    pub fn queue_revision_guarded_audition_block(
+        &mut self,
+        sequence: u64,
+        planes: [Box<[f32]>; 2],
+        scopes: [MonitorAuditionPermit; 2],
+        revision: ProjectRevisionLease,
+    ) -> Result<MonitorAuditionBlock, MonitorAuditionError> {
+        self.queue_audition_inner(
+            sequence,
+            planes,
+            Some(AuditionGuards {
+                scopes,
+                revision: Some(revision),
+            }),
+        )
     }
 
     fn queue_audition_inner(
         &mut self,
         sequence: u64,
         planes: [Box<[f32]>; 2],
-        guards: Option<[MonitorAuditionPermit; 2]>,
+        guards: Option<AuditionGuards>,
     ) -> Result<MonitorAuditionBlock, MonitorAuditionError> {
+        if guards.as_ref().is_some_and(|guards| !guards.is_live()) {
+            return Err(MonitorAuditionError::Expired);
+        }
         if self.format.layout != ChannelLayout::Stereo || self.format.sample_rate.get() != 48_000 {
             return Err(MonitorAuditionError::Format);
         }
@@ -217,7 +262,7 @@ impl MonitorOutputCallback {
             && block
                 .guards
                 .as_ref()
-                .is_none_or(|guards| guards.iter().all(MonitorAuditionPermit::is_live))
+                .is_none_or(AuditionGuards::is_live)
     }
 
     fn process_audition_inner(

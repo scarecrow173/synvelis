@@ -6,7 +6,10 @@
 //! only — the live revision always advances, never rewinds, and saved
 //! state is unaffected.
 
-use std::sync::Arc;
+use std::sync::{
+    Arc, OnceLock,
+    atomic::{AtomicBool, Ordering},
+};
 
 use serde::{Deserialize, Serialize};
 
@@ -99,11 +102,35 @@ impl ProjectBaselineIdentity {
     }
 }
 
+/// Read-only witness that a particular controller still has the same live
+/// content epoch. Cloning and dropping belong off RT; checking is an atomic
+/// read only. A lease gives no right to access or alter a project.
+#[derive(Clone)]
+pub struct ProjectRevisionLease(Arc<AtomicBool>);
+
+impl ProjectRevisionLease {
+    /// Whether the controller has not yet retired this epoch. This does not
+    /// synchronize with a reader already in flight.
+    #[must_use]
+    pub fn is_live(&self) -> bool {
+        self.0.load(Ordering::Acquire)
+    }
+}
+
+struct RevisionLeaseOwner(Arc<AtomicBool>);
+
+impl Drop for RevisionLeaseOwner {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
+}
+
 /// The authoritative in-memory project editor. Commands of any
 /// [`Operation`] type may be applied; the operation type is a parameter
 /// of [`ProjectController::apply`], not of the controller.
 pub struct ProjectController {
     baseline_identity: ProjectBaselineIdentity,
+    revision_lease: OnceLock<RevisionLeaseOwner>,
     live: Project,
     live_provenance: HistoryContentProvenance,
     live_revision: u64,
@@ -125,6 +152,7 @@ impl ProjectController {
         let live_provenance = HistoryContentProvenance::unsaved(&project, ProjectRevision(0));
         Self {
             baseline_identity: ProjectBaselineIdentity(Arc::new(())),
+            revision_lease: OnceLock::new(),
             live: project,
             live_provenance,
             live_revision: 0,
@@ -152,6 +180,7 @@ impl ProjectController {
         let live_provenance = HistoryContentProvenance::unknown_baseline(&project, revision);
         Self {
             baseline_identity: ProjectBaselineIdentity(Arc::new(())),
+            revision_lease: OnceLock::new(),
             live: project,
             live_provenance,
             live_revision: revision.0,
@@ -168,6 +197,29 @@ impl ProjectController {
     #[must_use]
     pub fn baseline_identity(&self) -> ProjectBaselineIdentity {
         self.baseline_identity.clone()
+    }
+
+    /// Issue a lease for the current live epoch. Successful edits, undo/redo,
+    /// loads (including same revision/content), and controller destruction
+    /// permanently retire it. Save metadata and rejected operations do not.
+    #[must_use]
+    pub fn revision_lease(&self) -> ProjectRevisionLease {
+        let owner = self
+            .revision_lease
+            .get_or_init(|| RevisionLeaseOwner(Arc::new(AtomicBool::new(true))));
+        ProjectRevisionLease(Arc::clone(&owner.0))
+    }
+
+    /// Verify that this lease originated from this controller's current epoch.
+    #[must_use]
+    pub fn owns_revision_lease(&self, lease: &ProjectRevisionLease) -> bool {
+        self.revision_lease
+            .get()
+            .is_some_and(|owner| Arc::ptr_eq(&owner.0, &lease.0) && lease.is_live())
+    }
+
+    fn retire_revision_lease(&mut self) {
+        drop(self.revision_lease.take());
     }
 
     /// The live project (read-only).
@@ -277,6 +329,7 @@ impl ProjectController {
         let next_revision = self.live_revision + 1;
         let next_provenance =
             HistoryContentProvenance::unsaved(&next, ProjectRevision(next_revision));
+        self.retire_revision_lease();
         let previous = std::mem::replace(&mut self.live, next);
         let previous_provenance = std::mem::replace(&mut self.live_provenance, next_provenance);
         self.undo.push(HistoryEntry {
@@ -317,6 +370,7 @@ impl ProjectController {
         let Some(restored) = self.undo.pop() else {
             return Ok(false);
         };
+        self.retire_revision_lease();
         let current = std::mem::replace(&mut self.live, restored.project);
         let current_provenance = std::mem::replace(&mut self.live_provenance, restored.provenance);
         self.redo.push(HistoryEntry {
@@ -336,6 +390,7 @@ impl ProjectController {
         let Some(restored) = self.redo.pop() else {
             return Ok(false);
         };
+        self.retire_revision_lease();
         let current = std::mem::replace(&mut self.live, restored.project);
         let current_provenance = std::mem::replace(&mut self.live_provenance, restored.provenance);
         self.undo.push(HistoryEntry {
@@ -466,6 +521,7 @@ impl ProjectController {
         };
         project.validate_references()?;
         project.check_id_watermark()?;
+        self.retire_revision_lease();
         self.live = project;
         self.live_revision = envelope.revision.0 + u64::from(migrated);
         self.live_provenance = if migrated {

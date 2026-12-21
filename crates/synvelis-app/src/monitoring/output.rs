@@ -11,8 +11,8 @@ use synvelis_player::{
     monitor_rt::{
         cue::{CueError, CuePlan},
         output::{
-            MonitorAuditionBasis, MonitorAuditionPermit, MonitorOutputCallback,
-            MonitorOutputControl, MonitorOutputError, prepare_monitor_output,
+            MonitorAuditionBasis, MonitorAuditionBlock, MonitorAuditionError, MonitorAuditionPermit,
+            MonitorOutputCallback, MonitorOutputControl, MonitorOutputError, prepare_monitor_output,
         },
     },
 };
@@ -55,6 +55,28 @@ pub enum MonitorOutputBindingError {
     Output(MonitorOutputError),
 }
 
+/// A single callback tile within the immutable, aligned audition window.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct MonitorAuditionTile {
+    /// Sequence from the negotiated monitor output driver.
+    pub sequence: u64,
+    /// Absolute content frame, not a callback clock/count.
+    pub start: u64,
+    /// Number of frames this callback will consume.
+    pub frames: usize,
+}
+
+/// App audition queue refusal, never an applied/output state.
+#[derive(Debug)]
+pub enum MonitorAuditionSubmissionError {
+    /// Source, project, selection or monitor lifetime is unavailable/retired.
+    Inactive,
+    /// Tile is empty or outside the prepared exact content window.
+    OutsideWindow,
+    /// The existing monitor route refused to queue the tile.
+    Output(MonitorAuditionError),
+}
+
 /// A non-RT receipt. Only the actual monitor callback proves PCM.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct MonitorOutputSubmission {
@@ -80,6 +102,7 @@ pub(super) struct OutputBinding {
     pub(super) clock: ClockEpochId,
     pub(super) rate: u32,
     format: AudioFormat,
+    max_block_frames: usize,
     control: MonitorOutputControl,
     last_epoch: u64,
     armed: Option<Arm>,
@@ -430,7 +453,84 @@ impl SynvelisApp {
             request.side,
             request.alignment,
         )?;
-        Ok(prepared.bind_output_lifetime(output.audition_permit()))
+        Ok(prepared.bind_app_lifetimes(output.audition_permit(), controller.revision_lease()))
+    }
+
+    /// Prepare the explicitly selected source with the trusted selection owner's
+    /// revocable scope. This is still not a queue submission or playback proof.
+    ///
+    /// # Errors
+    /// A retired selection or the ordinary source preparation refusals.
+    pub fn prepare_selected_monitor_audition(
+        &self,
+        request: &AuditionSourceRequest<'_>,
+        sides: &[TrustedAuditionPcm<'_>; 2],
+        selection: MonitorAuditionPermit,
+    ) -> Result<PreparedAuditionSource, AuditionSourceRefusal> {
+        if !selection.is_live() {
+            return Err(AuditionSourceRefusal::Stale);
+        }
+        let prepared = self.prepare_monitor_audition_source(request, sides)?;
+        if !selection.is_live() {
+            return Err(AuditionSourceRefusal::Stale);
+        }
+        Ok(prepared.bind_selection_lifetime(selection))
+    }
+
+    /// Queue an exact prepared tile on the existing dedicated monitor output.
+    /// Off RT only. Deliver the opaque block to the matching callback; queue
+    /// acceptance alone is not a software copy or native playback receipt.
+    /// Neither raw playback, project, capture nor authored history is written.
+    ///
+    /// # Errors
+    /// An unbound/stale source, invalid tile, or the ordinary output refusal.
+    pub fn submit_monitor_audition(
+        &mut self,
+        source: &PreparedAuditionSource,
+        tile: MonitorAuditionTile,
+    ) -> Result<MonitorAuditionBlock, MonitorAuditionSubmissionError> {
+        let controller = self.workspace.session().controller();
+        let (guards, revision) = source
+            .queue_lifetimes(controller)
+            .ok_or(MonitorAuditionSubmissionError::Inactive)?;
+        let monitor = self
+            .monitoring
+            .session
+            .as_ref()
+            .ok_or(MonitorAuditionSubmissionError::Inactive)?;
+        let output = self
+            .monitoring
+            .output
+            .as_mut()
+            .ok_or(MonitorAuditionSubmissionError::Inactive)?;
+        if !monitor.playing
+            || monitor.cue_metronome
+            || monitor.count_in.is_some()
+            || monitor.clock_epoch != output.clock
+            || monitor.cue_tempo_revision != controller.live().tempo_map.revision
+        {
+            return Err(MonitorAuditionSubmissionError::Inactive);
+        }
+        let window = source.window();
+        let origin = window
+            .start
+            .ok_or(MonitorAuditionSubmissionError::OutsideWindow)?;
+        let offset = tile
+            .start
+            .checked_sub(origin)
+            .and_then(|offset| usize::try_from(offset).ok())
+            .ok_or(MonitorAuditionSubmissionError::OutsideWindow)?;
+        let end = offset
+            .checked_add(tile.frames)
+            .ok_or(MonitorAuditionSubmissionError::OutsideWindow)?;
+        if tile.frames == 0 || tile.frames > output.max_block_frames || end > window.frames {
+            return Err(MonitorAuditionSubmissionError::OutsideWindow);
+        }
+        let planes = source.monitor_planes().map(|plane| plane[offset..end].into());
+        output
+            .control
+            .queue_revision_guarded_audition_block(tile.sequence, planes, guards, revision)
+            .map_err(MonitorAuditionSubmissionError::Output)
     }
 }
 
@@ -464,6 +564,7 @@ impl SynvelisApp {
             clock,
             rate: config.format.sample_rate.get(),
             format: config.format,
+            max_block_frames: config.max_block_frames,
             control,
             last_epoch: 0,
             armed: None,
