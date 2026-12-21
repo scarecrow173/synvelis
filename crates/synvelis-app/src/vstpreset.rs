@@ -1,4 +1,4 @@
-//! Control-plane inspection and explicit CreateNew export for a selected VST3.
+//! Control-plane inspection and explicit `CreateNew` export for a selected VST3.
 //! Neither operation loads a plugin, applies a state, or edits the project.
 
 use std::ffi::OsStr;
@@ -174,7 +174,7 @@ impl SynvelisApp {
     ///
     /// # Errors
     /// Refuses an unverified binding, absent stable capture, changed selection,
-    /// non-round-tripping state, or unavailable CreateNew publication.
+    /// non-round-tripping state, or unavailable `CreateNew` publication.
     pub fn export_selected_vst3_preset(
         &self,
         selected: PluginInstanceId,
