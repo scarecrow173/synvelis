@@ -235,8 +235,16 @@ fn offline_pcm_matches_fixture_oracle_across_0_255_256_and_preserves_project() {
     for channel in whole[48] {
         assert!((channel - expected).abs() < 1.0e-8);
     }
-    assert!(whole[..48].iter().all(|frame| *frame == [0.0; 2]));
-    assert!(whole[256..].iter().all(|frame| *frame == [0.0; 2]));
+    assert!(
+        whole[..48]
+            .iter()
+            .all(|frame| frame.map(f32::to_bits) == [0; 2])
+    );
+    assert!(
+        whole[256..]
+            .iter()
+            .all(|frame| frame.map(f32::to_bits) == [0; 2])
+    );
 
     for sizes in [&[352][..], &[255, 1, 96], &[256, 96], &[1, 254, 1, 1, 95]] {
         let mut session = preview.start();
@@ -365,7 +373,7 @@ fn note_off_renders_release_without_releasing_future_notes() {
     assert!(released[5][0] < released[0][0], "release did not decay");
     assert_eq!(session.voice_count(), 0);
     let gap = session.render(159).unwrap().stereo;
-    assert!(gap.iter().all(|frame| *frame == [0.0; 2]));
+    assert!(gap.iter().all(|frame| frame.map(f32::to_bits) == [0; 2]));
     session.render(1).unwrap();
     assert_eq!(session.voice_count(), 1);
 }
