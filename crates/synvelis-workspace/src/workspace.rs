@@ -206,7 +206,9 @@ impl<H: WindowHandle> WorkspaceManager<H> {
         &self.session
     }
 
-    /// Mutable project session (undo/save flows).
+    /// Mutable project session (undo/save flows). If a driver replaces this
+    /// whole session rather than invoking its methods, it must retire any
+    /// external output that still holds witnesses from the old owner.
     #[must_use]
     pub fn session_mut(&mut self) -> &mut ProjectSession {
         &mut self.session

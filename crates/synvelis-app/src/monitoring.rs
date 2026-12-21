@@ -33,7 +33,10 @@
 pub mod audition_source;
 mod output;
 use output::OutputBinding;
-pub use output::{MonitorOutputBindingError, MonitorOutputSubmission};
+pub use output::{
+    MonitorAuditionSubmissionError, MonitorAuditionTile, MonitorOutputBindingError,
+    MonitorOutputSubmission,
+};
 
 use std::collections::{BTreeMap, BTreeSet};
 

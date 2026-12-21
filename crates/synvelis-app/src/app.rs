@@ -1303,7 +1303,9 @@ impl SynvelisApp {
         &self.workspace
     }
 
-    /// Mutable workspace manager.
+    /// Mutable workspace manager. Drivers must detach the monitor output
+    /// before replacing or moving the entire workspace or its session through
+    /// this raw access, where the App cannot observe the ownership transfer.
     #[must_use]
     pub const fn workspace_mut(&mut self) -> &mut WorkspaceManager<ShellWindowHost> {
         &mut self.workspace
