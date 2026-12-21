@@ -9,7 +9,8 @@ use ruviform_io_symphonia::{MatroskaI420Error, MatroskaI420Step};
 use ruviform_media_core::TimeBase;
 use ruviform_video_core::PixelFormat;
 use synvelis_player::matroska_picture::{
-    MatroskaPictureError, MatroskaTrackPin, VerifiedMatroskaPicture,
+    MatroskaCfrError, MatroskaCfrStep, MatroskaPictureError, MatroskaTrackPin,
+    VerifiedMatroskaPicture,
 };
 use synvelis_project::snapshot::ContentDigest;
 
@@ -119,5 +120,77 @@ fn reads_selected_native_i420_and_preserves_source_pts_from_verified_file() {
         .map(|(&a, &b)| u16::from(a.abs_diff(b)))
         .sum();
     assert_eq!((sad, first.len() * 255), (840, 1020));
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn native_cfr_positions_are_exact_and_keep_original_pts() {
+    let root = synvelis_test_support::test_tmp_dir()
+        .join(format!("sv-matroska-cfr-{}", std::process::id()));
+    let parent = root.join("blobs/sha256");
+    std::fs::create_dir_all(&parent).unwrap();
+    let load = |bytes: &[u8], cancel: &AtomicBool| {
+        let digest = ContentDigest::sha256(bytes);
+        let spelling = digest.to_string();
+        std::fs::write(
+            parent.join(spelling.strip_prefix("sha256:").unwrap()),
+            bytes,
+        )
+        .unwrap();
+        VerifiedMatroskaPicture::read(&root, digest, cancel).unwrap()
+    };
+    let cancel = AtomicBool::new(false);
+    let pin = MatroskaTrackPin {
+        number: 7,
+        uid: 901,
+    };
+    let grid = TimeBase::new(1, 25).unwrap();
+    let file = load(MKV, &cancel);
+    assert!(matches!(
+        file.open_cfr(pin, TimeBase::new(1, 30).unwrap(), &cancel),
+        Err(MatroskaCfrError::Timing)
+    ));
+
+    let mut reader = file.open_cfr(pin, grid, &cancel).unwrap();
+    let mut evidence = Vec::new();
+    let mut eof = false;
+    for _ in 0..8 {
+        match reader.step().unwrap() {
+            MatroskaCfrStep::Progress => {}
+            MatroskaCfrStep::Frame(frame) => {
+                evidence.push((frame.frame_index, frame.source.pts().value()));
+            }
+            MatroskaCfrStep::End => {
+                eof = true;
+                break;
+            }
+        }
+    }
+    assert!(eof);
+    assert_eq!(evidence, [(5, 200_000_000), (6, 240_000_000)]);
+
+    let second_block = MKV
+        .windows(6)
+        .position(|b| b == [0xa3, 0x8a, 0x87, 0x00, 0x28, 0x80])
+        .unwrap();
+    for (tick, rejected_by_native) in [(0, true), (41, false), (80, false)] {
+        // Duplicate, fractional and missing lattice positions, respectively.
+        let mut fixture = MKV.to_vec();
+        fixture[second_block + 4] = tick;
+        let file = load(&fixture, &cancel);
+        let mut reader = file.open_cfr(pin, grid, &cancel).unwrap();
+        let mut count = 0;
+        for _ in 0..8 {
+            match reader.step() {
+                Ok(MatroskaCfrStep::Progress) => {}
+                Ok(MatroskaCfrStep::Frame(_)) => count += 1,
+                Err(MatroskaCfrError::Timing) if !rejected_by_native => break,
+                Err(MatroskaCfrError::Native(_)) if rejected_by_native => break,
+                _ => panic!("expected a timing refusal, not EOF or another error"),
+            }
+        }
+        assert_eq!(count, 1);
+        assert!(reader.step().is_err(), "refusal must be terminal");
+    }
     std::fs::remove_dir_all(root).unwrap();
 }
