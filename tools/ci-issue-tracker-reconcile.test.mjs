@@ -235,13 +235,21 @@ test("single trusted PR job uses pinned dependencies, no secret/cache writes and
     "        with:",
     "          verify_lockfile: 'true'",
   ].join("\n"), "a key or any extra input must not reach a PR dependency probe");
-  assert.ok(dep < steps.findIndex(step => step.startsWith("Fetch the public locked dependency graph")));
+  const fetch = steps.findIndex(step => step.startsWith("Fetch the public locked dependency graph"));
+  assert.ok(dep < fetch && fetch < steps.length - 1);
   const broker = steps.find(step => step.startsWith("Start compiler cache"));
   assert.match(broker, /if: steps\.precheck\.outputs\.skip != 'true' && vars\.CI_SCCACHE_DISABLE != '1'/);
   assert.match(broker, /^          namespace: synvelis-v1-Linux\n          mode: read-only$/m);
   for (const expensive of steps.slice(setup)) assert.match(expensive, /if: steps\.precheck\.outputs\.skip != 'true'/);
-  assert.match(fast, /cargo fetch --locked --target x86_64-unknown-linux-gnu/);
-  assert.match(fast, /run: mise run verify-pr-fast/);
+  assert.match(steps[fetch], /^        run: cargo fetch --locked --target x86_64-unknown-linux-gnu$/m);
+  assert.doesNotMatch(fast, /CARGO_NET_OFFLINE/);
+  assert.doesNotMatch(steps.slice(0, -1).join("\n"), /\.cargo\/config|offline\s*=\s*true/);
+  assert.deepEqual(steps.at(-1).trimEnd().split("        run: |\n").at(1), [
+    "          mkdir .cargo",
+    "          trap 'rm -f .cargo/config.toml; rmdir .cargo' EXIT",
+    "          printf '[net]\\noffline = true\\n' > .cargo/config.toml",
+    "          mise run verify-pr-fast",
+  ].join("\n"));
   assert.match(fast, /^          VERIFY_MODE: \$\{\{ steps\.scope\.outputs\.mode \}\}$/m);
   assert.match(fast, /^          PR_PACKAGES: \$\{\{ steps\.scope\.outputs\.packages \}\}$/m);
   assert.match(readFileSync(join(ROOT,"mise.toml"),"utf8"), /run = "node tools\/ci\/verify-pr-fast\.mjs"/);

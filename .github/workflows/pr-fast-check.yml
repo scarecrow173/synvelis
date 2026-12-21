@@ -104,7 +104,10 @@ jobs:
       - name: Run exact scoped lint, non-empty tests and product link where required
         if: steps.precheck.outputs.skip != 'true'
         env:
-          CARGO_NET_OFFLINE: "true"
           VERIFY_MODE: ${{ steps.scope.outputs.mode }}
           PR_PACKAGES: ${{ steps.scope.outputs.packages }}
-        run: mise run verify-pr-fast
+        run: |
+          mkdir .cargo
+          trap 'rm -f .cargo/config.toml; rmdir .cargo' EXIT
+          printf '[net]\noffline = true\n' > .cargo/config.toml
+          mise run verify-pr-fast
