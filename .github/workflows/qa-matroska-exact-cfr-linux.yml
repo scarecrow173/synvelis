@@ -1,0 +1,36 @@
+name: Exact Matroska CFR qualification only
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened]
+permissions:
+  contents: read
+env:
+  MISE_ENV: ci
+  CARGO_INCREMENTAL: '0'
+jobs:
+  matroska-cfr-qualification:
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'chore/qa-matroska-exact-cfr-linux'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 8ad2d31f4efd53cd5ef0b1c151039c703717a9e8
+          persist-credentials: false
+      - name: Verify exact qualification candidate
+        run: test "$(git rev-parse HEAD)" = '8ad2d31f4efd53cd5ef0b1c151039c703717a9e8'
+      - uses: scarecrow173/actions/actions/setup-ci-toolchain@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          tools: rust node cargo-nextest sccache
+          mise_version: '2026.12.13'
+          cache_save: 'false'
+      - uses: scarecrow173/actions/actions/ruviform-dep-access@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          verify_lockfile: 'true'
+      - uses: scarecrow173/actions/actions/compiler-cache@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          namespace: synvelis-v1-Linux
+          mode: read-only
+      - name: Verify exact native CFR grid using real Matroska bytes
+        run: cargo nextest run --locked -p synvelis-player --test matroska_picture_ingress --cargo-profile ci --no-tests=fail
