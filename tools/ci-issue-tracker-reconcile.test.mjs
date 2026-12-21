@@ -168,82 +168,83 @@ test("ci.yml is workflow_dispatch-only (Issue #145 trigger removal)", () => {
 
 const PR_FAST_CHECK_FILE = "pr-fast-check.yml";
 
-test("only the isolated fast check may have an ordinary PR trigger", () => {
+test("only the isolated fast check may have ordinary PR and merge queue triggers", () => {
   assert.ok(workflowFiles.includes(PR_FAST_CHECK_FILE));
-  for (const name of workflowFiles) {
-    const on = onBlock(wf(name));
-    if (name === PR_FAST_CHECK_FILE) {
+  for (const file of workflowFiles) {
+    const on = onBlock(wf(file));
+    if (file === PR_FAST_CHECK_FILE) {
       assert.equal(on.trimEnd(), [
         "  pull_request:",
         "    branches: [main]",
         "    types: [opened, reopened, synchronize, ready_for_review]",
+        "  merge_group:",
+        "    types: [checks_requested]",
       ].join("\n"));
     }
-    for (const banned of [/pull_request_target/, /^\s+push:/m, ...(name === PR_FAST_CHECK_FILE ? [] : [/pull_request/])]) {
-      assert.doesNotMatch(
-        on,
-        banned,
-        `${name} must not carry trigger matching ${banned}`,
-      );
+    for (const banned of [/pull_request_target/, /^\s+push:/m, ...(file === PR_FAST_CHECK_FILE ? [] : [/pull_request|merge_group/])]) {
+      assert.doesNotMatch(on, banned, file + " must not carry " + banned);
     }
   }
 });
 
-test("PR fast check is independent, trusted-only, read-only and runs the product link", () => {
+test("single trusted PR/merge queue job uses pinned dependencies, no secret/cache writes and scope-aware verification", () => {
   const fast = wf(PR_FAST_CHECK_FILE);
   assert.match(fast, /^name: PR Fast Check$/m);
-  assert.deepEqual([...fast.matchAll(/^[ \t]*permissions:[ \t]*([^\n]*)\n((?:[ \t]+[\w-]+:[^\n]*\n)*)/gm)].map(m => [m[1], m[2]]), [["", "  contents: read\n"]]);
-  assert.doesNotMatch(fast, /\bsecrets\s*(?:\.|\[)|(?:key|token):\s*\$\{\{|\btrack-ci\b|rust-cache|\bmold\b/);
-  assert.match(fast, /^  group: pr-fast-check-\$\{\{ github\.event\.pull_request\.number \}\}\n  cancel-in-progress: true$/m);
-  assert.match(fast, /^  linux:\n    if: >-\n      github\.event\.pull_request\.head\.repo\.full_name == github\.repository &&\n      github\.event\.pull_request\.draft == false &&\n      vars\.PR_FAST_CHECK_DISABLED != '1'\n    # Match the designated Full CI cache producer image\.\n    runs-on: ubuntu-latest\n    timeout-minutes: 25$/m);
+  assert.deepEqual([...fast.matchAll(/^[ \t]*permissions:[ \t]*([^\n]*)\n((?:[ \t]+[\w-]+:[^\n]*\n)*)/gm)].map(m => [m[1], m[2]]),
+    [["", "  contents: read\n"]]);
+  assert.doesNotMatch(fast, /\bsecrets\s*(?:\.|\[)|deploy_key|(?:key|token):\s*\$\{\{|\btrack-ci\b|rust-cache|\bmold\b|continue-on-error/);
+  assert.match(fast, /^  group: pr-fast-check-\$\{\{ github\.event\.pull_request\.number \|\| github\.ref \}\}\n  cancel-in-progress: \$\{\{ github\.event_name == 'pull_request' \}\}$/m);
+  const jobs = fast.split("\njobs:\n")[1];
+  assert.deepEqual([...jobs.matchAll(/^  ([\w-]+):$/gm)].map(m => m[1]), ["pr-fast-check"]);
+  assert.match(jobs, /vars\.PR_FAST_CHECK_DISABLED != '1'[\s\S]+github\.event\.merge_group\.base_ref == 'refs\/heads\/main'\) \|\|\n       \(github\.event_name == 'pull_request' && !github\.event\.pull_request\.draft &&\n        github\.event\.pull_request\.head\.repo\.full_name == github\.repository\)\)/);
+  assert.match(jobs, /^    runs-on: ubuntu-latest\n    timeout-minutes: 25$/m);
   const pinnedActions = [...fast.matchAll(/^        uses: ([^@]+)@([0-9a-f]{40})(?: #.*)?$/gm)].map(m => m[1]);
   assert.deepEqual(pinnedActions, [
-    "actions/checkout", "scarecrow173/actions/actions/setup-ci-toolchain",
-    "scarecrow173/actions/actions/ruviform-dep-access",
+    "actions/checkout", "scarecrow173/actions/actions/verify-checkout", "scarecrow173/actions/actions/pr-precheck",
+    "scarecrow173/actions/actions/setup-ci-toolchain", "scarecrow173/actions/actions/ruviform-dep-access",
     "scarecrow173/actions/actions/setup-gpui-linux-deps", "scarecrow173/actions/actions/compiler-cache",
   ]);
   assert.equal([...fast.matchAll(/^[ \t]+uses:/gm)].length, pinnedActions.length);
-  assert.match(fast, /^          ref: \$\{\{ github\.sha \}\}\n          persist-credentials: false\n          lfs: false$/m);
-  assert.match(fast, /git rev-parse HEAD\)" = "\$MERGE_SHA"/);
+  assert.match(fast, /^        uses: scarecrow173\/actions\/actions\/ruviform-dep-access@fee0a5bca68ead552d78fdd805e328aa23a7ab87$/m);
+  // An adaptive precheck can safely fall all the way back after reading actual
+  // Cargo metadata. The resulting Full scope must still run these contracts.
+  assert.match(fast, /Resolve impacted workspace members[\s\S]+Check workflow and checkout proof contracts\n        if: steps\.precheck\.outputs\.skip != 'true' && \(steps\.scope\.outputs\.mode == 'full' \|\| steps\.scope\.outputs\.mode == 'mq-full'\)\n        run: mise run test-ci-inputs/);
+
+  assert.match(fast, /^          ref: \$\{\{ github\.sha \}\}\n          fetch-depth: \$\{\{ github\.event_name == 'pull_request' && '0' \|\| '2' \}\}\n          persist-credentials: false\n          lfs: false$/m);
+  const checkoutProof = fast.split("\n      - name: Verify actual tested checkout\n")[1].split("\n      - name: ")[0];
+  assert.doesNotMatch(jobs.split("\n    runs-on:")[0], /merge_group\.head_sha/);
+  assert.match(checkoutProof, /^          event-sha: \$\{\{ github\.sha \}\}\n          expected-sha: \$\{\{ github\.event_name == 'merge_group' && github\.event\.merge_group\.head_sha \|\| '' \}\}\n          expected-required: \$\{\{ github\.event_name == 'merge_group' \}\}$/m);
   assert.match(fast, /^          cache_save: 'false'$/m);
-  assert.match(fast, /^          restore_cargo_cache: 'false'$/m);
   assert.match(fast, /^          mise_version: '2026\.12\.13'$/m);
-  assert.match(fast, /^          tools: .*'rust node' \|\| 'rust node sccache'/m);
-  assert.match(fast, /^          profile: minimal-build$/m);
-  assert.match(fast, /run: sudo apt-get .*Dir::Etc::sourceparts=- install --yes --no-install-recommends libasound2-dev/);
-  assert.match(fast, /Start compiler cache\n        if: vars\.CI_SCCACHE_DISABLE != '1'\n        uses: scarecrow173\/actions\/actions\/compiler-cache@[a-f0-9]{40}/);
-  assert.match(fast, /^          namespace: synvelis-v1-Linux\n          mode: read-only$/m);
-  assert.doesNotMatch(fast, /continue-on-error|mozilla-actions\/sccache-action|\bSCCACHE_CACHE_SIZE\s*:/);
-  const ciTools = readFileSync(join(ROOT, "mise.ci.toml"), "utf8");
-  const ciLock = readFileSync(join(ROOT, "mise.ci.lock"), "utf8");
-  assert.equal(ciTools.trimEnd(), [
-    '[tool_alias]', 'cargo-machete = "aqua:bnjbvr/cargo-machete"', '',
-    '[tools]', 'sccache = "0.20.1"', 'cargo-nextest = "0.9.154"', 'cargo-machete = "0.10.1"',
-  ].join("\n"));
-  assert.match(ciLock, /checksum = "sha256:4168dffaa1d41dd9490c7027e4f59fe654d0a139cebcc96bf418d42c7c4b0e31"/);
-  assert.match(ciLock, /checksum = "sha256:785d381985140ffa172246d82089adeb7f2eb9c774d961c48f77a4494023afb5"/);
-  assert.match(ciLock, /^backend = "aqua:mozilla\/sccache"$/m);
-  assert.match(ciLock, /^\[tools\.sccache\."platforms\.linux-x64"\]\nchecksum = "sha256:[0-9a-f]{64}"$/m);
-  assert.doesNotMatch(fast, /exportVariable\(['"]ACTIONS_(?:RUNTIME_TOKEN|RESULTS_URL)/);
-  const depSteps = fast.split(/^      - name: /m);
-  const contract = depSteps.find(step => step.startsWith("Verify public Ruviform dependency contract\n"));
-  assert.ok(contract);
-  assert.equal(contract.trimEnd(), [
+  assert.match(fast, /^          tools: .*'rust node cargo-nextest' \|\| 'rust node sccache cargo-nextest'/m);
+  assert.match(fast, /^          profile: \$\{\{ steps\.scope\.outputs\.mode == 'mq-full' && 'headless' \|\| 'minimal-build' \}\}$/m);
+  const steps = fast.split(/^      - name: /m);
+  const pre = steps.findIndex(step => step.startsWith("Classify impact"));
+  const doc = steps.findIndex(step => step.startsWith("Check documentation structure"));
+  const setup = steps.findIndex(step => step.startsWith("Set up locked CI tools"));
+  assert.ok(pre > 0 && pre < doc && doc < setup);
+  assert.match(steps[doc], /if: steps\.precheck\.outputs\.skip == 'true'/);
+  const scope = steps.find(step => step.startsWith("Resolve impacted workspace members"));
+  assert.match(scope, /CHANGED_FILES: \$\{\{ steps\.precheck\.outputs\.changed_files \}\}/);
+  assert.match(scope, /run: node tools\/ci\/pr-scope\.mjs/);
+  const dep = steps.findIndex(step => step.startsWith("Verify public Ruviform dependency contract\n"));
+  assert.equal(steps[dep].trimEnd(), [
     "Verify public Ruviform dependency contract",
-    "        uses: scarecrow173/actions/actions/ruviform-dep-access@eef6c516ba96260b43d04e9ddf339a047ac5e86e",
+    "        if: steps.precheck.outputs.skip != 'true'",
+    "        uses: scarecrow173/actions/actions/ruviform-dep-access@fee0a5bca68ead552d78fdd805e328aa23a7ab87",
     "        with:",
     "          verify_lockfile: 'true'",
-  ].join("\n"), "the shared lock probe must never receive a deploy key in a PR");
-  assert.ok(depSteps.indexOf(contract) < depSteps.findIndex(step => step.startsWith("Fetch the public locked dependency graph\n")));
+  ].join("\n"), "a key or any extra input must not reach a PR/MQ dependency probe");
+  assert.ok(dep < steps.findIndex(step => step.startsWith("Fetch the public locked dependency graph")));
+  const broker = steps.find(step => step.startsWith("Start compiler cache"));
+  assert.match(broker, /if: steps\.precheck\.outputs\.skip != 'true' && vars\.CI_SCCACHE_DISABLE != '1'/);
+  assert.match(broker, /^          namespace: synvelis-v1-Linux\n          mode: read-only$/m);
+  for (const expensive of steps.slice(setup)) assert.match(expensive, /if: steps\.precheck\.outputs\.skip != 'true'/);
   assert.match(fast, /cargo fetch --locked --target x86_64-unknown-linux-gnu/);
   assert.match(fast, /run: mise run verify-pr-fast/);
-  assert.match(fast, /Linker: LLD/);
-  assert.match(fast, /^  CARGO_INCREMENTAL: "0"$/m);
-  const mise = readFileSync(join(ROOT, "mise.toml"), "utf8");
-  const task = mise.split("\n[tasks.verify-pr-fast]\n")[1]?.split("\n[tasks.")[0] ?? "";
-  assert.match(task, /mise run fmt-check/);
-  assert.match(task, /cargo clippy --locked --workspace --all-targets --features synvelis-app\/native[^\n]+-- -D warnings/);
-  assert.match(task, /cargo build --locked -p synvelis-app --features native --bin synvelis-native/);
+  assert.match(fast, /^          VERIFY_MODE: \$\{\{ steps\.scope\.outputs\.mode \}\}$/m);
+  assert.match(fast, /^          PR_PACKAGES: \$\{\{ steps\.scope\.outputs\.packages \}\}$/m);
+  assert.match(readFileSync(join(ROOT,"mise.toml"),"utf8"), /run = "node tools\/ci\/verify-pr-fast\.mjs"/);
 });
 
 test("packed ci.yml keeps every required step and exact checkout, with a single independent observer", () => {

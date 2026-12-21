@@ -4,13 +4,15 @@ on:
   pull_request:
     branches: [main]
     types: [opened, reopened, synchronize, ready_for_review]
+  merge_group:
+    types: [checks_requested]
 
 permissions:
   contents: read
 
 concurrency:
-  group: pr-fast-check-${{ github.event.pull_request.number }}
-  cancel-in-progress: true
+  group: pr-fast-check-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   MISE_ENV: ci
@@ -21,63 +23,93 @@ env:
   GIT_TERMINAL_PROMPT: "0"
 
 jobs:
-  linux:
+  pr-fast-check:
     if: >-
-      github.event.pull_request.head.repo.full_name == github.repository &&
-      github.event.pull_request.draft == false &&
-      vars.PR_FAST_CHECK_DISABLED != '1'
-    # Match the designated Full CI cache producer image.
+      vars.PR_FAST_CHECK_DISABLED != '1' &&
+      ((github.event_name == 'merge_group' && github.event.merge_group.base_ref == 'refs/heads/main') ||
+       (github.event_name == 'pull_request' && !github.event.pull_request.draft &&
+        github.event.pull_request.head.repo.full_name == github.repository))
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
-      - name: Check out the PR merge commit
+      - name: Check out the exact tested revision
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.sha }}
+          fetch-depth: ${{ github.event_name == 'pull_request' && '0' || '2' }}
           persist-credentials: false
           lfs: false
-      - name: Verify actual PR merge checkout
-        env:
-          MERGE_SHA: ${{ github.sha }}
-        run: test "$(git rev-parse HEAD)" = "$MERGE_SHA"
+
+      - name: Verify actual tested checkout
+        uses: scarecrow173/actions/actions/verify-checkout@5ba588fb775872704349a9bc9fa64fa353f0e487
+        with:
+          event-sha: ${{ github.sha }}
+          expected-sha: ${{ github.event_name == 'merge_group' && github.event.merge_group.head_sha || '' }}
+          expected-required: ${{ github.event_name == 'merge_group' }}
+
+      - name: Classify impact and report advisory test-size changes
+        id: precheck
+        uses: scarecrow173/actions/actions/pr-precheck@eef6c516ba96260b43d04e9ddf339a047ac5e86e
+
+      - name: Check documentation structure without installing Rust
+        if: steps.precheck.outputs.skip == 'true'
+        run: node --test tools/document-locations.test.mjs
 
       - name: Set up locked CI tools
-        uses: scarecrow173/actions/actions/setup-ci-toolchain@7843cc16f844cc8e4beed83d1e702df31e5518c3
+        if: steps.precheck.outputs.skip != 'true'
+        uses: scarecrow173/actions/actions/setup-ci-toolchain@eef6c516ba96260b43d04e9ddf339a047ac5e86e
         with:
-          tools: ${{ vars.CI_SCCACHE_DISABLE == '1' && 'rust node' || 'rust node sccache' }}
+          tools: ${{ vars.CI_SCCACHE_DISABLE == '1' && 'rust node cargo-nextest' || 'rust node sccache cargo-nextest' }}
           cache_save: 'false'
-          restore_cargo_cache: 'false'
           mise_version: '2026.12.13'
 
       - name: Verify public Ruviform dependency contract
-        uses: scarecrow173/actions/actions/ruviform-dep-access@eef6c516ba96260b43d04e9ddf339a047ac5e86e
+        if: steps.precheck.outputs.skip != 'true'
+        uses: scarecrow173/actions/actions/ruviform-dep-access@fee0a5bca68ead552d78fdd805e328aa23a7ab87
         with:
           verify_lockfile: 'true'
 
-      - name: Set up minimal Linux GPUI build dependencies
+      - name: Resolve impacted workspace members
+        id: scope
+        if: steps.precheck.outputs.skip != 'true'
+        env:
+          PRECHECK_MODE: ${{ steps.precheck.outputs.mode }}
+          CHANGED_FILES: ${{ steps.precheck.outputs.changed_files }}
+        run: node tools/ci/pr-scope.mjs
+
+      - name: Check workflow and checkout proof contracts
+        if: steps.precheck.outputs.skip != 'true' && (steps.scope.outputs.mode == 'full' || steps.scope.outputs.mode == 'mq-full')
+        run: mise run test-ci-inputs
+
+      - name: Set up selected Linux GPUI prerequisites
+        if: steps.precheck.outputs.skip != 'true' && steps.scope.outputs.need_gpui == 'true'
         uses: scarecrow173/actions/actions/setup-gpui-linux-deps@2d589051285ec30b35cc06298bc9b81ea36b7d78
         with:
-          profile: minimal-build
-      - name: Install the Synvelis ALSA development dependency
+          profile: ${{ steps.scope.outputs.mode == 'mq-full' && 'headless' || 'minimal-build' }}
+
+      - name: Refresh Ubuntu package lists for ALSA-only selection
+        if: steps.precheck.outputs.skip != 'true' && steps.scope.outputs.need_alsa == 'true' && steps.scope.outputs.need_gpui != 'true'
+        run: sudo apt-get -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- update
+
+      - name: Install the selected ALSA development dependency
+        if: steps.precheck.outputs.skip != 'true' && steps.scope.outputs.need_alsa == 'true'
         run: sudo apt-get -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- install --yes --no-install-recommends libasound2-dev
+
       - name: Fetch the public locked dependency graph
+        if: steps.precheck.outputs.skip != 'true'
         run: cargo fetch --locked --target x86_64-unknown-linux-gnu
 
       - name: Start compiler cache
-        if: vars.CI_SCCACHE_DISABLE != '1'
-        uses: scarecrow173/actions/actions/compiler-cache@7843cc16f844cc8e4beed83d1e702df31e5518c3
+        if: steps.precheck.outputs.skip != 'true' && vars.CI_SCCACHE_DISABLE != '1'
+        uses: scarecrow173/actions/actions/compiler-cache@eef6c516ba96260b43d04e9ddf339a047ac5e86e
         with:
           namespace: synvelis-v1-Linux
           mode: read-only
 
-      - name: Check formatting and strict native workspace Clippy, then link the product
+      - name: Run exact scoped lint, non-empty tests and product link where required
+        if: steps.precheck.outputs.skip != 'true'
         env:
           CARGO_NET_OFFLINE: "true"
+          VERIFY_MODE: ${{ steps.scope.outputs.mode }}
+          PR_PACKAGES: ${{ steps.scope.outputs.packages }}
         run: mise run verify-pr-fast
-      - name: Verify standard LLD produced the actual native executable
-        shell: bash
-        run: |
-          set -euo pipefail
-          binary=target/ci/synvelis-native
-          test -x "$binary"
-          readelf --string-dump=.comment "$binary" | grep -Eq 'Linker: LLD([[:space:]]|$)'
