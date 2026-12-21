@@ -247,9 +247,9 @@ fn assert_retired_callback_silences_pending_tile(
 fn install_export_source(app: &mut SynvelisApp, root: &Path) {
     let wav_path = root.join("source.wav");
     let mut wav = wav_pcm16(2, 48_000, FRAMES);
-    for frame in wav[44..].chunks_exact_mut(4) {
-        frame.copy_from_slice(&[0, 16, 0, 240]);
-    }
+    let (frames, trailing) = wav[44..].as_chunks_mut::<4>();
+    assert!(trailing.is_empty());
+    frames.fill([0, 16, 0, 240]);
     fs::write(&wav_path, wav).unwrap();
     let session = app.workspace_mut().session_mut();
     let source_id = import_local(
