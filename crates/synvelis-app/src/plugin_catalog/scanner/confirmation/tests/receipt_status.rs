@@ -109,3 +109,143 @@ fn cancelled_or_superseded_negative_receipts_cannot_reject_current_rows() {
         assert_eq!(catalog.entries(), old.as_slice());
     }
 }
+
+#[test]
+fn timed_out_confirmation_reissues_without_publishing_and_rechecks_approved_bytes() {
+    for artifact_changed in [false, true] {
+        let f = Fixtures::new();
+        let mut catalog = PluginCatalog::default();
+        f.seed_prior(&mut catalog);
+        let old = catalog.entries().to_vec();
+        let now = Instant::now();
+        let ticket = catalog
+            .begin_isolated_scan(&[f.grant(0)], now, now + WAIT)
+            .unwrap()
+            .remove(0);
+        let generation = ticket.generation();
+        let completion = f.completion(&mut catalog, &ticket, 0, "retry");
+        let shown = catalog
+            .capture_isolated_confirmation(vec![completion])
+            .unwrap();
+        let plan = catalog
+            .prepare_isolated_confirmation(shown, Instant::now() + WAIT)
+            .unwrap();
+        let old_cancellation = plan.cancellation();
+        let mut receipt = plan.revalidate();
+        assert_eq!(receipt.outcome(), Ok(()));
+        receipt.deadline = Instant::now();
+        let (result, retry) = catalog.commit_confirmation_for_owner(receipt);
+        assert_eq!(result, Err(ConfirmationError::TimedOut));
+        let retry = retry.expect("current verified candidate can be approved again");
+        assert_eq!(retry.generation(), generation);
+        assert_eq!(catalog.entries(), old.as_slice());
+        assert!(!old_cancellation.cancel(), "the old approval is retired");
+
+        if artifact_changed {
+            std::fs::write(&f.modules[0], b"replacement").unwrap();
+        }
+        let receipt = catalog
+            .prepare_isolated_confirmation(retry, Instant::now() + WAIT)
+            .unwrap()
+            .revalidate();
+        let (result, retry) = catalog.commit_confirmation_for_owner(receipt);
+        assert!(retry.is_none());
+        if artifact_changed {
+            assert_eq!(result, Err(ConfirmationError::ArtifactChanged));
+            assert_eq!(catalog.entries(), old.as_slice());
+        } else {
+            assert_eq!(result, Ok(()));
+            assert_eq!(catalog.confirmed_generation(), Some(generation));
+            assert_ne!(catalog.entries(), old.as_slice());
+        }
+    }
+}
+
+#[test]
+fn cancelled_or_superseded_expired_receipt_never_reissues() {
+    for cancel in [false, true] {
+        let f = Fixtures::new();
+        let mut catalog = PluginCatalog::default();
+        f.seed_prior(&mut catalog);
+        let old = catalog.entries().to_vec();
+        let now = Instant::now();
+        let ticket = catalog
+            .begin_isolated_scan(&[f.grant(0)], now, now + WAIT)
+            .unwrap()
+            .remove(0);
+        let completion = f.completion(&mut catalog, &ticket, 0, "stale");
+        let shown = catalog
+            .capture_isolated_confirmation(vec![completion])
+            .unwrap();
+        let plan = catalog
+            .prepare_isolated_confirmation(shown, Instant::now() + WAIT)
+            .unwrap();
+        let cancellation = plan.cancellation();
+        let mut receipt = plan.revalidate();
+        receipt.deadline = Instant::now();
+        let expected = if cancel {
+            assert!(cancellation.cancel());
+            ConfirmationError::Cancelled
+        } else {
+            catalog
+                .begin_isolated_scan(&[f.grant(0)], now, now + WAIT)
+                .unwrap();
+            ConfirmationError::Stale
+        };
+        let before = catalog.projection();
+        let (result, retry) = catalog.commit_confirmation_for_owner(receipt);
+        assert_eq!(result, Err(expected));
+        assert!(retry.is_none());
+        assert_eq!(catalog.projection(), before);
+        assert_eq!(catalog.entries(), old.as_slice());
+    }
+}
+
+#[test]
+fn product_owner_accepts_fresh_confirm_after_a_timed_out_receipt_only() {
+    use crate::app::SynvelisApp;
+    use ruviform_ui::{BackendReport, CallOutcome};
+    use serde_json::json;
+
+    let f = Fixtures::new();
+    let mut app = SynvelisApp::new(BackendReport::available("test", "0".to_owned()));
+    let catalog = app.plugin_catalog_mut();
+    f.seed_prior(catalog);
+    let old = catalog.entries().to_vec();
+    let now = Instant::now();
+    let ticket = catalog
+        .begin_isolated_scan(&[f.grant(0)], now, now + WAIT)
+        .unwrap()
+        .remove(0);
+    let generation = ticket.generation();
+    let completion = f.completion(catalog, &ticket, 0, "retry-through-owner");
+    let shown = catalog
+        .capture_isolated_confirmation(vec![completion])
+        .unwrap();
+    let plan = catalog
+        .prepare_isolated_confirmation(shown, Instant::now() + WAIT)
+        .unwrap();
+    let old_cancellation = plan.cancellation();
+    let mut receipt = plan.revalidate();
+    receipt.deadline = Instant::now();
+
+    assert_eq!(
+        app.commit_plugin_catalog_receipt(receipt),
+        Err(ConfirmationError::TimedOut)
+    );
+    assert_eq!(app.plugin_catalog().entries(), old.as_slice());
+    assert!(!old_cancellation.cancel());
+    assert!(
+        app.plugin_catalog_confirm_call(&json!({"generation": generation - 1}))
+            .is_err()
+    );
+    assert!(matches!(
+        app.plugin_catalog_confirm_call(&json!({"generation": generation})),
+        Ok(CallOutcome::Job(_))
+    ));
+    assert!(
+        app.plugin_catalog_confirm_call(&json!({"generation": generation}))
+            .is_err()
+    );
+    assert_eq!(app.plugin_catalog().entries(), old.as_slice());
+}

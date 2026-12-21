@@ -2,7 +2,7 @@
 // Run: mise run test-ci-tracker-entry
 
 import { test } from "node:test";
-import { CHECKOUT_STEP, FULL_CI_JOBS, V2_JOBS, V4_CHECKOUT_STEP, V4_DEP_STEPS, V4_JOBS, V9_CHECKOUT_STEP, V9_PACKED_STEPS, V8_CHECKOUT_STEP, V8_PACKED_STEPS, V7_CHECKOUT_STEP, V7_PACKED_STEPS, V6_CHECKOUT_STEP, V6_PACKED_STEPS, V5_CHECKOUT_STEP, V5_OBSERVED_JOB, V5_PACKED_STEPS, V5_REQUIRED_JOBS } from "./full-ci-proof.mjs";
+import { CHECKOUT_STEP, FULL_CI_JOBS, V2_JOBS, V4_CHECKOUT_STEP, V4_DEP_STEPS, V4_JOBS, V10_CHECKOUT_STEP, V10_PACKED_STEPS, V9_CHECKOUT_STEP, V9_PACKED_STEPS, V8_CHECKOUT_STEP, V8_PACKED_STEPS, V7_CHECKOUT_STEP, V7_PACKED_STEPS, V6_CHECKOUT_STEP, V6_PACKED_STEPS, V5_CHECKOUT_STEP, V5_OBSERVED_JOB, V5_PACKED_STEPS, V5_REQUIRED_JOBS } from "./full-ci-proof.mjs";
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -130,15 +130,21 @@ test("one shared action owns all writes and consumes trusted configuration", () 
     requiredJobs: V5_REQUIRED_JOBS,
     observedJob: V5_OBSERVED_JOB,
     markers: Object.entries(V8_PACKED_STEPS).flatMap(([job, steps]) => steps.map(step => ({ job, step }))),
-  }]);
-  assert.deepEqual(profile.observedCheckoutInventory, {
+  }, {
     generation: "v9",
     checkoutStep: V9_CHECKOUT_STEP,
     requiredJobs: V5_REQUIRED_JOBS,
     observedJob: V5_OBSERVED_JOB,
     markers: Object.entries(V9_PACKED_STEPS).flatMap(([job, steps]) => steps.map(step => ({ job, step }))),
+  }]);
+  assert.deepEqual(profile.observedCheckoutInventory, {
+    generation: "v10",
+    checkoutStep: V10_CHECKOUT_STEP,
+    requiredJobs: V5_REQUIRED_JOBS,
+    observedJob: V5_OBSERVED_JOB,
+    markers: Object.entries(V10_PACKED_STEPS).flatMap(([job, steps]) => steps.map(step => ({ job, step }))),
   });
-  assert.match(ci, /Verify actual checkout SHA \(v9\)/, "producer and Tracker inventory must activate together");
+  assert.match(ci, /Verify actual checkout SHA \(v10\)/, "producer and Tracker inventory must activate together");
   const [v4, current, v2, summary, evidence] = profile.generations.eras;
   assert.deepEqual([v4.id, current.id, v2.id, summary.id, evidence.id], ["v4", "current", "v2", "summary", "evidence"]);
   assert.deepEqual(v4.requiredJobs, V4_JOBS);
@@ -310,14 +316,14 @@ test("packed ci.yml keeps every required step and exact checkout, with a single 
     else assert.doesNotMatch(checkout, /^          fetch-depth:/m, id);
     assert.doesNotMatch(checkout, /inputs\.expected_sha|^        (?:if|continue-on-error):/m, id);
     assert.deepEqual(guard?.split("\n").filter((line) => line.trim() && !line.trimStart().startsWith("#")).sort(), [
-      "name: " + V9_CHECKOUT_STEP,
+      "name: " + V10_CHECKOUT_STEP,
       "        id: checkout-proof",
       "        uses: " + guardAction,
       "        with:",
       "          expected-sha: ${{ inputs.expected_sha }}",
       "          expected-case-insensitive: 'true'",
     ].sort(), id);
-    for (const [name, required] of Object.entries(V9_PACKED_STEPS)) {
+    for (const [name, required] of Object.entries(V10_PACKED_STEPS)) {
       if (name.replace(/ \(.*$/, "") !== id) continue;
       for (const gate of required) {
         const matching = steps.split(/^      - name: /m).filter(s => s.startsWith(gate + "\n"));
