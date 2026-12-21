@@ -583,10 +583,11 @@ impl SynvelisApp {
                     let _ = self.plugin_catalog_mut().cancel(active.generation);
                     send_owner_decision(&mut active.decision, CatalogWorkDecision::Cancelled);
                 } else {
-                    match self
+                    let (result, retry_preview) = self
                         .plugin_catalog_mut()
-                        .commit_isolated_confirmation(receipt)
-                    {
+                        .commit_confirmation_for_owner(receipt);
+                    self.plugin_scan.preview = retry_preview;
+                    match result {
                         Ok(()) => {
                             send_owner_decision(&mut active.decision, CatalogWorkDecision::Applied);
                         }
