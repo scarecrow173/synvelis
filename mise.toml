@@ -143,6 +143,18 @@ set -- ${TEST_TMP_ARGS[@]+"${TEST_TMP_ARGS[@]}"}
 cargo test --locked -p synvelis-library --test vcs_w06_git vcsw_fault_02_deadline_rechecks_without_double_push -- --ignored --exact --nocapture ${1+"$@"}
 '''
 
+[tasks.test-plugin-tail-current-lock]
+description = "Linux-only: run real VST3 and CLAP tail oracles using a clean Ruviform checkout matching Cargo.lock"
+raw_args = true
+run = '''
+#!/usr/bin/env bash
+set -euo pipefail
+. tools/test-tmp.bash
+test_tmp_parse ${1+"$@"}
+set -- ${TEST_TMP_ARGS[@]+"${TEST_TMP_ARGS[@]}"}
+node tools/run-plugin-tail-current-lock.mjs ${1+"$@"}
+'''
+
 # TIM-03 (#127): Synvelis-owned test-only L1 runner を先に build し、
 # その artifact path を production composition seam 経由の L1 oracle が
 # target profile root から再現可能に解決する。dedicated task は runner と
@@ -400,21 +412,6 @@ set -- ${TEST_TMP_ARGS[@]+"${TEST_TMP_ARGS[@]}"}
 node tools/run-l1-fixture-test.mjs -p synvelis-app --test tim03_l1_instrument_transport -- --ignored --test-threads=1 --nocapture ${1+"$@"}
 '''
 
-# TIM-03 (#127) production musical transport slice: production composition
-# → PluginNode → real ABI test_instrument を project-owned tempo map/PPQNで
-# 検証する dedicated lane。direct endpoint API は使わない。
-[tasks.test-tim03-production-transport]
-description = "Build the test-only TIM-03 L1 runners and run the production musical transport tests"
-raw_args = true
-run = '''
-#!/usr/bin/env bash
-set -euo pipefail
-. tools/test-tmp.bash
-test_tmp_parse ${1+"$@"}
-set -- ${TEST_TMP_ARGS[@]+"${TEST_TMP_ARGS[@]}"}
-node tools/run-l1-fixture-test.mjs -p synvelis-app --test tim03_l1_production_musical_transport -- --ignored --test-threads=1 --nocapture ${1+"$@"}
-'''
-
 # TIM-03 (#127) representative dynamic musical transport refresh slice:
 # 同一 production oracle binary が baseline production evidence と dynamic
 # tempo-edit evidenceをVST3/CLAP両formatでfail-closedに出力する。
@@ -429,6 +426,30 @@ set -euo pipefail
 test_tmp_parse ${1+"$@"}
 set -- ${TEST_TMP_ARGS[@]+"${TEST_TMP_ARGS[@]}"}
 node tools/run-l1-fixture-test.mjs -p synvelis-app --test tim03_l1_production_musical_transport -- --ignored --test-threads=1 --nocapture ${1+"$@"}
+'''
+
+[tasks.test-tim03-scheduled-negative]
+description = "Run the TIM-03 scheduled negative oracle with the locked VST3/CLAP fixtures"
+raw_args = true
+run = '''
+#!/usr/bin/env bash
+set -euo pipefail
+. tools/test-tmp.bash
+test_tmp_parse ${1+"$@"}
+set -- ${TEST_TMP_ARGS[@]+"${TEST_TMP_ARGS[@]}"}
+node tools/run-l1-fixture-test.mjs -p synvelis-app --test tim03_l1_scheduled_negative -- --ignored --test-threads=1 --nocapture ${1+"$@"}
+'''
+
+[tasks.test-tim03-scheduled-plan-install]
+description = "Run the TIM-03 scheduled plan-install oracle with the locked VST3/CLAP fixtures"
+raw_args = true
+run = '''
+#!/usr/bin/env bash
+set -euo pipefail
+. tools/test-tmp.bash
+test_tmp_parse ${1+"$@"}
+set -- ${TEST_TMP_ARGS[@]+"${TEST_TMP_ARGS[@]}"}
+node tools/run-l1-fixture-test.mjs -p synvelis-app --test tim03_l1_scheduled_plan_install -- --ignored --test-threads=1 --nocapture ${1+"$@"}
 '''
 
 # TIM-03 (#127) frame/boundary/event-order matrix slice: headless exact
@@ -619,7 +640,7 @@ set -euo pipefail
 test_tmp_parse ${1+"$@"}
 set -- ${TEST_TMP_ARGS[@]+"${TEST_TMP_ARGS[@]}"}
 bash tools/test-tmp.test.bash
-node --test tools/cargo-fmt-batched.test.mjs tools/document-locations.test.mjs tools/tracked-inputs.test.mjs tools/full-ci-proof.test.mjs tools/ci-issue-tracker-reconcile.test.mjs tools/ci-lane-policy.test.mjs tools/check-msrv-toolchain.test.mjs tools/ci/pr-scope.test.mjs tools/ci/scoped-nextest.test.mjs tools/ci/preflight.test.mjs tools/ci/verify-pr-fast.test.mjs ${1+"$@"}
+node --test tools/cargo-fmt-batched.test.mjs tools/run-plugin-tail-current-lock.test.mjs tools/document-locations.test.mjs tools/tracked-inputs.test.mjs tools/full-ci-proof.test.mjs tools/ci-issue-tracker-reconcile.test.mjs tools/ci-lane-policy.test.mjs tools/check-msrv-toolchain.test.mjs tools/ci/pr-scope.test.mjs tools/ci/scoped-nextest.test.mjs tools/ci/preflight.test.mjs tools/ci/verify-pr-fast.test.mjs ${1+"$@"}
 '''
 # Issue #167: consumer 側 reconcile 入口契約(共有 pin 単一性・mode 分離・
 # guard・入口 trigger・既存入口不変)を静的に pin する。
