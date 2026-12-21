@@ -14,6 +14,9 @@ use synvelis_project::snapshot::ContentDigest;
 
 use crate::blob::{BlobSnapshotError, read_blob_snapshot};
 
+mod cfr;
+pub use cfr::{MatroskaCfrError, MatroskaCfrFrame, MatroskaCfrReader, MatroskaCfrStep};
+
 /// Explicit container identity, not the Project's stream ordinal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MatroskaTrackPin {
