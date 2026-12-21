@@ -236,7 +236,7 @@ fn export_delivery_inner(
 mod authored_control;
 mod tail_gate;
 
-use tail_gate::{ConnectedL1, LiveTailHost, TailGate};
+use tail_gate::{ConnectedL1, LiveTailHost, ObservedTailCapture, TailGate};
 pub use tail_gate::{L1TailExportCapture, L1TailExportError};
 
 /// Explicit single-processor L1 master export with a live tail gate.
@@ -260,23 +260,21 @@ pub fn export_master_with_l1_tail(
     job: &ExportJob,
     host: &mut PluginHostProcessors,
 ) -> ExportOutcome {
-    let gate = TailGate {
-        capture,
-        host: host.host(),
-    };
+    let gate = TailGate::manual(capture, host.host());
     run_guarded_master(snapshot, request, event_programs, job, gate, host)
 }
 
-/// Export a master from one attested L1 processor with automatic live tail
-/// retrieval on its own control instance.
+/// Export a master with automatic live tail retrieval from each independently
+/// attested L1 processor, on its own control instance.
 ///
 /// The caller supplies a host with its existing independent offline
 /// attestation source, not a second tail proof or intake callback. The
 /// publication gate uses the same lease for retrieval, Stop and
 /// revalidation. This does not grant scan/load authority, add a wire
 /// operation, or make an output automatically eligible for Exact cache.
-/// As with [`export_master_with_l1_tail`], only a Known tail, one L1
-/// processor, and no local inserts are supported.
+/// Requires a Known tail and no local inserts. The output's serial paths
+/// add declared tails; parallel paths take their maximum. PDC is separate.
+/// The manual [`export_master_with_l1_tail`] remains single-processor only.
 #[must_use]
 pub fn export_master_with_observed_l1_tail(
     snapshot: &RenderSnapshot,
@@ -285,11 +283,8 @@ pub fn export_master_with_observed_l1_tail(
     job: &ExportJob,
     host: &mut PluginHostProcessors,
 ) -> ExportOutcome {
-    let capture = L1TailExportCapture::default();
-    let gate = TailGate {
-        capture: capture.clone(),
-        host: host.host(),
-    };
+    let capture = ObservedTailCapture::default();
+    let gate = TailGate::observed(capture.clone(), host.host());
     let mut host = LiveTailHost {
         inner: host,
         capture,
@@ -1371,21 +1366,34 @@ fn dispatch(
         Target::Master(setup) if setup.tail_gate.is_some() && !setup.authored_hold => {
             let gate = setup.tail_gate.as_ref().expect("checked above");
             let refuse = |error| failed(ExportStage::Preflight, ExportError::L1Tail(error));
-            let [(processor, _, _, Some(handle), Some(attestation))] = held.as_slice() else {
-                return Err(refuse(L1TailExportError::UnsupportedShape));
-            };
-            let Some(synvelis_project::ProcessorBinding::Resolved(plugin)) = snapshot
-                .project
-                .routing
-                .processors
-                .get(processor)
-                .map(|entry| &entry.binding)
-            else {
-                return Err(refuse(L1TailExportError::BindingMismatch));
-            };
-            Some(
-                gate.admit(
-                    &ConnectedL1 {
+            let nodes = lowered
+                .node_roles
+                .iter()
+                .filter_map(|(node, role)| match role {
+                    SemanticNodeRole::ChainProcessor { processor } => Some((*processor, *node)),
+                    _ => None,
+                })
+                .collect::<BTreeMap<_, _>>();
+            let mut connections = Vec::with_capacity(held.len());
+            for (processor, _, _, handle, attestation) in &held {
+                let (Some(handle), Some(attestation)) = (handle, attestation) else {
+                    return Err(refuse(L1TailExportError::UnsupportedShape));
+                };
+                let Some(synvelis_project::ProcessorBinding::Resolved(plugin)) = snapshot
+                    .project
+                    .routing
+                    .processors
+                    .get(processor)
+                    .map(|entry| &entry.binding)
+                else {
+                    return Err(refuse(L1TailExportError::BindingMismatch));
+                };
+                let node = *nodes
+                    .get(processor)
+                    .ok_or_else(|| refuse(L1TailExportError::BindingMismatch))?;
+                connections.push((
+                    node,
+                    ConnectedL1 {
                         runtime: key.runtime_instance,
                         generation: OFFLINE_GENERATION,
                         processor: *processor,
@@ -1394,9 +1402,11 @@ fn dispatch(
                         format: graph_format,
                         attestation,
                     },
-                    tail.frames(),
-                )
-                .map_err(refuse)?,
+                ));
+            }
+            Some(
+                gate.admit(&connections, validated, lowered.device_in, tail.frames())
+                    .map_err(refuse)?,
             )
         }
         _ => None,
