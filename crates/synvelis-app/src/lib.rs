@@ -147,3 +147,5 @@ pub use script_editor::{
 };
 pub use service::{AppService, OPS};
 pub use shell::NativeShell;
+
+// Disposable PR application verification marker.
