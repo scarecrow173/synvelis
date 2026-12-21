@@ -117,7 +117,13 @@ export const V8_PACKED_STEPS = Object.freeze({
     "Test locked PC-C4 real ABI cases",
   ]),
 });
-const isPacked = generation => ["v5", "v6", "v7", "v8"].includes(generation);
+export const V9_CHECKOUT_STEP = "Verify actual checkout SHA (v9)";
+export const V9_PACKED_STEPS = Object.freeze({
+  ...V8_PACKED_STEPS,
+  "verify (ubuntu-latest)": [...V8_PACKED_STEPS["verify (ubuntu-latest)"], "Test locked TIM-03 scheduled transport real ABI matrix"],
+  "verify (windows-latest)": [...V8_PACKED_STEPS["verify (windows-latest)"], "Test locked TIM-03 scheduled transport real ABI matrix"],
+});
+const isPacked = generation => ["v5", "v6", "v7", "v8", "v9"].includes(generation);
 const EVIDENCE_JOBS = [...V2_JOBS, "evidence"];
 const SUMMARY_JOBS = [...EVIDENCE_JOBS, "ci-summary"];
 
@@ -134,6 +140,7 @@ function profile(jobs) {
   if ((v3 && (v2 || v1 || summary || evidence)) || (v2 && (v1 || summary || evidence)) || (v1 && summary)) return "mixed";
   if (v4 && (v3 || v2 || v1 || summary || evidence)) return "mixed";
   if (v5 && (v4 || v3 || v2 || v1 || summary || evidence)) return "mixed";
+  if (hasStep(V9_CHECKOUT_STEP)) return hasStep(V8_CHECKOUT_STEP) || hasStep(V7_CHECKOUT_STEP) || hasStep(V6_CHECKOUT_STEP) || v5 || v4 || v3 || v2 || v1 || summary || evidence ? "mixed" : "v9";
   if (hasStep(V8_CHECKOUT_STEP)) return hasStep(V7_CHECKOUT_STEP) || hasStep(V6_CHECKOUT_STEP) || v5 || v4 || v3 || v2 || v1 || summary || evidence ? "mixed" : "v8";
   if (hasStep(V7_CHECKOUT_STEP)) return hasStep(V6_CHECKOUT_STEP) || v5 || v4 || v3 || v2 || v1 || summary || evidence ? "mixed" : "v7";
   if (hasStep(V6_CHECKOUT_STEP)) return v5 || v4 || v3 || v2 || v1 || summary || evidence ? "mixed" : "v6";
@@ -297,8 +304,8 @@ export function assessFullCiRun(run, rows, { assessObservedLeg } = {}) {
   }
   const reasons = [];
   const required = requiredJobs(era);
-  const packedCheckout = era === "v8" ? V8_CHECKOUT_STEP : era === "v7" ? V7_CHECKOUT_STEP : era === "v6" ? V6_CHECKOUT_STEP : V5_CHECKOUT_STEP;
-  const packedSteps = era === "v8" ? V8_PACKED_STEPS : era === "v7" ? V7_PACKED_STEPS : era === "v6" ? V6_PACKED_STEPS : V5_PACKED_STEPS;
+  const packedCheckout = era === "v9" ? V9_CHECKOUT_STEP : era === "v8" ? V8_CHECKOUT_STEP : era === "v7" ? V7_CHECKOUT_STEP : era === "v6" ? V6_CHECKOUT_STEP : V5_CHECKOUT_STEP;
+  const packedSteps = era === "v9" ? V9_PACKED_STEPS : era === "v8" ? V8_PACKED_STEPS : era === "v7" ? V7_PACKED_STEPS : era === "v6" ? V6_PACKED_STEPS : V5_PACKED_STEPS;
   const observedJobs = [];
   if (isPacked(era)) {
     if (typeof assessObservedLeg !== "function") {

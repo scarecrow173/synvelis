@@ -49,7 +49,7 @@ test("Daily skips only a proven current SHA", async () => {
   assert.equal(result.report.latestVerified.headSha, sha);
 });
 
-for (const generation of ["v5", "v6", "v7", "v8"]) test(generation + " Daily skips a proven Mac-only failure", async () => {
+for (const generation of ["v5", "v6", "v7", "v8", "v9"]) test(generation + " Daily skips a proven Mac-only failure", async () => {
   const current = raw(4, sha, "failure");
   const result = await decide([raw(3), current], sha, async (row) => {
     assert.equal(row, current);

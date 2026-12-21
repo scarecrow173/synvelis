@@ -4,7 +4,7 @@ import { rmSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 import { mkdtempTestTmp } from "./test-tmp.mjs";
-import { assessFullCiRun, CHECKOUT_STEP, FULL_CI_JOBS, V2_JOBS, V4_CHECKOUT_STEP, V4_DEP_STEPS, V4_JOBS, V8_CHECKOUT_STEP, V8_PACKED_STEPS, V7_CHECKOUT_STEP, V7_PACKED_STEPS, V6_CHECKOUT_STEP, V6_PACKED_STEPS, V5_CHECKOUT_STEP, V5_REQUIRED_JOBS, V5_OBSERVED_JOB, V5_PACKED_STEPS, readFullCiAttempt } from "./full-ci-proof.mjs";
+import { assessFullCiRun, CHECKOUT_STEP, FULL_CI_JOBS, V2_JOBS, V4_CHECKOUT_STEP, V4_DEP_STEPS, V4_JOBS, V9_CHECKOUT_STEP, V9_PACKED_STEPS, V8_CHECKOUT_STEP, V8_PACKED_STEPS, V7_CHECKOUT_STEP, V7_PACKED_STEPS, V6_CHECKOUT_STEP, V6_PACKED_STEPS, V5_CHECKOUT_STEP, V5_REQUIRED_JOBS, V5_OBSERVED_JOB, V5_PACKED_STEPS, readFullCiAttempt } from "./full-ci-proof.mjs";
 
 const sha = "a".repeat(40);
 const other = "b".repeat(40);
@@ -113,6 +113,7 @@ for (const [generation, checkout, inventory] of [
   ["v6", V6_CHECKOUT_STEP, V6_PACKED_STEPS],
   ["v7", V7_CHECKOUT_STEP, V7_PACKED_STEPS],
   ["v8", V8_CHECKOUT_STEP, V8_PACKED_STEPS],
+  ["v9", V9_CHECKOUT_STEP, V9_PACKED_STEPS],
 ]) {
   const packedRows = (attempt = 1, mac = "success") =>
     rows(attempt, mac == null ? V5_REQUIRED_JOBS : [...V5_REQUIRED_JOBS, V5_OBSERVED_JOB]).map((job) => {
