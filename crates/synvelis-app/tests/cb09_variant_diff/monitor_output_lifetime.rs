@@ -24,9 +24,9 @@ use synvelis_project::{
 
 use super::{DiffFixture, DirectoryBranchContentStore, SnapshotCancel, apply_op, fixture};
 
-const FRAMES: usize = 128;
+pub(super) const FRAMES: usize = 128;
 
-fn configuration() -> MonitorRtNodeConfig {
+pub(super) fn configuration() -> MonitorRtNodeConfig {
     MonitorRtNodeConfig {
         format: AudioFormat {
             sample_rate: SampleRate::new(48_000).unwrap(),
@@ -39,7 +39,7 @@ fn configuration() -> MonitorRtNodeConfig {
     }
 }
 
-fn start(f: &mut DiffFixture, clock: ClockEpochId) {
+pub(super) fn start(f: &mut DiffFixture, clock: ClockEpochId) {
     f.app
         .op_monitoring_session(&json!({
             "action": "start", "transport_start":0, "stop":3840,

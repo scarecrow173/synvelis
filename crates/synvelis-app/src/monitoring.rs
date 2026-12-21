@@ -29,6 +29,7 @@
 //!   negotiated output. The dedicated callback never mutates capture or
 //!   project playback, and session state is not proof of an OS callback.
 
+mod artifact_audition;
 /// Bounded monitor-only source preparation. Not an output receipt.
 pub mod audition_source;
 mod output;
