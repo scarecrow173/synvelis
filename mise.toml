@@ -143,6 +143,18 @@ set -- ${TEST_TMP_ARGS[@]+"${TEST_TMP_ARGS[@]}"}
 cargo test --locked -p synvelis-library --test vcs_w06_git vcsw_fault_02_deadline_rechecks_without_double_push -- --ignored --exact --nocapture ${1+"$@"}
 '''
 
+[tasks.test-vstpreset-current-lock]
+description = "Linux-only: verify both real VST3 preset layouts using the exact Cargo.lock Ruviform fixture"
+raw_args = true
+run = '''
+#!/usr/bin/env bash
+set -euo pipefail
+. tools/test-tmp.bash
+test_tmp_parse ${1+"$@"}
+set -- ${TEST_TMP_ARGS[@]+"${TEST_TMP_ARGS[@]}"}
+node tools/run-vstpreset-current-lock.mjs ${1+"$@"}
+'''
+
 [tasks.test-plugin-tail-current-lock]
 description = "Linux-only: run real VST3 and CLAP tail oracles using a clean Ruviform checkout matching Cargo.lock"
 raw_args = true
