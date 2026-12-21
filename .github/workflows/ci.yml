@@ -16,7 +16,7 @@ name: ci
 # 選択実行(classify job・tools/ci-impact.mjs・lane `if:`・
 # CI_SELECTIVE_DISABLE・shadow/selective mode)は撤去し、全 lane を全
 # trigger で毎回実行する。集約ジョブは置かず、各 job が checkout を照合する。
-# Packed v6: required Linux/Windows stages retain their concrete checks; macOS is observed.
+# Packed v7: required Linux/Windows stages retain their concrete checks; macOS is observed.
 # Issue #145 受入: main-checkstatus ruleset は disabled(2026-11-06
 # rulesets API で required_status_checks 実効 0 を実測) — #365 決定6
 # の前提(required が残る間 trigger を止めない)が解除済みのため、
@@ -80,7 +80,7 @@ jobs:
           persist-credentials: false
           lfs: true
 
-      - name: Verify actual checkout SHA (v6)
+      - name: Verify actual checkout SHA (v7)
         id: checkout-proof
         uses: scarecrow173/actions/actions/verify-checkout@d6d1f54d19dac43678409b2626738dc922953ee1
         with:
@@ -199,7 +199,7 @@ jobs:
           # install する。
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            pkg-config libfontconfig-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev libasound2-dev
+            pkg-config libfontconfig-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev libasound2-dev libvulkan1 mesa-vulkan-drivers
 
       - name: Check synvelis-app native feature (mise run check-app-native)
         if: matrix.os != 'ubuntu-latest'
@@ -254,6 +254,46 @@ jobs:
 
       # check/lint は --locked 無しの task のため、実行後の lockfile
       # 差分があれば fail にして汚染を検出する。
+
+      - name: Check headless dependency boundary
+        if: matrix.os == 'ubuntu-latest'
+        shell: bash
+        run: mise run check-headless-deps
+
+      - name: Verify formal recovery ordering model
+        if: matrix.os == 'ubuntu-latest'
+        shell: bash
+        run: mise run test-formal-recovery-model
+
+      - name: Verify native-dock blocker negative controls
+        if: matrix.os == 'ubuntu-latest'
+        shell: bash
+        run: mise run test-pd-native-dock-gate-negative
+
+      - name: Verify VCS write timeout
+        if: matrix.os == 'ubuntu-latest'
+        shell: bash
+        run: mise run test-vcs-write-timeout
+
+      - name: Lint synvelis-app uitest feature
+        if: matrix.os == 'ubuntu-latest'
+        shell: bash
+        run: mise run lint-app-uitest
+
+      - name: Test synvelis-app uitest feature
+        if: matrix.os == 'ubuntu-latest'
+        shell: bash
+        run: mise run test-app-uitest
+
+      - name: Test synvelis-app product headless scenarios
+        shell: bash
+        run: mise run test-app-product-headless
+
+      - name: Test synvelis-app product offscreen frames
+        if: matrix.os == 'ubuntu-latest'
+        # The test's offscreen backend does not support Windows. macOS remains observed.
+        shell: bash
+        run: mise run test-app-product-offscreen 'offscreen::'
 
       - name: Assert Cargo.lock unchanged
         id: lockdiff
@@ -329,7 +369,7 @@ jobs:
           persist-credentials: false
           lfs: true
 
-      - name: Verify actual checkout SHA (v6)
+      - name: Verify actual checkout SHA (v7)
         id: checkout-proof
         uses: scarecrow173/actions/actions/verify-checkout@d6d1f54d19dac43678409b2626738dc922953ee1
         with:
@@ -465,7 +505,7 @@ jobs:
           persist-credentials: false
           lfs: true
 
-      - name: Verify actual checkout SHA (v6)
+      - name: Verify actual checkout SHA (v7)
         id: checkout-proof
         uses: scarecrow173/actions/actions/verify-checkout@d6d1f54d19dac43678409b2626738dc922953ee1
         with:
@@ -525,7 +565,7 @@ jobs:
           ref: ${{ github.sha }}
           persist-credentials: false
 
-      - name: Verify actual checkout SHA (v6)
+      - name: Verify actual checkout SHA (v7)
         id: checkout-proof
         uses: scarecrow173/actions/actions/verify-checkout@d6d1f54d19dac43678409b2626738dc922953ee1
         with:
