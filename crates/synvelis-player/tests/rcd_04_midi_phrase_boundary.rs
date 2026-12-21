@@ -21,7 +21,12 @@
 //! Headless fixtures only: no real OS MIDI backend, device, or plugin
 //! acceptance is exercised — those stay `NotRun` (external gate).
 
+#[path = "support/midi_phrase_inputs.rs"]
+mod midi_phrase_inputs;
+
 use std::sync::{Arc, Mutex};
+
+use midi_phrase_inputs::{add_note, add_source, ctrl, lanes_for, region};
 
 use ruviform_audio_core::{AudioFormat, ChannelLayout, SampleFormat, SampleRate};
 use ruviform_audio_plugin_bridge::{AttachConfig, Attached, attach};
@@ -285,72 +290,6 @@ fn controller() -> ProjectController {
         Project::new(ProjectId::new(0), "rcd-04-midi-boundary"),
         Box::new(CounterIdGenerator::new(1)),
     )
-}
-
-fn apply(c: &mut ProjectController, op: ProjectOp) {
-    c.apply(Command {
-        expected_revision: c.live_revision(),
-        op,
-    })
-    .unwrap();
-}
-
-fn mt(tick: i64) -> MidiTick {
-    MidiTick::new(tick).unwrap()
-}
-
-fn musical(tick: i64) -> MusicalTick {
-    MusicalTick::new(tick)
-}
-
-fn add_source(c: &mut ProjectController, division: u32) -> SourceId {
-    apply(
-        c,
-        ProjectOp::AddMidiSource {
-            division: MidiDivision::ppqn(division).unwrap(),
-        },
-    );
-    *c.live().midi_sources.keys().next().unwrap()
-}
-
-fn add_note(c: &mut ProjectController, source: SourceId, key: u8, vel: u8, start: i64, len: i64) {
-    apply(
-        c,
-        ProjectOp::AddMidiNote {
-            source_id: source,
-            key,
-            velocity: vel,
-            start: mt(start),
-            len: mt(len),
-        },
-    );
-}
-
-fn region(id: u128, source: SourceId, phrase: (i64, i64), proj: (i64, i64)) -> MidiPhraseRegion {
-    MidiPhraseRegion {
-        id: MidiCompRegionId::new(id),
-        source_id: source,
-        phrase: MidiRange::try_new(mt(phrase.0), mt(phrase.1)).unwrap(),
-        project_range: MusicalRange::try_new(musical(proj.0), musical(proj.1)).unwrap(),
-    }
-}
-
-fn ctrl(tick: i64, channel: u8, kind: MidiControllerKind, value: i32) -> MidiControllerEvent {
-    MidiControllerEvent {
-        tick: mt(tick),
-        channel,
-        kind,
-        value,
-    }
-}
-
-fn lanes_for(source: SourceId, events: Vec<MidiControllerEvent>) -> MidiControllerLanes {
-    MidiControllerLanes {
-        lanes: vec![MidiControllerLane {
-            source_id: source,
-            events,
-        }],
-    }
 }
 
 /// `compile_midi_comp` + `compile_midi_events` — the same chain a
