@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
-const SHARED_PIN = "c49dd2dedb0d1952ce1321a547c1511ffdd9d39b";
+const SHARED_PIN = "74c4afa35d13fb0a21bf938332543df175253df3";
 const OLD_PIN = "73d51d875e2876a75fb2077c471ea8d04478c082";
 const SHARED_PATH = ".ci-shared/ruviform";
 const CONCURRENCY_GROUP = "ci-issue-tracker-${{ github.repository }}";
@@ -113,7 +113,7 @@ test("one shared action owns all writes and consumes trusted configuration", () 
     observedJob: V5_OBSERVED_JOB,
     markers: Object.entries(V5_PACKED_STEPS).flatMap(([job, steps]) => steps.map(step => ({ job, step }))),
   });
-  assert.doesNotMatch(ci, /Verify actual checkout SHA \(v5\)/, "v5 stays dormant until the packed producer is validated");
+  assert.match(ci, /Verify actual checkout SHA \(v5\)/, "producer and Tracker inventory must activate together");
   const [v4, current, v2, summary, evidence] = profile.generations.eras;
   assert.deepEqual([v4.id, current.id, v2.id, summary.id, evidence.id], ["v4", "current", "v2", "summary", "evidence"]);
   assert.deepEqual(v4.requiredJobs, V4_JOBS);
@@ -216,7 +216,12 @@ test("PR fast check is independent, trusted-only, read-only and runs the product
   assert.doesNotMatch(fast, /continue-on-error|mozilla-actions\/sccache-action|\bSCCACHE_CACHE_SIZE\s*:/);
   const ciTools = readFileSync(join(ROOT, "mise.ci.toml"), "utf8");
   const ciLock = readFileSync(join(ROOT, "mise.ci.lock"), "utf8");
-  assert.equal(ciTools.trimEnd(), '[tools]\nsccache = "0.20.1"');
+  assert.equal(ciTools.trimEnd(), [
+    '[tool_alias]', 'cargo-machete = "aqua:bnjbvr/cargo-machete"', '',
+    '[tools]', 'sccache = "0.20.1"', 'cargo-nextest = "0.9.154"', 'cargo-machete = "0.10.1"',
+  ].join("\n"));
+  assert.match(ciLock, /checksum = "sha256:4168dffaa1d41dd9490c7027e4f59fe654d0a139cebcc96bf418d42c7c4b0e31"/);
+  assert.match(ciLock, /checksum = "sha256:785d381985140ffa172246d82089adeb7f2eb9c774d961c48f77a4494023afb5"/);
   assert.match(ciLock, /^backend = "aqua:mozilla\/sccache"$/m);
   assert.match(ciLock, /^\[tools\.sccache\."platforms\.linux-x64"\]\nchecksum = "sha256:[0-9a-f]{64}"$/m);
   assert.doesNotMatch(fast, /exportVariable\(['"]ACTIONS_(?:RUNTIME_TOKEN|RESULTS_URL)/);
@@ -241,10 +246,8 @@ test("PR fast check is independent, trusted-only, read-only and runs the product
   assert.match(task, /cargo build --locked -p synvelis-app --features native --bin synvelis-native/);
 });
 
-test("ci.yml keeps every actual job without aggregators; each checkout is verified before later steps", () => {
-  const jobs = ["verify", "verify-macos", "rt-verify", "gw10-verify", "gw10-verify-macos",
-    "msrv-verify", "dep-guard"];
-  // Bounded to jobs/steps: a comment, later step, or the same guard in another job is not proof.
+test("packed ci.yml keeps every required step and exact checkout, with a single independent observer", () => {
+  const jobs = ["verify", "verify-macos", "gw10-verify", "msrv-verify"];
   const jobsBlock = ci.split(/^jobs:$/m)[1];
   assert.deepEqual([...jobsBlock.matchAll(/^  ([\w-]+):(?=[ \t]|$)/gm)].map((m) => m[1]), jobs);
   const matrixJobs = new Set(["verify", "gw10-verify"]);
@@ -252,37 +255,42 @@ test("ci.yml keeps every actual job without aggregators; each checkout is verifi
   for (const id of jobs) {
     const part = jobsBlock.split("\n  " + id + ":\n")[1].split(/\n  [\w-]+:\n/)[0];
     const [job, steps] = part.split(/^    steps:$/m);
-    assert.doesNotMatch(job, /^    (?:if|continue-on-error):/m, id);
+    assert.doesNotMatch(job, /^    needs:/m, id);
     if (matrixJobs.has(id)) {
       assert.match(job, /^    runs-on: \$\{\{ matrix\.os \}\}$/m, id);
       assert.match(job, /^        os: \[ubuntu-latest, windows-latest\]$/m, id);
       assert.doesNotMatch(job, /^        (?:include|exclude):/m, id);
-    } else {
-      const runner = id.endsWith("-macos") ? "macos-latest" : "ubuntu-latest";
-      assert.ok(job.split("\n").includes("    runs-on: " + runner), id);
     }
+    if (id === "verify-macos") {
+      assert.match(job, /^    if: vars\.CI_MACOS_DISABLED != '1'$/m, id);
+      assert.match(job, /^    runs-on: macos-latest$/m, id);
+      assert.match(job, /^    continue-on-error: true$/m, id);
+      assert.match(job, /^    timeout-minutes: 60$/m, id);
+    } else assert.doesNotMatch(job, /^    (?:if|continue-on-error):/m, id);
     const [checkout, guard] = steps.split(/^      - /m).slice(1, 3);
     assert.match(checkout, /^name: Checkout repository\n/, id);
-    assert.match(checkout, /^        uses: actions\/checkout@\S+$/m, id);
+    assert.match(checkout, /^        uses: actions\/checkout@[a-f0-9]{40}(?: # .+)?$/m, id);
     assert.match(checkout, /^          ref: \$\{\{ github\.sha \}\}$/m, id);
+    assert.match(checkout, /^          persist-credentials: false$/m, id);
     assert.doesNotMatch(checkout, /inputs\.expected_sha|^        (?:if|continue-on-error):/m, id);
-    // The pinned action defaults event-sha to github.sha, expected-required to false,
-    // and working-directory to github.workspace. No override or skip is allowed.
     assert.deepEqual(guard?.split("\n").filter((line) => line.trim() && !line.trimStart().startsWith("#")).sort(), [
-      "name: Verify actual checkout SHA (v3)",
+      "name: " + V5_CHECKOUT_STEP,
       "        id: checkout-proof",
       "        uses: " + guardAction,
       "        with:",
       "          expected-sha: ${{ inputs.expected_sha }}",
       "          expected-case-insensitive: 'true'",
     ].sort(), id);
+    for (const [name, required] of Object.entries(V5_PACKED_STEPS)) {
+      if (name.replace(/ \(.*$/, "") !== id) continue;
+      for (const gate of required) {
+        const matching = steps.split(/^      - name: /m).filter(s => s.startsWith(gate + "\n"));
+        assert.equal(matching.length, 1, name + ": " + gate);
+        assert.doesNotMatch(matching[0], /^        continue-on-error:/m);
+        if (name.includes("windows")) assert.doesNotMatch(matching[0], /^        if: (?:runner\.os == 'Linux'|matrix\.os == 'ubuntu-latest')/m);
+      }
+    }
   }
-  const dep = ci.split("\n  dep-guard:\n")[1];
-  assert.match(dep, /ruviform_sha: \$\{\{ steps\.lockguard\.outputs\.ruviform_sha \}\}/);
-  assert.match(dep, /ruviform resolved SHA: \$\{\{ steps\.lockguard\.outputs\.ruviform_sha/);
-  assert.match(dep, /commit: \$\(git rev-parse HEAD/);
-  assert.match(dep, /workflow revision: %s/);
-  assert.match(dep, /expected SHA: %s/);
   assert.match(ci.split("\n  verify-macos:")[0], /mise run test-ci-inputs/);
   assert.doesNotMatch(ci, /tools\/ci-evidence\.mjs|mise run (?:ci-evidence-gate|test-ci-evidence)/);
 });
