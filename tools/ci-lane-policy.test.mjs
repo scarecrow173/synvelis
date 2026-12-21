@@ -12,6 +12,12 @@ describe("CI workflow: Linux-only shared lint with native OS-L1 coverage", () =>
     const next = rest.slice(1).search(/\n  [A-Za-z][\w-]*:\n/);
     return next < 0 ? rest : rest.slice(0, next + 1);
   }
+  function stepBlock(block, label) {
+    const from = block.indexOf("      - name: " + label + "\n");
+    assert.ok(from >= 0, "missing step: " + label);
+    const to = block.indexOf("\n      - name:", from + 1);
+    return block.slice(from, to < 0 ? block.length : to);
+  }
   it("runs fmt, workflow lint, Clippy and prek only on Linux", () => {
     const v = job("verify");
     const mac = job("verify-macos");
@@ -32,7 +38,12 @@ describe("CI workflow: Linux-only shared lint with native OS-L1 coverage", () =>
       assert.ok(!mac.includes("run: " + task), task + " duplicated in macOS");
     }
   });
-  it("keeps per-OS type-check, native binary Link and GPUI scenario tests", () => {
+  it("keeps non-Linux type-check, native binary Link and GPUI scenario tests", () => {
+    const checks = [
+      "Type-check workspace (mise run check-full)",
+      "Check synvelis-app native feature (mise run check-app-native)",
+      "Check synvelis-app gpui-test feature (mise run check-app-gpui)",
+    ];
     for (const j of ["verify", "verify-macos"]) {
       const block = job(j);
       for (const task of ["check-full", "test-full", "check-app-native",
@@ -40,6 +51,45 @@ describe("CI workflow: Linux-only shared lint with native OS-L1 coverage", () =>
         assert.ok(block.includes("run: mise run " + task), j + " missing " + task);
       }
       assert.ok(block.includes("gpui-test scenario tests:"), j + " missing test guard");
+      for (const label of checks) {
+        const part = stepBlock(block, label);
+        if (j === "verify") assert.ok(part.includes("if: matrix.os != 'ubuntu-latest'"), label + " still runs on Linux");
+        else assert.doesNotMatch(part, /^        if: matrix\.os/m, label + " lost macOS coverage");
+      }
+    }
+  });
+
+  it("pins Linux Clippy coverage to the same Cargo scope as the skipped checks", () => {
+    const mise = readFileSync(new URL("../mise.toml", import.meta.url), "utf8");
+    const scope = (name) => {
+      const at = mise.indexOf("[tasks." + name + "]\n");
+      assert.ok(at >= 0, "missing tasks." + name);
+      const next = mise.indexOf("\n[tasks.", at + 1);
+      const block = mise.slice(at, next < 0 ? mise.length : next);
+      const run = block.match(/^run = 'cargo (check|clippy) (.+?)'$/m);
+      assert.ok(run, name + " is not a single-quote cargo check/clippy task");
+      return {
+        command: run[1],
+        raw: run[2],
+        args: run[2]
+          .replace(/\{% if.*?endif %\}/g, " <ci-profile> ")
+          .replace(/ -- -D warnings$/, "")
+          .split(/\s+/)
+          .filter(Boolean)
+          .sort(),
+      };
+    };
+    for (const [check, lint] of [
+      ["check-full", "lint-full"],
+      ["check-app-native", "lint-app-native"],
+      ["check-app-gpui", "lint-app-gpui"],
+    ]) {
+      const checkScope = scope(check);
+      const lintScope = scope(lint);
+      assert.equal(checkScope.command, "check", check + " must remain cargo check");
+      assert.equal(lintScope.command, "clippy", lint + " must remain cargo clippy");
+      assert.ok(lintScope.raw.endsWith(" -- -D warnings"), lint + " must deny warnings");
+      assert.deepEqual(lintScope.args, checkScope.args, check + " and " + lint + " Cargo scopes differ");
     }
   });
 
@@ -143,12 +193,12 @@ describe("CI workflow: Linux-only shared lint with native OS-L1 coverage", () =>
   });
 
   it("uses the shared locked toolchain once and only canonical main verification can seed", () => {
-    const version = "a48f77b2d52321713454f1263595dcd716e7af11";
+    const version = "d6d1f54d19dac43678409b2626738dc922953ee1";
     const saveMain = "${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' }}";
     const load = name => readFileSync(new URL("../.github/workflows/" + name, import.meta.url), "utf8");
     for (const [id, yaml, guard, writer] of [
       ...["verify", "verify-macos", "gw10-verify", "msrv-verify"].map(id => [
-        id, job(id), "Verify actual checkout SHA (v5)", ["verify", "verify-macos"].includes(id),
+        id, job(id), "Verify actual checkout SHA (v6)", ["verify", "verify-macos"].includes(id),
       ]),
       ["Daily", load("daily-ci.yml"), "Verify actual dispatcher checkout", false],
     ]) {
@@ -184,8 +234,8 @@ describe("CI workflow: Linux-only shared lint with native OS-L1 coverage", () =>
 
   it("uses shared compiler and dependency access; audits remain explicit in the Linux verify leg", () => {
     const v = job("verify");
-    const compilerPin = "a48f77b2d52321713454f1263595dcd716e7af11";
-    const dependencyPin = "a48f77b2d52321713454f1263595dcd716e7af11";
+    const compilerPin = "d6d1f54d19dac43678409b2626738dc922953ee1";
+    const dependencyPin = "d6d1f54d19dac43678409b2626738dc922953ee1";
     for (const [id, mode] of [["verify", "auto"], ["verify-macos", "auto"], ["gw10-verify", "read-only"]]) {
       const block = job(id);
       assert.ok(block.includes("uses: scarecrow173/actions/actions/compiler-cache@" + compilerPin), id);

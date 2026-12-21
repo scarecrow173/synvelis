@@ -22,13 +22,17 @@ export const V4_DEP_STEPS = Object.freeze([
   "Fetch deps with locked lockfile",
   "Single-SHA ruviform lockfile guard",
 ]);
-// Dormant until the packed workflow marks itself v5 and the shared
-// observer reader is pinned. Older generations still require their Mac jobs.
+export const V6_CHECKOUT_STEP = "Verify actual checkout SHA (v6)";
 export const V5_REQUIRED_JOBS = Object.freeze([
   "verify (ubuntu-latest)", "verify (windows-latest)",
   "gw10-verify (ubuntu-latest)", "gw10-verify (windows-latest)", "msrv-verify",
 ]);
 export const V5_OBSERVED_JOB = "verify-macos";
+const CHECK_STEPS_COVERED_BY_LINUX_LINT = Object.freeze([
+  "Type-check workspace (mise run check-full)",
+  "Check synvelis-app native feature (mise run check-app-native)",
+  "Check synvelis-app gpui-test feature (mise run check-app-gpui)",
+]);
 const V5_VERIFY_CHECKS = Object.freeze([
   "Verify shared Ruviform dependency contract",
   "Type-check workspace (mise run check-full)",
@@ -72,6 +76,13 @@ export const V5_PACKED_STEPS = Object.freeze({
     "Record lane evidence",
   ]),
 });
+export const V6_PACKED_STEPS = Object.freeze({
+  ...V5_PACKED_STEPS,
+  "verify (ubuntu-latest)": Object.freeze(V5_PACKED_STEPS["verify (ubuntu-latest)"].filter(
+    step => !CHECK_STEPS_COVERED_BY_LINUX_LINT.includes(step),
+  )),
+});
+const isPacked = generation => generation === "v5" || generation === "v6";
 const EVIDENCE_JOBS = [...V2_JOBS, "evidence"];
 const SUMMARY_JOBS = [...EVIDENCE_JOBS, "ci-summary"];
 
@@ -88,6 +99,7 @@ function profile(jobs) {
   if ((v3 && (v2 || v1 || summary || evidence)) || (v2 && (v1 || summary || evidence)) || (v1 && summary)) return "mixed";
   if (v4 && (v3 || v2 || v1 || summary || evidence)) return "mixed";
   if (v5 && (v4 || v3 || v2 || v1 || summary || evidence)) return "mixed";
+  if (hasStep(V6_CHECKOUT_STEP)) return v5 || v4 || v3 || v2 || v1 || summary || evidence ? "mixed" : "v6";
   if (v5) return "v5";
   if (v4) return "v4";
   if (v3) return "current";
@@ -101,7 +113,7 @@ function profile(jobs) {
 }
 
 function requiredJobs(profile) {
-  if (profile === "v5") return V5_REQUIRED_JOBS;
+  if (isPacked(profile)) return V5_REQUIRED_JOBS;
   if (profile === "v4") return V4_JOBS;
   if (profile === "v2") return V2_JOBS;
   if (profile === "summary") return SUMMARY_JOBS;
@@ -176,7 +188,7 @@ export async function readFullCiAttempt(requestPage, repo, run, { allowPriorAtte
   if (!exact.length) throw new Error("Full CI attempt has no visible jobs");
   let result = exact;
   const exactProfile = profile(exact);
-  if (allowPriorAttempts && run.attempt > 1 && (exactProfile === "unmarked" || exactProfile === "v5" ||
+  if (allowPriorAttempts && run.attempt > 1 && (exactProfile === "unmarked" || isPacked(exactProfile) ||
       !requiredJobs(exactProfile).every((name) => exact.some((j) => j.name === name)))) {
     const all = await readJobs(requestPage, path + "/jobs?filter=all");
     verifyScope(all, run, false);
@@ -184,7 +196,7 @@ export async function readFullCiAttempt(requestPage, repo, run, { allowPriorAtte
     // For the opt-in packed generation, do not inherit older green jobs
     // across such a gap: the missing attempt could contain a newer failure.
     // verifyScope already guarantees every attempt is between 1 and current.
-    if (all.some(job => job.steps.some(step => step?.name === V5_CHECKOUT_STEP)) &&
+    if (all.some(job => job.steps.some(step => [V5_CHECKOUT_STEP, V6_CHECKOUT_STEP].includes(step?.name))) &&
         new Set(all.map(job => job.run_attempt)).size !== run.attempt) {
       throw new Error("packed Full CI history is missing an attempt");
     }
@@ -248,12 +260,14 @@ export function assessFullCiRun(run, rows, { assessObservedLeg } = {}) {
   }
   const reasons = [];
   const required = requiredJobs(era);
+  const packedCheckout = era === "v6" ? V6_CHECKOUT_STEP : V5_CHECKOUT_STEP;
+  const packedSteps = era === "v6" ? V6_PACKED_STEPS : V5_PACKED_STEPS;
   const observedJobs = [];
-  if (era === "v5") {
+  if (isPacked(era)) {
     if (typeof assessObservedLeg !== "function") {
       return result("unverified", ["packed Full CI needs the pinned observed-leg evidence reader"]);
     }
-    const mac = assessObservedLeg(jobs, { name: V5_OBSERVED_JOB, checkoutStep: V5_CHECKOUT_STEP });
+    const mac = assessObservedLeg(jobs, { name: V5_OBSERVED_JOB, checkoutStep: packedCheckout });
     const terminals = new Set(["success", "failure", "timed_out", "cancelled", "skipped", "abandoned",
       "startup_failure", "action_required", "missing", "unverified"]);
     if (mac?.name !== V5_OBSERVED_JOB || !terminals.has(mac.conclusion)) {
@@ -261,7 +275,7 @@ export function assessFullCiRun(run, rows, { assessObservedLeg } = {}) {
     }
     observedJobs.push(mac);
   }
-  const withObserved = (outcome, details) => era === "v5"
+  const withObserved = (outcome, details) => isPacked(era)
     ? { ...result(outcome, details), generation: era, observedJobs }
     : result(outcome, details);
 
@@ -275,12 +289,12 @@ export function assessFullCiRun(run, rows, { assessObservedLeg } = {}) {
       reasons.push(name + ": " + (job.conclusion === "success" ? "step failure" : job.conclusion));
       continue;
     }
-    const checkoutStep = era === "v5" ? V5_CHECKOUT_STEP : era === "v4" ? V4_CHECKOUT_STEP : era === "v2" ? V2_CHECKOUT_STEP : CHECKOUT_STEP;
+    const checkoutStep = isPacked(era) ? packedCheckout : era === "v4" ? V4_CHECKOUT_STEP : era === "v2" ? V2_CHECKOUT_STEP : CHECKOUT_STEP;
     if (!checkoutPassed(job, checkoutStep)) {
       reasons.push(name + ": successful checkout proof missing");
     }
-    if (era === "v5") {
-      for (const proofStep of V5_PACKED_STEPS[name]) {
+    if (isPacked(era)) {
+      for (const proofStep of packedSteps[name]) {
         if (!checkoutPassed(job, proofStep)) reasons.push(name + ": packed check not successful: " + proofStep);
       }
     }
@@ -291,7 +305,7 @@ export function assessFullCiRun(run, rows, { assessObservedLeg } = {}) {
     }
   }
   for (const job of jobs) {
-    if (!required.includes(job.name) && !(era === "v5" && job.name === V5_OBSERVED_JOB)) {
+    if (!required.includes(job.name) && !(isPacked(era) && job.name === V5_OBSERVED_JOB)) {
       reasons.push(job.name + ": unexpected Full CI lane");
     }
   }
@@ -300,7 +314,7 @@ export function assessFullCiRun(run, rows, { assessObservedLeg } = {}) {
   // Do not infer a cause from absence, a skip, or a different outer result.
   // The exact known Mac-only failure may explain an otherwise proven pack.
   const mac = observedJobs[0];
-  if (era === "v5" && ["failure", "timed_out"].includes(mac?.conclusion) &&
+  if (isPacked(era) && ["failure", "timed_out"].includes(mac?.conclusion) &&
       mac.reportedConclusion === mac.conclusion &&
       latest.get(V5_OBSERVED_JOB)?.run_attempt === run.attempt &&
       latest.get(V5_OBSERVED_JOB)?.conclusion === mac.reportedConclusion) {
