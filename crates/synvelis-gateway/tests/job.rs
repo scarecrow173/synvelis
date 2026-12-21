@@ -324,7 +324,7 @@ fn verified_media_commits_through_gate() {
     let p_digest = prepared["digest"].as_str().unwrap().to_owned();
     // Apply is an async-accepted operation — the commit gate is the
     // settle boundary it feeds.
-    accepted(
+    job_requests::accepted(
         rig.rig
             .gw
             .handle(

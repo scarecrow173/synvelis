@@ -149,7 +149,7 @@ fn job10_verified_output_then_drifted_base_conflicts() {
     let prepared = media_prepare(&mut rig, "t1", "g1", "media-1-1").unwrap();
     let proposal = prepared["proposal"].as_str().unwrap().to_owned();
     let p_digest = prepared["digest"].as_str().unwrap().to_owned();
-    accepted(
+    job_requests::accepted(
         rig.rig
             .gw
             .handle(
@@ -205,7 +205,7 @@ fn gtv004_e2e3_verified_media_commits_with_provenance() {
     let prepared = media_prepare(&mut rig, "t1", "g1", "media-1-1").unwrap();
     let proposal = prepared["proposal"].as_str().unwrap().to_owned();
     let p_digest = prepared["digest"].as_str().unwrap().to_owned();
-    accepted(
+    job_requests::accepted(
         rig.rig
             .gw
             .handle(
