@@ -13,6 +13,8 @@
 //! registration ([`register_remote`]).
 
 pub mod attachment;
+/// Verified, bounded PCM admission for monitor-only A/B audition.
+pub mod audition;
 pub mod gc;
 pub mod lookup;
 pub mod manifest;
