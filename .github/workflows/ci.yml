@@ -79,8 +79,9 @@ jobs:
           ref: ${{ github.sha }}
           persist-credentials: false
           lfs: true
+          fetch-depth: 0 # TIM-03 capability evidence records merge-base HEAD origin/main.
 
-      - name: Verify actual checkout SHA (v8)
+      - name: Verify actual checkout SHA (v9)
         id: checkout-proof
         uses: scarecrow173/actions/actions/verify-checkout@d6d1f54d19dac43678409b2626738dc922953ee1
         with:
@@ -307,6 +308,10 @@ jobs:
         shell: bash
         run: mise run test-pc-c4-l1-counted
 
+      - name: Test locked TIM-03 scheduled transport real ABI matrix
+        shell: bash
+        run: mise run test-tim03-ci-counted
+
       - name: Assert Cargo.lock unchanged
         id: lockdiff
         run: git diff --exit-code -- Cargo.lock
@@ -381,7 +386,7 @@ jobs:
           persist-credentials: false
           lfs: true
 
-      - name: Verify actual checkout SHA (v8)
+      - name: Verify actual checkout SHA (v9)
         id: checkout-proof
         uses: scarecrow173/actions/actions/verify-checkout@d6d1f54d19dac43678409b2626738dc922953ee1
         with:
@@ -517,7 +522,7 @@ jobs:
           persist-credentials: false
           lfs: true
 
-      - name: Verify actual checkout SHA (v8)
+      - name: Verify actual checkout SHA (v9)
         id: checkout-proof
         uses: scarecrow173/actions/actions/verify-checkout@d6d1f54d19dac43678409b2626738dc922953ee1
         with:
@@ -577,7 +582,7 @@ jobs:
           ref: ${{ github.sha }}
           persist-credentials: false
 
-      - name: Verify actual checkout SHA (v8)
+      - name: Verify actual checkout SHA (v9)
         id: checkout-proof
         uses: scarecrow173/actions/actions/verify-checkout@d6d1f54d19dac43678409b2626738dc922953ee1
         with:

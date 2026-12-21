@@ -440,6 +440,10 @@ node tools/run-l1-fixture-test.mjs -p synvelis-app --test tim03_l1_instrument_tr
 # 同一 production oracle binary が baseline production evidence と dynamic
 # tempo-edit evidenceをVST3/CLAP両formatでfail-closedに出力する。
 # direct endpoint API は使わない。
+[tasks.test-tim03-ci-counted]
+description = "Run and count protected TIM-03 acceptance on hosted Linux and Windows"
+run = "node tools/run-tim03-ci-counted.mjs"
+
 [tasks.test-tim03-dynamic-musical-transport]
 description = "Build the test-only TIM-03 L1 runners and run the dynamic musical transport tests"
 raw_args = true
@@ -664,7 +668,7 @@ set -euo pipefail
 test_tmp_parse ${1+"$@"}
 set -- ${TEST_TMP_ARGS[@]+"${TEST_TMP_ARGS[@]}"}
 bash tools/test-tmp.test.bash
-node --test tools/cargo-fmt-batched.test.mjs tools/run-plugin-tail-current-lock.test.mjs tools/run-pc-c4-l1-counted.test.mjs tools/document-locations.test.mjs tools/tracked-inputs.test.mjs tools/full-ci-proof.test.mjs tools/ci-issue-tracker-reconcile.test.mjs tools/ci-lane-policy.test.mjs tools/check-msrv-toolchain.test.mjs tools/ci/pr-scope.test.mjs tools/ci/scoped-nextest.test.mjs tools/ci/preflight.test.mjs tools/ci/verify-pr-fast.test.mjs ${1+"$@"}
+node --test tools/cargo-fmt-batched.test.mjs tools/run-plugin-tail-current-lock.test.mjs tools/run-pc-c4-l1-counted.test.mjs tools/run-tim03-ci-counted.test.mjs tools/document-locations.test.mjs tools/tracked-inputs.test.mjs tools/full-ci-proof.test.mjs tools/ci-issue-tracker-reconcile.test.mjs tools/ci-lane-policy.test.mjs tools/check-msrv-toolchain.test.mjs tools/ci/pr-scope.test.mjs tools/ci/scoped-nextest.test.mjs tools/ci/preflight.test.mjs tools/ci/verify-pr-fast.test.mjs ${1+"$@"}
 '''
 # Issue #167: consumer 側 reconcile 入口契約(共有 pin 単一性・mode 分離・
 # guard・入口 trigger・既存入口不変)を静的に pin する。
