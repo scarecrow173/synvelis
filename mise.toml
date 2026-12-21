@@ -400,21 +400,6 @@ set -- ${TEST_TMP_ARGS[@]+"${TEST_TMP_ARGS[@]}"}
 node tools/run-l1-fixture-test.mjs -p synvelis-app --test tim03_l1_instrument_transport -- --ignored --test-threads=1 --nocapture ${1+"$@"}
 '''
 
-# TIM-03 (#127) production musical transport slice: production composition
-# → PluginNode → real ABI test_instrument を project-owned tempo map/PPQNで
-# 検証する dedicated lane。direct endpoint API は使わない。
-[tasks.test-tim03-production-transport]
-description = "Build the test-only TIM-03 L1 runners and run the production musical transport tests"
-raw_args = true
-run = '''
-#!/usr/bin/env bash
-set -euo pipefail
-. tools/test-tmp.bash
-test_tmp_parse ${1+"$@"}
-set -- ${TEST_TMP_ARGS[@]+"${TEST_TMP_ARGS[@]}"}
-node tools/run-l1-fixture-test.mjs -p synvelis-app --test tim03_l1_production_musical_transport -- --ignored --test-threads=1 --nocapture ${1+"$@"}
-'''
-
 # TIM-03 (#127) representative dynamic musical transport refresh slice:
 # 同一 production oracle binary が baseline production evidence と dynamic
 # tempo-edit evidenceをVST3/CLAP両formatでfail-closedに出力する。
@@ -429,6 +414,30 @@ set -euo pipefail
 test_tmp_parse ${1+"$@"}
 set -- ${TEST_TMP_ARGS[@]+"${TEST_TMP_ARGS[@]}"}
 node tools/run-l1-fixture-test.mjs -p synvelis-app --test tim03_l1_production_musical_transport -- --ignored --test-threads=1 --nocapture ${1+"$@"}
+'''
+
+[tasks.test-tim03-scheduled-negative]
+description = "Run the TIM-03 scheduled negative oracle with the locked VST3/CLAP fixtures"
+raw_args = true
+run = '''
+#!/usr/bin/env bash
+set -euo pipefail
+. tools/test-tmp.bash
+test_tmp_parse ${1+"$@"}
+set -- ${TEST_TMP_ARGS[@]+"${TEST_TMP_ARGS[@]}"}
+node tools/run-l1-fixture-test.mjs -p synvelis-app --test tim03_l1_scheduled_negative -- --ignored --test-threads=1 --nocapture ${1+"$@"}
+'''
+
+[tasks.test-tim03-scheduled-plan-install]
+description = "Run the TIM-03 scheduled plan-install oracle with the locked VST3/CLAP fixtures"
+raw_args = true
+run = '''
+#!/usr/bin/env bash
+set -euo pipefail
+. tools/test-tmp.bash
+test_tmp_parse ${1+"$@"}
+set -- ${TEST_TMP_ARGS[@]+"${TEST_TMP_ARGS[@]}"}
+node tools/run-l1-fixture-test.mjs -p synvelis-app --test tim03_l1_scheduled_plan_install -- --ignored --test-threads=1 --nocapture ${1+"$@"}
 '''
 
 # TIM-03 (#127) frame/boundary/event-order matrix slice: headless exact

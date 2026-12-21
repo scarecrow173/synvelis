@@ -82,7 +82,7 @@ test 関数の退役候補はなかった。退役対象は test ではなく、
 
 | task | 判定 | 扱い |
 | --- | --- | --- |
-| `test-tim03-production-transport` | `test-tim03-dynamic-musical-transport` と command が完全一致し、dynamic 側は baseline と dynamic evidence を両方出す。入力・出力・環境の差がない。 | 現行形は退役候補。別 PR で task を削除するか、baseline test だけを選ぶ明示 filter に変える。test 関数自体は dynamic lane から CI 接続する。 |
+| `test-tim03-production-transport` | `test-tim03-dynamic-musical-transport` と command が完全一致し、dynamic 側は baseline と dynamic evidence を両方出す。入力・出力・環境の差がない。 | 重複 task を退役。test 関数自体は `mise run test-tim03-dynamic-musical-transport` から継続実行する（CI 接続は別途）。 |
 
 ## `#[ignore]` test の分類
 
@@ -122,11 +122,11 @@ test 関数の退役候補はなかった。退役対象は test ではなく、
 - stateful boundary: `vst3_stateful_boundary`、`clap_stateful_boundary`
 - transport application: `tim03_l1_vst3_transport_application`、`tim03_l1_clap_transport_application`、`tim03_l1_vst3_transport_application_above_unity`、`tim03_l1_clap_transport_application_above_unity`
 
-これらは fake plugin を使わない production composition/public seam または明示的な direct endpoint oracle である。shape probe だけを除き、unsupported/notrun row を pass と記録しない verdict 設計になっている。scheduled negative/plan install だけ canonical mise task がないため、別 PR で wrapper task を追加してから CI に接続する。現在の補助入口は次のとおりである。
+これらは fake plugin を使わない production composition/public seam または明示的な direct endpoint oracle である。shape probe だけを除き、unsupported/notrun row を pass と記録しない verdict 設計になっている。scheduled negative/plan install の canonical mise task は以下。CI 接続は別途行う。
 
 ```sh
-node tools/run-l1-fixture-test.mjs -p synvelis-app --test tim03_l1_scheduled_negative -- --ignored --test-threads=1 --nocapture
-node tools/run-l1-fixture-test.mjs -p synvelis-app --test tim03_l1_scheduled_plan_install -- --ignored --test-threads=1 --nocapture
+mise run test-tim03-scheduled-negative
+mise run test-tim03-scheduled-plan-install
 ```
 
 #### TIM-04 canonical lane — 15 件
@@ -211,11 +211,11 @@ SYNVELIS_RF64_TEST_ROOT=<canonical-scratch> cargo test --locked -p synvelis-rend
 
 cross-platform real ABI lane は接続前に Linux と Windows で実行し、失敗が残る lane は緑化済みのものから先に入れる。`test-pd-native-dock-gate` は現行 script が Windows byte-order の VST3 UID を期待するため、最初は Windows verify に入れるか、OS 別 UID 補正を同じ PR で行ってから Linux にも入れる。失敗を oracle 緩和で消さない。artifact build が重複するため、`run-l1-fixture-test.mjs` / `run-tim04.mjs` が出力する compiler-artifact provenance を流用し、format/case count が 0 にならない guard を workflow evidence に残す。60 分 timeout を超える場合は、lane を削るのではなく、実測に基づいて既存 job 内の OS 配分と timeout を調整する。
 
-`test-tim03-production-transport` はこの PR で削除するか、baseline test だけを選ぶ filter へ変える。何も変えずに両方を CI へ入れると、同じ test を同じ環境で 2 回実行する。
+`test-tim03-production-transport` は退役したため、baseline と dynamic を含む単一の `test-tim03-dynamic-musical-transport` を接続する。
 
 ### PR案 C: current lock artifact provisioning と manual wrapper を整える
 
-`tim03_l1_scheduled_negative` / `tim03_l1_scheduled_plan_install` に canonical mise task を追加する。`plugin_tail_l1`、`vstpreset_io`、`tim04_offline_export_l1/tail_gate` については、hard-coded RF revision をやめ、`Cargo.lock` の current revision から artifact を構築して SHA receipt を生成する harness を作る。`tail_gate::` を skip している現行 offline lane と別に、tail gate 専用 lane を作ってから PR案 B の real ABI 群へ加える。
+追加済みの `test-tim03-scheduled-negative` / `test-tim03-scheduled-plan-install` で既存 oracle を実行する。`plugin_tail_l1`、`vstpreset_io`、`tim04_offline_export_l1/tail_gate` については、hard-coded RF revision をやめ、`Cargo.lock` の current revision から artifact を構築して SHA receipt を生成する harness を作る。`tail_gate::` を skip している現行 offline lane と別に、tail gate 専用 lane を作ってから PR案 B の real ABI 群へ加える。
 
 大容量 WAV/RF64、Credential Manager、real-window fixture generator には、それぞれ `manual` と分かる mise wrapper を追加してよい。ただし wrapper を作っても CI には接続しない。direct command は canonical wrapper ができるまでの診断入口であり、完了証拠には使わない。
 
