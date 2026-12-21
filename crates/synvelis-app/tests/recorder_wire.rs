@@ -22,6 +22,7 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 
 use ruviform_audio_core::device::{
     BufferSize, DEVICE_CLOCK_TIMEBASE, Device, DeviceError, DeviceId, DeviceResult,
@@ -39,6 +40,10 @@ use ruviform_ui::{
 };
 
 use synvelis_app::{AppService, SynvelisApp};
+use synvelis_player::{
+    MonitorRoute, MonitorRtNodeConfig, MonitorRtSchedule, MonitorRtSegment,
+    monitor_rt::output::MonitorOutputCallback,
+};
 use synvelis_project::{
     ProjectOp, SessionFrame, SessionRange, SourceFrame, SourceId, SourceRange, SourceState, TakeId,
 };
@@ -759,6 +764,168 @@ fn recorder_wire_full_lifecycle_headless() {
         "syn.recorder.mark_take_verified",
         json!({ "take_id": take_id }),
     );
+}
+
+const CAPTURE_BLOCK: usize = 128;
+
+fn install_capture_monitor(
+    f: &Fixture,
+    track: synvelis_project::TrackId,
+    clock: synvelis_project::ClockEpochId,
+    enabled: bool,
+) -> MonitorOutputCallback {
+    let mut service = f.svc.borrow_mut();
+    let app = service.app_mut();
+    app.op_monitoring_set(&json!({
+        "track": track.to_tagged(),
+        "monitor": "auto",
+        "arm": "on",
+        "input_output_ready": true,
+    }))
+    .unwrap();
+    let output = app
+        .install_monitor_output(
+            clock,
+            MonitorRtNodeConfig {
+                format: AudioFormat {
+                    sample_rate: SampleRate::new(RATE).unwrap(),
+                    layout: ChannelLayout::Stereo,
+                    sample_format: SampleFormat::F32,
+                },
+                max_block_frames: CAPTURE_BLOCK,
+                ramp_frames: 0,
+                control_capacity: 4,
+            },
+        )
+        .unwrap();
+    app.op_monitoring_session(&json!({
+        "action": "start",
+        "transport_start": 0,
+        "stop": 3840,
+        "sample_rate": RATE,
+        "metronome": enabled,
+    }))
+    .unwrap();
+    app.op_monitoring_transport(&json!({"action": "play"}))
+        .unwrap();
+    output
+}
+
+/// Run the actual monitor callback and raw recorder in the same App owner.
+fn capture_with_monitor_clicks(enabled: bool) -> Vec<u8> {
+    let label = if enabled { "click-on" } else { "click-off" };
+    let dir = tmp_dir(label);
+    let staging = dir.join("staging");
+    std::fs::create_dir(&staging).unwrap();
+    let mut f = fixture();
+    project_new(&mut f, &dir);
+    seed_substrate(&f);
+    let (track, clock) = with_live(&f, |project| {
+        (
+            *project.tracks.keys().next().unwrap(),
+            *project.clock_epochs.keys().next().unwrap(),
+        )
+    });
+    apply_project(&f, ProjectOp::AddTrackStrip { track_id: track });
+    let device = inject_device(&f, 2);
+    let mut output = install_capture_monitor(&f, track, clock, enabled);
+
+    let lane = first_lane(&f);
+    ok(
+        &mut f.rt,
+        "syn.recorder.start",
+        start_params(lane, &staging),
+    );
+    let route = MonitorRtSchedule::tile(
+        0,
+        u32::try_from(CAPTURE_BLOCK).unwrap(),
+        &[MonitorRtSegment::new(
+            0,
+            u32::try_from(CAPTURE_BLOCK).unwrap(),
+            MonitorRoute::Playback,
+        )],
+        CAPTURE_BLOCK,
+    )
+    .unwrap();
+    let queued = f
+        .svc
+        .borrow_mut()
+        .app_mut()
+        .queue_monitor_output(clock, 0, route)
+        .unwrap();
+    assert_eq!(queued.cue_queued, enabled);
+
+    let master = [[0.25_f32; CAPTURE_BLOCK], [-0.125; CAPTURE_BLOCK]];
+    let pcm = MockPcm { seed: 7 };
+    let capture: [[f32; CAPTURE_BLOCK]; 2] = std::array::from_fn(|channel| {
+        std::array::from_fn(|sample| {
+            pcm.sample(
+                u64::try_from(sample).unwrap(),
+                u32::try_from(channel).unwrap(),
+            )
+        })
+    });
+    let mut left = [0.0; CAPTURE_BLOCK];
+    let mut right = [0.0; CAPTURE_BLOCK];
+    output
+        .process(
+            &[&master[0], &master[1]],
+            &[&capture[0], &capture[1]],
+            &mut [&mut left, &mut right],
+        )
+        .unwrap();
+    if enabled {
+        assert_eq!((left[0], right[0]), (0.375, 0.0));
+    } else {
+        assert_eq!(left, master[0]);
+        assert_eq!(right, master[1]);
+    }
+    device
+        .stream(0)
+        .lock()
+        .unwrap()
+        .deliver(u32::try_from(CAPTURE_BLOCK).unwrap());
+    let pumped = ok(&mut f.rt, "syn.recorder.pump", json!({}));
+    assert_eq!(pumped["faulted"], false);
+    let stopped = ok(&mut f.rt, "syn.recorder.stop", json!({}));
+    assert_eq!(stopped["finalized"], 1);
+
+    let session = std::fs::read_dir(&staging)
+        .unwrap()
+        .map(Result::unwrap)
+        .find(|entry| entry.path().is_dir())
+        .unwrap()
+        .path();
+    let media = std::fs::read(session.join("streams/stream-0000.pcm")).unwrap();
+    let receipt: Value = serde_json::from_slice(
+        &std::fs::read(session.join("streams/stream-0000.finalized.json")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(receipt["source_frames"], CAPTURE_BLOCK);
+    assert_eq!(receipt["media_byte_len"], CAPTURE_BLOCK * size_of::<f32>());
+    let expected: Vec<_> = capture[0]
+        .iter()
+        .flat_map(|sample| sample.to_le_bytes())
+        .collect();
+    assert_eq!(
+        media, expected,
+        "raw capture is channel zero, not monitor PCM"
+    );
+    assert_eq!(
+        receipt["verified_sha256"],
+        format!("sha256:{:x}", Sha256::digest(&expected)),
+    );
+    drop(output);
+    drop(f);
+    std::fs::remove_dir_all(&dir).unwrap();
+    media
+}
+
+#[test]
+fn metronome_changes_monitor_but_not_finalized_raw_capture_bytes() {
+    let disabled = capture_with_monitor_clicks(false);
+    let enabled = capture_with_monitor_clicks(true);
+    assert_eq!(disabled, enabled);
 }
 
 /// device error callback → `FaultLatch` → `syn.recorder.pump` の
