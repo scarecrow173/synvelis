@@ -4,7 +4,7 @@ import { localTestSize, readPreflightChanges } from "./preflight.mjs";
 const pinned = "a".repeat(40);
 const raw = (list, kind = "M", from = "100644", to = "100644") => list.split("\0").filter(Boolean)
   .map(path => `:${from} ${to} aaaaaaa bbbbbbb ${kind}\0${path}\0`).join("");
-const git = (paths, untracked, base = pinned, { index = "", worktree = "", typeChanges = false } = {}) => (_, args) => {
+const git = (paths, untracked, base = pinned, { index = "", worktree = "", baseIndex, typeChanges = false } = {}) => (_, args) => {
   switch (args[0]) {
     case "merge-base": return base + "\n";
     case "diff":
@@ -12,6 +12,7 @@ const git = (paths, untracked, base = pinned, { index = "", worktree = "", typeC
       if (args.at(-2) === "HEAD") { assert.ok(args.includes("--cached")); return index; }
       if (args.at(-2) === "--no-ext-diff") { assert.ok(!args.includes("--cached")); return worktree; }
       assert.equal(args.at(-2), pinned);
+      if (args.includes("--cached") && baseIndex !== undefined) return baseIndex;
       return raw(args.includes("--cached") ? paths.replace("crates/a/src/lib.rs", "crates/c/src/lib.rs") : paths,
         typeChanges ? "T" : "M", typeChanges ? "120000" : "100644");
     case "ls-files": assert.ok(args.includes("--exclude-standard")); return untracked;
@@ -71,4 +72,16 @@ test("local non-regular source and tracked Git type changes never get adaptive s
   const file = "crates/a/src/link.rs\0";
   assert.equal(readPreflightChanges({exec: git("", file), inspect: () => "other"}).mode, "full");
   assert.equal(readPreflightChanges({exec: git(file, "", pinned, {typeChanges: true}), inspect}).mode, "full");
+});
+
+test("an already committed PR deletion cannot be masked by an ignored recreation", () => {
+  const path = "crates/a/src/committed.rs";
+  const exec = git("", "", pinned, { baseIndex: raw(path, "D", "100644", "000000") });
+  const blocked = readPreflightChanges({exec, inspect});
+  assert.equal(blocked.blocked, true);
+  assert.deepEqual(blocked.paths, [path]);
+  assert.match(blocked.reason, /paths removed from the PR index/);
+  const absent = readPreflightChanges({exec, inspect: () => "missing"});
+  assert.notEqual(absent.blocked, true);
+  assert.equal(absent.mode, "full");
 });

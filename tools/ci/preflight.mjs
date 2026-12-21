@@ -59,6 +59,10 @@ function worktreeKind(path) {
   }
 }
 
+function blockedPaths(paths, reason) {
+  return { mode: "full", paths: [...new Set(paths)].sort(), blocked: true, reason };
+}
+
 export function readPreflightChanges({ exec = command, inspect = worktreeKind } = {}) {
   const changes = (...args) => rawChanges(exec("git", ["diff", "--raw", "-z", "--no-renames", "--no-ext-diff", ...args, "--"]));
   let added;
@@ -72,15 +76,21 @@ export function readPreflightChanges({ exec = command, inspect = worktreeKind } 
     const localPaths = new Set([...worktree.map(change => change.path), ...added]);
     const conflicts = index.filter(change => localPaths.has(change.path) ||
       (change.deleted && inspect(change.path) !== "missing")).map(change => change.path);
-    if (conflicts.length) return { mode: "full", paths: [...new Set(conflicts)].sort(), blocked: true,
-      reason: "staged paths differ from the working tree; reconcile them before preflight" };
+    if (conflicts.length) return blockedPaths(conflicts, "staged paths differ from the working tree; reconcile them before preflight");
   } catch {
     return { mode: "full", paths: [], blocked: true, reason: "cannot compare staged and working-tree bytes" };
   }
   try {
     const base = exec("git", ["merge-base", "HEAD", "refs/remotes/origin/main"], { optional: true })?.trim();
     if (!validSha(base ?? "")) return { mode: "full", paths: [], reason: "missing origin/main ancestry" };
-    const tracked = [...changes(base), ...changes("--cached", base)];
+    const againstBaseIndex = changes("--cached", base);
+    // A deletion can already be committed on the branch and hence absent
+    // from index-vs-HEAD. Ignored recreated bytes still mask the PR deletion.
+    const recreated = againstBaseIndex.filter(change => change.deleted && inspect(change.path) !== "missing")
+      .map(change => change.path);
+    if (recreated.length) return blockedPaths(recreated,
+      "paths removed from the PR index still exist in the working tree; reconcile them before preflight");
+    const tracked = [...changes(base), ...againstBaseIndex];
     const paths = [...new Set([...tracked.map(change => change.path), ...added])].sort();
     const adaptive = paths.length > 0 && tracked.every(change => change.ordinary) &&
       paths.every(path => rustCandidate(path) && inspect(path) === "file");
