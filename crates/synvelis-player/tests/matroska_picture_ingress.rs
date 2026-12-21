@@ -1,4 +1,4 @@
-//! Native, uncompressed Matroska wire fixture; no VideoFrame injection.
+//! Native, uncompressed Matroska wire fixture; no `VideoFrame` injection.
 //! Two video tracks have nonconsecutive track numbers (2, 7). The chosen
 //! native I420 track uses BT.709 full range, progressive 2x2 pictures,
 //! 1 ms container ticks, 200 ms cluster origin and 40 ms frame spacing.
