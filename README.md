@@ -125,3 +125,5 @@ mise run setup
 **ライセンスは未決定です。** 現時点で本リポジトリに`LICENSE`ファイルはありません。公開・再利用・再配布に関する条件は、ライセンス決定後に明記します。
 
 「Synvelis」は *Synthesis*（合成・創造）と *Visibility*（可視性）を組み合わせる意図で採用したプロジェクト名です。商標・類似名称・ドメインの調査は完了していません。
+
+<!-- Disposable PR docs qualification marker. -->
