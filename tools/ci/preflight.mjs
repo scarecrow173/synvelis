@@ -29,16 +29,49 @@ function nullPaths(text) {
   return paths;
 }
 
-export function readPreflightChanges({ exec = command } = {}) {
+const ordinaryMode = new Set(["000000", "100644", "100755"]);
+
+function rawChanges(text) {
+  if (!text) return [];
+  if (!text.endsWith("\0")) throw new Error("incomplete raw Git diff");
+  const pairs = text.slice(0, -1).split("\0");
+  if (pairs.length % 2 !== 0 || pairs.length > 4000) throw new Error("invalid raw Git diff");
+  const changes = [];
+  const seen = new Set();
+  for (let i = 0; i < pairs.length; i += 2) {
+    const m = /^:([0-7]{6}) ([0-7]{6}) [0-9a-f]+ [0-9a-f]+ ([ADMT])$/u.exec(pairs[i]);
+    const path = pairs[i + 1];
+    if (!m || !validPath(path) || seen.has(path)) throw new Error("unsupported Git mode, status or path");
+    seen.add(path);
+    changes.push({ path, deleted: m[3] === "D", ordinary: ordinaryMode.has(m[1]) && ordinaryMode.has(m[2]) });
+  }
+  return changes;
+}
+
+function worktreeKind(path) {
+  const file = join(root, path);
+  try {
+    const stat = lstatSync(file);
+    return stat.isFile() && realpathSync(file) === resolve(realpathSync(root), path) ? "file" : "other";
+  } catch (error) {
+    if (error.code === "ENOENT") return "missing";
+    throw error;
+  }
+}
+
+export function readPreflightChanges({ exec = command, inspect = worktreeKind } = {}) {
+  const changes = (...args) => rawChanges(exec("git", ["diff", "--raw", "-z", "--no-renames", "--no-ext-diff", ...args, "--"]));
   let added;
   try {
-    // Cargo tests the worktree. Refuse staged paths whose bytes differ from it,
-    // including a staged deletion followed by an untracked recreation.
-    const index = nullPaths(exec("git", ["diff", "--cached", "--name-only", "-z", "--no-renames", "HEAD", "--"]));
-    const worktree = nullPaths(exec("git", ["diff", "--name-only", "-z", "--no-renames", "--"]));
+    // Cargo tests the worktree. Refuse staged paths whose bytes differ from it.
+    // Ask the filesystem about staged deletions: ignored recreations will not
+    // appear in either `git diff` or `git ls-files --others --exclude-standard`.
+    const index = changes("--cached", "HEAD");
+    const worktree = changes();
     added = nullPaths(exec("git", ["ls-files", "--others", "--exclude-standard", "-z"]));
-    const localPaths = new Set([...worktree, ...added]);
-    const conflicts = index.filter(path => localPaths.has(path));
+    const localPaths = new Set([...worktree.map(change => change.path), ...added]);
+    const conflicts = index.filter(change => localPaths.has(change.path) ||
+      (change.deleted && inspect(change.path) !== "missing")).map(change => change.path);
     if (conflicts.length) return { mode: "full", paths: [...new Set(conflicts)].sort(), blocked: true,
       reason: "staged paths differ from the working tree; reconcile them before preflight" };
   } catch {
@@ -47,10 +80,11 @@ export function readPreflightChanges({ exec = command } = {}) {
   try {
     const base = exec("git", ["merge-base", "HEAD", "refs/remotes/origin/main"], { optional: true })?.trim();
     if (!validSha(base ?? "")) return { mode: "full", paths: [], reason: "missing origin/main ancestry" };
-    const tracked = nullPaths(exec("git", ["diff", "--name-only", "-z", "--no-renames", base, "--"]));
-    const staged = nullPaths(exec("git", ["diff", "--cached", "--name-only", "-z", "--no-renames", base, "--"]));
-    const paths = [...new Set([...tracked, ...staged, ...added])].sort();
-    return { base, paths, mode: paths.length && paths.every(rustCandidate) ? "adaptive" : "full",
+    const tracked = [...changes(base), ...changes("--cached", base)];
+    const paths = [...new Set([...tracked.map(change => change.path), ...added])].sort();
+    const adaptive = paths.length > 0 && tracked.every(change => change.ordinary) &&
+      paths.every(path => rustCandidate(path) && inspect(path) === "file");
+    return { base, paths, mode: adaptive ? "adaptive" : "full",
       reason: "worktree (including staged/untracked source) versus local origin/main merge base" };
   } catch {
     return { mode: "full", paths: [], reason: "incomplete or ambiguous file coverage" };
@@ -123,9 +157,11 @@ export function preflight({ planOnly = false } = {}) {
   try { estimate = advisory(changes); } catch { estimate = { status: "NotRun", reason: "local estimate unavailable" }; }
   console.log("Preflight scope " + JSON.stringify({ ...scope, base: changes.base ?? null, testSize: estimate }));
   if (estimate.warning) console.warn("Test size advisory only: if needed, explain the new coverage in your PR.");
-  if (!planOnly) runPrVerification({
-    mode: scope.mode, packages: scope.packages, profile: process.env.MISE_ENV === "ci" ? "ci" : undefined,
-  });
+  if (!planOnly) {
+    if (scope.mode === "full") process.stdout.write(command("mise", ["run", "test-ci-inputs"]));
+    runPrVerification({ mode: scope.mode, packages: scope.packages,
+      profile: process.env.MISE_ENV === "ci" ? "ci" : undefined });
+  }
   return { scope, estimate };
 }
 
