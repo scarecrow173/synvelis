@@ -1,6 +1,6 @@
 //! Bounded non-RT ingress for verified uncompressed Matroska picture bytes.
 //! A resolver must bind an actual container track; a project ordinal is not
-//! evidence of a Matroska TrackNumber or TrackUID.
+//! evidence of a Matroska `TrackNumber` or `TrackUID`.
 
 use std::{
     path::Path,
@@ -17,9 +17,9 @@ use crate::blob::{BlobSnapshotError, read_blob_snapshot};
 /// Explicit container identity, not the Project's stream ordinal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MatroskaTrackPin {
-    /// Matroska's one-based TrackNumber.
+    /// Matroska's one-based `TrackNumber`.
     pub number: u32,
-    /// The persistent Matroska TrackUID expected on that exact track.
+    /// The persistent Matroska `TrackUID` expected on that exact track.
     pub uid: u64,
 }
 
