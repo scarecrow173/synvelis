@@ -416,7 +416,10 @@ fn app_selected_audition_queues_then_copies_the_exact_matched_tile() {
     let before = snapshot(&f);
     let original = material.samples.clone();
     let mut outputs = Vec::new();
-    for (sequence, side) in [CompareSide::Left, CompareSide::Right].into_iter().enumerate() {
+    for (sequence, side) in [CompareSide::Left, CompareSide::Right]
+        .into_iter()
+        .enumerate()
+    {
         let selection = MonitorAuditionBasis::default();
         let source = material.selected(&f, side, &selection);
         let tile = MonitorAuditionTile {
@@ -437,7 +440,9 @@ fn app_selected_audition_queues_then_copies_the_exact_matched_tile() {
         assert!(block.receipt().is_none());
         let mut pcm = [[0.0_f32; FRAMES]; 2];
         let [left, right] = &mut pcm;
-        let receipt = callback.process_audition(&block, &mut [left, right]).unwrap();
+        let receipt = callback
+            .process_audition(&block, &mut [left, right])
+            .unwrap();
         assert_eq!(receipt.sequence, tile.sequence);
         assert_eq!(receipt.frames, FRAMES);
         assert_eq!(block.receipt(), Some(receipt));
@@ -479,7 +484,12 @@ fn app_pending_audition_is_silent_when_authoring_retires_its_revision() {
         frames: FRAMES,
     };
     let block = f.app.submit_monitor_audition(&source, tile).unwrap();
-    apply_op(&mut f.app, ProjectOp::AddTrack { name: "edit".into() });
+    apply_op(
+        &mut f.app,
+        ProjectOp::AddTrack {
+            name: "edit".into(),
+        },
+    );
     assert!(matches!(
         f.app.submit_monitor_audition(&source, tile),
         Err(MonitorAuditionSubmissionError::Inactive)

@@ -259,10 +259,7 @@ impl MonitorOutputCallback {
     fn live_audition(&self, block: &MonitorAuditionBlock) -> bool {
         self.live.load(Ordering::Acquire)
             && self.status.audition_active.load(Ordering::Acquire) == block.tag
-            && block
-                .guards
-                .as_ref()
-                .is_none_or(AuditionGuards::is_live)
+            && block.guards.as_ref().is_none_or(AuditionGuards::is_live)
     }
 
     fn process_audition_inner(

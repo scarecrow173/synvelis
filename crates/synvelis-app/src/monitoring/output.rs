@@ -11,8 +11,9 @@ use synvelis_player::{
     monitor_rt::{
         cue::{CueError, CuePlan},
         output::{
-            MonitorAuditionBasis, MonitorAuditionBlock, MonitorAuditionError, MonitorAuditionPermit,
-            MonitorOutputCallback, MonitorOutputControl, MonitorOutputError, prepare_monitor_output,
+            MonitorAuditionBasis, MonitorAuditionBlock, MonitorAuditionError,
+            MonitorAuditionPermit, MonitorOutputCallback, MonitorOutputControl, MonitorOutputError,
+            prepare_monitor_output,
         },
     },
 };
@@ -526,7 +527,9 @@ impl SynvelisApp {
         if tile.frames == 0 || tile.frames > output.max_block_frames || end > window.frames {
             return Err(MonitorAuditionSubmissionError::OutsideWindow);
         }
-        let planes = source.monitor_planes().map(|plane| plane[offset..end].into());
+        let planes = source
+            .monitor_planes()
+            .map(|plane| plane[offset..end].into());
         output
             .control
             .queue_revision_guarded_audition_block(tile.sequence, planes, guards, revision)
