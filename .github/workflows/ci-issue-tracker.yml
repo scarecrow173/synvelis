@@ -37,7 +37,7 @@ jobs:
     steps:
       - name: Track Full CI failures
         id: shared-tracker
-        uses: scarecrow173/actions/actions/track-ci@5329c6c8ba7504f4b2f6ce01c34c67d065927859
+        uses: scarecrow173/actions/actions/track-ci@a48f77b2d52321713454f1263595dcd716e7af11
         with:
           workflow-name: ci
           issue-subject: Full CI

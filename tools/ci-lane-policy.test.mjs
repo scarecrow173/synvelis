@@ -143,7 +143,7 @@ describe("CI workflow: Linux-only shared lint with native OS-L1 coverage", () =>
   });
 
   it("uses the shared locked toolchain once and only canonical main verification can seed", () => {
-    const version = "4306e6ff4d7f68609bf17043da444ee01bf32043";
+    const version = "a48f77b2d52321713454f1263595dcd716e7af11";
     const saveMain = "${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' }}";
     const load = name => readFileSync(new URL("../.github/workflows/" + name, import.meta.url), "utf8");
     for (const [id, yaml, guard, writer] of [
@@ -184,8 +184,8 @@ describe("CI workflow: Linux-only shared lint with native OS-L1 coverage", () =>
 
   it("uses shared compiler and dependency access; audits remain explicit in the Linux verify leg", () => {
     const v = job("verify");
-    const compilerPin = "eef6c516ba96260b43d04e9ddf339a047ac5e86e";
-    const dependencyPin = "fee0a5bca68ead552d78fdd805e328aa23a7ab87";
+    const compilerPin = "a48f77b2d52321713454f1263595dcd716e7af11";
+    const dependencyPin = "a48f77b2d52321713454f1263595dcd716e7af11";
     for (const [id, mode] of [["verify", "auto"], ["verify-macos", "auto"], ["gw10-verify", "read-only"]]) {
       const block = job(id);
       assert.ok(block.includes("uses: scarecrow173/actions/actions/compiler-cache@" + compilerPin), id);
