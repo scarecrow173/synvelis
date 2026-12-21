@@ -96,7 +96,7 @@ jobs:
 
       - name: Verify shared Ruviform dependency contract
         id: dep-access
-        uses: scarecrow173/actions/actions/ruviform-dep-access@eef6c516ba96260b43d04e9ddf339a047ac5e86e
+        uses: scarecrow173/actions/actions/ruviform-dep-access@fee0a5bca68ead552d78fdd805e328aa23a7ab87
         with:
           deploy_key: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && secrets.CROSS_REPO_DEPLOY_KEY || '' }}
           verify_lockfile: 'true'
@@ -342,7 +342,7 @@ jobs:
 
       - name: Verify shared Ruviform dependency contract
         id: dep-access
-        uses: scarecrow173/actions/actions/ruviform-dep-access@eef6c516ba96260b43d04e9ddf339a047ac5e86e
+        uses: scarecrow173/actions/actions/ruviform-dep-access@fee0a5bca68ead552d78fdd805e328aa23a7ab87
         with:
           deploy_key: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && secrets.CROSS_REPO_DEPLOY_KEY || '' }}
           verify_lockfile: 'true'
@@ -478,7 +478,7 @@ jobs:
 
       - name: Verify shared Ruviform dependency contract
         id: dep-access
-        uses: scarecrow173/actions/actions/ruviform-dep-access@eef6c516ba96260b43d04e9ddf339a047ac5e86e
+        uses: scarecrow173/actions/actions/ruviform-dep-access@fee0a5bca68ead552d78fdd805e328aa23a7ab87
         with:
           deploy_key: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && secrets.CROSS_REPO_DEPLOY_KEY || '' }}
           verify_lockfile: 'true'
@@ -539,7 +539,7 @@ jobs:
 
       - name: Verify shared Ruviform dependency contract
         id: dep-access
-        uses: scarecrow173/actions/actions/ruviform-dep-access@eef6c516ba96260b43d04e9ddf339a047ac5e86e
+        uses: scarecrow173/actions/actions/ruviform-dep-access@fee0a5bca68ead552d78fdd805e328aa23a7ab87
         with:
           deploy_key: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && secrets.CROSS_REPO_DEPLOY_KEY || '' }}
           verify_lockfile: 'true'

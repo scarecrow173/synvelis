@@ -185,16 +185,17 @@ describe("CI workflow: Linux-only shared lint with native OS-L1 coverage", () =>
 
   it("uses shared compiler and dependency access; audits remain explicit in the Linux verify leg", () => {
     const v = job("verify");
-    const pin = "eef6c516ba96260b43d04e9ddf339a047ac5e86e";
+    const compilerPin = "eef6c516ba96260b43d04e9ddf339a047ac5e86e";
+    const dependencyPin = "fee0a5bca68ead552d78fdd805e328aa23a7ab87";
     for (const [id, mode] of [["verify", "auto"], ["verify-macos", "auto"], ["gw10-verify", "read-only"]]) {
       const block = job(id);
-      assert.ok(block.includes("uses: scarecrow173/actions/actions/compiler-cache@" + pin), id);
+      assert.ok(block.includes("uses: scarecrow173/actions/actions/compiler-cache@" + compilerPin), id);
       assert.ok(block.includes("          mode: " + mode + "\n"), id);
       assert.match(block, /^          namespace: synvelis-v1-\$\{\{ runner\.os \}\}$/m, id);
     }
     for (const id of ["verify", "verify-macos", "gw10-verify", "msrv-verify"]) {
       const block = job(id);
-      assert.ok(block.includes("scarecrow173/actions/actions/ruviform-dep-access@" + pin), id);
+      assert.ok(block.includes("scarecrow173/actions/actions/ruviform-dep-access@" + dependencyPin), id);
       assert.match(block, /^          deploy_key: \$\{\{ github\.event_name == 'workflow_dispatch' && github\.ref == 'refs\/heads\/main' && secrets\.CROSS_REPO_DEPLOY_KEY \|\| '' \}\}$/m, id);
       assert.match(block, /^          verify_lockfile: 'true'$/m, id);
     }
