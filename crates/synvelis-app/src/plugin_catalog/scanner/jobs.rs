@@ -261,7 +261,7 @@ pub(in crate::plugin_catalog) fn scan_cancellation_relay(
     let relay_probe = runtime_cancelled.clone();
     let relay_cancelled = Arc::clone(cancelled);
     let relay = CancelRelay::start("synvelis-plugin-scan-cancel", relay_probe, move || {
-        relay_cancelled.store(true, Ordering::Release)
+        relay_cancelled.store(true, Ordering::Release);
     })
     .map_err(|_| ErrorBody::new(codes::WORKER_FAILED, "scan cancellation relay unavailable"))?;
     // Keep the worker's first cancellation observation synchronous also
