@@ -16,7 +16,7 @@ name: ci
 # 選択実行(classify job・tools/ci-impact.mjs・lane `if:`・
 # CI_SELECTIVE_DISABLE・shadow/selective mode)は撤去し、全 lane を全
 # trigger で毎回実行する。集約ジョブは置かず、各 job が checkout を照合する。
-# Packed v5: required Linux/Windows stages retain their concrete checks; macOS is observed.
+# Packed v6: required Linux/Windows stages retain their concrete checks; macOS is observed.
 # Issue #145 受入: main-checkstatus ruleset は disabled(2026-11-06
 # rulesets API で required_status_checks 実効 0 を実測) — #365 決定6
 # の前提(required が残る間 trigger を止めない)が解除済みのため、
@@ -80,15 +80,15 @@ jobs:
           persist-credentials: false
           lfs: true
 
-      - name: Verify actual checkout SHA (v5)
+      - name: Verify actual checkout SHA (v6)
         id: checkout-proof
-        uses: scarecrow173/actions/actions/verify-checkout@a48f77b2d52321713454f1263595dcd716e7af11
+        uses: scarecrow173/actions/actions/verify-checkout@d6d1f54d19dac43678409b2626738dc922953ee1
         with:
           expected-sha: ${{ inputs.expected_sha }}
           expected-case-insensitive: 'true'
 
       - name: Set up locked CI tools
-        uses: scarecrow173/actions/actions/setup-ci-toolchain@a48f77b2d52321713454f1263595dcd716e7af11
+        uses: scarecrow173/actions/actions/setup-ci-toolchain@d6d1f54d19dac43678409b2626738dc922953ee1
         with:
           tools: ${{ matrix.os == 'ubuntu-latest' && 'rust sccache git-lfs node prek actionlint cargo-nextest cargo-machete' || 'rust sccache git-lfs node' }}
           mise_version: 2026.12.13
@@ -96,14 +96,14 @@ jobs:
 
       - name: Verify shared Ruviform dependency contract
         id: dep-access
-        uses: scarecrow173/actions/actions/ruviform-dep-access@a48f77b2d52321713454f1263595dcd716e7af11
+        uses: scarecrow173/actions/actions/ruviform-dep-access@d6d1f54d19dac43678409b2626738dc922953ee1
         with:
           deploy_key: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && secrets.CROSS_REPO_DEPLOY_KEY || '' }}
           verify_lockfile: 'true'
 
       - name: Start compiler cache
         if: vars.CI_SCCACHE_DISABLE != '1'
-        uses: scarecrow173/actions/actions/compiler-cache@a48f77b2d52321713454f1263595dcd716e7af11
+        uses: scarecrow173/actions/actions/compiler-cache@d6d1f54d19dac43678409b2626738dc922953ee1
         with:
           namespace: synvelis-v1-${{ runner.os }}
           mode: auto
@@ -267,7 +267,7 @@ jobs:
       - name: Record Rust build audit
         if: always() && matrix.os == 'ubuntu-latest'
         continue-on-error: true
-        uses: scarecrow173/actions/actions/summarize-build-audit@a48f77b2d52321713454f1263595dcd716e7af11
+        uses: scarecrow173/actions/actions/summarize-build-audit@d6d1f54d19dac43678409b2626738dc922953ee1
 
       - name: Upload Cargo timing report
         if: always() && matrix.os == 'ubuntu-latest'
@@ -329,15 +329,15 @@ jobs:
           persist-credentials: false
           lfs: true
 
-      - name: Verify actual checkout SHA (v5)
+      - name: Verify actual checkout SHA (v6)
         id: checkout-proof
-        uses: scarecrow173/actions/actions/verify-checkout@a48f77b2d52321713454f1263595dcd716e7af11
+        uses: scarecrow173/actions/actions/verify-checkout@d6d1f54d19dac43678409b2626738dc922953ee1
         with:
           expected-sha: ${{ inputs.expected_sha }}
           expected-case-insensitive: 'true'
 
       - name: Set up locked CI tools
-        uses: scarecrow173/actions/actions/setup-ci-toolchain@a48f77b2d52321713454f1263595dcd716e7af11
+        uses: scarecrow173/actions/actions/setup-ci-toolchain@d6d1f54d19dac43678409b2626738dc922953ee1
         with:
           tools: rust sccache git-lfs node
           mise_version: 2026.12.13
@@ -345,14 +345,14 @@ jobs:
 
       - name: Verify shared Ruviform dependency contract
         id: dep-access
-        uses: scarecrow173/actions/actions/ruviform-dep-access@a48f77b2d52321713454f1263595dcd716e7af11
+        uses: scarecrow173/actions/actions/ruviform-dep-access@d6d1f54d19dac43678409b2626738dc922953ee1
         with:
           deploy_key: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && secrets.CROSS_REPO_DEPLOY_KEY || '' }}
           verify_lockfile: 'true'
 
       - name: Start compiler cache
         if: vars.CI_SCCACHE_DISABLE != '1'
-        uses: scarecrow173/actions/actions/compiler-cache@a48f77b2d52321713454f1263595dcd716e7af11
+        uses: scarecrow173/actions/actions/compiler-cache@d6d1f54d19dac43678409b2626738dc922953ee1
         with:
           namespace: synvelis-v1-${{ runner.os }}
           mode: auto
@@ -465,15 +465,15 @@ jobs:
           persist-credentials: false
           lfs: true
 
-      - name: Verify actual checkout SHA (v5)
+      - name: Verify actual checkout SHA (v6)
         id: checkout-proof
-        uses: scarecrow173/actions/actions/verify-checkout@a48f77b2d52321713454f1263595dcd716e7af11
+        uses: scarecrow173/actions/actions/verify-checkout@d6d1f54d19dac43678409b2626738dc922953ee1
         with:
           expected-sha: ${{ inputs.expected_sha }}
           expected-case-insensitive: 'true'
 
       - name: Set up locked CI tools
-        uses: scarecrow173/actions/actions/setup-ci-toolchain@a48f77b2d52321713454f1263595dcd716e7af11
+        uses: scarecrow173/actions/actions/setup-ci-toolchain@d6d1f54d19dac43678409b2626738dc922953ee1
         with:
           tools: rust sccache git-lfs
           mise_version: 2026.12.13
@@ -481,14 +481,14 @@ jobs:
 
       - name: Verify shared Ruviform dependency contract
         id: dep-access
-        uses: scarecrow173/actions/actions/ruviform-dep-access@a48f77b2d52321713454f1263595dcd716e7af11
+        uses: scarecrow173/actions/actions/ruviform-dep-access@d6d1f54d19dac43678409b2626738dc922953ee1
         with:
           deploy_key: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && secrets.CROSS_REPO_DEPLOY_KEY || '' }}
           verify_lockfile: 'true'
 
       - name: Start compiler cache
         if: vars.CI_SCCACHE_DISABLE != '1'
-        uses: scarecrow173/actions/actions/compiler-cache@a48f77b2d52321713454f1263595dcd716e7af11
+        uses: scarecrow173/actions/actions/compiler-cache@d6d1f54d19dac43678409b2626738dc922953ee1
         with:
           namespace: synvelis-v1-${{ runner.os }}
           mode: read-only
@@ -525,15 +525,15 @@ jobs:
           ref: ${{ github.sha }}
           persist-credentials: false
 
-      - name: Verify actual checkout SHA (v5)
+      - name: Verify actual checkout SHA (v6)
         id: checkout-proof
-        uses: scarecrow173/actions/actions/verify-checkout@a48f77b2d52321713454f1263595dcd716e7af11
+        uses: scarecrow173/actions/actions/verify-checkout@d6d1f54d19dac43678409b2626738dc922953ee1
         with:
           expected-sha: ${{ inputs.expected_sha }}
           expected-case-insensitive: 'true'
 
       - name: Set up locked CI tools
-        uses: scarecrow173/actions/actions/setup-ci-toolchain@a48f77b2d52321713454f1263595dcd716e7af11
+        uses: scarecrow173/actions/actions/setup-ci-toolchain@d6d1f54d19dac43678409b2626738dc922953ee1
         with:
           tools: rust git-lfs node
           mise_version: 2026.12.13
@@ -542,7 +542,7 @@ jobs:
 
       - name: Verify shared Ruviform dependency contract
         id: dep-access
-        uses: scarecrow173/actions/actions/ruviform-dep-access@a48f77b2d52321713454f1263595dcd716e7af11
+        uses: scarecrow173/actions/actions/ruviform-dep-access@d6d1f54d19dac43678409b2626738dc922953ee1
         with:
           deploy_key: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && secrets.CROSS_REPO_DEPLOY_KEY || '' }}
           verify_lockfile: 'true'

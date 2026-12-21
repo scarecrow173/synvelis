@@ -2,7 +2,7 @@
 // Run: mise run test-ci-tracker-entry
 
 import { test } from "node:test";
-import { CHECKOUT_STEP, FULL_CI_JOBS, V2_JOBS, V4_CHECKOUT_STEP, V4_DEP_STEPS, V4_JOBS, V5_CHECKOUT_STEP, V5_OBSERVED_JOB, V5_PACKED_STEPS, V5_REQUIRED_JOBS } from "./full-ci-proof.mjs";
+import { CHECKOUT_STEP, FULL_CI_JOBS, V2_JOBS, V4_CHECKOUT_STEP, V4_DEP_STEPS, V4_JOBS, V6_CHECKOUT_STEP, V6_PACKED_STEPS, V5_CHECKOUT_STEP, V5_OBSERVED_JOB, V5_PACKED_STEPS, V5_REQUIRED_JOBS } from "./full-ci-proof.mjs";
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -92,7 +92,7 @@ test("one shared action owns all writes and consumes trusted configuration", () 
   assert.match(tracker, /^permissions: \{\}$/m);
   assert.match(tracker, /^    permissions:\n      contents: read\n      actions: read\n      issues: write\n    steps:/m);
   assert.deepEqual([...tracker.matchAll(/^        uses: (.+)$/gm)].map(m => m[1]), [
-    "scarecrow173/actions/actions/track-ci@a48f77b2d52321713454f1263595dcd716e7af11",
+    "scarecrow173/actions/actions/track-ci@d6d1f54d19dac43678409b2626738dc922953ee1",
     "actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2",
   ]);
   assert.doesNotMatch(tracker, /secrets\.|tools\/full-ci-entry|github\.event_path/);
@@ -106,14 +106,21 @@ test("one shared action owns all writes and consumes trusted configuration", () 
   // Shared proof starts from the job floor common to all close-authorizing layouts.
   // The selected or unmarked v3 era still requires every v3 job.
   assert.deepEqual(profile.requiredJobs, V4_JOBS);
-  assert.deepEqual(profile.observedCheckoutInventory, {
+  assert.deepEqual(profile.priorObservedCheckoutInventories, [{
     generation: "v5",
     checkoutStep: V5_CHECKOUT_STEP,
     requiredJobs: V5_REQUIRED_JOBS,
     observedJob: V5_OBSERVED_JOB,
     markers: Object.entries(V5_PACKED_STEPS).flatMap(([job, steps]) => steps.map(step => ({ job, step }))),
+  }]);
+  assert.deepEqual(profile.observedCheckoutInventory, {
+    generation: "v6",
+    checkoutStep: V6_CHECKOUT_STEP,
+    requiredJobs: V5_REQUIRED_JOBS,
+    observedJob: V5_OBSERVED_JOB,
+    markers: Object.entries(V6_PACKED_STEPS).flatMap(([job, steps]) => steps.map(step => ({ job, step }))),
   });
-  assert.match(ci, /Verify actual checkout SHA \(v5\)/, "producer and Tracker inventory must activate together");
+  assert.match(ci, /Verify actual checkout SHA \(v6\)/, "producer and Tracker inventory must activate together");
   const [v4, current, v2, summary, evidence] = profile.generations.eras;
   assert.deepEqual([v4.id, current.id, v2.id, summary.id, evidence.id], ["v4", "current", "v2", "summary", "evidence"]);
   assert.deepEqual(v4.requiredJobs, V4_JOBS);
@@ -203,8 +210,8 @@ test("single trusted PR job uses pinned dependencies, no secret/cache writes and
     "scarecrow173/actions/actions/setup-gpui-linux-deps", "scarecrow173/actions/actions/compiler-cache",
   ]);
   assert.equal([...fast.matchAll(/^[ \t]+uses:/gm)].length, pinnedActions.length);
-  assert.match(fast, /^        uses: scarecrow173\/actions\/actions\/pr-precheck@a48f77b2d52321713454f1263595dcd716e7af11$/m);
-  assert.match(fast, /^        uses: scarecrow173\/actions\/actions\/ruviform-dep-access@a48f77b2d52321713454f1263595dcd716e7af11$/m);
+  assert.match(fast, /^        uses: scarecrow173\/actions\/actions\/pr-precheck@d6d1f54d19dac43678409b2626738dc922953ee1$/m);
+  assert.match(fast, /^        uses: scarecrow173\/actions\/actions\/ruviform-dep-access@d6d1f54d19dac43678409b2626738dc922953ee1$/m);
   // An adaptive precheck can safely fall all the way back after reading actual
   // Cargo metadata. The resulting Full scope must still run these contracts.
   assert.match(fast, /Resolve impacted workspace members[\s\S]+Check workflow and checkout proof contracts\n        if: steps\.precheck\.outputs\.skip != 'true' && steps\.scope\.outputs\.mode == 'full'\n        run: mise run test-ci-inputs/);
@@ -231,7 +238,7 @@ test("single trusted PR job uses pinned dependencies, no secret/cache writes and
   assert.equal(steps[dep].trimEnd(), [
     "Verify public Ruviform dependency contract",
     "        if: steps.precheck.outputs.skip != 'true'",
-    "        uses: scarecrow173/actions/actions/ruviform-dep-access@a48f77b2d52321713454f1263595dcd716e7af11",
+    "        uses: scarecrow173/actions/actions/ruviform-dep-access@d6d1f54d19dac43678409b2626738dc922953ee1",
     "        with:",
     "          verify_lockfile: 'true'",
   ].join("\n"), "a key or any extra input must not reach a PR dependency probe");
@@ -260,7 +267,7 @@ test("packed ci.yml keeps every required step and exact checkout, with a single 
   const jobsBlock = ci.split(/^jobs:$/m)[1];
   assert.deepEqual([...jobsBlock.matchAll(/^  ([\w-]+):(?=[ \t]|$)/gm)].map((m) => m[1]), jobs);
   const matrixJobs = new Set(["verify", "gw10-verify"]);
-  const guardAction = "scarecrow173/actions/actions/verify-checkout@a48f77b2d52321713454f1263595dcd716e7af11";
+  const guardAction = "scarecrow173/actions/actions/verify-checkout@d6d1f54d19dac43678409b2626738dc922953ee1";
   for (const id of jobs) {
     const part = jobsBlock.split("\n  " + id + ":\n")[1].split(/\n  [\w-]+:\n/)[0];
     const [job, steps] = part.split(/^    steps:$/m);
@@ -283,14 +290,14 @@ test("packed ci.yml keeps every required step and exact checkout, with a single 
     assert.match(checkout, /^          persist-credentials: false$/m, id);
     assert.doesNotMatch(checkout, /inputs\.expected_sha|^        (?:if|continue-on-error):/m, id);
     assert.deepEqual(guard?.split("\n").filter((line) => line.trim() && !line.trimStart().startsWith("#")).sort(), [
-      "name: " + V5_CHECKOUT_STEP,
+      "name: " + V6_CHECKOUT_STEP,
       "        id: checkout-proof",
       "        uses: " + guardAction,
       "        with:",
       "          expected-sha: ${{ inputs.expected_sha }}",
       "          expected-case-insensitive: 'true'",
     ].sort(), id);
-    for (const [name, required] of Object.entries(V5_PACKED_STEPS)) {
+    for (const [name, required] of Object.entries(V6_PACKED_STEPS)) {
       if (name.replace(/ \(.*$/, "") !== id) continue;
       for (const gate of required) {
         const matching = steps.split(/^      - name: /m).filter(s => s.startsWith(gate + "\n"));
@@ -308,7 +315,7 @@ test("daily still validates and invokes its local Full CI adapter", () => {
   assert.match(daily, /node tools\/full-ci-entry\.mjs daily --report daily-ci-report\.json/);
   assert.match(daily, /node --test tools\/full-ci-entry\.test\.mjs/);
   const toolchain = daily.slice(daily.indexOf("- name: Set up the locked Node dispatcher"), daily.indexOf("- name: Checkout shared CI implementation"));
-  assert.match(toolchain, /uses: scarecrow173\/actions\/actions\/setup-ci-toolchain@a48f77b2d52321713454f1263595dcd716e7af11/);
+  assert.match(toolchain, /uses: scarecrow173\/actions\/actions\/setup-ci-toolchain@d6d1f54d19dac43678409b2626738dc922953ee1/);
   assert.match(toolchain, /^          tools: node$/m);
   assert.match(toolchain, /^          mise_version: '2026\.12\.13'$/m);
   assert.match(toolchain, /^          cache_save: 'false'$/m);

@@ -34,10 +34,10 @@ jobs:
           persist-credentials: false
 
       - name: Verify actual dispatcher checkout
-        uses: scarecrow173/actions/actions/verify-checkout@a48f77b2d52321713454f1263595dcd716e7af11
+        uses: scarecrow173/actions/actions/verify-checkout@d6d1f54d19dac43678409b2626738dc922953ee1
 
       - name: Set up the locked Node dispatcher
-        uses: scarecrow173/actions/actions/setup-ci-toolchain@a48f77b2d52321713454f1263595dcd716e7af11
+        uses: scarecrow173/actions/actions/setup-ci-toolchain@d6d1f54d19dac43678409b2626738dc922953ee1
         with:
           tools: node
           mise_version: '2026.12.13'

@@ -49,13 +49,13 @@ test("Daily skips only a proven current SHA", async () => {
   assert.equal(result.report.latestVerified.headSha, sha);
 });
 
-test("Daily skips a proven packed Mac-only failure without treating older unchecked greens as proof", async () => {
+for (const generation of ["v5", "v6"]) test(generation + " Daily skips a proven Mac-only failure", async () => {
   const current = raw(4, sha, "failure");
   const result = await decide([raw(3), current], sha, async (row) => {
     assert.equal(row, current);
     return {
       ...terminal("verified"),
-      generation: "v5",
+      generation,
       observedJobs: [{ name: "verify-macos", conclusion: "failure", reportedConclusion: "failure" }],
     };
   });

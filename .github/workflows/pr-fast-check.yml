@@ -38,13 +38,13 @@ jobs:
           lfs: false
 
       - name: Verify actual tested checkout
-        uses: scarecrow173/actions/actions/verify-checkout@a48f77b2d52321713454f1263595dcd716e7af11
+        uses: scarecrow173/actions/actions/verify-checkout@d6d1f54d19dac43678409b2626738dc922953ee1
         with:
           event-sha: ${{ github.sha }}
 
       - name: Classify impact and report advisory test-size changes
         id: precheck
-        uses: scarecrow173/actions/actions/pr-precheck@a48f77b2d52321713454f1263595dcd716e7af11
+        uses: scarecrow173/actions/actions/pr-precheck@d6d1f54d19dac43678409b2626738dc922953ee1
 
       - name: Check documentation structure without installing Rust
         if: steps.precheck.outputs.skip == 'true'
@@ -52,7 +52,7 @@ jobs:
 
       - name: Set up locked CI tools
         if: steps.precheck.outputs.skip != 'true'
-        uses: scarecrow173/actions/actions/setup-ci-toolchain@a48f77b2d52321713454f1263595dcd716e7af11
+        uses: scarecrow173/actions/actions/setup-ci-toolchain@d6d1f54d19dac43678409b2626738dc922953ee1
         with:
           tools: ${{ vars.CI_SCCACHE_DISABLE == '1' && 'rust node cargo-nextest' || 'rust node sccache cargo-nextest' }}
           cache_save: 'false'
@@ -60,7 +60,7 @@ jobs:
 
       - name: Verify public Ruviform dependency contract
         if: steps.precheck.outputs.skip != 'true'
-        uses: scarecrow173/actions/actions/ruviform-dep-access@a48f77b2d52321713454f1263595dcd716e7af11
+        uses: scarecrow173/actions/actions/ruviform-dep-access@d6d1f54d19dac43678409b2626738dc922953ee1
         with:
           verify_lockfile: 'true'
 
@@ -78,7 +78,7 @@ jobs:
 
       - name: Set up selected Linux GPUI prerequisites
         if: steps.precheck.outputs.skip != 'true' && steps.scope.outputs.need_gpui == 'true'
-        uses: scarecrow173/actions/actions/setup-gpui-linux-deps@a48f77b2d52321713454f1263595dcd716e7af11
+        uses: scarecrow173/actions/actions/setup-gpui-linux-deps@d6d1f54d19dac43678409b2626738dc922953ee1
         with:
           profile: build
 
@@ -96,7 +96,7 @@ jobs:
 
       - name: Start compiler cache
         if: steps.precheck.outputs.skip != 'true' && vars.CI_SCCACHE_DISABLE != '1'
-        uses: scarecrow173/actions/actions/compiler-cache@a48f77b2d52321713454f1263595dcd716e7af11
+        uses: scarecrow173/actions/actions/compiler-cache@d6d1f54d19dac43678409b2626738dc922953ee1
         with:
           namespace: synvelis-v1-Linux
           mode: read-only
