@@ -22,7 +22,7 @@ use super::scanner::confirmation::{
     CatalogConfirmationPreview, CatalogConfirmationReceipt, ConfirmationCancellation,
     ConfirmationError,
 };
-use super::scanner::jobs::{CancelRelay, RuntimePacket};
+use super::scanner::jobs::{CancelRelay, RuntimePacket, scan_cancellation_relay};
 use super::scanner::{ApprovedScanGrant, PreparedScan, ScanCompletion};
 use super::{
     MAX_WAIT, PluginCatalog, ScanRejection, explicit_file_path, measure, parse_scan_request,
@@ -790,17 +790,8 @@ fn run_scan_job(
     deadline: Instant,
 ) -> Result<Value, ErrorBody> {
     let runtime = ctx.cancel_token();
-    if runtime.is_cancelled() {
-        cancelled.store(true, Ordering::Release);
-    }
-    let relay_runtime = runtime.clone();
-    let relay_cancelled = Arc::clone(cancelled);
-    let relay = CancelRelay::start(
-        "synvelis-plugin-scan-cancel",
-        move || relay_runtime.is_cancelled(),
-        move || relay_cancelled.store(true, Ordering::Release),
-    )
-    .map_err(|_| ErrorBody::new(codes::WORKER_FAILED, "scan cancellation relay unavailable"))?;
+    let probe = runtime.clone();
+    let relay = scan_cancellation_relay(cancelled, move || probe.is_cancelled())?;
 
     let measured = measure_grants(selection, deadline, cancelled);
     let failure = measured.as_ref().err().copied();

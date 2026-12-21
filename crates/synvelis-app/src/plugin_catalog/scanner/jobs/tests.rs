@@ -451,3 +451,24 @@ fn dropping_the_owner_before_dispatch_stops_the_approved_job_before_scan() {
     assert_eq!(await_terminal(&mut rt, id, JobState::Cancelled), None);
     assert_eq!(catalog.entries(), []);
 }
+
+#[test]
+fn scan_cancellation_relay_does_not_spawn_after_observed_cancellation() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let owner_cancelled = Arc::new(AtomicBool::new(true));
+    assert!(
+        super::scan_cancellation_relay(&owner_cancelled, || false)
+            .expect("owner cancellation never needs a relay")
+            .is_none()
+    );
+
+    let runtime_cancelled = Arc::new(AtomicBool::new(false));
+    assert!(
+        super::scan_cancellation_relay(&runtime_cancelled, || true)
+            .expect("runtime cancellation never needs a relay")
+            .is_none()
+    );
+    assert!(runtime_cancelled.load(Ordering::Acquire));
+}
