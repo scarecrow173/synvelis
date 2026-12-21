@@ -28,6 +28,7 @@ pub mod host_param;
 pub mod import;
 pub mod loop_audio;
 pub mod lowering;
+pub mod matroska_picture;
 pub mod midi;
 pub mod monitor;
 pub mod monitor_engine;
