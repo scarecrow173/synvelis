@@ -113,6 +113,8 @@ describe("CI workflow: Linux-only shared lint with native OS-L1 coverage", () =>
       "libxkbcommon-dev",
       "libxkbcommon-x11-dev",
       "libasound2-dev",
+      "libvulkan1",
+      "mesa-vulkan-drivers",
     ]);
     assert.ok(!/RUST_FONTCONFIG_DLOPEN\s*[:=]/.test(v), "verify must use the upstream explicit-link fontconfig path, not the dlopen opt-in");
   });
@@ -198,7 +200,7 @@ describe("CI workflow: Linux-only shared lint with native OS-L1 coverage", () =>
     const load = name => readFileSync(new URL("../.github/workflows/" + name, import.meta.url), "utf8");
     for (const [id, yaml, guard, writer] of [
       ...["verify", "verify-macos", "gw10-verify", "msrv-verify"].map(id => [
-        id, job(id), "Verify actual checkout SHA (v6)", ["verify", "verify-macos"].includes(id),
+        id, job(id), "Verify actual checkout SHA (v7)", ["verify", "verify-macos"].includes(id),
       ]),
       ["Daily", load("daily-ci.yml"), "Verify actual dispatcher checkout", false],
     ]) {

@@ -87,14 +87,11 @@ fn session_id(n: u128) -> RecordingSessionId {
     RecordingSessionId::new(n)
 }
 
+#[path = "common/fresh_fixture_dir.rs"]
+mod fresh_fixture_dir;
+
 fn tmp_dir(name: &str) -> PathBuf {
-    let d = synvelis_test_support::test_tmp_dir()
-        .join(format!("synvelis-vsc-{}-{name}", std::process::id()));
-    if d.exists() {
-        fs::remove_dir_all(&d).unwrap();
-    }
-    fs::create_dir_all(&d).unwrap();
-    d
+    fresh_fixture_dir::fresh_fixture_dir("vsc", name)
 }
 
 fn stream_cfgs(lanes: &[LaneId]) -> Vec<StagingStreamConfig> {

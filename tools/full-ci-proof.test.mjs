@@ -4,7 +4,7 @@ import { rmSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 import { mkdtempTestTmp } from "./test-tmp.mjs";
-import { assessFullCiRun, CHECKOUT_STEP, FULL_CI_JOBS, V2_JOBS, V4_CHECKOUT_STEP, V4_DEP_STEPS, V4_JOBS, V6_CHECKOUT_STEP, V6_PACKED_STEPS, V5_CHECKOUT_STEP, V5_REQUIRED_JOBS, V5_OBSERVED_JOB, V5_PACKED_STEPS, readFullCiAttempt } from "./full-ci-proof.mjs";
+import { assessFullCiRun, CHECKOUT_STEP, FULL_CI_JOBS, V2_JOBS, V4_CHECKOUT_STEP, V4_DEP_STEPS, V4_JOBS, V7_CHECKOUT_STEP, V7_PACKED_STEPS, V6_CHECKOUT_STEP, V6_PACKED_STEPS, V5_CHECKOUT_STEP, V5_REQUIRED_JOBS, V5_OBSERVED_JOB, V5_PACKED_STEPS, readFullCiAttempt } from "./full-ci-proof.mjs";
 
 const sha = "a".repeat(40);
 const other = "b".repeat(40);
@@ -111,6 +111,7 @@ test("packed v6 Linux proof uses Clippy as type-check evidence while Windows kee
 for (const [generation, checkout, inventory] of [
   ["v5", V5_CHECKOUT_STEP, V5_PACKED_STEPS],
   ["v6", V6_CHECKOUT_STEP, V6_PACKED_STEPS],
+  ["v7", V7_CHECKOUT_STEP, V7_PACKED_STEPS],
 ]) {
   const packedRows = (attempt = 1, mac = "success") =>
     rows(attempt, mac == null ? V5_REQUIRED_JOBS : [...V5_REQUIRED_JOBS, V5_OBSERVED_JOB]).map((job) => {
@@ -143,7 +144,7 @@ for (const [generation, checkout, inventory] of [
 
   test(generation + " packed required checkout, retained RT/native/GW10/MSRV checks and exact job set fail closed", () => {
     const all = packedRows();
-    assert.equal(Object.values(inventory).flat().length, generation === "v5" ? 43 : 40);
+    assert.equal(Object.values(inventory).flat().length, generation === "v5" ? 43 : generation === "v6" ? 40 : 49);
     const otherCheckout = generation === "v5" ? V6_CHECKOUT_STEP : V5_CHECKOUT_STEP;
     const mixed = structuredClone(all);
     mixed[0].steps[0].name = otherCheckout;
