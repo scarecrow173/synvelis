@@ -300,7 +300,7 @@ test("daily still validates and invokes its local Full CI adapter", () => {
   assert.match(daily, /node tools\/full-ci-entry\.mjs daily --report daily-ci-report\.json/);
   assert.match(daily, /node --test tools\/full-ci-entry\.test\.mjs/);
   const toolchain = daily.slice(daily.indexOf("- name: Set up the locked Node dispatcher"), daily.indexOf("- name: Checkout shared CI implementation"));
-  assert.match(toolchain, /uses: scarecrow173\/actions\/actions\/setup-ci-toolchain@eef6c516ba96260b43d04e9ddf339a047ac5e86e/);
+  assert.match(toolchain, /uses: scarecrow173\/actions\/actions\/setup-ci-toolchain@4306e6ff4d7f68609bf17043da444ee01bf32043/);
   assert.match(toolchain, /^          tools: node$/m);
   assert.match(toolchain, /^          mise_version: '2026\.12\.13'$/m);
   assert.match(toolchain, /^          cache_save: 'false'$/m);

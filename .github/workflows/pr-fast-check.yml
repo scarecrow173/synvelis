@@ -52,7 +52,7 @@ jobs:
 
       - name: Set up locked CI tools
         if: steps.precheck.outputs.skip != 'true'
-        uses: scarecrow173/actions/actions/setup-ci-toolchain@eef6c516ba96260b43d04e9ddf339a047ac5e86e
+        uses: scarecrow173/actions/actions/setup-ci-toolchain@4306e6ff4d7f68609bf17043da444ee01bf32043
         with:
           tools: ${{ vars.CI_SCCACHE_DISABLE == '1' && 'rust node cargo-nextest' || 'rust node sccache cargo-nextest' }}
           cache_save: 'false'
