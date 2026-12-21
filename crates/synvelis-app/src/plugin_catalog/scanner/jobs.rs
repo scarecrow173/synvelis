@@ -225,29 +225,9 @@ fn run_runtime_job(
     cancelled: &Arc<AtomicBool>,
 ) -> Result<Value, ErrorBody> {
     let runtime = ctx.cancel_token();
-    if runtime.is_cancelled() {
-        cancelled.store(true, Ordering::Release);
-    }
-    let relay = if cancelled.load(Ordering::Acquire) {
-        None
-    } else {
-        let relay_runtime = runtime.clone();
-        let relay_cancelled = Arc::clone(cancelled);
-        Some(
-            CancelRelay::start(
-                "synvelis-plugin-scan-cancel",
-                move || relay_runtime.is_cancelled(),
-                move || relay_cancelled.store(true, Ordering::Release),
-            )
-            .map_err(|_| {
-                ErrorBody::new(codes::WORKER_FAILED, "scan cancellation relay unavailable")
-            })?,
-        )
-    };
+    let probe = runtime.clone();
+    let relay = scan_cancellation_relay(cancelled, move || probe.is_cancelled())?;
     let generation = plan.ticket.generation();
-    if runtime.is_cancelled() {
-        cancelled.store(true, Ordering::Release);
-    }
     let completion = run(plan, cancelled);
     drop(relay);
     let stopped = cancelled.load(Ordering::Acquire) || runtime.is_cancelled();
@@ -263,6 +243,33 @@ fn run_runtime_job(
         // or publication. An RF typed failure is in the private packet.
         Ok(json!({ "generation": generation, "terminal_ready": true }))
     }
+}
+
+/// Shared worker cancellation policy for the single-ticket Rust adapter
+/// and product scan batches. Publication is checked again by the owner
+/// from the runtime probe on each terminal packet.
+pub(in crate::plugin_catalog) fn scan_cancellation_relay(
+    cancelled: &Arc<AtomicBool>,
+    runtime_cancelled: impl Fn() -> bool + Clone + Send + 'static,
+) -> Result<Option<CancelRelay>, ErrorBody> {
+    if runtime_cancelled() {
+        cancelled.store(true, Ordering::Release);
+    }
+    if cancelled.load(Ordering::Acquire) {
+        return Ok(None);
+    }
+    let relay_probe = runtime_cancelled.clone();
+    let relay_cancelled = Arc::clone(cancelled);
+    let relay = CancelRelay::start("synvelis-plugin-scan-cancel", relay_probe, move || {
+        relay_cancelled.store(true, Ordering::Release);
+    })
+    .map_err(|_| ErrorBody::new(codes::WORKER_FAILED, "scan cancellation relay unavailable"))?;
+    // Keep the worker's first cancellation observation synchronous also
+    // when the runtime was cancelled during relay startup.
+    if runtime_cancelled() {
+        cancelled.store(true, Ordering::Release);
+    }
+    Ok(Some(relay))
 }
 
 pub(in crate::plugin_catalog) struct CancelRelay {

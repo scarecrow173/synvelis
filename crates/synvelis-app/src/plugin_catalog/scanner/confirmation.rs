@@ -243,38 +243,94 @@ impl PluginCatalog {
         &mut self,
         receipt: CatalogConfirmationReceipt,
     ) -> Result<(), ConfirmationError> {
-        let preview = receipt.preview;
-        let generation = preview.generation;
+        let result = self.commit_confirmation(&receipt);
+        // This public entry consumes its one-shot receipt on every outcome.
+        drop(receipt);
+        result
+    }
+
+    /// Product owner recovery for a checked timeout only. The expired attempt
+    /// is never revived; a returned preview requires fresh explicit approval.
+    pub(in crate::plugin_catalog) fn commit_confirmation_for_owner(
+        &mut self,
+        receipt: CatalogConfirmationReceipt,
+    ) -> (
+        Result<(), ConfirmationError>,
+        Option<CatalogConfirmationPreview>,
+    ) {
+        match self.commit_confirmation(&receipt) {
+            Ok(()) => (Ok(()), None),
+            Err(ConfirmationError::TimedOut)
+                if receipt.checked.is_ok()
+                    || receipt.outcome() == Err(ConfirmationError::TimedOut) =>
+            {
+                let retry = self.reissue_timed_out_preview(receipt.preview);
+                (Err(ConfirmationError::TimedOut), retry)
+            }
+            Err(error) => (Err(error), None),
+        }
+    }
+
+    fn commit_confirmation(
+        &mut self,
+        receipt: &CatalogConfirmationReceipt,
+    ) -> Result<(), ConfirmationError> {
+        let preview = &receipt.preview;
         let batch = self
-            .batch_mut(generation)
+            .batch_mut(preview.generation)
             .map_err(|_| ConfirmationError::Stale)?;
-        validate_current(batch, &preview)?;
+        validate_current(batch, preview)?;
         if !batch.confirmation.as_ref().is_some_and(|p| p.prepared) {
             return Err(ConfirmationError::Stale);
         }
         check_live(receipt.deadline, &preview.token)?;
         if let Err(failure) = receipt.checked {
-            return failure.reject_candidate(batch, &preview, receipt.deadline);
+            return failure.reject_candidate(batch, preview, receipt.deadline);
         }
         let next = preview
             .artifacts
-            .into_iter()
+            .iter()
             .flat_map(|artifact| {
-                let ticket = artifact.ticket;
-                artifact
-                    .descriptors
-                    .into_iter()
-                    .map(move |descriptor| CatalogEntry {
-                        ticket: ticket.clone(),
-                        descriptor,
-                    })
+                artifact.descriptors.iter().map(|descriptor| CatalogEntry {
+                    ticket: artifact.ticket.clone(),
+                    descriptor: descriptor.clone(),
+                })
             })
             .collect();
+        // Claim after constructing the next state, as before: work that
+        // crosses the deadline must not publish even if revalidation passed.
         claim_receipt(receipt.deadline, &preview.token)?;
         self.entries = next;
-        self.confirmed_generation = Some(generation);
+        self.confirmed_generation = Some(preview.generation);
         self.current = None;
         Ok(())
+    }
+
+    fn reissue_timed_out_preview(
+        &mut self,
+        mut preview: CatalogConfirmationPreview,
+    ) -> Option<CatalogConfirmationPreview> {
+        let batch = self.batch_mut(preview.generation).ok()?;
+        validate_binding(batch, &preview).ok()?;
+        validate_rows(batch, &preview).ok()?;
+        if !batch.confirmation.as_ref()?.prepared {
+            return None;
+        }
+        // A timeout can be detected after a claim crosses its deadline. That
+        // claim published nothing; an OPEN token must instead be retired
+        // atomically so a competing cancellation cannot become a retry.
+        if !cancel_token(&preview.token)
+            && preview.token.load(Ordering::Acquire) != APPROVAL_CLAIMED
+        {
+            return None;
+        }
+        let token = Arc::new(AtomicU8::new(APPROVAL_OPEN));
+        batch.confirmation = Some(ConfirmationReservation {
+            token: Arc::clone(&token),
+            prepared: false,
+        });
+        preview.token = token;
+        Some(preview)
     }
 }
 
@@ -400,6 +456,15 @@ fn validate_current(
     batch: &Batch,
     preview: &CatalogConfirmationPreview,
 ) -> Result<(), ConfirmationError> {
+    validate_binding(batch, preview)?;
+    validate_open(&preview.token)?;
+    validate_rows(batch, preview)
+}
+
+fn validate_binding(
+    batch: &Batch,
+    preview: &CatalogConfirmationPreview,
+) -> Result<(), ConfirmationError> {
     if !batch
         .confirmation
         .as_ref()
@@ -410,7 +475,13 @@ fn validate_current(
     if batch.cancelled {
         return Err(ConfirmationError::Cancelled);
     }
-    validate_open(&preview.token)?;
+    Ok(())
+}
+
+fn validate_rows(
+    batch: &Batch,
+    preview: &CatalogConfirmationPreview,
+) -> Result<(), ConfirmationError> {
     if batch.results.len() != preview.artifacts.len()
         || !batch
             .results
