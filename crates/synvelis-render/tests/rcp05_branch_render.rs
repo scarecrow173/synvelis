@@ -1569,8 +1569,9 @@ fn publish_audition_fixture(
     draft.temporal = req.temporal.clone();
     let mut bytes = wav_i16(usize::try_from(CLIP_FRAMES).unwrap());
     if quieter {
-        let (samples, remainder) = bytes[44..].as_chunks_mut::<2>();
-        assert!(remainder.is_empty());
+        let (samples, []) = bytes[44..].as_chunks_mut::<2>() else {
+            panic!("fixture must contain whole PCM16 samples");
+        };
         for sample in samples {
             *sample = (i16::from_le_bytes(*sample) / 2).to_le_bytes();
         }
