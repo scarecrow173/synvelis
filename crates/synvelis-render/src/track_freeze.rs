@@ -14,6 +14,7 @@ use synvelis_player::lowering::{NodeContent, plan_playbacks};
 use synvelis_project::{
     ClipId, ConnectionKind, PlaybackMapping, PortDirection, PortOwner, PortRole, Project,
     ProjectController, ProjectRevision, RoutingConnectionId, SourceId, StripId, TrackId,
+    controller::ProjectBaselineIdentity,
 };
 
 use crate::prepare::open_source;
@@ -78,6 +79,7 @@ struct SourcePin {
 /// producer; preparation does not add undo history or touch a store.
 pub struct FreezeIntent {
     snapshot: RenderSnapshot,
+    baseline: ProjectBaselineIdentity,
     track: TrackId,
     strip: StripId,
     main: RoutingConnectionId,
@@ -130,6 +132,7 @@ impl FreezeIntent {
         checkpoint(cancel)?;
         Ok(Self {
             snapshot,
+            baseline: controller.baseline_identity(),
             track,
             strip,
             main,
@@ -139,7 +142,7 @@ impl FreezeIntent {
         })
     }
 
-    /// Reject edits, same-revision foreign snapshots, and source byte drift.
+    /// Reject edits, foreign/reloaded controller baselines, and source byte drift.
     /// This pre-existing check may hash whole original blobs without the
     /// bounded stage's per-source cap; staged receipts have a separate check.
     ///
@@ -163,7 +166,8 @@ impl FreezeIntent {
     }
 
     fn check_project(&self, controller: &ProjectController) -> Result<(), FreezeError> {
-        if controller.live_revision() != self.revision()
+        if !self.baseline.matches(controller)
+            || controller.live_revision() != self.revision()
             || controller.live() != &self.snapshot.project
         {
             return Err(FreezeError::Stale);
