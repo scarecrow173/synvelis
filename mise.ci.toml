@@ -1,2 +1,7 @@
+[tool_alias]
+cargo-machete = "aqua:bnjbvr/cargo-machete"
+
 [tools]
 sccache = "0.20.1"
+cargo-nextest = "0.9.154"
+cargo-machete = "0.10.1"

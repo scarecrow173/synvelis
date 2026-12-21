@@ -61,6 +61,7 @@ export const V5_PACKED_STEPS = Object.freeze({
     "Lint synvelis-app gpui-test feature (mise run lint-app-gpui)",
     "Require non-empty rt_ contract test selection",
     "Run RT contract tests (mise run test-rt)",
+    "Audit unused Rust dependencies (cargo machete)",
   ]),
   "verify (windows-latest)": V5_VERIFY_CHECKS,
   "gw10-verify (ubuntu-latest)": V5_GW10_CHECKS,

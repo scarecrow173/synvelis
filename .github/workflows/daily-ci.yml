@@ -48,7 +48,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: scarecrow173/ruviform
-          ref: c49dd2dedb0d1952ce1321a547c1511ffdd9d39b
+          ref: 74c4afa35d13fb0a21bf938332543df175253df3
           path: .ci-shared/ruviform
           ssh-key: ${{ secrets.CROSS_REPO_DEPLOY_KEY }}
           persist-credentials: false

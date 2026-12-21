@@ -1,9 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import compilerCache from "./ci/compiler-cache.cjs";
+import { readFileSync } from "node:fs";
 import { runFixtureTest } from "./run-fixture-test.mjs";
 
 describe("CI workflow: Linux-only shared lint with native OS-L1 coverage", () => {
@@ -70,52 +67,13 @@ describe("CI workflow: Linux-only shared lint with native OS-L1 coverage", () =>
     assert.ok(!/RUST_FONTCONFIG_DLOPEN\s*[:=]/.test(v), "verify must use the upstream explicit-link fontconfig path, not the dlopen opt-in");
   });
 
-  it("pins Ubuntu-only sv895 telemetry around test-app-gpui and before the real-device lane", () => {
-    const v = job("verify");
-    const pre = v.indexOf("      - name: Capture pre-test-app-gpui resource snapshot (sv895)\n");
-    const testStep = v.indexOf("      - name: Test synvelis-app gpui-test feature (mise run test-app-gpui)\n");
-    const post = v.indexOf("      - name: Capture post-test-app-gpui resource snapshot (sv895)\n");
-    const realDevice = v.indexOf("      - name: Test synvelis-recording real-device headless (mise run test-recording-real-device-headless)\n");
-    for (const [name, at] of [["pre snapshot", pre], ["test-app-gpui", testStep], ["post snapshot", post], ["real-device headless", realDevice]]) {
-      assert.ok(at >= 0, "missing " + name + " step");
-    }
-    assert.ok(pre < testStep, "pre snapshot must be before test-app-gpui");
-    assert.ok(testStep < post, "post snapshot must follow test-app-gpui");
-    assert.ok(post < realDevice, "real-device headless lane must remain after the gpui lane");
-
-    const nextStepAt = (at) => {
-      const next = v.indexOf("\n      - name:", at + 1);
-      return next < 0 ? -1 : next + 1;
-    };
-    assert.equal(nextStepAt(pre), testStep, "pre snapshot must be the step immediately before test-app-gpui");
-    assert.equal(nextStepAt(testStep), post, "post snapshot must be the step immediately after test-app-gpui");
-
-    const stepAt = (at) => {
-      const next = nextStepAt(at);
-      return v.slice(at, next < 0 ? v.length : next);
-    };
-    const preStep = stepAt(pre);
-    const postStep = stepAt(post);
-    assert.ok(preStep.includes("if: matrix.os == 'ubuntu-latest'"), "pre snapshot is not Ubuntu-only");
-    assert.ok(postStep.includes("if: always() && matrix.os == 'ubuntu-latest'"), "post snapshot must be Ubuntu-only and survive test failure");
-    for (const [label, step] of [["pre", preStep], ["post", postStep]]) {
-      for (const needle of [
-        "set +e",
-        "exit 0",
-        "mise exec -- rustc --version --verbose",
-        "rustc sysroot",
-        "gcc-ld",
-        "rust-lld",
-        "cc -fuse-ld=lld -Wl,--version",
-        "df -h .",
-        "du -sh",
-        "free -h",
-        "nproc",
-        "executable count",
-        "total bytes",
-      ]) {
-        assert.ok(step.includes(needle), label + " snapshot missing " + needle);
-      }
+  it("retains GPUI before the real-device headless lane, without obsolete snapshots", () => {
+    for (const role of ["verify", "verify-macos"]) {
+      const v = job(role);
+      const gpui = v.indexOf("      - name: Test synvelis-app gpui-test feature (mise run test-app-gpui)\n");
+      const real = v.indexOf("      - name: Test synvelis-recording real-device headless (mise run test-recording-real-device-headless)\n");
+      assert.ok(gpui >= 0 && real > gpui, role);
+      assert.doesNotMatch(v, /resource snapshot \(sv895\)/);
     }
   });
 
@@ -159,8 +117,8 @@ describe("CI workflow: Linux-only shared lint with native OS-L1 coverage", () =>
     const lock = read("mise.lock").split("[[tools.rust]]\n")[1]?.split("\n\n")[0];
     assert.ok(lock?.includes('version = "' + pin + '"') && lock.includes('specifiers = ["' + pin + '"]'), "mise.lock Rust drift");
     const lane = job("msrv-verify");
-    assert.ok(lane.includes("install_args: --locked rust git-lfs node") && lane.includes("run: mise run test-msrv"), "MSRV lane must use locked Rust and run test-msrv");
-    assert.doesNotMatch(lane, /install_args:[^\n]*rust@/, "do not install a second toolchain in the MSRV lane");
+    assert.ok(lane.includes("tools: rust git-lfs node") && lane.includes("run: mise run test-msrv"), "MSRV lane must use locked Rust and run test-msrv");
+    assert.doesNotMatch(lane, /tools:[^\n]*rust@/, "do not install a second toolchain in the MSRV lane");
     assert.ok(task.includes("mise exec rust@" + pin + " -- node tools/run-fixture-test.mjs workspace"), "MSRV toolchain or workspace test entry changed");
     assert.ok(task.includes('{% if env.MISE_ENV is defined and env.MISE_ENV == "ci" %} ci{% endif %}'), "test-msrv must pass the CI profile only in CI");
     const env = {
@@ -184,147 +142,66 @@ describe("CI workflow: Linux-only shared lint with native OS-L1 coverage", () =>
     assert.ok(task.includes("CARGO_INCREMENTAL"), "test-msrv must pin CI incremental compilation off");
   });
 
-  it("uses one standards-based locked setup after checkout proof, with one cache key", () => {
-    const key = "mise-ci-v1-{{platform}}-{{version}}-${{ hashFiles('mise.toml', 'mise.lock', 'mise.ci.toml', 'mise.ci.lock') }}";
+  it("uses the shared locked toolchain once and only canonical main verification can seed", () => {
+    const common = "eef6c516ba96260b43d04e9ddf339a047ac5e86e";
     const saveMain = "${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' }}";
     const load = name => readFileSync(new URL("../.github/workflows/" + name, import.meta.url), "utf8");
-    const targets = [
-      ...["verify", "verify-macos", "rt-verify", "gw10-verify", "gw10-verify-macos", "msrv-verify", "dep-guard"].map(id => [
-        id, job(id), ["verify", "verify-macos"].includes(id), "Verify actual checkout SHA (v3)",
+    for (const [id, yaml, guard, writer] of [
+      ...["verify", "verify-macos", "gw10-verify", "msrv-verify"].map(id => [
+        id, job(id), "Verify actual checkout SHA (v5)", ["verify", "verify-macos"].includes(id),
       ]),
-      ["Windows acceptance", load("virtual-endpoint-consumer-acceptance.yml"), false, "Verify target SHA fail-closed"],
-    ];
-    for (const [id, yaml, writer, guard] of targets) {
-      assert.doesNotMatch(yaml, /mozilla-actions\/sccache-action|^ +(?:mise_dir|cache_key_prefix|add_shims_to_path|cache_save_post: true):|^ +(?:mise trust|mise install)\b/m, id);
+      ["Daily", load("daily-ci.yml"), "Verify actual dispatcher checkout", false],
+    ]) {
+      assert.doesNotMatch(yaml, /jdx\/mise-action|mozilla-actions\/sccache-action|mise_dir|cache_save_post|^ +mise install\b/m, id);
       const steps = yaml.split(/^      - name: /m);
-      const installs = steps.filter(step => /^        uses: jdx\/mise-action@/m.test(step));
-      assert.equal(installs.length, 1, id);
-      const [install] = installs;
-      assert.equal(install, steps[steps.findIndex(step => step.startsWith(guard + "\n")) + 1], id);
-      assert.doesNotMatch(install, /continue-on-error|^          env: false/m, id);
-      assert.match(install, /^          install: true$/m, id);
-      assert.match(install, /^          install_args: (?:--locked |\$\{\{ [^\n]+--locked )/m, id);
-      assert.match(install, /^          cache: true$/m, id);
-      assert.ok(install.includes("          cache_key: " + key + "\n"), id);
-      assert.ok(install.includes("          cache_save: " + (writer ? saveMain : "false") + "\n"), id);
-      assert.match(install, /^          cache_save_post: false$/m, id);
-      assert.match(install, /^          github_token: ''\n          persist_github_token: false$/m, id);
+      const version = id === "verify-macos" ? "4306e6ff4d7f68609bf17043da444ee01bf32043" : common;
+      const setups = steps.filter(step => step.includes("/actions/setup-ci-toolchain@"));
+      assert.match(setups.join("\n"), new RegExp("/actions/setup-ci-toolchain@" + version + "\n"), id);
+      assert.equal(setups.length, 1, id);
+      assert.equal(setups[0], steps[steps.findIndex(step => step.startsWith(guard + "\n")) + 1], id);
+      assert.match(setups[0], /^          mise_version: '?2026\.12\.13'?$/m, id);
+      assert.ok(setups[0].includes("          cache_save: " + (writer ? saveMain : "'false'") + "\n"), id);
+      assert.doesNotMatch(setups[0], /continue-on-error|cache_key_prefix/);
     }
-    const pr = load("pr-fast-check.yml");
-    const sharedSetups = pr.split(/^      - name: /m)
-      .filter(step => /^        uses: scarecrow173\/actions\/actions\/setup-ci-toolchain@[a-f0-9]{40}$/m.test(step));
-    assert.equal(sharedSetups.length, 1);
-    assert.equal(pr.split(/^      - name: /m).findIndex(step => step.startsWith("Verify actual PR merge checkout\n")) + 1,
-      pr.split(/^      - name: /m).indexOf(sharedSetups[0]));
-    assert.match(sharedSetups[0], /^          cache_save: 'false'\n          restore_cargo_cache: 'false'\n          mise_version: '2026\.12\.13'$/m);
-    assert.doesNotMatch(pr, /jdx\/mise-action|github-script|mise_dir|^ +mise install\b/m);
-    assert.match(load("pr-fast-check.yml"), /^    runs-on: ubuntu-latest$/m);
-    assert.match(load("daily-ci.yml"), /^    runs-on: ubuntu-latest$/m);
+    assert.match(job("verify"), /'rust sccache git-lfs node prek actionlint cargo-nextest cargo-machete'/);
+    assert.match(job("verify-macos"), /tools: rust sccache git-lfs node/);
+    assert.match(job("gw10-verify"), /tools: rust sccache git-lfs/);
+    assert.match(job("msrv-verify"), /cargo_cache_suffix: msrv/);
     const daily = load("daily-ci.yml");
-    const dailySteps = daily.split(/^      - name: /m);
-    const dailySetup = dailySteps.filter(step => /^        uses: scarecrow173\/actions\/actions\/setup-ci-toolchain@[a-f0-9]{40}$/m.test(step));
-    assert.equal(dailySetup.length, 1);
-    assert.equal(dailySetup[0], dailySteps[dailySteps.findIndex(step => step.startsWith("Verify actual dispatcher checkout\n")) + 1]);
-    assert.match(dailySetup[0], /^          tools: node\n          mise_version: '2026\.12\.13'\n          cache_save: 'false'\n          restore_cargo_cache: 'false'$/m);
-    assert.doesNotMatch(daily, /jdx\/mise-action|mise_dir|^ +mise install\b/m);
+    assert.match(daily, /^          tools: node$/m);
+    assert.match(daily, /^          restore_cargo_cache: 'false'$/m);
     assert.match(daily, /^  MISE_ENV: ci$/m);
-    assert.match(job("verify"), /--locked rust sccache git-lfs node prek actionlint/);
-    assert.match(job("verify-macos"), /--locked rust sccache git-lfs node/);
-    assert.match(job("gw10-verify"), /--locked rust sccache git-lfs\n/);
-    assert.match(job("rt-verify"), /--locked rust git-lfs\n/);
     const manual = load("virtual-endpoint-consumer-acceptance.yml");
     assert.doesNotMatch(manual, /compiler-cache\.cjs|SCCACHE_GHA_|ACTIONS_RUNTIME_TOKEN|ACTIONS_RESULTS_URL/);
     assert.match(manual, /\(& mise which sccache\)\.Trim\(\)/);
     assert.match(manual, /"RUSTC_WRAPPER=\$bin"/);
-    const pin = readFileSync(new URL("../mise.ci.lock", import.meta.url), "utf8");
-    assert.match(pin, /^version = "0\.20\.1"$/m, "Windows rustc response-file handling");
+    assert.match(manual, /\.\/\.github\/actions\/ruviform-dep-access/);
+    const pins = readFileSync(new URL("../mise.ci.lock", import.meta.url), "utf8");
+    assert.match(pins, /^version = "0\.20\.1"$/m, "Windows rustc response-file handling");
     for (const platform of ["linux-x64", "macos-arm64", "macos-x64", "windows-x64"]) {
-      assert.ok(pin.includes('[tools.sccache."platforms.' + platform + '"]\nchecksum = "sha256:'), platform);
+      assert.ok(pins.includes('[tools.sccache."platforms.' + platform + '"]\nchecksum = "sha256:'), platform);
     }
   });
-  it("starts just the appropriate compiler daemon and confines runtime credentials to that start", async (test) => {
-    for (const [label, event, ref, jobId, os, expected, fault] of [
-      ["main Linux primary producer", "workflow_dispatch", "refs/heads/main", "verify", "Linux", "READ_WRITE"],
-      ["main macOS producer", "workflow_dispatch", "refs/heads/main", "verify-macos", "macOS", "READ_WRITE"],
-      ["matching tag is not main", "workflow_dispatch", "refs/tags/main", "verify", "Windows", "READ_ONLY"],
-      ["GW10 is not a producer", "workflow_dispatch", "refs/heads/main", "gw10-verify", "Linux", "READ_ONLY"],
-      ["ordinary PR is read-only", "pull_request", "refs/pull/9/merge", "linux", "Linux", "READ_ONLY"],
-      ["misconfigured remote falls back", "pull_request", "refs/pull/9/merge", "linux", "Linux", "local", "mode"],
-      ["no credential falls back", "pull_request", "refs/pull/9/merge", "linux", "Linux", "local", "token"],
-      ["unresolved absolute tool is not enabled", "pull_request", "refs/pull/9/merge", "linux", "Linux", undefined, "relative"],
-      ["unexpected successful read-only write rejects evidence", "pull_request", "refs/pull/9/merge", "linux", "Linux", "READ_ONLY", "write"],
-    ]) {
-      await test.test(label, async (t) => {
-        const temp = mkdtempSync(join(tmpdir(), "syn-compiler-cache-"));
-        t.after(() => rmSync(temp, { recursive: true, force: true }));
-        const bin = join(temp, "sccache");
-        const resulting = {}, outputs = {}, remoteStarts = [];
-        const env = {
-          RUNNER_TEMP: temp, GITHUB_EVENT_NAME: event, GITHUB_REF: ref, GITHUB_JOB: jobId, RUNNER_OS: os,
-          ACTIONS_RUNTIME_TOKEN: fault === "token" ? "" : "mock",
-          ACTIONS_RESULTS_URL: "https://example.invalid",
-          GITHUB_TOKEN: "must-not-inherit", INPUT_GITHUB_TOKEN: "must-not-inherit",
-          SCCACHE_GHA_RW_MODE: "must-not-inherit",
-          GIT_SSH_COMMAND: "must-not-inherit", SSH_AUTH_SOCK: "must-not-inherit", SSH_AGENT_PID: "must-not-inherit",
-        };
-        const noCredentials = (passed) => {
-          assert.equal(passed.ACTIONS_RUNTIME_TOKEN, undefined);
-          assert.equal(passed.ACTIONS_RESULTS_URL, undefined);
-          assert.equal(passed.GITHUB_TOKEN, undefined);
-          assert.equal(passed.INPUT_GITHUB_TOKEN, undefined);
-          for (const key of ["GIT_SSH_COMMAND", "SSH_AUTH_SOCK", "SSH_AGENT_PID"]) assert.equal(passed[key], undefined);
-        };
-        let effective;
-        const core = {
-          warning() {}, info() {}, setSecret() {},
-          exportVariable(k,v) { resulting[k] = v; },
-          setOutput(k,v) { outputs[k] = v; },
-        };
-        const exec = {
-          async exec(command, [argument], { env: passed }) {
-            assert.equal(command, bin);
-            assert.equal(passed.GITHUB_TOKEN, undefined);
-            assert.equal(passed.INPUT_GITHUB_TOKEN, undefined);
-          for (const key of ["GIT_SSH_COMMAND", "SSH_AUTH_SOCK", "SSH_AGENT_PID"]) assert.equal(passed[key], undefined);
-            if (argument === "--start-server" && passed.ACTIONS_RUNTIME_TOKEN) {
-              assert.equal(passed.SCCACHE_GHA_VERSION, "synvelis-v1-" + os);
-              assert.equal(passed.ACTIONS_CACHE_SERVICE_V2, "on");
-              remoteStarts.push(passed.SCCACHE_GHA_RW_MODE);
-              effective = fault === "mode" ? "READ_WRITE" : passed.SCCACHE_GHA_RW_MODE;
-            } else {
-              noCredentials(passed);
-              if (argument === "--start-server") effective = "local";
-            }
-          },
-          async getExecOutput(command, args, { env: passed }) {
-            noCredentials(passed);
-            if (command === "mise") {
-              assert.deepEqual(args, ["which","sccache"]);
-              return { stdout: fault === "relative" ? "sccache" : bin + "\n" };
-            }
-            assert.equal(command, bin);
-            return { stdout: JSON.stringify({
-              cache_location: effective === "local" ? "Local disk: temp" : "ghac, name",
-              effective_cache_mode: effective === "READ_WRITE" ? "ReadWrite" : "ReadOnly",
-              stats: { cache_writes: fault === "write" ? 1 : 0 },
-            }) };
-          },
-        };
-        await compilerCache.start({ core, exec, env });
-        assert.equal(outputs.mode, expected);
-        assert.equal(resulting.RUSTC_WRAPPER, expected ? bin : undefined);
-        assert.doesNotMatch(Object.keys(resulting).join(" "), /ACTIONS_|TOKEN/);
-        assert.deepEqual(remoteStarts, ["token","relative"].includes(fault) ? [] :
-          [expected === "READ_WRITE" ? "READ_WRITE" : "READ_ONLY"]);
-        const res = compilerCache.report({ core, exec, mode: expected, env: { ...env, ...resulting } });
-        if (fault === "write") await assert.rejects(res, /write count/); else await res;
-        if (expected) {
-          await assert.rejects(
-            compilerCache.report({ core, exec, mode: expected, env: { ...env, ...resulting, RUSTC_WRAPPER: "sccache" } }),
-            /missing its verified executable/,
-          );
-        }
-      });
+
+  it("uses shared compiler and dependency access; audits remain explicit in the Linux verify leg", () => {
+    const v = job("verify");
+    const compilerPin = "eef6c516ba96260b43d04e9ddf339a047ac5e86e";
+    const dependencyPin = "fee0a5bca68ead552d78fdd805e328aa23a7ab87";
+    for (const [id, mode] of [["verify", "auto"], ["verify-macos", "auto"], ["gw10-verify", "read-only"]]) {
+      const block = job(id);
+      assert.ok(block.includes("uses: scarecrow173/actions/actions/compiler-cache@" + compilerPin), id);
+      assert.ok(block.includes("          mode: " + mode + "\n"), id);
+      assert.match(block, /^          namespace: synvelis-v1-\$\{\{ runner\.os \}\}$/m, id);
     }
+    for (const id of ["verify", "verify-macos", "gw10-verify", "msrv-verify"]) {
+      const block = job(id);
+      assert.ok(block.includes("scarecrow173/actions/actions/ruviform-dep-access@" + dependencyPin), id);
+      assert.match(block, /^          deploy_key: \$\{\{ github\.event_name == 'workflow_dispatch' && github\.ref == 'refs\/heads\/main' && secrets\.CROSS_REPO_DEPLOY_KEY \|\| '' \}\}$/m, id);
+      assert.match(block, /^          verify_lockfile: 'true'$/m, id);
+    }
+    assert.doesNotMatch(ci, /compiler-cache\.cjs|ACTIONS_RUNTIME_TOKEN|ACTIONS_RESULTS_URL|url\."git@github\.com/);
+    assert.match(v, /name: Audit unused Rust dependencies \(cargo machete\)\n        if: matrix\.os == 'ubuntu-latest'\n        id: machete\n        run: cargo machete/);
+    assert.match(v, /name: Record Rust build audit\n        if: always\(\) && matrix\.os == 'ubuntu-latest'\n        continue-on-error: true/);
+    assert.match(v, /name: Upload Cargo timing report[\s\S]+retention-days: 14/);
   });
 });

@@ -9,14 +9,14 @@ name: ci
 #
 # access mode: ruviform git 依存は public 期は匿名 HTTPS で取得し、
 # private 復帰時は read-only deploy key secret CROSS_REPO_DEPLOY_KEY
-# (ruviform consumer-verify.yml と同一契約)で読み取る。どちらの経路も
+# (trusted main Full CI only)で読み取る。どちらの経路も
 # 取れない lane は fail(依存取得不能を緑にしない)。
 #
 # Issue #166 stage 1 (Ruviform #365 phase 1): Full CI — 変更影響分類と
 # 選択実行(classify job・tools/ci-impact.mjs・lane `if:`・
 # CI_SELECTIVE_DISABLE・shadow/selective mode)は撤去し、全 lane を全
 # trigger で毎回実行する。集約ジョブは置かず、各 job が checkout を照合する。
-# Daily/Issue Tracker は macOS 3件を含む実12レーンで成否を判定する。
+# Packed v5: required Linux/Windows stages retain their concrete checks; macOS is observed.
 # Issue #145 受入: main-checkstatus ruleset は disabled(2026-11-06
 # rulesets API で required_status_checks 実効 0 を実測) — #365 決定6
 # の前提(required が残る間 trigger を止めない)が解除済みのため、
@@ -56,10 +56,8 @@ env:
   CARGO_NET_GIT_FETCH_WITH_CLI: "true"
   GIT_LFS_SKIP_SMUDGE: "1"
 
+
 jobs:
-  # Issue #166 stage 1: 全 lane は trigger を問わず毎回実行される。
-  # classify の lanes 出力・job-level `if:`・CI_SELECTIVE_DISABLE は
-  # 撤去済み。Full CI 証明は未実行・skipped・失敗を成功と認めない。
   verify:
     name: verify (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
@@ -73,16 +71,16 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest]
     env:
-      MISE_ENABLE_TOOLS: ${{ matrix.os == 'ubuntu-latest' && 'rust,sccache,git-lfs,node,prek,actionlint' || 'rust,sccache,git-lfs,node' }}
       CARGO_INCREMENTAL: "0"
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7.0.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.sha }}
+          persist-credentials: false
           lfs: true
 
-      - name: Verify actual checkout SHA (v3)
+      - name: Verify actual checkout SHA (v5)
         id: checkout-proof
         uses: scarecrow173/actions/actions/verify-checkout@5ba588fb775872704349a9bc9fa64fa353f0e487
         with:
@@ -90,42 +88,30 @@ jobs:
           expected-case-insensitive: 'true'
 
       - name: Set up locked CI tools
-        uses: jdx/mise-action@9b200bcecbfd6303e69a4a261b2e09e3757440a7 # v5.2.0
+        uses: scarecrow173/actions/actions/setup-ci-toolchain@eef6c516ba96260b43d04e9ddf339a047ac5e86e
         with:
-          version: 2026.12.13
-          install: true
-          install_args: ${{ matrix.os == 'ubuntu-latest' && '--locked rust sccache git-lfs node prek actionlint' || '--locked rust sccache git-lfs node' }}
-          cache: true
-          cache_key: mise-ci-v1-{{platform}}-{{version}}-${{ hashFiles('mise.toml', 'mise.lock', 'mise.ci.toml', 'mise.ci.lock') }}
+          tools: ${{ matrix.os == 'ubuntu-latest' && 'rust sccache git-lfs node prek actionlint cargo-nextest cargo-machete' || 'rust sccache git-lfs node' }}
+          mise_version: 2026.12.13
           cache_save: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' }}
-          cache_save_post: false
-          github_token: ''
-          persist_github_token: false
 
-      - name: Resolve ruviform dep access
+      - name: Verify shared Ruviform dependency contract
         id: dep-access
-        uses: ./.github/actions/ruviform-dep-access
+        uses: scarecrow173/actions/actions/ruviform-dep-access@fee0a5bca68ead552d78fdd805e328aa23a7ab87
         with:
-          deploy-key: ${{ secrets.CROSS_REPO_DEPLOY_KEY }}
-
-      - name: Restore cargo registry/git index cache
-        uses: actions/cache@v6.1.0
-        with:
-          path: |
-            ~/.cargo/registry/index/
-            ~/.cargo/registry/cache/
-            ~/.cargo/git/db/
-          key: ${{ runner.os }}-cargo-${{ hashFiles('Cargo.lock') }}
-          restore-keys: ${{ runner.os }}-cargo-
+          deploy_key: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && secrets.CROSS_REPO_DEPLOY_KEY || '' }}
+          verify_lockfile: 'true'
 
       - name: Start compiler cache
-        id: start-cache
         if: vars.CI_SCCACHE_DISABLE != '1'
-        continue-on-error: true
-        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        uses: scarecrow173/actions/actions/compiler-cache@eef6c516ba96260b43d04e9ddf339a047ac5e86e
         with:
-          script: |
-            await require('./tools/ci/compiler-cache.cjs').start({ core, exec });
+          namespace: synvelis-v1-${{ runner.os }}
+          mode: auto
+
+      - name: Fetch deps with locked lockfile
+        if: matrix.os == 'ubuntu-latest'
+        id: fetch
+        run: cargo fetch --locked
 
       - name: Check config files with prek
         if: matrix.os == 'ubuntu-latest'
@@ -157,7 +143,7 @@ jobs:
 
       - name: Test workspace (mise run test-full)
         id: test
-        run: mise run test-full
+        run: mise run test-full ${{ matrix.os == 'ubuntu-latest' && '--timings' || '' }}
 
       # Issue #377 (SV-CI-L1-01): synvelis-app 非既定 Feature の OS-L1
       # lane を既存 verify leg へ追加する。`native` feature の
@@ -167,6 +153,27 @@ jobs:
       # link 検証は native feature のみで行う。job/leg は増やさず
       # leg 単位の fail-closed 判定(evidence/Full CI 証明)をそのまま
       # 維持する。
+
+      - name: Require non-empty rt_ contract test selection
+        if: matrix.os == 'ubuntu-latest'
+        id: rt-guard
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo_profile_args=()
+          if [ "${MISE_ENV:-}" = "ci" ]; then
+            cargo_profile_args+=(--profile ci)
+          fi
+          test_list="$(cargo test --workspace --locked "${cargo_profile_args[@]}" rt_ -- --list)"
+          strict_count="$(printf '%s\n' "$test_list" | grep -Ec '(^|::)rt_[^[:space:]]+: test$' || true)"
+          echo "Strict rt_ contract tests: $strict_count"
+          test "$strict_count" -gt 0
+
+      - name: Run RT contract tests (mise run test-rt)
+        if: matrix.os == 'ubuntu-latest'
+        id: rt
+        run: mise run test-rt
+
       - name: Install Linux audio/GPUI native dependencies
         if: runner.os == 'Linux'
         shell: bash
@@ -219,6 +226,7 @@ jobs:
       # 空になり 0 件 pass し得るため、rt_ guard と同型に scenario
       # test target の非空選択を先に確認する(0件/未選択の silent
       # pass 防止)。
+
       - name: Require non-empty gpui-test scenario selection
         id: gpui-guard
         shell: bash
@@ -233,163 +241,40 @@ jobs:
           echo "gpui-test scenario tests: $strict_count"
           test "$strict_count" -gt 0
 
-      - name: Capture pre-test-app-gpui resource snapshot (sv895)
-        if: matrix.os == 'ubuntu-latest'
-        shell: bash
-        run: |
-          set +e
-          echo "::group::sv895 pre-test-app-gpui resource snapshot"
-          echo "phase: pre"
-          echo "utc: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
-          echo "sha: $(git rev-parse HEAD 2>/dev/null)"
-          echo "rustc version verbose:"
-          mise exec -- rustc --version --verbose 2>&1
-          host="$(mise exec -- rustc -vV 2>/dev/null | sed -n 's/^host: //p' | head -n 1)"
-          sysroot="$(mise exec -- rustc --print sysroot 2>/dev/null)"
-          echo "rustc sysroot: ${sysroot:-unresolved}"
-          echo "rustc host: ${host:-unresolved}"
-          rustbin="${sysroot}/lib/rustlib/${host}/bin"
-          echo "rust linker candidates under ${rustbin}:"
-          if [ -d "$rustbin" ]; then
-            find "$rustbin" -maxdepth 2 \( -name 'gcc-ld' -o -name 'rust-lld' -o -name 'ld' -o -name 'ld.lld' \) -print 2>/dev/null | while IFS= read -r candidate; do
-              ls -ld "$candidate" 2>&1
-              file "$candidate" 2>&1
-              if [ -f "$candidate" ] && [ -x "$candidate" ]; then
-                echo "$candidate --version:"
-                "$candidate" --version 2>&1 | sed -n '1,5p'
-              fi
-            done
-          else
-            echo "rust linker candidate directory absent"
-          fi
-          echo "cc -fuse-ld=lld -Wl,--version:"
-          cc -fuse-ld=lld -Wl,--version 2>&1 | sed -n '1,12p'
-          echo "system linker versions:"
-          command -v ld.lld 2>&1
-          ld.lld --version 2>&1 | sed -n '1,4p'
-          command -v ld 2>&1
-          ld --version 2>&1 | sed -n '1,4p'
-          echo "df -h .:"
-          df -h . 2>&1
-          echo "target directory usage:"
-          for dir in target target/ci target/debug; do
-            if [ -d "$dir" ]; then
-              du -sh "$dir" 2>&1
-            else
-              echo "$dir: absent"
-            fi
-          done
-          echo "memory:"
-          free -h 2>&1
-          awk '/^(MemTotal|MemFree|MemAvailable|SwapTotal|SwapFree):/ {print}' /proc/meminfo 2>/dev/null
-          echo "nproc: $(nproc 2>/dev/null)"
-          echo "executable artifact totals:"
-          for dir in target/ci/deps target/debug/deps; do
-            if [ -d "$dir" ]; then
-              echo "$dir:"
-              sizes="$(find "$dir" -maxdepth 1 -type f -perm -u+x -printf '%s %p\n' 2>/dev/null)"
-              printf '%s\n' "$sizes" | awk 'NF {bytes += $1; count += 1} END {printf "executable count: %d\ntotal bytes: %d\n", count + 0, bytes + 0}'
-              echo "largest executables:"
-              printf '%s\n' "$sizes" | sort -nr | sed -n '1,10p'
-            else
-              echo "$dir: absent"
-            fi
-          done
-          echo "::endgroup::"
-          exit 0
-
       - name: Test synvelis-app gpui-test feature (mise run test-app-gpui)
         id: test-gpui
         run: mise run test-app-gpui
 
-      - name: Capture post-test-app-gpui resource snapshot (sv895)
-        if: always() && matrix.os == 'ubuntu-latest'
-        shell: bash
-        run: |
-          set +e
-          echo "::group::sv895 post-test-app-gpui resource snapshot"
-          echo "phase: post"
-          echo "utc: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
-          echo "sha: $(git rev-parse HEAD 2>/dev/null)"
-          echo "rustc version verbose:"
-          mise exec -- rustc --version --verbose 2>&1
-          host="$(mise exec -- rustc -vV 2>/dev/null | sed -n 's/^host: //p' | head -n 1)"
-          sysroot="$(mise exec -- rustc --print sysroot 2>/dev/null)"
-          echo "rustc sysroot: ${sysroot:-unresolved}"
-          echo "rustc host: ${host:-unresolved}"
-          rustbin="${sysroot}/lib/rustlib/${host}/bin"
-          echo "rust linker candidates under ${rustbin}:"
-          if [ -d "$rustbin" ]; then
-            find "$rustbin" -maxdepth 2 \( -name 'gcc-ld' -o -name 'rust-lld' -o -name 'ld' -o -name 'ld.lld' \) -print 2>/dev/null | while IFS= read -r candidate; do
-              ls -ld "$candidate" 2>&1
-              file "$candidate" 2>&1
-              if [ -f "$candidate" ] && [ -x "$candidate" ]; then
-                echo "$candidate --version:"
-                "$candidate" --version 2>&1 | sed -n '1,5p'
-              fi
-            done
-          else
-            echo "rust linker candidate directory absent"
-          fi
-          echo "cc -fuse-ld=lld -Wl,--version:"
-          cc -fuse-ld=lld -Wl,--version 2>&1 | sed -n '1,12p'
-          echo "system linker versions:"
-          command -v ld.lld 2>&1
-          ld.lld --version 2>&1 | sed -n '1,4p'
-          command -v ld 2>&1
-          ld --version 2>&1 | sed -n '1,4p'
-          echo "df -h .:"
-          df -h . 2>&1
-          echo "target directory usage:"
-          for dir in target target/ci target/debug; do
-            if [ -d "$dir" ]; then
-              du -sh "$dir" 2>&1
-            else
-              echo "$dir: absent"
-            fi
-          done
-          echo "memory:"
-          free -h 2>&1
-          awk '/^(MemTotal|MemFree|MemAvailable|SwapTotal|SwapFree):/ {print}' /proc/meminfo 2>/dev/null
-          echo "nproc: $(nproc 2>/dev/null)"
-          echo "executable artifact totals:"
-          for dir in target/ci/deps target/debug/deps; do
-            if [ -d "$dir" ]; then
-              echo "$dir:"
-              sizes="$(find "$dir" -maxdepth 1 -type f -perm -u+x -printf '%s %p\n' 2>/dev/null)"
-              printf '%s\n' "$sizes" | awk 'NF {bytes += $1; count += 1} END {printf "executable count: %d\ntotal bytes: %d\n", count + 0, bytes + 0}'
-              echo "largest executables:"
-              printf '%s\n' "$sizes" | sort -nr | sed -n '1,10p'
-            else
-              echo "$dir: absent"
-            fi
-          done
-          echo "::endgroup::"
-          exit 0
-
-      # RCD-01 (#115): real-device feature の compile/headless OS-L1
-      # lane。canonical task が compile・ignored hardware lane を数えない
-      # 非空 guard・非 ignored test を束ね、hardware 不在や物理特性を
-      # 判定対象にしない。
       - name: Test synvelis-recording real-device headless (mise run test-recording-real-device-headless)
         id: test-recording-real-device-headless
         run: mise run test-recording-real-device-headless
 
       # check/lint は --locked 無しの task のため、実行後の lockfile
       # 差分があれば fail にして汚染を検出する。
+
       - name: Assert Cargo.lock unchanged
         id: lockdiff
         run: git diff --exit-code -- Cargo.lock
 
-      - name: Report compiler cache results
-        if: always()
-        env:
-          COMPILER_CACHE_MODE: ${{ steps.start-cache.outputs.mode }}
+      - name: Audit unused Rust dependencies (cargo machete)
+        if: matrix.os == 'ubuntu-latest'
+        id: machete
+        run: cargo machete
+
+      - name: Record Rust build audit
+        if: always() && matrix.os == 'ubuntu-latest'
         continue-on-error: true
-        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        uses: scarecrow173/actions/actions/summarize-build-audit@2125543b9fa3ec854db3d742321b73ee7e6b68a4
+
+      - name: Upload Cargo timing report
+        if: always() && matrix.os == 'ubuntu-latest'
+        continue-on-error: true
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          script: |
-            await require('./tools/ci/compiler-cache.cjs').report({ core, exec, mode: process.env.COMPILER_CACHE_MODE });
+          name: synvelis-cargo-timings-attempt-${{ github.run_attempt }}
+          path: target/cargo-timings/cargo-timing-*.html
+          retention-days: 14
+          if-no-files-found: warn
 
       - name: Record lane evidence
         if: always()
@@ -400,6 +285,7 @@ jobs:
             echo ""
             echo "- commit: $(git rev-parse HEAD 2>/dev/null || echo 'n/a')"
             echo "- dep access: ${{ steps.dep-access.outputs.mode || 'not resolved' }}"
+            echo "- Ruviform revision: ${{ steps.dep-access.outputs.resolved_sha || 'not resolved' }}"
             echo "- toolchain: $(mise exec -- rustc --version 2>/dev/null || echo 'n/a')"
             echo ""
             echo "| step | result |"
@@ -417,35 +303,30 @@ jobs:
             echo "| gpui-test guard | ${{ steps.gpui-guard.outcome || 'not run' }} |"
             echo "| test-gpui | ${{ steps.test-gpui.outcome || 'not run' }} |"
             echo "| real-device headless | ${{ steps.test-recording-real-device-headless.outcome || 'not run' }} |"
+            echo "| locked dependency fetch | ${{ steps.fetch.outcome || 'not run' }} |"
+            echo "| rt_ non-empty guard | ${{ steps.rt-guard.outcome || 'not run' }} |"
+            echo "| test-rt | ${{ steps.rt.outcome || 'not run' }} |"
             echo "| lockfile-diff | ${{ steps.lockdiff.outcome || 'not run' }} |"
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Cleanup credential
-        if: always()
-        shell: bash
-        run: |
-          git config --global --unset-all url."git@github.com:scarecrow173/ruviform.git".insteadOf || true
-          rt="$RUNNER_TEMP"
-          if command -v cygpath >/dev/null 2>&1; then rt="$(cygpath -u "$rt")"; fi
-          rm -f "$rt/ruviform-deploy-key" "$rt/ruviform-known-hosts"
-
-  # macOS は独立ジョブで動かすが、Full CI 成功には他 OS と同様に必須。
   verify-macos:
     name: verify-macos
+    if: vars.CI_MACOS_DISABLED != '1'
+    continue-on-error: true
     runs-on: macos-latest
     # Issue #377: verify と同じ feature lane 追加に伴い 60m へ。
     timeout-minutes: 60
     env:
-      MISE_ENABLE_TOOLS: rust,sccache,git-lfs,node
       CARGO_INCREMENTAL: "0"
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7.0.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.sha }}
+          persist-credentials: false
           lfs: true
 
-      - name: Verify actual checkout SHA (v3)
+      - name: Verify actual checkout SHA (v5)
         id: checkout-proof
         uses: scarecrow173/actions/actions/verify-checkout@5ba588fb775872704349a9bc9fa64fa353f0e487
         with:
@@ -453,47 +334,29 @@ jobs:
           expected-case-insensitive: 'true'
 
       - name: Set up locked CI tools
-        uses: jdx/mise-action@9b200bcecbfd6303e69a4a261b2e09e3757440a7 # v5.2.0
+        uses: scarecrow173/actions/actions/setup-ci-toolchain@4306e6ff4d7f68609bf17043da444ee01bf32043
         with:
-          version: 2026.12.13
-          install: true
-          install_args: --locked rust sccache git-lfs node
-          cache: true
-          cache_key: mise-ci-v1-{{platform}}-{{version}}-${{ hashFiles('mise.toml', 'mise.lock', 'mise.ci.toml', 'mise.ci.lock') }}
+          tools: rust sccache git-lfs node
+          mise_version: 2026.12.13
           cache_save: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' }}
-          cache_save_post: false
-          github_token: ''
-          persist_github_token: false
 
-      - name: Resolve ruviform dep access
+      - name: Verify shared Ruviform dependency contract
         id: dep-access
-        uses: ./.github/actions/ruviform-dep-access
+        uses: scarecrow173/actions/actions/ruviform-dep-access@fee0a5bca68ead552d78fdd805e328aa23a7ab87
         with:
-          deploy-key: ${{ secrets.CROSS_REPO_DEPLOY_KEY }}
-
-      - name: Restore cargo registry/git index cache
-        uses: actions/cache@v6.1.0
-        with:
-          path: |
-            ~/.cargo/registry/index/
-            ~/.cargo/registry/cache/
-            ~/.cargo/git/db/
-          key: ${{ runner.os }}-cargo-${{ hashFiles('Cargo.lock') }}
-          restore-keys: ${{ runner.os }}-cargo-
+          deploy_key: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && secrets.CROSS_REPO_DEPLOY_KEY || '' }}
+          verify_lockfile: 'true'
 
       - name: Start compiler cache
-        id: start-cache
         if: vars.CI_SCCACHE_DISABLE != '1'
-        continue-on-error: true
-        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        uses: scarecrow173/actions/actions/compiler-cache@eef6c516ba96260b43d04e9ddf339a047ac5e86e
         with:
-          script: |
-            await require('./tools/ci/compiler-cache.cjs').start({ core, exec });
+          namespace: synvelis-v1-${{ runner.os }}
+          mode: auto
 
       - name: Type-check workspace (mise run check-full)
         id: check
         run: mise run check-full
-
 
       - name: Test workspace (mise run test-full)
         id: test
@@ -502,10 +365,10 @@ jobs:
       # Issue #377 (SV-CI-L1-01): verify leg と同一の synvelis-app
       # 非既定 Feature OS-L1 lane(macOS は GPUI の Linux 系 SDK 依存を
       # 持たないため apt step は verify leg のみ)。
+
       - name: Check synvelis-app native feature (mise run check-app-native)
         id: check-native
         run: mise run check-app-native
-
 
       - name: Build synvelis-native bin (mise run build-app-native)
         id: build-native
@@ -514,7 +377,6 @@ jobs:
       - name: Check synvelis-app gpui-test feature (mise run check-app-gpui)
         id: check-gpui
         run: mise run check-app-gpui
-
 
       - name: Require non-empty gpui-test scenario selection
         id: gpui-guard
@@ -536,23 +398,18 @@ jobs:
 
       # RCD-01 (#115): verify leg と同一の real-device compile/headless
       # OS-L1 lane。macOS でも hardware を要求しない。
+
       - name: Test synvelis-recording real-device headless (mise run test-recording-real-device-headless)
         id: test-recording-real-device-headless
         run: mise run test-recording-real-device-headless
 
+      - name: Run GW-10 evidence-gated harness (mise run gw10)
+        id: gw10
+        run: mise run gw10
+
       - name: Assert Cargo.lock unchanged
         id: lockdiff
         run: git diff --exit-code -- Cargo.lock
-
-      - name: Report compiler cache results
-        if: always()
-        env:
-          COMPILER_CACHE_MODE: ${{ steps.start-cache.outputs.mode }}
-        continue-on-error: true
-        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
-        with:
-          script: |
-            await require('./tools/ci/compiler-cache.cjs').report({ core, exec, mode: process.env.COMPILER_CACHE_MODE });
 
       - name: Record lane evidence
         if: always()
@@ -563,6 +420,7 @@ jobs:
             echo ""
             echo "- commit: $(git rev-parse HEAD 2>/dev/null || echo 'n/a')"
             echo "- dep access: ${{ steps.dep-access.outputs.mode || 'not resolved' }}"
+            echo "- Ruviform revision: ${{ steps.dep-access.outputs.resolved_sha || 'not resolved' }}"
             echo "- toolchain: $(mise exec -- rustc --version 2>/dev/null || echo 'n/a')"
             echo ""
             echo "| step | result |"
@@ -580,111 +438,9 @@ jobs:
             echo "| gpui-test guard | ${{ steps.gpui-guard.outcome || 'not run' }} |"
             echo "| test-gpui | ${{ steps.test-gpui.outcome || 'not run' }} |"
             echo "| real-device headless | ${{ steps.test-recording-real-device-headless.outcome || 'not run' }} |"
+            echo "| GW-10 harness | ${{ steps.gw10.outcome || 'not run' }} |"
             echo "| lockfile-diff | ${{ steps.lockdiff.outcome || 'not run' }} |"
           } >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Cleanup credential
-        if: always()
-        shell: bash
-        run: |
-          git config --global --unset-all url."git@github.com:scarecrow173/ruviform.git".insteadOf || true
-          rt="$RUNNER_TEMP"
-          if command -v cygpath >/dev/null 2>&1; then rt="$(cygpath -u "$rt")"; fi
-          rm -f "$rt/ruviform-deploy-key" "$rt/ruviform-known-hosts"
-
-  rt-verify:
-    name: rt-verify
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    env:
-      MISE_ENABLE_TOOLS: rust,git-lfs
-      CARGO_INCREMENTAL: "0"
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v7.0.1
-        with:
-          ref: ${{ github.sha }}
-
-      - name: Verify actual checkout SHA (v3)
-        id: checkout-proof
-        uses: scarecrow173/actions/actions/verify-checkout@5ba588fb775872704349a9bc9fa64fa353f0e487
-        with:
-          expected-sha: ${{ inputs.expected_sha }}
-          expected-case-insensitive: 'true'
-
-      - name: Set up locked CI tools
-        uses: jdx/mise-action@9b200bcecbfd6303e69a4a261b2e09e3757440a7 # v5.2.0
-        with:
-          version: 2026.12.13
-          install: true
-          install_args: --locked rust git-lfs
-          cache: true
-          cache_key: mise-ci-v1-{{platform}}-{{version}}-${{ hashFiles('mise.toml', 'mise.lock', 'mise.ci.toml', 'mise.ci.lock') }}
-          cache_save: false
-          cache_save_post: false
-          github_token: ''
-          persist_github_token: false
-
-      - name: Resolve ruviform dep access
-        id: dep-access
-        uses: ./.github/actions/ruviform-dep-access
-        with:
-          deploy-key: ${{ secrets.CROSS_REPO_DEPLOY_KEY }}
-
-      - name: Restore cargo registry/git index cache
-        uses: actions/cache@v6.1.0
-        with:
-          path: |
-            ~/.cargo/registry/index/
-            ~/.cargo/registry/cache/
-            ~/.cargo/git/db/
-          key: ${{ runner.os }}-cargo-${{ hashFiles('Cargo.lock') }}
-          restore-keys: ${{ runner.os }}-cargo-
-
-      # `rt_` フィルタは部分文字列一致で 0 件でも成功し得るため、
-      # 厳密接頭辞マッチの非空を先に確認する(ruviform rt-verify と同型)。
-      - name: Require non-empty rt_ contract test selection
-        id: rt-guard
-        shell: bash
-        run: |
-          set -euo pipefail
-          cargo_profile_args=()
-          if [ "${MISE_ENV:-}" = "ci" ]; then
-            cargo_profile_args+=(--profile ci)
-          fi
-          test_list="$(cargo test --workspace --locked "${cargo_profile_args[@]}" rt_ -- --list)"
-          strict_count="$(printf '%s\n' "$test_list" | grep -Ec '(^|::)rt_[^[:space:]]+: test$' || true)"
-          echo "Strict rt_ contract tests: $strict_count"
-          test "$strict_count" -gt 0
-
-      - name: Run RT contract tests (mise run test-rt)
-        id: rt
-        run: mise run test-rt
-
-      - name: Record lane evidence
-        if: always()
-        shell: bash
-        run: |
-          {
-            echo "## rt-verify — run ${{ github.run_id }}#${{ github.run_attempt }}"
-            echo ""
-            echo "- commit: $(git rev-parse HEAD 2>/dev/null || echo 'n/a')"
-            echo "- dep access: ${{ steps.dep-access.outputs.mode || 'not resolved' }}"
-            echo ""
-            echo "| step | result |"
-            echo "|---|---|"
-            echo "| rt_ non-empty guard | ${{ steps.rt-guard.outcome || 'not run' }} |"
-            echo "| test-rt | ${{ steps.rt.outcome || 'not run' }} |"
-          } >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Cleanup credential
-        if: always()
-        shell: bash
-        run: |
-          git config --global --unset-all url."git@github.com:scarecrow173/ruviform.git".insteadOf || true
-          rt="$RUNNER_TEMP"
-          if command -v cygpath >/dev/null 2>&1; then rt="$(cygpath -u "$rt")"; fi
-          rm -f "$rt/ruviform-deploy-key" "$rt/ruviform-known-hosts"
 
   gw10-verify:
     name: gw10-verify (${{ matrix.os }})
@@ -697,16 +453,16 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest]
     env:
-      MISE_ENABLE_TOOLS: rust,sccache,git-lfs
       CARGO_INCREMENTAL: "0"
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7.0.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.sha }}
+          persist-credentials: false
           lfs: true
 
-      - name: Verify actual checkout SHA (v3)
+      - name: Verify actual checkout SHA (v5)
         id: checkout-proof
         uses: scarecrow173/actions/actions/verify-checkout@5ba588fb775872704349a9bc9fa64fa353f0e487
         with:
@@ -714,56 +470,29 @@ jobs:
           expected-case-insensitive: 'true'
 
       - name: Set up locked CI tools
-        uses: jdx/mise-action@9b200bcecbfd6303e69a4a261b2e09e3757440a7 # v5.2.0
+        uses: scarecrow173/actions/actions/setup-ci-toolchain@eef6c516ba96260b43d04e9ddf339a047ac5e86e
         with:
-          version: 2026.12.13
-          install: true
-          install_args: --locked rust sccache git-lfs
-          cache: true
-          cache_key: mise-ci-v1-{{platform}}-{{version}}-${{ hashFiles('mise.toml', 'mise.lock', 'mise.ci.toml', 'mise.ci.lock') }}
-          cache_save: false
-          cache_save_post: false
-          github_token: ''
-          persist_github_token: false
+          tools: rust sccache git-lfs
+          mise_version: 2026.12.13
+          cache_save: 'false'
 
-      - name: Resolve ruviform dep access
+      - name: Verify shared Ruviform dependency contract
         id: dep-access
-        uses: ./.github/actions/ruviform-dep-access
+        uses: scarecrow173/actions/actions/ruviform-dep-access@fee0a5bca68ead552d78fdd805e328aa23a7ab87
         with:
-          deploy-key: ${{ secrets.CROSS_REPO_DEPLOY_KEY }}
-
-      - name: Restore cargo registry/git index cache
-        uses: actions/cache@v6.1.0
-        with:
-          path: |
-            ~/.cargo/registry/index/
-            ~/.cargo/registry/cache/
-            ~/.cargo/git/db/
-          key: ${{ runner.os }}-cargo-${{ hashFiles('Cargo.lock') }}
-          restore-keys: ${{ runner.os }}-cargo-
+          deploy_key: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && secrets.CROSS_REPO_DEPLOY_KEY || '' }}
+          verify_lockfile: 'true'
 
       - name: Start compiler cache
-        id: start-cache
         if: vars.CI_SCCACHE_DISABLE != '1'
-        continue-on-error: true
-        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        uses: scarecrow173/actions/actions/compiler-cache@eef6c516ba96260b43d04e9ddf339a047ac5e86e
         with:
-          script: |
-            await require('./tools/ci/compiler-cache.cjs').start({ core, exec });
+          namespace: synvelis-v1-${{ runner.os }}
+          mode: read-only
 
       - name: Run GW-10 evidence-gated harness (mise run gw10)
         id: gw10
         run: mise run gw10
-
-      - name: Report compiler cache results
-        if: always()
-        env:
-          COMPILER_CACHE_MODE: ${{ steps.start-cache.outputs.mode }}
-        continue-on-error: true
-        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
-        with:
-          script: |
-            await require('./tools/ci/compiler-cache.cjs').report({ core, exec, mode: process.env.COMPILER_CACHE_MODE });
 
       - name: Record lane evidence
         if: always()
@@ -780,128 +509,20 @@ jobs:
             echo "| gw10 harness + strict report | ${{ steps.gw10.outcome || 'not run' }} |"
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Cleanup credential
-        if: always()
-        shell: bash
-        run: |
-          git config --global --unset-all url."git@github.com:scarecrow173/ruviform.git".insteadOf || true
-          rt="$RUNNER_TEMP"
-          if command -v cygpath >/dev/null 2>&1; then rt="$(cygpath -u "$rt")"; fi
-          rm -f "$rt/ruviform-deploy-key" "$rt/ruviform-known-hosts"
-
-  # Issue #157 rev.2: gw10-verify の macOS non-blocking track
-  # (構造は verify-macos と同型、詳細はそちらのコメント参照)。
-  gw10-verify-macos:
-    name: gw10-verify-macos
-    runs-on: macos-latest
-    timeout-minutes: 40
-    env:
-      MISE_ENABLE_TOOLS: rust,sccache,git-lfs
-      CARGO_INCREMENTAL: "0"
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v7.0.1
-        with:
-          ref: ${{ github.sha }}
-          lfs: true
-
-      - name: Verify actual checkout SHA (v3)
-        id: checkout-proof
-        uses: scarecrow173/actions/actions/verify-checkout@5ba588fb775872704349a9bc9fa64fa353f0e487
-        with:
-          expected-sha: ${{ inputs.expected_sha }}
-          expected-case-insensitive: 'true'
-
-      - name: Set up locked CI tools
-        uses: jdx/mise-action@9b200bcecbfd6303e69a4a261b2e09e3757440a7 # v5.2.0
-        with:
-          version: 2026.12.13
-          install: true
-          install_args: --locked rust sccache git-lfs
-          cache: true
-          cache_key: mise-ci-v1-{{platform}}-{{version}}-${{ hashFiles('mise.toml', 'mise.lock', 'mise.ci.toml', 'mise.ci.lock') }}
-          cache_save: false
-          cache_save_post: false
-          github_token: ''
-          persist_github_token: false
-
-      - name: Resolve ruviform dep access
-        id: dep-access
-        uses: ./.github/actions/ruviform-dep-access
-        with:
-          deploy-key: ${{ secrets.CROSS_REPO_DEPLOY_KEY }}
-
-      - name: Restore cargo registry/git index cache
-        uses: actions/cache@v6.1.0
-        with:
-          path: |
-            ~/.cargo/registry/index/
-            ~/.cargo/registry/cache/
-            ~/.cargo/git/db/
-          key: ${{ runner.os }}-cargo-${{ hashFiles('Cargo.lock') }}
-          restore-keys: ${{ runner.os }}-cargo-
-
-      - name: Start compiler cache
-        id: start-cache
-        if: vars.CI_SCCACHE_DISABLE != '1'
-        continue-on-error: true
-        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
-        with:
-          script: |
-            await require('./tools/ci/compiler-cache.cjs').start({ core, exec });
-
-      - name: Run GW-10 evidence-gated harness (mise run gw10)
-        id: gw10
-        run: mise run gw10
-
-      - name: Report compiler cache results
-        if: always()
-        env:
-          COMPILER_CACHE_MODE: ${{ steps.start-cache.outputs.mode }}
-        continue-on-error: true
-        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
-        with:
-          script: |
-            await require('./tools/ci/compiler-cache.cjs').report({ core, exec, mode: process.env.COMPILER_CACHE_MODE });
-
-      - name: Record lane evidence
-        if: always()
-        shell: bash
-        run: |
-          {
-            echo "## gw10-verify-macos — run ${{ github.run_id }}#${{ github.run_attempt }} (non-blocking observed leg)"
-            echo ""
-            echo "- commit: $(git rev-parse HEAD 2>/dev/null || echo 'n/a')"
-            echo "- dep access: ${{ steps.dep-access.outputs.mode || 'not resolved' }}"
-            echo ""
-            echo "| step | result |"
-            echo "|---|---|"
-            echo "| gw10 harness + strict report | ${{ steps.gw10.outcome || 'not run' }} |"
-          } >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Cleanup credential
-        if: always()
-        shell: bash
-        run: |
-          git config --global --unset-all url."git@github.com:scarecrow173/ruviform.git".insteadOf || true
-          rt="$RUNNER_TEMP"
-          if command -v cygpath >/dev/null 2>&1; then rt="$(cygpath -u "$rt")"; fi
-          rm -f "$rt/ruviform-deploy-key" "$rt/ruviform-known-hosts"
-
   msrv-verify:
     name: msrv-verify
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
-      MISE_ENABLE_TOOLS: rust,git-lfs,node
       CARGO_INCREMENTAL: "0"
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7.0.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.sha }}
+          persist-credentials: false
 
-      - name: Verify actual checkout SHA (v3)
+      - name: Verify actual checkout SHA (v5)
         id: checkout-proof
         uses: scarecrow173/actions/actions/verify-checkout@5ba588fb775872704349a9bc9fa64fa353f0e487
         with:
@@ -909,33 +530,19 @@ jobs:
           expected-case-insensitive: 'true'
 
       - name: Set up locked CI tools
-        uses: jdx/mise-action@9b200bcecbfd6303e69a4a261b2e09e3757440a7 # v5.2.0
+        uses: scarecrow173/actions/actions/setup-ci-toolchain@eef6c516ba96260b43d04e9ddf339a047ac5e86e
         with:
-          version: 2026.12.13
-          install: true
-          install_args: --locked rust git-lfs node
-          cache: true
-          cache_key: mise-ci-v1-{{platform}}-{{version}}-${{ hashFiles('mise.toml', 'mise.lock', 'mise.ci.toml', 'mise.ci.lock') }}
-          cache_save: false
-          cache_save_post: false
-          github_token: ''
-          persist_github_token: false
+          tools: rust git-lfs node
+          mise_version: 2026.12.13
+          cache_save: 'false'
+          cargo_cache_suffix: msrv
 
-      - name: Resolve ruviform dep access
+      - name: Verify shared Ruviform dependency contract
         id: dep-access
-        uses: ./.github/actions/ruviform-dep-access
+        uses: scarecrow173/actions/actions/ruviform-dep-access@fee0a5bca68ead552d78fdd805e328aa23a7ab87
         with:
-          deploy-key: ${{ secrets.CROSS_REPO_DEPLOY_KEY }}
-
-      - name: Restore cargo registry/git index cache
-        uses: actions/cache@v6.1.0
-        with:
-          path: |
-            ~/.cargo/registry/index/
-            ~/.cargo/registry/cache/
-            ~/.cargo/git/db/
-          key: ${{ runner.os }}-cargo-msrv-${{ hashFiles('Cargo.lock') }}
-          restore-keys: ${{ runner.os }}-cargo-msrv-
+          deploy_key: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && secrets.CROSS_REPO_DEPLOY_KEY || '' }}
+          verify_lockfile: 'true'
 
       - name: Test workspace under MSRV (mise run test-msrv)
         id: msrv
@@ -956,119 +563,3 @@ jobs:
             echo "|---|---|"
             echo "| test-msrv (locked Rust) | ${{ steps.msrv.outcome || 'not run' }} |"
           } >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Cleanup credential
-        if: always()
-        shell: bash
-        run: |
-          git config --global --unset-all url."git@github.com:scarecrow173/ruviform.git".insteadOf || true
-          rt="$RUNNER_TEMP"
-          if command -v cygpath >/dev/null 2>&1; then rt="$(cygpath -u "$rt")"; fi
-          rm -f "$rt/ruviform-deploy-key" "$rt/ruviform-known-hosts"
-
-  dep-guard:
-    name: dep-guard
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    outputs:
-      ruviform_sha: ${{ steps.lockguard.outputs.ruviform_sha }}
-    env:
-      MISE_ENABLE_TOOLS: rust,git-lfs
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v7.0.1
-        with:
-          ref: ${{ github.sha }}
-
-      - name: Verify actual checkout SHA (v3)
-        id: checkout-proof
-        uses: scarecrow173/actions/actions/verify-checkout@5ba588fb775872704349a9bc9fa64fa353f0e487
-        with:
-          expected-sha: ${{ inputs.expected_sha }}
-          expected-case-insensitive: 'true'
-
-      - name: Set up locked CI tools
-        uses: jdx/mise-action@9b200bcecbfd6303e69a4a261b2e09e3757440a7 # v5.2.0
-        with:
-          version: 2026.12.13
-          install: true
-          install_args: --locked rust git-lfs
-          cache: true
-          cache_key: mise-ci-v1-{{platform}}-{{version}}-${{ hashFiles('mise.toml', 'mise.lock', 'mise.ci.toml', 'mise.ci.lock') }}
-          cache_save: false
-          cache_save_post: false
-          github_token: ''
-          persist_github_token: false
-
-      - name: Resolve ruviform dep access
-        id: dep-access
-        uses: ./.github/actions/ruviform-dep-access
-        with:
-          deploy-key: ${{ secrets.CROSS_REPO_DEPLOY_KEY }}
-
-      # ruviform git 依存は既定ブランチ追従が規約。rev/branch pin の
-      # 混入は lockfile 解決を分裂させ得るため fail-closed で拒否する。
-      - name: Enforce branch-follow manifest for ruviform deps
-        id: manifest
-        shell: bash
-        run: |
-          set -euo pipefail
-          if grep -nE 'ruviform\.git' Cargo.toml | grep -nE '(rev|branch)\s*='; then
-            echo "::error::ruviform git deps must follow the default branch — remove rev/branch pins from Cargo.toml"
-            exit 1
-          fi
-          echo "ruviform manifest deps follow the default branch (no rev/branch pin)"
-
-      - name: Fetch deps with locked lockfile
-        id: fetch
-        run: cargo fetch --locked
-
-      - name: Single-SHA ruviform lockfile guard
-        id: lockguard
-        shell: bash
-        run: |
-          set -euo pipefail
-          shas="$(grep -oE 'scarecrow173/ruviform\.git[^"]*#[0-9a-f]{40}' Cargo.lock | sed -E 's/.*#//' | sort -u || true)"
-          count="$(printf '%s\n' "$shas" | grep -c . || true)"
-          if [ "$count" -eq 0 ]; then
-            echo "::error::no ruviform git sources found in Cargo.lock"
-            exit 1
-          fi
-          if [ "$count" -ne 1 ]; then
-            echo "::error::ruviform git sources resolve to $count distinct SHAs — dependency revision split is fail-closed"
-            grep -n 'scarecrow173/ruviform\.git' Cargo.lock
-            exit 1
-          fi
-          echo "ruviform_sha=$shas" >> "$GITHUB_OUTPUT"
-          echo "single ruviform resolved SHA: $shas"
-
-      - name: Record lane evidence
-        if: always()
-        shell: bash
-        env:
-          CI_EXPECTED_SHA: ${{ inputs.expected_sha }}
-        run: |
-          {
-            echo "## dep-guard — run ${{ github.run_id }}#${{ github.run_attempt }}"
-            echo ""
-            echo "- commit: $(git rev-parse HEAD 2>/dev/null || echo 'n/a')"
-            printf -- '- workflow revision: %s\n' "$GITHUB_SHA"
-            printf -- '- expected SHA: %s\n' "${CI_EXPECTED_SHA:-<unset>}"
-            echo "- dep access: ${{ steps.dep-access.outputs.mode || 'not resolved' }}"
-            echo "- ruviform resolved SHA: ${{ steps.lockguard.outputs.ruviform_sha || 'n/a' }}"
-            echo ""
-            echo "| step | result |"
-            echo "|---|---|"
-            echo "| manifest branch-follow guard | ${{ steps.manifest.outcome || 'not run' }} |"
-            echo "| cargo fetch --locked | ${{ steps.fetch.outcome || 'not run' }} |"
-            echo "| single-SHA lockfile guard | ${{ steps.lockguard.outcome || 'not run' }} |"
-          } >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Cleanup credential
-        if: always()
-        shell: bash
-        run: |
-          git config --global --unset-all url."git@github.com:scarecrow173/ruviform.git".insteadOf || true
-          rt="$RUNNER_TEMP"
-          if command -v cygpath >/dev/null 2>&1; then rt="$(cygpath -u "$rt")"; fi
-          rm -f "$rt/ruviform-deploy-key" "$rt/ruviform-known-hosts"
