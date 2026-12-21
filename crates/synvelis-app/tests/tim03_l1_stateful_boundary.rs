@@ -640,7 +640,7 @@ fn verify_selected_vst3_preset_boundary(fixture: &Fixture<'_>, run: &Run) {
         .composition
         .capture_plugin_state(run.generation, run.endpoint)
         .unwrap();
-    assert!(!live.bytes.is_empty());
+    assert_ne!(live.bytes, [] as [u8; 0]);
     let encoded = encode_v1(&live.bytes, class, layout).unwrap();
     let preview = run
         .app
@@ -689,14 +689,19 @@ fn verify_selected_vst3_preset_boundary(fixture: &Fixture<'_>, run: &Run) {
     );
 }
 
+fn capture_lifecycle_initial(fixture: &Fixture<'_>, run: &Run) -> (PluginProvenance, Value) {
+    let state = capture(fixture, run, run.generation, run.endpoint);
+    #[cfg(target_os = "linux")]
+    if fixture.probe.format == "vst3" {
+        verify_selected_vst3_preset_boundary(fixture, run);
+    }
+    state
+}
+
 fn lifecycle_row(fixture: &Fixture<'_>, case: &str, window: usize) -> Value {
     let mut run = compose(fixture, case, window, None);
     let engine = run.composition.engine();
-    let (before, initial_state) = capture(fixture, &run, run.generation, run.endpoint);
-    #[cfg(target_os = "linux")]
-    if fixture.probe.format == "vst3" {
-        verify_selected_vst3_preset_boundary(fixture, &run);
-    }
+    let (before, initial_state) = capture_lifecycle_initial(fixture, &run);
     let (detach_token, pending_status, foreign_status) = probe_live_detach(&run);
     let session = run.app.workspace_mut().session_mut();
     session
