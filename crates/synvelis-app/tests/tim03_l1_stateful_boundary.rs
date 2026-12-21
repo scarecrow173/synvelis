@@ -604,10 +604,99 @@ fn detach_json(evidence: &DetachEvidence) -> Value {
     })
 }
 
+/// Uses the same live production composition and locked real ABI fixture as
+/// the surrounding lifecycle scenario. The known Distributed topology below
+/// comes from this fixture's factory, not from host-observed topology metadata.
+#[cfg(target_os = "linux")]
+fn verify_selected_vst3_preset_boundary(fixture: &Fixture<'_>, run: &Run) {
+    use std::ffi::OsStr;
+
+    use ruviform_io_file::PublishParent;
+    use ruviform_plugin_vst3::preset::{PresetClassId, PresetLayout, encode_v1};
+    use synvelis_app::plugin_registry::{
+        ExplicitPluginArtifact, ExplicitPluginRegistry, PluginArtifactFormat,
+    };
+    use synvelis_app::vstpreset::Vst3PresetExportError;
+
+    let registry = ExplicitPluginRegistry::load([ExplicitPluginArtifact {
+        format: PluginArtifactFormat::Vst3,
+        path: fixture.probe.path.clone(),
+    }])
+    .expect("the explicitly selected locked artifact is already known to the test");
+    let entry = registry
+        .entries()
+        .iter()
+        .find(|entry| entry.descriptor.id == fixture.descriptor.id)
+        .unwrap();
+    let session = run.app.workspace().session();
+    let revision = session.revision();
+    let selected = session.project().plugin_instances.instances[&run.processor].id;
+    let layout = PresetLayout::Distributed;
+    let class = PresetClassId([
+        0x8d, 0x2f, 0x6b, 0x94, 0xa1, 0xc5, 0x3e, 0x07, 0xf4, 0xb8, 0x9d, 0x26, 0xc7, 0xe3, 0x5a,
+        0x81,
+    ]);
+    let (live, provenance) = run
+        .composition
+        .capture_plugin_state(run.generation, run.endpoint)
+        .unwrap();
+    assert!(!live.bytes.is_empty());
+    let encoded = encode_v1(&live.bytes, class, layout).unwrap();
+    let preview = run
+        .app
+        .inspect_selected_vst3_preset(selected, entry, layout, encoded.as_slice())
+        .unwrap();
+    assert_eq!(preview.instance_id, selected);
+    assert_eq!(preview.component_class_id, class);
+    assert_eq!(preview.artifact_digest, fixture.probe.sha256);
+    assert_eq!(preview.binding.graph_generation, run.generation);
+    assert_eq!(preview.base_revision, revision);
+    assert_eq!(Some(&preview.host_instance), provenance.instance.value());
+
+    let dir = scratch("real-vst3-preset-refused");
+    let parent = PublishParent::open_selected(&dir).unwrap();
+    assert!(matches!(
+        run.app.export_selected_vst3_preset(
+            selected,
+            entry,
+            layout,
+            &parent,
+            OsStr::new("must-not-exist.vstpreset"),
+        ),
+        Err(Vst3PresetExportError::NotQuiescent)
+    ));
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
+    assert_eq!(run.app.workspace().session().revision(), revision);
+    assert_eq!(
+        current_endpoint(run.composition.engine(), run.processor, run.generation).handle,
+        run.endpoint.handle
+    );
+    assert_eq!(
+        run.composition
+            .observer()
+            .lifecycle_state(run.endpoint.handle),
+        Some(LifecycleState::Processing)
+    );
+    let (after, _) = run
+        .composition
+        .capture_plugin_state(run.generation, run.endpoint)
+        .unwrap();
+    assert_eq!(after.bytes, live.bytes);
+    drop(parent);
+    std::fs::remove_dir(dir).unwrap();
+    println!(
+        "synvelis-vstpreset-real-vst3 inspection=Pass processing-export-refusal=Pass quiescent-export=NotRun"
+    );
+}
+
 fn lifecycle_row(fixture: &Fixture<'_>, case: &str, window: usize) -> Value {
     let mut run = compose(fixture, case, window, None);
     let engine = run.composition.engine();
     let (before, initial_state) = capture(fixture, &run, run.generation, run.endpoint);
+    #[cfg(target_os = "linux")]
+    if fixture.probe.format == "vst3" {
+        verify_selected_vst3_preset_boundary(fixture, &run);
+    }
     let (detach_token, pending_status, foreign_status) = probe_live_detach(&run);
     let session = run.app.workspace_mut().session_mut();
     session
