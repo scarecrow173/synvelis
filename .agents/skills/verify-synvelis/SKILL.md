@@ -30,6 +30,12 @@ as `pass`; a missing environment is `not_run` +
 Required/Deferred/NotApplicable requirement state ×
 Pass/Fail/NotRun/Unsupported result).
 
+CI lane inventory: [wave2-lane-inventory.md](wave2-lane-inventory.md)
+classifies the Wave 2 unconnected mise tasks and `#[ignore]` tests as
+CI-connection, manual, or retirement candidates and records the manual
+entry points. Its classifications are target dispositions, not evidence
+that the lanes have run.
+
 ## Launch
 
 AUT + control CLI (same target dir — `syn-ctl` finds
