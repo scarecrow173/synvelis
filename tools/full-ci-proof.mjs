@@ -101,7 +101,23 @@ export const V7_PACKED_STEPS = Object.freeze({
     "Test synvelis-app product headless scenarios",
   ]),
 });
-const isPacked = generation => ["v5", "v6", "v7"].includes(generation);
+export const V8_CHECKOUT_STEP = "Verify actual checkout SHA (v8)";
+export const V8_PACKED_STEPS = Object.freeze({
+  ...V7_PACKED_STEPS,
+  "verify (ubuntu-latest)": Object.freeze([
+    ...V7_PACKED_STEPS["verify (ubuntu-latest)"],
+    "Test locked Plugin Catalog real ABI",
+    "Test independent PC-C4 mutation controls",
+    "Test locked PC-C4 real ABI cases",
+  ]),
+  "verify (windows-latest)": Object.freeze([
+    ...V7_PACKED_STEPS["verify (windows-latest)"],
+    "Test locked Plugin Catalog real ABI",
+    "Test independent PC-C4 mutation controls",
+    "Test locked PC-C4 real ABI cases",
+  ]),
+});
+const isPacked = generation => ["v5", "v6", "v7", "v8"].includes(generation);
 const EVIDENCE_JOBS = [...V2_JOBS, "evidence"];
 const SUMMARY_JOBS = [...EVIDENCE_JOBS, "ci-summary"];
 
@@ -118,6 +134,7 @@ function profile(jobs) {
   if ((v3 && (v2 || v1 || summary || evidence)) || (v2 && (v1 || summary || evidence)) || (v1 && summary)) return "mixed";
   if (v4 && (v3 || v2 || v1 || summary || evidence)) return "mixed";
   if (v5 && (v4 || v3 || v2 || v1 || summary || evidence)) return "mixed";
+  if (hasStep(V8_CHECKOUT_STEP)) return hasStep(V7_CHECKOUT_STEP) || hasStep(V6_CHECKOUT_STEP) || v5 || v4 || v3 || v2 || v1 || summary || evidence ? "mixed" : "v8";
   if (hasStep(V7_CHECKOUT_STEP)) return hasStep(V6_CHECKOUT_STEP) || v5 || v4 || v3 || v2 || v1 || summary || evidence ? "mixed" : "v7";
   if (hasStep(V6_CHECKOUT_STEP)) return v5 || v4 || v3 || v2 || v1 || summary || evidence ? "mixed" : "v6";
   if (v5) return "v5";
@@ -216,7 +233,7 @@ export async function readFullCiAttempt(requestPage, repo, run, { allowPriorAtte
     // For the opt-in packed generation, do not inherit older green jobs
     // across such a gap: the missing attempt could contain a newer failure.
     // verifyScope already guarantees every attempt is between 1 and current.
-    if (all.some(job => job.steps.some(step => [V5_CHECKOUT_STEP, V6_CHECKOUT_STEP, V7_CHECKOUT_STEP].includes(step?.name))) &&
+    if (all.some(job => job.steps.some(step => [V5_CHECKOUT_STEP, V6_CHECKOUT_STEP, V7_CHECKOUT_STEP, V8_CHECKOUT_STEP].includes(step?.name))) &&
         new Set(all.map(job => job.run_attempt)).size !== run.attempt) {
       throw new Error("packed Full CI history is missing an attempt");
     }
@@ -280,8 +297,8 @@ export function assessFullCiRun(run, rows, { assessObservedLeg } = {}) {
   }
   const reasons = [];
   const required = requiredJobs(era);
-  const packedCheckout = era === "v7" ? V7_CHECKOUT_STEP : era === "v6" ? V6_CHECKOUT_STEP : V5_CHECKOUT_STEP;
-  const packedSteps = era === "v7" ? V7_PACKED_STEPS : era === "v6" ? V6_PACKED_STEPS : V5_PACKED_STEPS;
+  const packedCheckout = era === "v8" ? V8_CHECKOUT_STEP : era === "v7" ? V7_CHECKOUT_STEP : era === "v6" ? V6_CHECKOUT_STEP : V5_CHECKOUT_STEP;
+  const packedSteps = era === "v8" ? V8_PACKED_STEPS : era === "v7" ? V7_PACKED_STEPS : era === "v6" ? V6_PACKED_STEPS : V5_PACKED_STEPS;
   const observedJobs = [];
   if (isPacked(era)) {
     if (typeof assessObservedLeg !== "function") {

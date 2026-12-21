@@ -319,6 +319,18 @@ set -- ${TEST_TMP_ARGS[@]+"${TEST_TMP_ARGS[@]}"}
 node tools/run-l1-fixture-test.mjs -p synvelis-app --test pc_c4_l1_transport_binding -- --ignored --test-threads=1 --nocapture ${1+"$@"}
 '''
 
+[tasks.test-pc-c4-l1-counted]
+description = "Run the eleven existing PC-C4 VST3/CLAP real ABI cases with exact result counts"
+raw_args = true
+run = '''
+#!/usr/bin/env bash
+set -euo pipefail
+. tools/test-tmp.bash
+test_tmp_parse ${1+"$@"}
+set -- ${TEST_TMP_ARGS[@]+"${TEST_TMP_ARGS[@]}"}
+node tools/run-pc-c4-l1-counted.mjs ${1+"$@"}
+'''
+
 [tasks.test-pc-c4-binding-negative-control]
 description = "Run independent PC-C4 binding admission-check mutation controls"
 raw_args = true
@@ -652,7 +664,7 @@ set -euo pipefail
 test_tmp_parse ${1+"$@"}
 set -- ${TEST_TMP_ARGS[@]+"${TEST_TMP_ARGS[@]}"}
 bash tools/test-tmp.test.bash
-node --test tools/cargo-fmt-batched.test.mjs tools/run-plugin-tail-current-lock.test.mjs tools/document-locations.test.mjs tools/tracked-inputs.test.mjs tools/full-ci-proof.test.mjs tools/ci-issue-tracker-reconcile.test.mjs tools/ci-lane-policy.test.mjs tools/check-msrv-toolchain.test.mjs tools/ci/pr-scope.test.mjs tools/ci/scoped-nextest.test.mjs tools/ci/preflight.test.mjs tools/ci/verify-pr-fast.test.mjs ${1+"$@"}
+node --test tools/cargo-fmt-batched.test.mjs tools/run-plugin-tail-current-lock.test.mjs tools/run-pc-c4-l1-counted.test.mjs tools/document-locations.test.mjs tools/tracked-inputs.test.mjs tools/full-ci-proof.test.mjs tools/ci-issue-tracker-reconcile.test.mjs tools/ci-lane-policy.test.mjs tools/check-msrv-toolchain.test.mjs tools/ci/pr-scope.test.mjs tools/ci/scoped-nextest.test.mjs tools/ci/preflight.test.mjs tools/ci/verify-pr-fast.test.mjs ${1+"$@"}
 '''
 # Issue #167: consumer 側 reconcile 入口契約(共有 pin 単一性・mode 分離・
 # guard・入口 trigger・既存入口不変)を静的に pin する。
