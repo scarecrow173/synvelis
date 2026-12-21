@@ -2,17 +2,12 @@
 //! production callers. The fixture's TIM04 attestation is not tail
 //! authority: the gate uses its distinct live instance/state receipt.
 //!
-//! Build the CLAP generic runner and legacy CLAP fixture from the Syn lock's
-//! exact RF `d1604faa` checkout. The positive native module only comes from
-//! RF `998b0bd6` (#1781), built as a cdylib with `--no-default-features
-//! --features stateful-tail-fixture --lib` in a distinct target. Do not use
-//! a newer runner. Supply `SV1048_CLAP_TAIL_ARTIFACT`, its independently
-//! computed `_SHA256`, and `SV1048_CLAP_TAIL_FIXTURE_REVISION`. The legacy
-//! `SV1048_CLAP_ARTIFACT` and runner receipts keep their existing meanings.
-//! The module boundary is CLAP + coordinated capture, never a second Wire pair.
-//! Run only these explicitly provisioned cases with `cargo test --locked -p
-//! synvelis-render --test tim04_offline_export_l1 tail_gate:: -- --ignored
-//! --test-threads=1`; the legacy TIM04 command does not select them.
+//! Run `mise run test-plugin-tail-current-lock <clean Ruviform checkout>` to
+//! provision both generic runners plus the default VST3/CLAP fixtures from
+//! the exact Ruviform source in Cargo.lock. The positive CLAP module is built
+//! separately with `--no-default-features --features stateful-tail-fixture --lib`.
+//! The harness supplies digest and revision receipts; the canonical TIM-04
+//! export lane still excludes this focused tail suite.
 
 use super::*;
 use ruviform_plugin_core::{
@@ -50,8 +45,6 @@ enum Case {
     MissingAttestation,
 }
 
-const PINNED_RF: &str = "d1604faabbbb1c66aaa4745aa42a55972c1e5e28";
-const CLAP_TAIL_FIXTURE_REV: &str = "998b0bd65f44f707581b8b107a15e7b3b4151803";
 const CLAP_TAIL_MODULE: &str = "libruviform_plugin_test_clap.so";
 
 #[derive(Clone, Copy)]
@@ -116,11 +109,12 @@ struct Fixture {
 impl Fixture {
     fn new(root: &Path, subject: Subject) -> Self {
         assert_eq!(wire::WIRE_VERSION, 19);
+        let revision = ruviform_revision();
+        assert_eq!(env::var("SV1048_RF_RUNNER_REVISION").unwrap(), revision);
         let scope = subject.scope();
         let (runner, _) = match scope.format {
             Format::Vst3 => receipt("SV1048_VST3_RUNNER", "ruviform-plugin-vst3-artifact-runner"),
             Format::Clap => {
-                assert_eq!(ruviform_revision(), PINNED_RF);
                 assert!(env::var_os("RUVIFORM_RF1379_PROBE").is_none());
                 receipt("SV1048_CLAP_RUNNER", "ruviform-plugin-clap-artifact-runner")
             }
@@ -131,7 +125,7 @@ impl Fixture {
             Subject::ClapZeroTail => {
                 assert_eq!(
                     env::var("SV1048_CLAP_TAIL_FIXTURE_REVISION").unwrap(),
-                    CLAP_TAIL_FIXTURE_REV
+                    revision
                 );
                 let (artifact, digest) = receipt("SV1048_CLAP_TAIL_ARTIFACT", CLAP_TAIL_MODULE);
                 if let Some(legacy) = env::var_os("SV1048_CLAP_ARTIFACT_SHA256") {
@@ -444,7 +438,7 @@ fn live_tail_gate_refuses_real_clap_state_without_a_tail_extension() {
 }
 
 #[test]
-#[ignore = "requires the pinned d1604faa generic runner and opted-in RF 998b0bd6 native module"]
+#[ignore = "requires the current-lock generic runner and separately built opt-in CLAP tail fixture"]
 fn live_tail_gate_publishes_stateful_clap_zero_tail_and_bit_exact_pcm() {
     let scratch = Scratch::new("guarded-clap-zero-unchanged");
     let fixture = Fixture::new(&scratch.0, Subject::ClapZeroTail);
@@ -452,7 +446,7 @@ fn live_tail_gate_publishes_stateful_clap_zero_tail_and_bit_exact_pcm() {
 }
 
 #[test]
-#[ignore = "requires the pinned d1604faa generic runner and opted-in RF 998b0bd6 native module"]
+#[ignore = "requires the current-lock generic runner and separately built opt-in CLAP tail fixture"]
 fn live_tail_gate_keeps_last_good_when_stateful_clap_gain_changes() {
     let scratch = Scratch::new("guarded-clap-zero-mutated");
     let fixture = Fixture::new(&scratch.0, Subject::ClapZeroTail);
