@@ -143,7 +143,7 @@ describe("CI workflow: Linux-only shared lint with native OS-L1 coverage", () =>
   });
 
   it("uses the shared locked toolchain once and only canonical main verification can seed", () => {
-    const common = "eef6c516ba96260b43d04e9ddf339a047ac5e86e";
+    const version = "4306e6ff4d7f68609bf17043da444ee01bf32043";
     const saveMain = "${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' }}";
     const load = name => readFileSync(new URL("../.github/workflows/" + name, import.meta.url), "utf8");
     for (const [id, yaml, guard, writer] of [
@@ -154,7 +154,6 @@ describe("CI workflow: Linux-only shared lint with native OS-L1 coverage", () =>
     ]) {
       assert.doesNotMatch(yaml, /jdx\/mise-action|mozilla-actions\/sccache-action|mise_dir|cache_save_post|^ +mise install\b/m, id);
       const steps = yaml.split(/^      - name: /m);
-      const version = id === "verify-macos" ? "4306e6ff4d7f68609bf17043da444ee01bf32043" : common;
       const setups = steps.filter(step => step.includes("/actions/setup-ci-toolchain@"));
       assert.match(setups.join("\n"), new RegExp("/actions/setup-ci-toolchain@" + version + "\n"), id);
       assert.equal(setups.length, 1, id);
