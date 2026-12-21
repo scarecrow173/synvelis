@@ -38,6 +38,14 @@ pub enum AuditionError {
     Selection(synvelis_project::Error),
     /// A selected MIDI event could not be lowered to an engine frame.
     Midi(MidiCompileError),
+}
+
+/// Failure to connect a verified selection to the offline PCM renderer.
+#[derive(Debug)]
+#[non_exhaustive]
+pub enum PcmPreparationError {
+    /// Failed SF2 admission, including unsupported render profiles.
+    Bank(ruviform_io_sf2::Error),
     /// An event precedes zero, outside the offline renderer's absolute clock.
     NegativeFrame(i64),
     /// V1 does not collapse independently controlled channels into one voice state.
@@ -109,23 +117,24 @@ impl<'a> PreparedAudition<'a> {
     /// # Errors
     /// Rejects unsupported SF2 render profiles, negative times, multiple
     /// channels or MIDI outside the single-channel note/CC7/CC64 profile.
-    pub fn prepare_pcm(&self) -> Result<PreparedPcmAudition<'a>, AuditionError> {
+    pub fn prepare_pcm(&self) -> Result<PreparedPcmAudition<'a>, PcmPreparationError> {
         let prepared = offline::prepare(
             self.bytes,
             self.instrument.bank_identity,
             self.instrument.bank,
             u16::from(self.instrument.program),
         )
-        .map_err(AuditionError::Bank)?;
+        .map_err(PcmPreparationError::Bank)?;
         let mut channel = None;
         let mut events = Vec::with_capacity(self.events.len());
         for (index, &(frame, event)) in self.events.iter().enumerate() {
-            let frame = u64::try_from(frame).map_err(|_| AuditionError::NegativeFrame(frame))?;
+            let frame =
+                u64::try_from(frame).map_err(|_| PcmPreparationError::NegativeFrame(frame))?;
             let lowered = if self.terminal_panic.contains(&index) {
                 offline::Event::Reset
             } else {
                 if *channel.get_or_insert(event.channel) != event.channel {
-                    return Err(AuditionError::MultipleChannels);
+                    return Err(PcmPreparationError::MultipleChannels);
                 }
                 match event.kind {
                     MidiKind::NoteOn { key, velocity } => offline::Event::NoteOn {
@@ -141,7 +150,7 @@ impl<'a> PreparedAudition<'a> {
                             value: MidiValue::as_u7(value),
                         }
                     }
-                    _ => return Err(AuditionError::UnsupportedMidi(event.kind)),
+                    _ => return Err(PcmPreparationError::UnsupportedMidi(event.kind)),
                 }
             };
             events.push(offline::At {

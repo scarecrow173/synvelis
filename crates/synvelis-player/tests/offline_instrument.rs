@@ -3,7 +3,9 @@
 //! and two presets: 0:0 (Baseline), 7:18 (Audition triangle). No external bank.
 use ruviform_io_sf2::{BankIdentity, Error as BankError};
 use ruviform_media_core::{MidiChannel, MidiKind};
-use synvelis_player::offline_instrument::{AuditionError, AuditionInstrument, PreparedAudition};
+use synvelis_player::offline_instrument::{
+    AuditionError, AuditionInstrument, PcmPreparationError, PreparedAudition,
+};
 use synvelis_project::{
     MidiCompRegionId, MidiCompSelection, MidiControllerEvent, MidiControllerKind,
     MidiControllerLane, MidiControllerLanes, MidiDivision, MidiNote, MidiPhraseRegion, MidiRange,
@@ -343,7 +345,7 @@ fn authored_controllers_cannot_be_mistaken_for_the_generated_panic() {
         .unwrap();
         assert!(matches!(
             plan.prepare_pcm(),
-            Err(AuditionError::UnsupportedMidi(MidiKind::ControlChange { controller, .. }))
+            Err(PcmPreparationError::UnsupportedMidi(MidiKind::ControlChange { controller, .. }))
                 if controller.get() == cc
         ));
     }
@@ -366,4 +368,23 @@ fn note_off_renders_release_without_releasing_future_notes() {
     assert!(gap.iter().all(|frame| *frame == [0.0; 2]));
     session.render(1).unwrap();
     assert_eq!(session.voice_count(), 1);
+}
+
+#[test]
+fn same_frame_note_off_releases_the_old_voice_before_retriggering() {
+    let (mut project, selection, mut lanes) = material();
+    lanes.lanes[0].events[0].kind = MidiControllerKind::Cc(7);
+    let source = project.midi_sources.get_mut(&SourceId::new(1)).unwrap();
+    source.notes.get_mut(&NoteId::new(5)).unwrap().len = tick(65);
+    let next = source.notes.get_mut(&NoteId::new(6)).unwrap();
+    next.start = tick(65);
+    next.len = tick(128);
+    let preview = prepare_pcm(BANK, &project, &selection, &lanes);
+    let mut playback = preview.start();
+    playback.render(65).unwrap();
+    assert_eq!(playback.voice_count(), 1);
+    playback.render(1).unwrap();
+    assert_eq!(playback.voice_count(), 2, "the second onset was cut off");
+    let recovered = playback.render(53).unwrap();
+    assert!(recovered.stereo[47][0] < 0.0, "the retrigger never sounded");
 }
