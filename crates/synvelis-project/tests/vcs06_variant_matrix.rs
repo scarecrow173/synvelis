@@ -10,16 +10,20 @@
 //! Same headless contract as the other `vcs06_*` matrices: real
 //! GUI/plugin/consumer lanes remain `NotRun`.
 
+#[path = "support/vcs06_fixture.rs"]
+mod vcs06_fixture;
+
+use vcs06_fixture::{apply_op, compare, controller, snap_live};
+
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use synvelis_project::apply::ApplyApproval;
-use synvelis_project::controller::{Command, ProjectController, ProjectRevision};
+use synvelis_project::controller::{ProjectController, ProjectRevision};
 use synvelis_project::diff::{
-    ChangeKind, ChangeSet, ComparisonCompleteness, ComparisonEquality, ComparisonSpec, ObjectKind,
-    SemanticChange, compare_snapshots,
+    ChangeKind, ComparisonCompleteness, ComparisonEquality, ObjectKind, SemanticChange,
 };
-use synvelis_project::id::{BranchId, CounterIdGenerator, ProjectId, TrackId, VariantSetId};
+use synvelis_project::id::{BranchId, ProjectId, TrackId, VariantSetId};
 use synvelis_project::ops::ProjectOp;
 use synvelis_project::project::Project;
 use synvelis_project::range::MusicalRange;
@@ -28,9 +32,9 @@ use synvelis_project::restore::{
     restore_as_copy,
 };
 use synvelis_project::snapshot::{
-    AssetAvailabilityManifest, BlobProbe, BlobRead, ContentDigest, FixedSnapshotLocator,
-    ImmutableSnapshot, ReadOnlyProjectProjection, SnapshotCancel, SnapshotCompleteness,
-    SnapshotIdentity, SnapshotOrigin, SnapshotResolver, SnapshotValidation,
+    AssetAvailabilityManifest, BlobRead, ContentDigest, FixedSnapshotLocator, ImmutableSnapshot,
+    ReadOnlyProjectProjection, SnapshotCancel, SnapshotCompleteness, SnapshotIdentity,
+    SnapshotOrigin, SnapshotResolver, SnapshotValidation,
 };
 use synvelis_project::store::{SCHEMA_VERSION, SnapshotEnvelope};
 use synvelis_project::time::MusicalTick;
@@ -41,55 +45,6 @@ use synvelis_project::variant::{
 };
 
 // ── helpers (mirrors vcs06_* matrix files) ───────────────────────
-
-fn controller() -> ProjectController {
-    ProjectController::new(
-        Project::new(ProjectId::new(1), "fixture"),
-        Box::new(CounterIdGenerator::new(1)),
-    )
-}
-
-fn apply_op(c: &mut ProjectController, op: ProjectOp) {
-    let rev = c.live_revision();
-    c.apply(Command {
-        expected_revision: rev,
-        op,
-    })
-    .unwrap();
-}
-
-struct AllPresentProbe;
-
-impl BlobProbe for AllPresentProbe {
-    fn probe(&self, _digest: &str) -> BlobRead {
-        BlobRead::Present(vec![0])
-    }
-}
-
-fn snap_live(c: &ProjectController) -> ImmutableSnapshot {
-    SnapshotResolver::new()
-        .capture_live(
-            c,
-            c.live_revision(),
-            &SnapshotCancel::new(),
-            Some(&AllPresentProbe),
-        )
-        .unwrap()
-}
-
-fn spec_for(before: &ImmutableSnapshot, after: &ImmutableSnapshot) -> ComparisonSpec {
-    ComparisonSpec::new(before.identity.clone(), after.identity.clone())
-}
-
-fn compare(before: &ImmutableSnapshot, after: &ImmutableSnapshot) -> ChangeSet {
-    compare_snapshots(
-        before,
-        after,
-        &spec_for(before, after),
-        &SnapshotCancel::new(),
-    )
-    .unwrap()
-}
 
 /// Manual snapshot over a caller-mutated `Project` (mirrors
 /// `vcs02_diff.rs`/`vcs06_plugin_instance_matrix.rs`) — used to reach

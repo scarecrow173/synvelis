@@ -11,10 +11,13 @@
 //! gating into GW-04..06, disclosure boundaries, provenance
 //! evidence levels, and the secrets bound.
 
+#[path = "rig/job_requests.rs"]
+mod job_requests;
 mod rig;
 
 use std::sync::Arc;
 
+use job_requests::*;
 use rig::*;
 use serde_json::{Value, json};
 use synvelis_gateway::commit::{CommitGate, GateDeps, MutexFence};
@@ -23,119 +26,6 @@ use synvelis_project::{
     AssetId, CounterIdGenerator, DirectoryBundleStore, ProjectController, ProjectOp,
     ProjectRevision,
 };
-
-// ── job helpers ──────────────────────────────────────────────
-
-fn asset5() -> ResourceRef {
-    ResourceRef::Asset(AssetId::new(5))
-}
-
-fn gen_args(inputs: &[&ResourceRef]) -> Value {
-    json!({
-        "provider": "stub",
-        "kind": "generation",
-        "output": "media",
-        "inputs": inputs.iter().map(|r| tagged(r)).collect::<Vec<_>>(),
-    })
-}
-
-/// Issues the task and the grant the builder produces — the rig's
-/// `issue_agent` reuses the grant tag as the task tag, which job
-/// scopes deliberately avoid.
-fn issue_bound(rig: &JobRig, task: &str, grant: Grant) {
-    issue_task(&rig.rig.store, task);
-    rig.rig.store.issue_grant(grant);
-}
-
-fn accepted(outcome: GatewayOutcome<Value>) -> OperationId {
-    match outcome {
-        GatewayOutcome::Accepted { operation } => operation,
-        other => panic!("expected Accepted, got {other:?}"),
-    }
-}
-
-fn submit(rig: &mut JobRig, task: &str, grant: &str, args: Value) -> OperationId {
-    accepted(
-        rig.rig
-            .gw
-            .handle(&submit_req(task, grant, args), agent())
-            .unwrap(),
-    )
-}
-
-fn job_get(rig: &mut JobRig, task: &str, grant: &str, operation: &OperationId) -> Value {
-    complete(
-        rig.rig
-            .gw
-            .handle(
-                &job_req(
-                    JOB_GET_ID,
-                    json!({"operation": operation.to_tagged()}),
-                    task,
-                    grant,
-                ),
-                agent(),
-            )
-            .unwrap(),
-    )
-}
-
-fn job_cancel(
-    rig: &mut JobRig,
-    task: &str,
-    grant: &str,
-    operation: &OperationId,
-) -> Result<Value, ErrorEnvelope> {
-    rig.rig
-        .gw
-        .handle(
-            &job_req(
-                JOB_CANCEL_ID,
-                json!({"operation": operation.to_tagged()}),
-                task,
-                grant,
-            ),
-            agent(),
-        )
-        .map(complete)
-}
-
-fn media_prepare(
-    rig: &mut JobRig,
-    task: &str,
-    grant: &str,
-    media: &str,
-) -> Result<Value, ErrorEnvelope> {
-    rig.rig
-        .gw
-        .handle(
-            &prepare_req(
-                Some(task),
-                Some(grant),
-                op(
-                    MEDIA_REGISTER_ID,
-                    create_target("asset", &asset5(), "source"),
-                    json!({"media": media}),
-                ),
-                expected(1),
-            ),
-            agent(),
-        )
-        .map(complete)
-}
-
-/// One provider key → stubbed job rig with a live task+grant. The
-/// builder takes `(grant_tag, task_tag)`.
-fn jobs_stack(
-    stub: ProviderStub,
-    task: &str,
-    grant: &str,
-    grant_builder: impl FnOnce(&str, &str) -> Grant,
-) -> JobRig {
-    let rig = job_rig(vec![("stub".to_owned(), stub)]);
-    issue_bound(&rig, task, grant_builder(grant, task));
-    rig
-}
 
 // ── JM-01 / JOB-01: distinct identities, adapter-owned records ──
 
@@ -384,18 +274,6 @@ fn register_fails_closed_without_a_gate() {
 
 // ── JOB-06/JM-04 + G5: verified media → GW-04..06 ─────────────
 
-fn verified_job(rig: &mut JobRig, task: &str, grant: &str) -> (OperationId, String) {
-    let operation = submit(rig, task, grant, gen_args(&[]));
-    let stub = rig.providers["stub"].clone();
-    stub.finish(&stub.job_at(1).unwrap());
-    let result = job_get(rig, task, grant, &operation);
-    assert_eq!(result["outputs"][0]["lifecycle"], json!("verified"));
-    (
-        operation,
-        result["outputs"][0]["digest"].as_str().unwrap().to_owned(),
-    )
-}
-
 #[test]
 fn verified_media_lowers_to_register_source_with_gate_digest() {
     // JOB-06/JM-04: `synvelis.media.register` consumes the verified
@@ -446,7 +324,7 @@ fn verified_media_commits_through_gate() {
     let p_digest = prepared["digest"].as_str().unwrap().to_owned();
     // Apply is an async-accepted operation — the commit gate is the
     // settle boundary it feeds.
-    accepted(
+    job_requests::accepted(
         rig.rig
             .gw
             .handle(
