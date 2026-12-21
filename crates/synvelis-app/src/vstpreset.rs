@@ -193,7 +193,7 @@ fn component_class(native_id: &str) -> Option<PresetClassId> {
         return None;
     }
     let mut native = [0; 16];
-    for (slot, pair) in native.iter_mut().zip(bytes.chunks_exact(2)) {
+    for (slot, pair) in native.iter_mut().zip(bytes.as_chunks::<2>().0) {
         let digit = |v: u8| u8::try_from(char::from(v).to_digit(16)?).ok();
         *slot = (digit(pair[0])? << 4) | digit(pair[1])?;
     }
