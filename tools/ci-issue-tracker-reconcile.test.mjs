@@ -92,7 +92,7 @@ test("one shared action owns all writes and consumes trusted configuration", () 
   assert.match(tracker, /^permissions: \{\}$/m);
   assert.match(tracker, /^    permissions:\n      contents: read\n      actions: read\n      issues: write\n    steps:/m);
   assert.deepEqual([...tracker.matchAll(/^        uses: (.+)$/gm)].map(m => m[1]), [
-    "scarecrow173/actions/actions/track-ci@5329c6c8ba7504f4b2f6ce01c34c67d065927859",
+    "scarecrow173/actions/actions/track-ci@a48f77b2d52321713454f1263595dcd716e7af11",
     "actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2",
   ]);
   assert.doesNotMatch(tracker, /secrets\.|tools\/full-ci-entry|github\.event_path/);
@@ -204,7 +204,7 @@ test("single trusted PR job uses pinned dependencies, no secret/cache writes and
   ]);
   assert.equal([...fast.matchAll(/^[ \t]+uses:/gm)].length, pinnedActions.length);
   assert.match(fast, /^        uses: scarecrow173\/actions\/actions\/pr-precheck@a48f77b2d52321713454f1263595dcd716e7af11$/m);
-  assert.match(fast, /^        uses: scarecrow173\/actions\/actions\/ruviform-dep-access@fee0a5bca68ead552d78fdd805e328aa23a7ab87$/m);
+  assert.match(fast, /^        uses: scarecrow173\/actions\/actions\/ruviform-dep-access@a48f77b2d52321713454f1263595dcd716e7af11$/m);
   // An adaptive precheck can safely fall all the way back after reading actual
   // Cargo metadata. The resulting Full scope must still run these contracts.
   assert.match(fast, /Resolve impacted workspace members[\s\S]+Check workflow and checkout proof contracts\n        if: steps\.precheck\.outputs\.skip != 'true' && steps\.scope\.outputs\.mode == 'full'\n        run: mise run test-ci-inputs/);
@@ -231,7 +231,7 @@ test("single trusted PR job uses pinned dependencies, no secret/cache writes and
   assert.equal(steps[dep].trimEnd(), [
     "Verify public Ruviform dependency contract",
     "        if: steps.precheck.outputs.skip != 'true'",
-    "        uses: scarecrow173/actions/actions/ruviform-dep-access@fee0a5bca68ead552d78fdd805e328aa23a7ab87",
+    "        uses: scarecrow173/actions/actions/ruviform-dep-access@a48f77b2d52321713454f1263595dcd716e7af11",
     "        with:",
     "          verify_lockfile: 'true'",
   ].join("\n"), "a key or any extra input must not reach a PR dependency probe");
@@ -260,7 +260,7 @@ test("packed ci.yml keeps every required step and exact checkout, with a single 
   const jobsBlock = ci.split(/^jobs:$/m)[1];
   assert.deepEqual([...jobsBlock.matchAll(/^  ([\w-]+):(?=[ \t]|$)/gm)].map((m) => m[1]), jobs);
   const matrixJobs = new Set(["verify", "gw10-verify"]);
-  const guardAction = "scarecrow173/actions/actions/verify-checkout@5ba588fb775872704349a9bc9fa64fa353f0e487";
+  const guardAction = "scarecrow173/actions/actions/verify-checkout@a48f77b2d52321713454f1263595dcd716e7af11";
   for (const id of jobs) {
     const part = jobsBlock.split("\n  " + id + ":\n")[1].split(/\n  [\w-]+:\n/)[0];
     const [job, steps] = part.split(/^    steps:$/m);
@@ -308,7 +308,7 @@ test("daily still validates and invokes its local Full CI adapter", () => {
   assert.match(daily, /node tools\/full-ci-entry\.mjs daily --report daily-ci-report\.json/);
   assert.match(daily, /node --test tools\/full-ci-entry\.test\.mjs/);
   const toolchain = daily.slice(daily.indexOf("- name: Set up the locked Node dispatcher"), daily.indexOf("- name: Checkout shared CI implementation"));
-  assert.match(toolchain, /uses: scarecrow173\/actions\/actions\/setup-ci-toolchain@4306e6ff4d7f68609bf17043da444ee01bf32043/);
+  assert.match(toolchain, /uses: scarecrow173\/actions\/actions\/setup-ci-toolchain@a48f77b2d52321713454f1263595dcd716e7af11/);
   assert.match(toolchain, /^          tools: node$/m);
   assert.match(toolchain, /^          mise_version: '2026\.12\.13'$/m);
   assert.match(toolchain, /^          cache_save: 'false'$/m);
