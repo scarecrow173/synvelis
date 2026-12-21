@@ -8,11 +8,10 @@ test("strict nextest uses Cargo CI profile, package arguments and nonempty execu
     args: ["nextest", "run", "--locked", "--no-tests=fail", "--cargo-profile", "ci", "-p", "synvelis-project"],
     needsFixtures: false,
   });
-  for (const mode of ["full", "mq-full"]) {
-    assert.deepEqual(planScopedNextest({ mode }), {
-      args: ["nextest", "run", "--locked", "--no-tests=fail", "--workspace"], needsFixtures: true,
-    });
-  }
+  assert.deepEqual(planScopedNextest({ mode: "full" }), {
+    args: ["nextest", "run", "--locked", "--no-tests=fail", "--workspace"], needsFixtures: true,
+  });
+  assert.throws(() => planScopedNextest({ mode: "mq-full" }), /unknown verification mode/);
   for (const packages of [[], ["--workspace"], ["ok\nno"], ["ok;false"], ["foo", "foo"]]) {
     assert.throws(() => planScopedNextest({ mode: "adaptive", packages }), /requires distinct/);
   }

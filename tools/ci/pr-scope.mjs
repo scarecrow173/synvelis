@@ -6,7 +6,7 @@ import { pathToFileURL } from "node:url";
 const cargoName = /^[A-Za-z0-9_][A-Za-z0-9_-]*$/;
 const isRelativeFile = (file) => typeof file === "string" &&
   !/[\x00-\x1f\\]/.test(file) && file.split("/").every((part) => part !== "" && part !== "." && part !== "..");
-const full = (reason, mode = "full") => ({ mode, reason, packages: [], needGpui: true, needAlsa: true });
+const full = (reason) => ({ mode: "full", reason, packages: [], needGpui: true, needAlsa: true });
 const localDir = (p, root, file) => {
   if (typeof file !== "string" || !p.isAbsolute(file)) return null;
   const dir = p.relative(root, p.resolve(file)).split(p.sep).join("/");
@@ -16,7 +16,6 @@ const localDir = (p, root, file) => {
 
 /** metadata must come from cargo metadata --locked --no-deps on this checkout. */
 export function resolvePrScope({ mode, changedFiles, metadata }) {
-  if (mode === "mq-full") return full("merge-queue", mode);
   if (mode !== "adaptive") return full("workspace-change");
   if (!Array.isArray(changedFiles) || changedFiles.length === 0 || changedFiles.length > 2000 ||
       !changedFiles.every(isRelativeFile)) return full("unavailable-changes");

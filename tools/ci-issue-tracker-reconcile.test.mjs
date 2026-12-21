@@ -168,7 +168,7 @@ test("ci.yml is workflow_dispatch-only (Issue #145 trigger removal)", () => {
 
 const PR_FAST_CHECK_FILE = "pr-fast-check.yml";
 
-test("only the isolated fast check may have ordinary PR and merge queue triggers", () => {
+test("only the isolated fast check may have ordinary PR triggers", () => {
   assert.ok(workflowFiles.includes(PR_FAST_CHECK_FILE));
   for (const file of workflowFiles) {
     const on = onBlock(wf(file));
@@ -177,26 +177,24 @@ test("only the isolated fast check may have ordinary PR and merge queue triggers
         "  pull_request:",
         "    branches: [main]",
         "    types: [opened, reopened, synchronize, ready_for_review]",
-        "  merge_group:",
-        "    types: [checks_requested]",
       ].join("\n"));
     }
-    for (const banned of [/pull_request_target/, /^\s+push:/m, ...(file === PR_FAST_CHECK_FILE ? [] : [/pull_request|merge_group/])]) {
+    for (const banned of [/pull_request_target/, /merge_group/, /^\s+push:/m, ...(file === PR_FAST_CHECK_FILE ? [] : [/pull_request/])]) {
       assert.doesNotMatch(on, banned, file + " must not carry " + banned);
     }
   }
 });
 
-test("single trusted PR/merge queue job uses pinned dependencies, no secret/cache writes and scope-aware verification", () => {
+test("single trusted PR job uses pinned dependencies, no secret/cache writes and scope-aware verification", () => {
   const fast = wf(PR_FAST_CHECK_FILE);
   assert.match(fast, /^name: PR Fast Check$/m);
   assert.deepEqual([...fast.matchAll(/^[ \t]*permissions:[ \t]*([^\n]*)\n((?:[ \t]+[\w-]+:[^\n]*\n)*)/gm)].map(m => [m[1], m[2]]),
     [["", "  contents: read\n"]]);
   assert.doesNotMatch(fast, /\bsecrets\s*(?:\.|\[)|deploy_key|(?:key|token):\s*\$\{\{|\btrack-ci\b|rust-cache|\bmold\b|continue-on-error/);
-  assert.match(fast, /^  group: pr-fast-check-\$\{\{ github\.event\.pull_request\.number \|\| github\.ref \}\}\n  cancel-in-progress: \$\{\{ github\.event_name == 'pull_request' \}\}$/m);
+  assert.match(fast, /^  group: pr-fast-check-\$\{\{ github\.event\.pull_request\.number \}\}\n  cancel-in-progress: true$/m);
   const jobs = fast.split("\njobs:\n")[1];
   assert.deepEqual([...jobs.matchAll(/^  ([\w-]+):$/gm)].map(m => m[1]), ["pr-fast-check"]);
-  assert.match(jobs, /vars\.PR_FAST_CHECK_DISABLED != '1'[\s\S]+github\.event\.merge_group\.base_ref == 'refs\/heads\/main'\) \|\|\n       \(github\.event_name == 'pull_request' && !github\.event\.pull_request\.draft &&\n        github\.event\.pull_request\.head\.repo\.full_name == github\.repository\)\)/);
+  assert.match(jobs, /^    if: >-\n      vars\.PR_FAST_CHECK_DISABLED != '1' &&\n      !github\.event\.pull_request\.draft &&\n      github\.event\.pull_request\.head\.repo\.full_name == github\.repository$/m);
   assert.match(jobs, /^    runs-on: ubuntu-latest\n    timeout-minutes: 25$/m);
   const pinnedActions = [...fast.matchAll(/^        uses: ([^@]+)@([0-9a-f]{40})(?: #.*)?$/gm)].map(m => m[1]);
   assert.deepEqual(pinnedActions, [
@@ -205,19 +203,21 @@ test("single trusted PR/merge queue job uses pinned dependencies, no secret/cach
     "scarecrow173/actions/actions/setup-gpui-linux-deps", "scarecrow173/actions/actions/compiler-cache",
   ]);
   assert.equal([...fast.matchAll(/^[ \t]+uses:/gm)].length, pinnedActions.length);
+  assert.match(fast, /^        uses: scarecrow173\/actions\/actions\/pr-precheck@a48f77b2d52321713454f1263595dcd716e7af11$/m);
   assert.match(fast, /^        uses: scarecrow173\/actions\/actions\/ruviform-dep-access@fee0a5bca68ead552d78fdd805e328aa23a7ab87$/m);
   // An adaptive precheck can safely fall all the way back after reading actual
   // Cargo metadata. The resulting Full scope must still run these contracts.
-  assert.match(fast, /Resolve impacted workspace members[\s\S]+Check workflow and checkout proof contracts\n        if: steps\.precheck\.outputs\.skip != 'true' && \(steps\.scope\.outputs\.mode == 'full' \|\| steps\.scope\.outputs\.mode == 'mq-full'\)\n        run: mise run test-ci-inputs/);
+  assert.match(fast, /Resolve impacted workspace members[\s\S]+Check workflow and checkout proof contracts\n        if: steps\.precheck\.outputs\.skip != 'true' && steps\.scope\.outputs\.mode == 'full'\n        run: mise run test-ci-inputs/);
 
-  assert.match(fast, /^          ref: \$\{\{ github\.sha \}\}\n          fetch-depth: \$\{\{ github\.event_name == 'pull_request' && '0' \|\| '2' \}\}\n          persist-credentials: false\n          lfs: false$/m);
+  assert.match(fast, /^          ref: \$\{\{ github\.sha \}\}\n          fetch-depth: 0\n          persist-credentials: false\n          lfs: false$/m);
   const checkoutProof = fast.split("\n      - name: Verify actual tested checkout\n")[1].split("\n      - name: ")[0];
-  assert.doesNotMatch(jobs.split("\n    runs-on:")[0], /merge_group\.head_sha/);
-  assert.match(checkoutProof, /^          event-sha: \$\{\{ github\.sha \}\}\n          expected-sha: \$\{\{ github\.event_name == 'merge_group' && github\.event\.merge_group\.head_sha \|\| '' \}\}\n          expected-required: \$\{\{ github\.event_name == 'merge_group' \}\}$/m);
+  assert.doesNotMatch(fast, /merge_group|mq-full|test-app-gpui/);
+  assert.match(checkoutProof, /^          event-sha: \$\{\{ github\.sha \}\}$/m);
+  assert.doesNotMatch(checkoutProof, /expected-sha|expected-required/);
   assert.match(fast, /^          cache_save: 'false'$/m);
   assert.match(fast, /^          mise_version: '2026\.12\.13'$/m);
   assert.match(fast, /^          tools: .*'rust node cargo-nextest' \|\| 'rust node sccache cargo-nextest'/m);
-  assert.match(fast, /^          profile: \$\{\{ steps\.scope\.outputs\.mode == 'mq-full' && 'headless' \|\| 'minimal-build' \}\}$/m);
+  assert.match(fast, /^          profile: build$/m);
   const steps = fast.split(/^      - name: /m);
   const pre = steps.findIndex(step => step.startsWith("Classify impact"));
   const doc = steps.findIndex(step => step.startsWith("Check documentation structure"));
@@ -234,7 +234,7 @@ test("single trusted PR/merge queue job uses pinned dependencies, no secret/cach
     "        uses: scarecrow173/actions/actions/ruviform-dep-access@fee0a5bca68ead552d78fdd805e328aa23a7ab87",
     "        with:",
     "          verify_lockfile: 'true'",
-  ].join("\n"), "a key or any extra input must not reach a PR/MQ dependency probe");
+  ].join("\n"), "a key or any extra input must not reach a PR dependency probe");
   assert.ok(dep < steps.findIndex(step => step.startsWith("Fetch the public locked dependency graph")));
   const broker = steps.find(step => step.startsWith("Start compiler cache"));
   assert.match(broker, /if: steps\.precheck\.outputs\.skip != 'true' && vars\.CI_SCCACHE_DISABLE != '1'/);

@@ -4,15 +4,13 @@ on:
   pull_request:
     branches: [main]
     types: [opened, reopened, synchronize, ready_for_review]
-  merge_group:
-    types: [checks_requested]
 
 permissions:
   contents: read
 
 concurrency:
-  group: pr-fast-check-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: pr-fast-check-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
 
 env:
   MISE_ENV: ci
@@ -26,9 +24,8 @@ jobs:
   pr-fast-check:
     if: >-
       vars.PR_FAST_CHECK_DISABLED != '1' &&
-      ((github.event_name == 'merge_group' && github.event.merge_group.base_ref == 'refs/heads/main') ||
-       (github.event_name == 'pull_request' && !github.event.pull_request.draft &&
-        github.event.pull_request.head.repo.full_name == github.repository))
+      !github.event.pull_request.draft &&
+      github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -36,7 +33,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.sha }}
-          fetch-depth: ${{ github.event_name == 'pull_request' && '0' || '2' }}
+          fetch-depth: 0
           persist-credentials: false
           lfs: false
 
@@ -44,12 +41,10 @@ jobs:
         uses: scarecrow173/actions/actions/verify-checkout@5ba588fb775872704349a9bc9fa64fa353f0e487
         with:
           event-sha: ${{ github.sha }}
-          expected-sha: ${{ github.event_name == 'merge_group' && github.event.merge_group.head_sha || '' }}
-          expected-required: ${{ github.event_name == 'merge_group' }}
 
       - name: Classify impact and report advisory test-size changes
         id: precheck
-        uses: scarecrow173/actions/actions/pr-precheck@eef6c516ba96260b43d04e9ddf339a047ac5e86e
+        uses: scarecrow173/actions/actions/pr-precheck@a48f77b2d52321713454f1263595dcd716e7af11
 
       - name: Check documentation structure without installing Rust
         if: steps.precheck.outputs.skip == 'true'
@@ -78,14 +73,14 @@ jobs:
         run: node tools/ci/pr-scope.mjs
 
       - name: Check workflow and checkout proof contracts
-        if: steps.precheck.outputs.skip != 'true' && (steps.scope.outputs.mode == 'full' || steps.scope.outputs.mode == 'mq-full')
+        if: steps.precheck.outputs.skip != 'true' && steps.scope.outputs.mode == 'full'
         run: mise run test-ci-inputs
 
       - name: Set up selected Linux GPUI prerequisites
         if: steps.precheck.outputs.skip != 'true' && steps.scope.outputs.need_gpui == 'true'
         uses: scarecrow173/actions/actions/setup-gpui-linux-deps@2d589051285ec30b35cc06298bc9b81ea36b7d78
         with:
-          profile: ${{ steps.scope.outputs.mode == 'mq-full' && 'headless' || 'minimal-build' }}
+          profile: build
 
       - name: Refresh Ubuntu package lists for ALSA-only selection
         if: steps.precheck.outputs.skip != 'true' && steps.scope.outputs.need_alsa == 'true' && steps.scope.outputs.need_gpui != 'true'

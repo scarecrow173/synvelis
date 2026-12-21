@@ -21,13 +21,7 @@ export function planPrVerification({ mode, packages, profile }) {
       ...(native ? ["--features", app + "/native"] : []), ...profileArgs, "--", "-D", "warnings"],
     link: native ? ["build", "--locked", "-p", app, "--features", "native", "--bin", "synvelis-native", ...profileArgs] : null,
     nativeProfileDir: profile ?? "debug",
-    gpuiList: mode === "mq-full" ? ["test", "--locked", "-p", app, "--features", "gpui-test",
-      ...profileArgs, "--test", "scenario_gpui", "--", "--list"] : null,
-    gpuiTest: mode === "mq-full" ? ["run", "test-app-gpui"] : null,
   };
-}
-export function countSelectedScenarioTests(text) {
-  return text.split(/\r?\n/u).filter(line => /\S: test$/u.test(line)).length;
 }
 
 function invoke(cmd, args, { env, capture = false }) {
@@ -55,13 +49,6 @@ export function runPrVerification(inputs, { env = process.env, command = invoke,
   if (plan.link) {
     command("cargo", plan.link, { env });
     attestNative({ profileDir: plan.nativeProfileDir, env, checkLld, command });
-  }
-  if (plan.gpuiList) {
-    const list = command("cargo", plan.gpuiList, { env, capture: true });
-    const count = countSelectedScenarioTests(list);
-    if (count === 0) throw new Error("gpui-test scenario selection is empty");
-    console.log("gpui-test scenario tests: " + count);
-    command("mise", plan.gpuiTest, { env });
   }
   return plan;
 }

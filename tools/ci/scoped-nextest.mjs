@@ -9,7 +9,7 @@ export const FIXTURE_PACKAGES = Object.freeze([
 const packageName = /^[a-zA-Z0-9_-]+$/;
 
 export function planScopedNextest({ mode, packages, profile }) {
-  if (!["adaptive", "full", "mq-full"].includes(mode)) throw new Error("unknown verification mode");
+  if (!["adaptive", "full"].includes(mode)) throw new Error("unknown verification mode");
   if (profile !== undefined && profile !== "ci") throw new Error("unknown Cargo profile");
   const adaptive = mode === "adaptive";
   if (adaptive && (!Array.isArray(packages) || packages.length === 0 ||

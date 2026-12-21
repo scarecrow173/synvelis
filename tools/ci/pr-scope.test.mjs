@@ -36,12 +36,12 @@ test("path/rename dev and build edges drive transitive verification and native n
 
 test("malformed file lists, unknown roots and broad impact always become full", () => {
   for (const files of [[], null, ["../outside"], ["crates/math/../sibling"], ["notes\n.md"], ["Cargo.lock"],
-    ["new-build/config.bzl"], ["fixtures/dsp/raw.csv"], ["crates/unknown/build.rs"]]) {
+    ["Cargo.toml"], ["mise.toml"], ["mise.ci.lock"], ["new-build/config.bzl"], ["fixtures/dsp/raw.csv"], ["crates/unknown/build.rs"]]) {
     assert.equal(resolve(files).mode, "full");
   }
   assert.equal(resolve(["engine", "unused", "math"].map((n) => "crates/" + n + "/src/lib.rs")).reason,
     "workspace-majority");
-  assert.equal(resolve([], undefined, "mq-full").mode, "mq-full");
+  assert.equal(resolve([], undefined, "mq-full").mode, "full");
 });
 
 test("lost graph identity cannot silently narrow scope", () => {
