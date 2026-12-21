@@ -26,8 +26,7 @@ jobs:
   pr-fast-check:
     if: >-
       vars.PR_FAST_CHECK_DISABLED != '1' &&
-      ((github.event_name == 'merge_group' && github.event.merge_group.base_ref == 'refs/heads/main' &&
-        github.event.merge_group.head_sha == github.sha) ||
+      ((github.event_name == 'merge_group' && github.event.merge_group.base_ref == 'refs/heads/main') ||
        (github.event_name == 'pull_request' && !github.event.pull_request.draft &&
         github.event.pull_request.head.repo.full_name == github.repository))
     runs-on: ubuntu-latest
@@ -45,6 +44,8 @@ jobs:
         uses: scarecrow173/actions/actions/verify-checkout@5ba588fb775872704349a9bc9fa64fa353f0e487
         with:
           event-sha: ${{ github.sha }}
+          expected-sha: ${{ github.event_name == 'merge_group' && github.event.merge_group.head_sha || '' }}
+          expected-required: ${{ github.event_name == 'merge_group' }}
 
       - name: Classify impact and report advisory test-size changes
         id: precheck

@@ -196,7 +196,7 @@ test("single trusted PR/merge queue job uses pinned dependencies, no secret/cach
   assert.match(fast, /^  group: pr-fast-check-\$\{\{ github\.event\.pull_request\.number \|\| github\.ref \}\}\n  cancel-in-progress: \$\{\{ github\.event_name == 'pull_request' \}\}$/m);
   const jobs = fast.split("\njobs:\n")[1];
   assert.deepEqual([...jobs.matchAll(/^  ([\w-]+):$/gm)].map(m => m[1]), ["pr-fast-check"]);
-  assert.match(jobs, /vars\.PR_FAST_CHECK_DISABLED != '1'[\s\S]+github\.event\.merge_group\.base_ref == 'refs\/heads\/main' &&\n        github\.event\.merge_group\.head_sha == github\.sha\) \|\|\n       \(github\.event_name == 'pull_request' && !github\.event\.pull_request\.draft &&\n        github\.event\.pull_request\.head\.repo\.full_name == github\.repository\)\)/);
+  assert.match(jobs, /vars\.PR_FAST_CHECK_DISABLED != '1'[\s\S]+github\.event\.merge_group\.base_ref == 'refs\/heads\/main'\) \|\|\n       \(github\.event_name == 'pull_request' && !github\.event\.pull_request\.draft &&\n        github\.event\.pull_request\.head\.repo\.full_name == github\.repository\)\)/);
   assert.match(jobs, /^    runs-on: ubuntu-latest\n    timeout-minutes: 25$/m);
   const pinnedActions = [...fast.matchAll(/^        uses: ([^@]+)@([0-9a-f]{40})(?: #.*)?$/gm)].map(m => m[1]);
   assert.deepEqual(pinnedActions, [
@@ -211,7 +211,9 @@ test("single trusted PR/merge queue job uses pinned dependencies, no secret/cach
   assert.match(fast, /Resolve impacted workspace members[\s\S]+Check workflow and checkout proof contracts\n        if: steps\.precheck\.outputs\.skip != 'true' && \(steps\.scope\.outputs\.mode == 'full' \|\| steps\.scope\.outputs\.mode == 'mq-full'\)\n        run: mise run test-ci-inputs/);
 
   assert.match(fast, /^          ref: \$\{\{ github\.sha \}\}\n          fetch-depth: \$\{\{ github\.event_name == 'pull_request' && '0' \|\| '2' \}\}\n          persist-credentials: false\n          lfs: false$/m);
-  assert.match(fast, /^          event-sha: \$\{\{ github\.sha \}\}$/m);
+  const checkoutProof = fast.split("\n      - name: Verify actual tested checkout\n")[1].split("\n      - name: ")[0];
+  assert.doesNotMatch(jobs.split("\n    runs-on:")[0], /merge_group\.head_sha/);
+  assert.match(checkoutProof, /^          event-sha: \$\{\{ github\.sha \}\}\n          expected-sha: \$\{\{ github\.event_name == 'merge_group' && github\.event\.merge_group\.head_sha \|\| '' \}\}\n          expected-required: \$\{\{ github\.event_name == 'merge_group' \}\}$/m);
   assert.match(fast, /^          cache_save: 'false'$/m);
   assert.match(fast, /^          mise_version: '2026\.12\.13'$/m);
   assert.match(fast, /^          tools: .*'rust node cargo-nextest' \|\| 'rust node sccache cargo-nextest'/m);
