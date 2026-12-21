@@ -837,6 +837,11 @@ set -euo pipefail
 . tools/test-tmp.bash
 test_tmp_parse ${1+"$@"}
 set -- ${TEST_TMP_ARGS[@]+"${TEST_TMP_ARGS[@]}"}
+# Fail closed when the build no longer exposes the real framebuffer suite.
+selection=$(cargo test --locked -p synvelis-app --features gpui-offscreen-test --test product_headless -- offscreen:: --list)
+printf '%s\n' "$selection" | grep -Fx 'offscreen::two_product_windows_draw_for_each_theme_density_and_viewport: test' >/dev/null
+printf '%s\n' "$selection" | grep -Fx 'offscreen::live_transport_motion_changes_the_visible_deck_without_remount: test' >/dev/null
+printf '%s\n' "$selection" | grep -Fx 'offscreen::user_theme_commands_apply_to_both_fixed_mounts_and_persist_without_touching_transport: test' >/dev/null
 cargo test --locked -p synvelis-app --features gpui-offscreen-test --test product_headless -- --include-ignored --test-threads=1 ${1+"$@"}
 '''
 
