@@ -37,6 +37,12 @@ run = "node tools/cargo-fmt-batched.mjs"
 description = "Check formatting without rewriting"
 run = "node tools/cargo-fmt-batched.mjs --check"
 
+[tasks.preflight]
+description = "Check committed, staged and local changes against origin/main; fall back to Full on ambiguity"
+raw_args = true
+env = { MISE_ENV = "ci", MISE_ENABLE_TOOLS = "rust,node,cargo-nextest", CARGO_INCREMENTAL = "0" }
+run = "mise exec -- node tools/ci/preflight.mjs"
+
 [tasks.verify-pr-fast]
 description = "Strict locked validation of selected packages, real product link and merge queue checks"
 run = "node tools/ci/verify-pr-fast.mjs"
@@ -612,7 +618,7 @@ set -euo pipefail
 . tools/test-tmp.bash
 test_tmp_parse ${1+"$@"}
 set -- ${TEST_TMP_ARGS[@]+"${TEST_TMP_ARGS[@]}"}
-node --test tools/document-locations.test.mjs tools/tracked-inputs.test.mjs tools/full-ci-proof.test.mjs tools/ci-issue-tracker-reconcile.test.mjs tools/ci-lane-policy.test.mjs tools/check-msrv-toolchain.test.mjs tools/ci/pr-scope.test.mjs tools/ci/scoped-nextest.test.mjs tools/ci/verify-pr-fast.test.mjs ${1+"$@"}
+node --test tools/document-locations.test.mjs tools/tracked-inputs.test.mjs tools/full-ci-proof.test.mjs tools/ci-issue-tracker-reconcile.test.mjs tools/ci-lane-policy.test.mjs tools/check-msrv-toolchain.test.mjs tools/ci/pr-scope.test.mjs tools/ci/scoped-nextest.test.mjs tools/ci/preflight.test.mjs tools/ci/verify-pr-fast.test.mjs ${1+"$@"}
 '''
 # Issue #167: consumer 側 reconcile 入口契約(共有 pin 単一性・mode 分離・
 # guard・入口 trigger・既存入口不変)を静的に pin する。
