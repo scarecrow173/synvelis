@@ -2,14 +2,24 @@
 use ruviform_audio_core::{AudioFormat, ChannelLayout, SampleFormat, SampleRate};
 use ruviform_ui::BackendReport;
 use serde_json::json;
+use sha2::{Digest, Sha256};
 use stats_alloc::{INSTRUMENTED_SYSTEM, Region, StatsAlloc};
-use std::alloc::System;
+use std::{alloc::System, fs, path::Path};
 use synvelis_app::{SynvelisApp, monitoring::MonitorOutputBindingError};
 use synvelis_player::{
     MonitorRoute, MonitorRtNodeConfig, MonitorRtSchedule, MonitorRtSegment,
+    fixture::wav_pcm16,
+    import::{ImportRequest, import_local},
+    lowering::EngineConfig,
     monitor_rt::output::{MonitorOutputCallback, MonitorOutputError},
 };
-use synvelis_project::{ClockEpochId, ProjectOp};
+use synvelis_project::{
+    ClipExtent, ClipPlacement, ClipPlayback, ClockEpochId, MediaDuration, MediaTimeValue,
+    PlaybackMapping, ProjectOp, SourceFrame, SourceRange, TimeAnchor,
+};
+use synvelis_render::{
+    ExportJob, ExportRequest, OfflineRenderSupport, OutputHooks, RenderSnapshot, TailPolicy, export,
+};
 
 #[global_allocator]
 static ALLOC: &StatsAlloc<System> = &INSTRUMENTED_SYSTEM;
@@ -150,6 +160,7 @@ fn app_count_in_and_playback_use_only_the_negotiated_monitor_pcm() {
     assert_eq!(capture, [[0.75; FRAMES], [-0.5; FRAMES]]);
     assert_eq!(app.workspace().session().revision(), revision);
     assert_retired_callback_silences_pending_tile(&mut app, clock, &mut output, &master, &capture);
+    assert_active_metronome_does_not_change_real_master_wav();
 }
 
 fn assert_on_beat_pause_retracts_only_click(
@@ -231,4 +242,161 @@ fn assert_retired_callback_silences_pending_tile(
     assert_eq!(right.map(f32::to_bits), [0; FRAMES]);
     assert_eq!(master, &original_master);
     assert_eq!(capture, &original_capture);
+}
+
+fn install_export_source(app: &mut SynvelisApp, root: &Path) {
+    let wav_path = root.join("source.wav");
+    let mut wav = wav_pcm16(2, 48_000, FRAMES);
+    for frame in wav[44..].chunks_exact_mut(4) {
+        frame.copy_from_slice(&[0, 16, 0, 240]);
+    }
+    fs::write(&wav_path, wav).unwrap();
+    let session = app.workspace_mut().session_mut();
+    let source_id = import_local(
+        session.controller_mut(),
+        &ImportRequest {
+            path: wav_path,
+            staging_root: root.join("pending"),
+            media_root: root.join("media"),
+            resume: None,
+        },
+    )
+    .unwrap()
+    .commit
+    .source_id;
+    let lane_id = *session.project().lanes.keys().next().unwrap();
+    let source_frames = i64::try_from(FRAMES).unwrap();
+    session
+        .apply(
+            ProjectOp::AddClip {
+                lane_id,
+                source_id,
+                placement: ClipPlacement {
+                    anchor: TimeAnchor::Absolute(MediaTimeValue::new(0, 1, 48_000).unwrap()),
+                    extent: ClipExtent::Absolute(
+                        MediaDuration::new(source_frames, 1, 48_000).unwrap(),
+                    ),
+                },
+                playback: ClipPlayback {
+                    source_region: SourceRange::try_new(
+                        SourceFrame::new(0).unwrap(),
+                        SourceFrame::new(source_frames).unwrap(),
+                    )
+                    .unwrap(),
+                    mapping: PlaybackMapping::Natural,
+                },
+            },
+            session.revision(),
+        )
+        .unwrap();
+}
+
+fn render_master_file(app: &SynvelisApp, root: &Path, label: &str) -> Vec<u8> {
+    let snapshot =
+        RenderSnapshot::freeze(app.workspace().session().controller(), root.join("media"));
+    let request = ExportRequest {
+        engine: EngineConfig {
+            sample_rate: 48_000,
+            channels: 2,
+            block_frames: FRAMES,
+        },
+        range_start: 0,
+        range_end: u64::try_from(FRAMES).unwrap(),
+        tail: Some(TailPolicy::None),
+        preroll: 0,
+        destination: root.join(label),
+        replace_existing: false,
+        wire_format: SampleFormat::S16,
+        inserts: vec![],
+        max_block: u32::try_from(FRAMES).unwrap(),
+        clip_support: OfflineRenderSupport::Verified,
+        plugin_state: None,
+    };
+    let result = export(
+        &snapshot,
+        &request,
+        OutputHooks::default(),
+        &ExportJob::new(),
+    );
+    assert!(result.is_completed(), "{result:?}");
+    let bytes = fs::read(&request.destination).unwrap();
+    assert_eq!(&bytes[..4], b"RIFF");
+    assert_eq!(&bytes[36..40], b"data");
+    assert_eq!(bytes.len(), 44 + FRAMES * 4);
+    assert!(bytes[44..].iter().any(|&byte| byte != 0));
+    bytes
+}
+
+// Keep this in the sole test of this binary: its global RT allocation
+// instrument must not observe a concurrent export test.
+fn assert_active_metronome_does_not_change_real_master_wav() {
+    let (mut app, clock) = fixture();
+    let root = synvelis_test_support::test_tmp_dir()
+        .join(format!("synvelis-monitor-master-{}", std::process::id()));
+    fs::create_dir(&root).unwrap();
+    install_export_source(&mut app, &root);
+    let revision = app.workspace().session().revision();
+    let mut output = app
+        .install_monitor_output(
+            clock,
+            MonitorRtNodeConfig {
+                format: AudioFormat {
+                    sample_rate: SampleRate::new(48_000).unwrap(),
+                    layout: ChannelLayout::Stereo,
+                    sample_format: SampleFormat::F32,
+                },
+                max_block_frames: FRAMES,
+                ramp_frames: 0,
+                control_capacity: 4,
+            },
+        )
+        .unwrap();
+
+    let mut rendered = Vec::new();
+    let master = [[0.25; FRAMES], [-0.125; FRAMES]];
+    let capture = [[0.75; FRAMES], [-0.5; FRAMES]];
+    for (sequence, metronome) in [(0, false), (1, true)] {
+        app.op_monitoring_session(&json!({
+            "action": "start", "transport_start": 0, "stop": 3840,
+            "sample_rate": 48000, "metronome": metronome,
+        }))
+        .unwrap();
+        app.op_monitoring_transport(&json!({"action": "play"}))
+            .unwrap();
+        assert_eq!(
+            app.queue_monitor_output(clock, 0, route(sequence))
+                .unwrap()
+                .cue_queued,
+            metronome
+        );
+        let mut left = [0.0; FRAMES];
+        let mut right = [0.0; FRAMES];
+        output
+            .process(
+                &[&master[0], &master[1]],
+                &[&capture[0], &capture[1]],
+                &mut [&mut left, &mut right],
+            )
+            .unwrap();
+        let expected = if metronome {
+            (0.375, 0.0)
+        } else {
+            (0.25, -0.125)
+        };
+        assert_eq!((left[0], right[0]), expected);
+        rendered.push(render_master_file(
+            &app,
+            &root,
+            if metronome { "on.wav" } else { "off.wav" },
+        ));
+        app.op_monitoring_session(&json!({"action": "stop"}))
+            .unwrap();
+    }
+    assert_eq!(app.workspace().session().revision(), revision);
+    assert_eq!(
+        rendered[0], rendered[1],
+        "monitor clicks must never reach master export"
+    );
+    assert_eq!(Sha256::digest(&rendered[0]), Sha256::digest(&rendered[1]));
+    fs::remove_dir_all(&root).unwrap();
 }
