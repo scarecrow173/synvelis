@@ -3,7 +3,7 @@
 use std::sync::atomic::AtomicBool;
 
 use ruviform_io_symphonia::{MatroskaI420, MatroskaI420Step};
-use ruviform_media_core::{MediaDuration, TimeBase};
+use ruviform_media_core::{MediaDuration, MediaTime, TimeBase};
 use ruviform_video_core::VideoFrame;
 
 use super::{MatroskaPictureError, MatroskaTrackPin, VerifiedMatroskaPicture};
@@ -95,7 +95,7 @@ impl MatroskaCfrReader<'_> {
             MatroskaI420Step::Progress => Ok(MatroskaCfrStep::Progress),
             MatroskaI420Step::End => Ok(MatroskaCfrStep::End),
             MatroskaI420Step::Frame(source) => {
-                let exact = source.pts().convert_exact(self.grid).map(|pts| pts.value());
+                let exact = source.pts().convert_exact(self.grid).map(MediaTime::value);
                 let Some(frame_index) = exact.filter(|&current| {
                     self.previous
                         .is_none_or(|previous| previous.checked_add(1) == Some(current))
