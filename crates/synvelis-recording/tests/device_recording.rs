@@ -16,8 +16,6 @@
 #[allow(dead_code)]
 mod common;
 
-use std::path::PathBuf;
-
 use ruviform_audio_core::device::DeviceError;
 use ruviform_media_core::ClockDomainId;
 use synvelis_project::{MusicalTick, Project, RecordingSessionId};
@@ -28,13 +26,6 @@ use synvelis_recording::{
 };
 
 use common::*;
-
-fn tmp_dir(name: &str) -> PathBuf {
-    let dir = synvelis_test_support::test_tmp_dir()
-        .join(format!("synvelis-rcd01-{}-{name}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    dir
-}
 
 fn session_id(raw: u128) -> RecordingSessionId {
     RecordingSessionId::new(raw)
