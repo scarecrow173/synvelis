@@ -224,8 +224,7 @@ pub fn compile_midi_events(
     frame_base: TimeBase,
     fallback_channel: u8,
 ) -> Result<Vec<(i64, MidiEvent)>, MidiCompileError> {
-    compile_midi_audition_events(project, plan, mapping, frame_base, fallback_channel)
-        .map(|compiled| compiled.events)
+    compile_midi_events_with_override(project, plan, mapping, frame_base, fallback_channel, None)
 }
 
 pub(crate) struct CompiledMidi {
@@ -240,7 +239,7 @@ pub(crate) fn compile_midi_audition_events(
     frame_base: TimeBase,
     fallback_channel: u8,
 ) -> Result<CompiledMidi, MidiCompileError> {
-    compile_midi_events_with_override(project, plan, mapping, frame_base, fallback_channel, None)
+    compile_midi_with_terminal(project, plan, mapping, frame_base, fallback_channel, None)
 }
 
 /// Lower an actual clip's prepared musical plan, including any authored SMF
@@ -288,7 +287,6 @@ pub fn compile_midi_events_for_clip(
         fallback_channel,
         Some(&edits),
     )
-    .map(|compiled| compiled.events)
 }
 
 fn verified_clip_overrides(
@@ -322,6 +320,25 @@ struct NoteWireOverride {
 type NoteWireOverrides = BTreeMap<(SourceId, NoteId), NoteWireOverride>;
 
 fn compile_midi_events_with_override(
+    project: &Project,
+    plan: &MidiPlaybackPlan,
+    mapping: &TickTimeMapping,
+    frame_base: TimeBase,
+    fallback_channel: u8,
+    note_overrides: Option<&NoteWireOverrides>,
+) -> Result<Vec<(i64, MidiEvent)>, MidiCompileError> {
+    compile_midi_with_terminal(
+        project,
+        plan,
+        mapping,
+        frame_base,
+        fallback_channel,
+        note_overrides,
+    )
+    .map(|compiled| compiled.events)
+}
+
+fn compile_midi_with_terminal(
     project: &Project,
     plan: &MidiPlaybackPlan,
     mapping: &TickTimeMapping,
