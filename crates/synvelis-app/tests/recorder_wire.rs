@@ -890,7 +890,15 @@ fn capture_with_monitor_clicks(enabled: bool) -> Vec<u8> {
     let stopped = ok(&mut f.rt, "syn.recorder.stop", json!({}));
     assert_eq!(stopped["finalized"], 1);
 
-    let session = std::fs::read_dir(&staging)
+    let media = read_verified_capture(&staging, &capture[0]);
+    drop(output);
+    drop(f);
+    std::fs::remove_dir_all(&dir).unwrap();
+    media
+}
+
+fn read_verified_capture(staging: &std::path::Path, capture: &[f32; CAPTURE_BLOCK]) -> Vec<u8> {
+    let session = std::fs::read_dir(staging)
         .unwrap()
         .map(Result::unwrap)
         .find(|entry| entry.path().is_dir())
@@ -903,7 +911,7 @@ fn capture_with_monitor_clicks(enabled: bool) -> Vec<u8> {
     .unwrap();
     assert_eq!(receipt["source_frames"], CAPTURE_BLOCK);
     assert_eq!(receipt["media_byte_len"], CAPTURE_BLOCK * size_of::<f32>());
-    let expected: Vec<_> = capture[0]
+    let expected: Vec<_> = capture
         .iter()
         .flat_map(|sample| sample.to_le_bytes())
         .collect();
@@ -915,9 +923,6 @@ fn capture_with_monitor_clicks(enabled: bool) -> Vec<u8> {
         receipt["verified_sha256"],
         format!("sha256:{:x}", Sha256::digest(&expected)),
     );
-    drop(output);
-    drop(f);
-    std::fs::remove_dir_all(&dir).unwrap();
     media
 }
 
