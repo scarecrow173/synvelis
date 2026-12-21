@@ -6,8 +6,8 @@ use std::{
 };
 
 use ruviform_io_file::{
-    Durability, DurabilityEvidence, FileError, FileErrorKind, PublishFailure, PublishMode,
-    PublishOptions, PublishParent, ReadLeafParent, rooted::RelativePath,
+    Durability, DurabilityEvidence, FileError, FileErrorKind, PublishEffect, PublishFailure,
+    PublishMode, PublishOptions, PublishParent, ReadLeafParent, rooted::RelativePath,
 };
 use synvelis_project::ContentDigest;
 use synvelis_render::ExportJob;
@@ -40,6 +40,8 @@ pub enum PublishBounceError {
     Publish(Box<PublishFailure>),
     /// The strict publish unexpectedly supplied no file-and-directory sync proof.
     MissingDurability,
+    /// An earlier attempt with this ticket left an uncertain durability or publication effect.
+    PriorPublishUncertain,
 }
 
 impl From<ExistingBounceError> for PublishBounceError {
@@ -68,13 +70,31 @@ impl SynvelisApp {
     /// Stale/cancelled tickets, changed input, altered destination, unsupported
     /// storage, failed publication or changed final bytes leave Project and
     /// Saved HEAD untouched. A failed publish can have an indeterminate or
-    /// published filesystem effect; inspect it if needed. No fallback writes.
+    /// published filesystem effect and invalidates this ticket for adoption;
+    /// inspect it rather than assuming durability on a retry. No fallback writes.
     pub fn publish_and_adopt_bounce(
         &mut self,
         ticket: &mut ExistingBounce,
         job: &ExportJob,
     ) -> Result<BounceDelivery, PublishBounceError> {
-        if self.verify_bounce_ticket(ticket, job)?.is_some() {
+        self.publish_bounce_with(ticket, job, publish_new)
+    }
+
+    fn publish_bounce_with(
+        &mut self,
+        ticket: &mut ExistingBounce,
+        job: &ExportJob,
+        publish: impl FnOnce(
+            &PublishParent,
+            &OsStr,
+            &[u8],
+            &ExportJob,
+        ) -> Result<DurabilityEvidence, PublishBounceError>,
+    ) -> Result<BounceDelivery, PublishBounceError> {
+        if ticket.publish_uncertain {
+            return Err(PublishBounceError::PriorPublishUncertain);
+        }
+        if ticket.applied.is_some() {
             let applied = self.adopt_existing_bounce(ticket, job)?;
             return Ok(ticket.delivery.unwrap_or(BounceDelivery {
                 applied,
@@ -96,7 +116,8 @@ impl SynvelisApp {
         let len = bytes.len();
         let publication = match readback(&reader, leaf, digest, len, job) {
             Err(PublishBounceError::File(e)) if e.kind() == FileErrorKind::NotFound => {
-                Some(publish_new(&publisher, leaf, bytes, job)?)
+                let result = publish(&publisher, leaf, bytes, job);
+                Some(record_attempt(result, &mut ticket.publish_uncertain)?)
             }
             other => {
                 other?;
@@ -167,4 +188,86 @@ fn publish_new(
         return Err(PublishBounceError::MissingDurability);
     }
     Ok(evidence)
+}
+
+fn record_attempt(
+    result: Result<DurabilityEvidence, PublishBounceError>,
+    uncertain: &mut bool,
+) -> Result<DurabilityEvidence, PublishBounceError> {
+    let requires_recovery = match &result {
+        Err(PublishBounceError::Publish(error)) => error.effect() != PublishEffect::NotPublished,
+        Err(PublishBounceError::MissingDurability) => true,
+        _ => false,
+    };
+    *uncertain |= requires_recovery;
+    result
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use std::fs;
+
+    use super::*;
+
+    mod bounce_fixture {
+        include!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/support/bounce_fixture.rs"
+        ));
+    }
+
+    #[test]
+    fn indeterminate_native_publish_cannot_adopt_the_same_ticket_by_replay() {
+        use bounce_fixture::{fixture, leaf, prep};
+
+        let mut f = fixture();
+        let mut ticket = prep(&f);
+        let before = f.app.workspace().session().project().clone();
+        let revision = f.app.workspace().session().revision();
+        let saved_head = fs::read(f.root.0.join("HEAD")).unwrap();
+        let input = fs::read(&f.input).unwrap();
+        let output = leaf(
+            &f.root.0,
+            &ticket.preview().audio().evidence().wav_sha256.to_string(),
+        );
+        assert!(!output.exists());
+        let job = ExportJob::new();
+        let result = f
+            .app
+            .publish_bounce_with(&mut ticket, &job, |parent, leaf, bytes, job| {
+                // Deterministic competing writer after our missing-leaf check.
+                // It leaves correct bytes without proving our file+directory sync.
+                fs::write(&output, bytes).unwrap();
+                publish_new(parent, leaf, bytes, job)
+            });
+        assert!(matches!(
+            result,
+            Err(PublishBounceError::Publish(e)) if e.effect() == PublishEffect::Indeterminate
+        ));
+        assert_eq!(
+            fs::read(&output).unwrap(),
+            ticket.preview().audio().wav_bytes()
+        );
+        assert!(matches!(
+            f.app.publish_and_adopt_bounce(&mut ticket, &job),
+            Err(PublishBounceError::PriorPublishUncertain)
+        ));
+        assert!(matches!(
+            f.app.adopt_existing_bounce(&mut ticket, &job),
+            Err(ExistingBounceError::Unavailable)
+        ));
+        assert_eq!(f.app.workspace().session().revision(), revision);
+        assert_eq!(f.app.workspace().session().project(), &before);
+        assert_eq!(fs::read(f.root.0.join("HEAD")).unwrap(), saved_head);
+        assert_eq!(fs::read(&f.input).unwrap(), input);
+
+        // A newly prepared, independent adoption can verify that existing leaf,
+        // but receives no durability credit for the failed prior publication.
+        let mut fresh = prep(&f);
+        let delivery = f.app.publish_and_adopt_bounce(&mut fresh, &job).unwrap();
+        assert_eq!(delivery.publication, None);
+        let session = f.app.workspace_mut().session_mut();
+        assert!(session.undo().unwrap());
+        assert_eq!(session.project(), &before);
+    }
 }

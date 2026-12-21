@@ -39,6 +39,7 @@ pub struct ExistingBounce {
     frames: i64,
     applied: Option<BounceApplied>,
     delivery: Option<BounceDelivery>,
+    publish_uncertain: bool,
 }
 
 impl ExistingBounce {
@@ -211,6 +212,7 @@ impl SynvelisApp {
             frames,
             applied: None,
             delivery: None,
+            publish_uncertain: false,
         })
     }
 
@@ -292,6 +294,9 @@ impl SynvelisApp {
         let controller = session.controller();
         if job.cancel.is_cancelled() {
             return Err(ExistingBounceError::Cancelled);
+        }
+        if ticket.publish_uncertain {
+            return Err(ExistingBounceError::Unavailable);
         }
         let (root, _) = self.bounce_store()?;
         let current_root = RootedDir::open(root).map_err(|_| ExistingBounceError::Unavailable)?;
