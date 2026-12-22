@@ -9,7 +9,7 @@ export const expected = Object.freeze({
   "automation-frame-matrix": Object.freeze([2]),
   "capability-matrix": Object.freeze([2]),
   "fault-isolation": Object.freeze([18]),
-  "frame-boundary-matrix": Object.freeze([7,8,10,21,2]),
+  "frame-boundary-matrix": Object.freeze([7,8,12,22,2]),
   "instrument-transport": Object.freeze([2]),
   "l1": Object.freeze([2]),
   "loop-automation-coexistence": Object.freeze([2]),
