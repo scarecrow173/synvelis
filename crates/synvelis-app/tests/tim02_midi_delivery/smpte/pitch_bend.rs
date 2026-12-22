@@ -108,7 +108,7 @@ fn exact_seek_and_loop_sample_the_bend_on_the_instrument_at_each_attack() {
     for chunk in &mut chunks {
         assert_eq!(chunk, reentry);
     }
-    assert!(chunks.remainder().is_empty());
+    assert_eq!(chunks.remainder(), [] as [ObservedMidi; 0]);
     let expected_attacks = [(72, Some(ABOVE)), (71, Some(i32::MIN))];
     assert_eq!(
         attacks_at(after, EXACT),
