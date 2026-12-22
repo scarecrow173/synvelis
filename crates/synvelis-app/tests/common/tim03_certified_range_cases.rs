@@ -13,19 +13,27 @@ use super::*;
 
 pub(super) fn exercise(probe: &FixtureProbe, runner: &OsStr) {
     let range = certified_range_probe::qualify(probe, runner);
+    for (rate, frames) in [(44_100, 256), (48_000, 128)] {
+        reject_other_geometry(probe, runner, range.clone(), rate, frames);
+    }
     for budget in [27, 28] {
         exercise_budget(probe, runner, range.clone(), budget);
     }
 }
 
-fn product(
+fn prepare_product(
     probe: &FixtureProbe,
     runner: &OsStr,
     range: CertifiedProcessRange,
     budget: u32,
-) -> (SynvelisApp, StatefulRoutingComposition, ProcessorId, u64) {
+    rate: u32,
+    frames: usize,
+) -> (SynvelisApp, StatefulRoutingComposition, ProcessorId) {
     let instrument = descriptor_named(probe, TEST_INSTRUMENT);
-    let root = scratch(&format!("{}-qualified-range-b{budget}", probe.format));
+    let root = scratch(&format!(
+        "{}-qualified-range-b{budget}-{rate}-{frames}",
+        probe.format
+    ));
     fs::create_dir_all(root.join("media")).unwrap();
     let mut app = SynvelisApp::new(BackendReport::available(
         "gpui",
@@ -34,9 +42,12 @@ fn product(
     let processor = build_project(&mut app, &root, instrument.id);
     let mut declaration = boundary_declaration();
     declaration.consent = Some(DegradedConsent::grant(budget));
+    let mut config = session_config_with_block_frames(root.join("media"), frames);
+    config.engine.sample_rate = rate;
+    config.prefetch.sample_rate = rate;
     let composition = compose_routing_engine_with_certified_process_ranges(
         &mut app,
-        session_config_with_block_frames(root.join("media"), 256),
+        config,
         Vec::new(),
         vec![ProductOutOfProcessPlugin {
             spec: OutOfProcessSpec::new(instrument, runner.to_owned()),
@@ -55,6 +66,53 @@ fn product(
             revision,
         )
         .unwrap();
+    (app, composition, processor)
+}
+
+fn reject_other_geometry(
+    probe: &FixtureProbe,
+    runner: &OsStr,
+    range: CertifiedProcessRange,
+    rate: u32,
+    frames: usize,
+) {
+    let (_app, composition, _) = prepare_product(probe, runner, range, 28, rate, frames);
+    let engine = composition.engine();
+    assert!(
+        engine.last_prepare_error().is_none(),
+        "media resolution must not mask the processor rejection"
+    );
+    let receipt = engine
+        .receipt()
+        .expect("failed processor activation receipt");
+    assert!(
+        matches!(
+            receipt.state,
+            synvelis_project::RoutingActivationState::Failed {
+                fault: synvelis_project::RoutingFault::PluginUnavailable,
+                last_good_generation: None
+            }
+        ),
+        "{:?}",
+        receipt.state
+    );
+    assert!(
+        engine.plugin_state_handles(1).is_empty(),
+        "must not attach a fallback processor"
+    );
+    println!(
+        "SV127_CERTIFIED_ENV format={} rate={rate} callback={frames} refused=true",
+        probe.format
+    );
+}
+
+fn product(
+    probe: &FixtureProbe,
+    runner: &OsStr,
+    range: CertifiedProcessRange,
+    budget: u32,
+) -> (SynvelisApp, StatefulRoutingComposition, ProcessorId, u64) {
+    let (app, composition, processor) = prepare_product(probe, runner, range, budget, 48_000, 256);
     let (generation, _) =
         activate_generation_paced(composition.engine(), "qualified process range activation");
     // L1's latency uses the activation maximum (2 x 512), not the callback size.
