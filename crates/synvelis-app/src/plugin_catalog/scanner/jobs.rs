@@ -57,6 +57,8 @@ pub enum ScanJobPoll {
 /// One owner constructs grants from its existing explicit allowlist/approval
 /// boundary; raw IPC values and an intent's origin are not approval. This
 /// port holds neither the product catalog nor any live plugin host handle.
+/// The product service owns a batch and a separate confirmation; both paths
+/// share the worker cancellation relay and the live-only terminal receipt.
 #[derive(Default)]
 pub struct ScanJobs {
     active: Option<ActiveScan>,
@@ -102,19 +104,22 @@ pub(in crate::plugin_catalog) struct RuntimePacket<T> {
 type Packet = RuntimePacket<ScanCompletion>;
 
 impl<T> RuntimePacket<T> {
-    pub(in crate::plugin_catalog) fn new(
-        payload: T,
-        runtime_cancelled: impl FnOnce() -> bool + Send + 'static,
-    ) -> Self {
+    pub(in crate::plugin_catalog) fn for_job(payload: T, ctx: &JobContext) -> Self {
+        let runtime = ctx.cancel_token();
         Self {
             payload,
-            runtime_cancelled: Box::new(runtime_cancelled),
+            runtime_cancelled: Box::new(move || runtime.is_cancelled()),
         }
     }
 
-    pub(in crate::plugin_catalog) fn into_parts(self) -> (T, bool) {
-        let runtime_cancelled = (self.runtime_cancelled)();
-        (self.payload, runtime_cancelled)
+    /// Only a live job may expose data to admission, capture or commit.
+    /// Sample at drain time, not at enqueue time.
+    pub(in crate::plugin_catalog) fn into_live(self) -> Option<T> {
+        if (self.runtime_cancelled)() {
+            None
+        } else {
+            Some(self.payload)
+        }
     }
 }
 
@@ -201,16 +206,11 @@ impl ScanJobs {
         let result = match (active.retired, packet) {
             (Some(reason), _) => Err(reason),
             (None, None) => Err(ScanJobEnd::WorkerLost),
-            (None, Some(packet)) => {
-                let (completion, runtime_cancelled) = packet.into_parts();
-                if runtime_cancelled {
-                    Err(ScanJobEnd::Cancelled)
-                } else if completion.ticket() != &active.ticket {
-                    Err(ScanJobEnd::Stale)
-                } else {
-                    Ok(completion)
-                }
-            }
+            (None, Some(packet)) => match packet.into_live() {
+                None => Err(ScanJobEnd::Cancelled),
+                Some(completion) if completion.ticket() != &active.ticket => Err(ScanJobEnd::Stale),
+                Some(completion) => Ok(completion),
+            },
         };
         self.active = None;
         ScanJobPoll::Terminal(result)
@@ -232,9 +232,7 @@ fn run_runtime_job(
     drop(relay);
     let stopped = cancelled.load(Ordering::Acquire) || runtime.is_cancelled();
     terminal
-        .try_send(RuntimePacket::new(completion, move || {
-            runtime.is_cancelled()
-        }))
+        .try_send(RuntimePacket::for_job(completion, ctx))
         .map_err(|_| ErrorBody::new(codes::CANCELLED, "scan result owner no longer present"))?;
     if stopped {
         Err(ErrorBody::new(codes::CANCELLED, "scan cancelled"))
