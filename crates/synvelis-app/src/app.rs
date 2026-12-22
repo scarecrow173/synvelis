@@ -753,7 +753,7 @@ impl SynvelisApp {
                 Self::fresh_session("untitled"),
             ),
             #[cfg(feature = "native")]
-            picture_preview: Default::default(),
+            picture_preview: crate::picture_preview::Preview::default(),
             picture_cut_surface: RefCell::default(),
             picture_cut_inbox: Rc::default(),
             random_hold_screen: RefCell::default(),

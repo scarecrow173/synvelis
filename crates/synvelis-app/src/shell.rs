@@ -341,6 +341,18 @@ impl NativeShell {
         self.pending_picture = Some((driver, pin, output));
     }
 
+    #[cfg(feature = "native")]
+    fn bind_ready_picture(&mut self, window: WindowId) {
+        if self
+            .pending_picture
+            .as_ref()
+            .is_some_and(|(_, pin, _)| pin.window == window)
+            && let Some((gpui, pin, output)) = self.pending_picture.take()
+        {
+            output.bind(&gpui, pin);
+        }
+    }
+
     /// Installs the view-host adapter before the driver loop starts.
     pub fn install_script_editor_host(&mut self, host: impl ScriptEditorHost + 'static) {
         self.script_editor_host = Some(Box::new(host));
@@ -925,14 +937,7 @@ impl NativeShell {
             }
             WindowLifecycle::Ready => {
                 #[cfg(feature = "native")]
-                if self
-                    .pending_picture
-                    .as_ref()
-                    .is_some_and(|(_, pin, _)| pin.window == window)
-                    && let Some((gpui, pin, output)) = self.pending_picture.take()
-                {
-                    output.bind(&gpui, pin);
-                }
+                self.bind_ready_picture(window);
                 // First `Ready` only — the boot app-state push is
                 // once per window.
                 let ready = self.windows.entry(window).or_insert(false);
