@@ -111,3 +111,42 @@ jobs:
           trap 'rm -f .cargo/config.toml; rmdir .cargo' EXIT
           printf '[net]\noffline = true\n' > .cargo/config.toml
           mise run verify-pr-fast
+
+  qualify-mounted-image:
+    if: github.event.pull_request.draft && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'dot-qa/syn1040-mounted-picture'
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    env:
+      MISE_ENV: ci
+      CARGO_INCREMENTAL: '0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 1be8cd2ac6ec77a12cec84646806fa7bc1684c08
+          persist-credentials: false
+      - run: test "$(git rev-parse HEAD)" = '1be8cd2ac6ec77a12cec84646806fa7bc1684c08'
+      - uses: scarecrow173/actions/actions/setup-ci-toolchain@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          tools: rust node sccache
+          cache_save: 'false'
+          mise_version: '2026.12.13'
+      - uses: scarecrow173/actions/actions/ruviform-dep-access@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          verify_lockfile: 'true'
+      - uses: scarecrow173/actions/actions/setup-gpui-linux-deps@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          profile: headless
+      - run: sudo apt-get -y --no-install-recommends install libasound2-dev
+      - uses: scarecrow173/actions/actions/compiler-cache@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          mode: read-only
+          namespace: synvelis-v1-Linux
+      - name: Exercise real GPU framebuffer with the shipped Full CI task
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          lvp=(/usr/share/vulkan/icd.d/lvp_icd*.json)
+          test "${#lvp[@]}" -eq 1
+          export VK_DRIVER_FILES="${lvp[0]}" VK_ICD_FILENAMES="${lvp[0]}"
+          unset DISPLAY WAYLAND_DISPLAY
+          mise run test-app-product-offscreen 'offscreen::'
