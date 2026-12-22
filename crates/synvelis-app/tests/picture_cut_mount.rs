@@ -87,6 +87,30 @@ impl Mounted {
             .unwrap();
     }
 
+    fn start_native_and_wait(&mut self) {
+        let analyze = self.invoke("picture.cut_candidates.analyze");
+        assert_eq!(
+            self.send(self.window, analyze, true).unwrap()["analyzing"],
+            true
+        );
+        for _ in 0..500 {
+            self.refresh();
+            if self.host.observe(&ComponentKey::from(TABLE)).is_some() {
+                break;
+            }
+            self.driver.inject(DriverEvent::Tick);
+            let shell = &mut self.shell;
+            assert!(
+                self.driver
+                    .pump(&mut |event, driver| shell.handle(event, driver))
+                    .is_empty()
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        self.refresh();
+        assert!(self.host.observe(&ComponentKey::from(TABLE)).is_some());
+    }
+
     fn take_intent(&mut self) -> Intent {
         let mut emitted = self.host.drain_events().into_iter().filter_map(|event| match event {
             ViewEvent::Intent { intent, command_id, expect_receipt } => {
@@ -248,28 +272,7 @@ fn native_worker_projects_real_pts_and_adopts_only_the_explicit_cue() {
     let mut mounted = Mounted::from_app(app, commits);
     let window = mounted.window;
     assert!(mounted.host.observe(&ComponentKey::from(TABLE)).is_none());
-    let analyze = mounted.invoke("picture.cut_candidates.analyze");
-    assert_eq!(
-        mounted.send(window, analyze, true).unwrap()["analyzing"],
-        true
-    );
-    for _ in 0..500 {
-        mounted.refresh();
-        if mounted.host.observe(&ComponentKey::from(TABLE)).is_some() {
-            break;
-        }
-        mounted.driver.inject(DriverEvent::Tick);
-        let shell = &mut mounted.shell;
-        assert!(
-            mounted
-                .driver
-                .pump(&mut |event, driver| shell.handle(event, driver))
-                .is_empty()
-        );
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    mounted.refresh();
-    assert!(mounted.host.observe(&ComponentKey::from(TABLE)).is_some());
+    mounted.start_native_and_wait();
     let screen = serde_json::to_string(&main_screen_spec(&mounted.screen.borrow())).unwrap();
     assert!(screen.contains("200000000 @ 1/1000000000 s"));
     assert!(screen.contains("240000000 @ 1/1000000000 s"));
@@ -295,5 +298,49 @@ fn native_worker_projects_real_pts_and_adopts_only_the_explicit_cue() {
     let commits = mounted.commits.borrow();
     assert_eq!(commits.len(), 2);
     assert_eq!(commits[1].1, [] as [i64; 0]);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn reattaching_arrangement_retires_native_evidence_even_for_the_same_project() {
+    let root = synvelis_test_support::test_tmp_dir()
+        .join(format!("sv-app-native-cut-reattach-{}", std::process::id()));
+    let (app, commits) = picture_cut_review::native_bundle("fake", &root);
+    let mut mounted = Mounted::from_app(app, commits);
+    let window = mounted.window;
+    mounted.start_native_and_wait();
+    let select = mounted.select(0);
+    mounted.send(window, select, true);
+    mounted.refresh();
+    let delayed = mounted.adopt();
+    mounted.send(
+        window,
+        Intent::new(
+            "retire-cut-owner",
+            "syn.view.detach",
+            json!({ "view_id": main_view_id() }),
+        ),
+        true,
+    );
+    mounted
+        .shell
+        .attach_view(
+            &mut mounted.driver,
+            window,
+            &main_view_id(),
+            &main_view_targets(),
+        )
+        .unwrap();
+    mounted.refresh();
+    assert!(mounted.host.observe(&ComponentKey::from(TABLE)).is_none());
+    assert!(mounted.host.observe(&ComponentKey::from(ADOPT)).is_none());
+    assert!(
+        mounted
+            .host
+            .observe(&ComponentKey::from("picture.cut_candidates.analyze"))
+            .is_some()
+    );
+    mounted.send(window, delayed, false);
+    assert!(mounted.commits.borrow().is_empty());
     std::fs::remove_dir_all(root).unwrap();
 }

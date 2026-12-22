@@ -394,6 +394,17 @@ impl PictureCutSurface {
         session: &ProjectSession,
         owner: Option<(&str, u32)>,
     ) -> Option<Rc<ComponentSpec>> {
+        let mount = owner.map(|(w, generation)| Mount {
+            window: w.to_owned(),
+            generation,
+        });
+        // A native worker and its completed review belong to the window
+        // generation that started it. Never drain an old receiver into a
+        // newly attached owner, even if the project revision is unchanged.
+        if self.mount != mount && self.native_cancel.is_some() {
+            self.clear();
+            self.native_error = None;
+        }
         self.poll_native(session);
         if self
             .live
@@ -402,10 +413,6 @@ impl PictureCutSurface {
         {
             self.clear();
         }
-        let mount = owner.map(|(w, generation)| Mount {
-            window: w.to_owned(),
-            generation,
-        });
         if self.mount != mount {
             self.mount = mount;
             self.offer = None;
