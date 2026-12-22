@@ -996,7 +996,7 @@ fn rcp05_invalidation_uses_actual_extent_and_never_reuses_an_ambiguous_change() 
     for (start, end) in [(2_000, 2_000), (40_000, 2_000)] {
         let outside = classify_invalidation(recipe, &[change(&foreign, start, end)]);
         assert!(!outside.full);
-        assert!(outside.dirty_intervals.is_empty());
+        assert_eq!(outside.dirty_intervals, [] as [FrameInterval; 0]);
         assert!(outside.affected_objects.is_empty());
         let inside = classify_invalidation(recipe, &[change(&member, start, end)]);
         assert!(inside.full);
