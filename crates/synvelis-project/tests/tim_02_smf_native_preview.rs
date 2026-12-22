@@ -1102,6 +1102,12 @@ fn smpte_registration_controller() -> ProjectController {
     )
 }
 
+fn legacy_smpte_registration_controller() -> ProjectController {
+    let mut original = smpte_registration_controller().live().clone();
+    original.routing.solo_policy = synvelis_project::routing::SoloRoutingPolicy::LegacyStripSet;
+    ProjectController::new(original, Box::new(CounterIdGenerator::new(1)))
+}
+
 fn smpte_registration_plan(
     c: &ProjectController,
     resolver: &SnapshotResolver,
@@ -1251,7 +1257,7 @@ fn smpte_registration_refusals_leave_project_revision_and_id_watermark_intact() 
 fn smpte_registration_v21_reopens_v20_and_refuses_forged_old_schema() {
     use synvelis_project::{InMemoryStore, ProjectStore, SCHEMA_VERSION};
 
-    let mut live = smpte_registration_controller();
+    let mut live = legacy_smpte_registration_controller();
     let resolver = SnapshotResolver::new();
     let cancel = SnapshotCancel::new();
 
@@ -1361,7 +1367,7 @@ fn v23_placement_loads_v22_originals_and_rejects_clip_disguised_as_v22() {
         smf::native_import::{SmpteSmfClipIntent, SmpteSmfPlacementBasis, place_smpte_smf_clip},
     };
 
-    let mut controller = smpte_registration_controller();
+    let mut controller = legacy_smpte_registration_controller();
     let resolver = SnapshotResolver::new();
     let cancel = SnapshotCancel::new();
     let bytes = smf(0, 0xe350, &[FIRST]);

@@ -683,7 +683,9 @@ fn hold_missing_time_preroll_and_overflow_are_not_silent_zeroes() {
 #[test]
 fn v19_macro_migration_preserves_old_project_and_source_bytes() {
     use synvelis_project::{InMemoryStore, ProjectStore};
-    let (mut c, intent) = fixture(project(), SourceKind::Macro { value: 0.375 }, 0.0, 1.0);
+    let mut historical = project();
+    historical.routing.solo_policy = synvelis_project::routing::SoloRoutingPolicy::LegacyStripSet;
+    let (mut c, intent) = fixture(historical, SourceKind::Macro { value: 0.375 }, 0.0, 1.0);
     let mut store = InMemoryStore::new();
     let saved = c.save(&mut store).unwrap();
     let mut env: serde_json::Value =
