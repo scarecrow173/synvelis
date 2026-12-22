@@ -7,12 +7,13 @@ use std::rc::Rc;
 
 use ruviform_plugin_core::{
     FrameRingCallObservation, FrameRingOutputObservation, OwnedPluginDescriptor,
-    PluginArtifactIdentity, PluginHostMode, PluginProvenance, ProcessConfig, ProvenanceAuthority,
-    ProvenanceField,
+    PluginArtifactIdentity, PluginDescriptor, PluginHostMode, PluginProvenance, ProcessConfig,
+    ProvenanceAuthority, ProvenanceField,
 };
 use ruviform_plugin_host::{
-    EndpointDetachStatus, EndpointDetachToken, EndpointDetachUnobservability, HostCommand,
-    HostReply, OutOfProcessIsolation, OutOfProcessSpec, PluginEndpoint, PluginHandle, PluginHost,
+    EndpointAttachOptions, EndpointBounds, EndpointDetachStatus, EndpointDetachToken,
+    EndpointDetachUnobservability, HostCommand, HostReply, OutOfProcessIsolation, OutOfProcessSpec,
+    PluginEndpoint, PluginHandle, PluginHost,
 };
 use sha2::{Digest, Sha256};
 use synvelis_project::{BuildMode, PluginRef, ProcessorBinding, ProcessorId};
@@ -176,6 +177,104 @@ pub struct CertifiedProcessRange {
 }
 
 impl CertifiedProcessRange {
+    /// Runs a non-RT qualification against a fresh, explicitly selected L1
+    /// binary and activation. The callback stimulates the real endpoint,
+    /// checks its independent PCM oracle and returns captured observations.
+    /// The callback cannot replace the host's runner or activation geometry.
+    /// This first contract covers stereo f32, default bundled L1 with two
+    /// lookahead blocks and the frame-indexed PCM contract only.
+    ///
+    /// # Errors
+    /// Fails on a lifecycle, identity, runner, observation or cleanup error;
+    /// no certificate is issued from a partial or substituted sweep.
+    pub fn qualify(
+        runner: &Path,
+        descriptor: PluginDescriptor,
+        config: ProcessConfig,
+        callback_frames: u32,
+        capability_revision: u64,
+        measure: impl FnOnce(
+            &mut PluginEndpoint,
+            &PluginHost,
+            PluginHandle,
+            &PluginProvenance,
+        ) -> Result<Vec<ProcessRangeObservation>, ProcessorConnectError>,
+    ) -> Result<Self, ProcessorConnectError> {
+        if config.min_frames() == 0
+            || !(config.min_frames()..=config.max_frames()).contains(&callback_frames)
+        {
+            return Err(REFUSED);
+        }
+        let runner_before = runner_digest(runner)?;
+        let mut host = PluginHost::new();
+        host.register_out_of_process(OutOfProcessSpec::new(
+            descriptor,
+            runner.as_os_str().to_owned(),
+        ))
+        .map_err(|_| REFUSED)?;
+        let HostReply::Instantiated { handle } = host
+            .execute(HostCommand::Instantiate {
+                plugin_id: descriptor.id.to_owned(),
+            })
+            .map_err(|_| REFUSED)?
+        else {
+            return Err(REFUSED);
+        };
+        let execute = |host: &mut PluginHost, command| match host.execute(command) {
+            Ok(HostReply::Ok) => Ok(()),
+            _ => Err(REFUSED),
+        };
+        let result = (|| {
+            execute(&mut host, HostCommand::Initialize { handle })?;
+            execute(&mut host, HostCommand::Activate { handle, config })?;
+            let HostReply::Provenance { provenance } = host
+                .execute(HostCommand::QueryProvenance { handle })
+                .map_err(|_| REFUSED)?
+            else {
+                return Err(REFUSED);
+            };
+            let measured_build = LoadedBuild::read(&provenance).ok_or(REFUSED)?;
+            if !measured_build.descriptor.matches(&descriptor) {
+                return Err(REFUSED);
+            }
+            execute(&mut host, HostCommand::StartProcessing { handle })?;
+            let mut ep = host
+                .prepare_endpoint_with_options(
+                    handle,
+                    EndpointBounds {
+                        max_frames: config.max_frames(),
+                        channels: 2,
+                    },
+                    EndpointAttachOptions::frame_indexed_pcm_v1(),
+                )
+                .map_err(|_| REFUSED)?;
+            ep.frame_ring_diagnostics_control()
+                .ok_or(REFUSED)?
+                .set_enabled(true);
+            let proof = measure(&mut ep, &host, handle, &provenance)?;
+            let cert = Self::from_observations(
+                (&mut host, handle),
+                runner,
+                config,
+                callback_frames,
+                capability_revision,
+                proof,
+            )?;
+            if cert.build != measured_build || cert.runner != runner_before {
+                return Err(REFUSED);
+            }
+            Ok(cert)
+        })();
+        let stopped = execute(&mut host, HostCommand::StopProcessing { handle });
+        let deactivated = execute(&mut host, HostCommand::Deactivate { handle });
+        let destroyed = execute(&mut host, HostCommand::Destroy { handle });
+        let cert = result?;
+        stopped?;
+        deactivated?;
+        destroyed?;
+        Ok(cert)
+    }
+
     /// Binds a real endpoint trace to the still-live host instance. Submit two
     /// maximum-sized warmup calls, each integer in min..=max exactly once, and
     /// two maximum-sized flush calls. Every measured input frame must reappear
@@ -186,7 +285,7 @@ impl CertifiedProcessRange {
     /// # Errors
     /// Rejects incomplete or mixed traces, wrong instance, non-observed output,
     /// missing ABI/build provenance or an unreadable runner. Non-RT only.
-    pub fn from_observations(
+    fn from_observations(
         live: (&mut PluginHost, PluginHandle),
         runner: &Path,
         config: ProcessConfig,
@@ -238,6 +337,8 @@ impl CertifiedProcessRange {
         };
         if self.matches_binding(plugin)
             && request.mode == BuildMode::Realtime
+            && request.port_format.layout == ruviform_audio_core::ChannelLayout::Stereo
+            && request.port_format.sample_format == ruviform_audio_core::SampleFormat::F32
             && self.config.sample_rate() == request.port_format.sample_rate
             && self.callback_frames == request.max_frames
         {

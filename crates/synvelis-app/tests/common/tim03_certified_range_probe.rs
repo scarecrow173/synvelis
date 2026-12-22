@@ -14,12 +14,10 @@ use ruviform_media_core::{BeatPosition, MediaTime, MusicalTimeInfo, TimeBase, Tr
 use ruviform_plugin_core::{
     EventList, FrameRingCallObservation, FrameRingCompletionObservation,
     FrameRingOutputObservation, HostInput, HostOutput, PluginArtifactIdentity, PluginHostMode,
-    PluginProvenance, ProcessConfig, ProcessResult, TransportInfo,
+    ProcessConfig, ProcessResult, TransportInfo,
 };
 use ruviform_plugin_host::{
-    EndpointAttachOptions, EndpointBounds, HostCommand, HostReply, OutOfProcessIsolation,
-    OutOfProcessSpec, PluginEndpoint, PluginHandle, PluginHost, ProcessOutcomeProvenance,
-    ProcessOutcomeSubstitution,
+    PluginEndpoint, PluginHandle, PluginHost, ProcessOutcomeProvenance, ProcessOutcomeSubstitution,
 };
 use serde_json::json;
 use synvelis_player::host::{CertifiedProcessRange, ProcessRangeObservation};
@@ -50,81 +48,6 @@ fn end_marker(frames: u32) -> TransportInfo {
         sig_den: 4,
     })
     .with_exact_musical_position(BeatPosition::new(ticks, 1024).unwrap())
-}
-
-fn run_command(host: &mut PluginHost, command: HostCommand) {
-    let result = host.execute(command).unwrap();
-    assert!(matches!(result, HostReply::Ok), "{result:?}");
-}
-
-fn start(
-    probe: &FixtureProbe,
-    runner: &Path,
-    config: ProcessConfig,
-) -> (PluginHost, PluginHandle, PluginProvenance, PluginEndpoint) {
-    let instrument = descriptor_named(probe, TEST_INSTRUMENT);
-    stage_fixture_sibling(probe, runner);
-    let spec = OutOfProcessSpec::new(instrument, runner.as_os_str().to_owned());
-    assert_eq!(spec.lookahead_blocks, LOOKAHEAD);
-    assert!(spec.args.is_empty());
-    assert_eq!(spec.isolation, OutOfProcessIsolation::Bundled);
-    let mut host = PluginHost::new();
-    host.register_out_of_process(spec).unwrap();
-    let HostReply::Scanned(scanned) = host.execute(HostCommand::Scan).unwrap() else {
-        panic!("scan missing");
-    };
-    assert!(
-        scanned
-            .iter()
-            .any(|descriptor| descriptor.id == instrument.id)
-    );
-    let HostReply::Instantiated { handle } = host
-        .execute(HostCommand::Instantiate {
-            plugin_id: instrument.id.to_owned(),
-        })
-        .unwrap()
-    else {
-        panic!("instance missing");
-    };
-    run_command(&mut host, HostCommand::Initialize { handle });
-    run_command(&mut host, HostCommand::Activate { handle, config });
-    let HostReply::Provenance { provenance } = host
-        .execute(HostCommand::QueryProvenance { handle })
-        .unwrap()
-    else {
-        panic!("instance provenance missing");
-    };
-    assert_eq!(
-        provenance.abi.value().map(String::as_str),
-        Some(probe.format)
-    );
-    assert_eq!(
-        provenance.host_mode.value(),
-        Some(&PluginHostMode::OutOfProcess)
-    );
-    assert_eq!(
-        provenance.artifact.value(),
-        Some(&PluginArtifactIdentity::BinarySha256(probe.sha256.clone()))
-    );
-    assert!(provenance.descriptor.value().unwrap().matches(&instrument));
-    assert!(!provenance.adapter_revision.value().unwrap().is_empty());
-    run_command(&mut host, HostCommand::StartProcessing { handle });
-    let endpoint = host
-        .prepare_endpoint_with_options(
-            handle,
-            EndpointBounds {
-                max_frames: MAX,
-                channels: 2,
-            },
-            EndpointAttachOptions::frame_indexed_pcm_v1(),
-        )
-        .unwrap();
-    assert_eq!(u64::from(endpoint.latency_frames()), LATENCY);
-    endpoint
-        .frame_ring_diagnostics_control()
-        .unwrap()
-        .set_enabled(true);
-    (host, handle, *provenance, endpoint)
 }
 
 // Complete one submit before driving the next. This is a non-RT
@@ -227,7 +150,14 @@ fn drive(
 pub fn qualify(probe: &FixtureProbe, runner: &OsStr) -> CertifiedProcessRange {
     let runner = Path::new(runner);
     let config = ProcessConfig::new(SampleRate::new(SAMPLE_RATE).unwrap(), MIN, MAX).unwrap();
-    let (mut host, handle, provenance, mut endpoint) = start(probe, runner, config);
+    stage_fixture_sibling(probe, runner);
+    let instrument = descriptor_named(probe, TEST_INSTRUMENT);
+    CertifiedProcessRange::qualify(runner,instrument,config,CALLBACK,REVISION,|endpoint,host,handle,provenance|{
+        assert_eq!(provenance.abi.value().map(String::as_str),Some(probe.format));
+        assert_eq!(provenance.host_mode.value(),Some(&PluginHostMode::OutOfProcess));
+        assert_eq!(provenance.artifact.value(),Some(&PluginArtifactIdentity::BinarySha256(probe.sha256.clone())));
+        assert!(provenance.descriptor.value().unwrap().matches(&instrument));
+        assert_eq!(u64::from(endpoint.latency_frames()),LATENCY);
     let schedule = [None, None]
         .into_iter()
         .chain((MIN..=MAX).map(Some))
@@ -236,7 +166,7 @@ pub fn qualify(probe: &FixtureProbe, runner: &OsStr) -> CertifiedProcessRange {
     let mut next_output = 0_u64;
     let mut clicks = 0_u64;
     let mut generation = None;
-    let mut observations = Vec::new();
+    let mut observations=Vec::new();
     let mut lengths = Vec::new();
     let mut oracle = Vec::new();
     for (call, measured) in schedule.enumerate() {
@@ -247,20 +177,20 @@ pub fn qualify(probe: &FixtureProbe, runner: &OsStr) -> CertifiedProcessRange {
             *oracle.last_mut().unwrap() = CLICK;
         }
         let (ring, seen) = drive(
-            &mut endpoint,
+            endpoint,
             frames,
             measured.map(end_marker),
             cursor,
             &oracle,
         );
-        observations.push(ProcessRangeObservation::capture(&endpoint).unwrap());
+        observations.push(ProcessRangeObservation::capture(endpoint).unwrap());
         let call = u64::try_from(call).unwrap();
         assert_eq!(ring.physical_block_index, call);
         assert_eq!(
             *generation.get_or_insert(ring.activation_generation),
             ring.activation_generation
         );
-        wait_for_child(&host, handle, call + 1);
+        wait_for_child(host, handle, call + 1);
         if measured.is_some() {
             lengths.push(ring.production_input_frames);
         }
@@ -276,19 +206,6 @@ pub fn qualify(probe: &FixtureProbe, runner: &OsStr) -> CertifiedProcessRange {
         LATENCY + (MIN..=MAX).map(u64::from).sum::<u64>()
     );
     assert_eq!(clicks, u64::from(MAX - MIN + 1));
-    let certificate = CertifiedProcessRange::from_observations(
-        (&mut host, handle),
-        runner,
-        config,
-        CALLBACK,
-        REVISION,
-        observations,
-    )
-    .expect("all physical lengths must be independently qualified");
-    drop(endpoint);
-    run_command(&mut host, HostCommand::StopProcessing { handle });
-    run_command(&mut host, HostCommand::Deactivate { handle });
-    run_command(&mut host, HostCommand::Destroy { handle });
     println!(
         "tim03-certified-range {}",
         json!({
@@ -301,5 +218,6 @@ pub fn qualify(probe: &FixtureProbe, runner: &OsStr) -> CertifiedProcessRange {
             "matched_stereo_last_sample_markers": clicks, "verified_source_frames_including_warmup": next_output,
         })
     );
-    certificate
+    Ok(observations)
+    }).expect("the real processor must qualify on the entire measured range")
 }
