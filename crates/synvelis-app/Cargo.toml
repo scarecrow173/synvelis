@@ -49,6 +49,8 @@ synvelis-theme = { workspace = true, optional = true }
 keyring.workspace = true
 
 [dev-dependencies]
+# Per-thread measurement only for tests/obs_noninterference.rs.
+allocation-counter = "=0.8.1"
 synvelis-test-support.workspace = true
 stats_alloc = "0.1"
 # Enables the player crate's feature-gated controlled binding replay seam

@@ -3,18 +3,11 @@ use ObservedMidi::{Cc, Off, On};
 use ruviform_media_core::MidiValue;
 use synvelis_player::midi::smpte::{NoteRefusal, SmptePlaybackError, compile_smpte_note_clip};
 
-fn format_zero(events: &[Vec<u8>]) -> Vec<u8> {
-    // 25 fps x 40 ticks/frame = 1 ms/tick; the App runs at 48 kHz.
-    let mut bytes = b"MThd\0\0\0\x06\0\0\0\x01\xe7\x28".to_vec();
-    bytes.extend(mtrk(events));
-    bytes
-}
-
 fn cc(channel: u8, number: u8, value: u8) -> ObservedMidi {
     Cc(channel, number, MidiValue::from_u7(value))
 }
 
-fn assert_note_only_playback_unchanged(f: &Fixture, clip: ClipId, bytes: &[u8]) {
+pub(super) fn assert_note_only_playback_unchanged(f: &Fixture, clip: ClipId, bytes: &[u8]) {
     assert!(matches!(
         compile_smpte_note_clip(
             f.app.workspace().session().project(),

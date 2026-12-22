@@ -346,7 +346,8 @@ fn build_graph(
     let audio = |dir| ruviform_graph::PortDef {
         direction: dir,
         role: ruviform_graph::PortRole::Main,
-        format: ruviform_graph::PortFormat::Audio(fmt()),
+        // Source/sink must use the attached node's real negotiated rate.
+        format: attached.ports[0].format,
         multiplicity: ruviform_graph::Multiplicity::unbounded(0),
         capabilities: Vec::new(),
         availability: ruviform_graph::Availability::Always,
@@ -1086,6 +1087,116 @@ fn tim03_cap_realtime_degraded_requires_consent() {
         NodeReport::Receipt(rec)
             if matches!(rec.degradation, Some(ApplyDegradation::DeferredApply { .. }))
     )));
+}
+
+#[test]
+fn tim03_refused_seek_does_not_stage_the_play_that_precedes_it() {
+    let hosted = host_plugin(128, 512, DeliveryPolicy::Degraded, 27);
+    let (graph, proc, srcs) = build_graph(&hosted.attached);
+    let node = hosted.attached.node;
+    let mut control = hosted.attached.control;
+    let mut drive = Drive::new(&graph, node, proc, srcs);
+    let current = prov(1, proc, 10, 20);
+    let boundary = session(
+        &control,
+        cap(
+            128,
+            512,
+            InBlockTransportSupport::Unknown,
+            TimingPrecision::FrameAccurateEvents,
+        ),
+        ExecutionMode::Realtime,
+        Some(DegradedConsent::grant(27)),
+        27,
+        current,
+    );
+    let commands = [
+        (TransportCommand::Play, 0),
+        (TransportCommand::Seek(t(1000)), 100),
+    ];
+    let replaced = prov(1, proc, 10, 21);
+    assert!(matches!(
+        boundary.stage_window(&mut control, &replaced, 256, vec![], &commands),
+        Err(BoundarySessionError::GraphGeneration {
+            expected: 20,
+            actual: 21
+        })
+    ));
+    // The earliest legal split at 128 needs 28 frames, not 27.
+    assert!(matches!(
+        boundary.stage_window(&mut control, &current, 256, vec![], &commands),
+        Err(BoundarySessionError::Evaluate(
+            ProcessBoundaryError::DeferralExceeded { boundary: 100 }
+        ))
+    ));
+    drive.process(256);
+    let log = hosted.log.lock().unwrap();
+    assert_eq!(log.len(), 1);
+    assert_eq!(log.hit(0).frames, 256);
+    assert!(
+        !log.hit(0).playing,
+        "neither refused batch enqueued its Play prefix"
+    );
+    assert!(
+        control
+            .drain_reports()
+            .iter()
+            .all(|r| !matches!(r, NodeReport::Receipt(_)))
+    );
+}
+
+#[test]
+fn tim03_staging_checks_the_actual_control_clock_before_sending_anything() {
+    let own = host_plugin(1, 512, DeliveryPolicy::Exact, 4096);
+    let foreign = host_plugin_at_base(44_100, 1, 512, DeliveryPolicy::Exact, 4096);
+    let (graph, proc, srcs) = build_graph(&foreign.attached);
+    let mut drive = Drive::new(&graph, foreign.attached.node, proc, srcs);
+    // Keep the caller's node/instance/generations unchanged, so that only
+    // the real recipient's 44.1 kHz base can distinguish it from 48 kHz.
+    let pinned = prov(1, proc, 10, 20);
+    let boundary = session(
+        &own.attached.control,
+        cap(
+            1,
+            512,
+            InBlockTransportSupport::Unknown,
+            TimingPrecision::FrameAccurateEvents,
+        ),
+        ExecutionMode::Realtime,
+        None,
+        4096,
+        pinned,
+    );
+    let mut control = foreign.attached.control;
+    let foreign_base = TimeBase::sample_rate(44_100).unwrap();
+    let install = Arc::new(control.plan_builder(PlanGeneration::new(7)).build());
+    for result in [
+        boundary.stage_window(
+            &mut control,
+            &pinned,
+            256,
+            vec![],
+            &[(TransportCommand::Play, 0)],
+        ),
+        boundary.stage_plan(&mut control, &pinned, 256, vec![], install, 0),
+    ] {
+        let Err(BoundarySessionError::FrameBaseMismatch(reason)) = result else {
+            panic!("staging must refuse the foreign clock: {result:?}");
+        };
+        assert_eq!(reason.expected, frame_base());
+        assert_eq!(reason.actual, foreign_base);
+    }
+    drive.process(256);
+    let log = foreign.log.lock().unwrap();
+    assert_eq!(log.len(), 1);
+    assert_eq!(log.hit(0).frames, 256);
+    assert!(!log.hit(0).playing);
+    assert!(
+        control
+            .drain_reports()
+            .iter()
+            .all(|r| !matches!(r, NodeReport::Receipt(_)))
+    );
 }
 
 /// Branch 3 — offline exact fails closed: an illegal window is
