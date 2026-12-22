@@ -1266,6 +1266,89 @@ const HOLD_BLOCK: u32 = 13;
 const HOLD_CELL_0: u64 = 0x3fd4_50b3_9b93_839e;
 const HOLD_CELL_1: u64 = 0x3fd3_56f9_4c0a_ce30;
 
+#[derive(Clone, Copy)]
+enum HoldDepth {
+    Direct,
+    Frozen,
+    Modulated,
+}
+
+impl HoldDepth {
+    fn expected_cells(self) -> [u64; 2] {
+        match self {
+            Self::Direct => [HOLD_CELL_0, HOLD_CELL_1],
+            // The base-only driver's normalized value is exactly one half.
+            Self::Frozen | Self::Modulated => [0x3fc4_50b3_9b93_839e, 0x3fc3_56f9_4c0a_ce30],
+        }
+    }
+
+    fn add_driver(
+        self,
+        controller: &mut ProjectController,
+    ) -> Option<synvelis_project::ParameterTargetId> {
+        use synvelis_project::{
+            AutomationTimeScope, BeatPoint, ControlOwner, ParamMapping, ParameterRole, Polarity,
+            SourceKind, Transform, ValueKind,
+        };
+        if matches!(self, Self::Direct) {
+            return None;
+        }
+        apply(
+            controller,
+            ProjectOp::AddParameterTarget {
+                name: "Hold depth".into(),
+                owner: ControlOwner::Project,
+                role: ParameterRole::Generic,
+                time_scope: AutomationTimeScope::ProjectMusical,
+                kind: ValueKind::Continuous,
+                mapping: ParamMapping::Linear,
+                capability: None,
+                base: 0.5,
+            },
+        );
+        let driver = controller
+            .live()
+            .control
+            .targets
+            .values()
+            .find(|target| target.owner == ControlOwner::Project && target.name == "Hold depth")
+            .unwrap()
+            .id;
+        if matches!(self, Self::Modulated) {
+            apply(
+                controller,
+                ProjectOp::AddModulationSource {
+                    owner: ControlOwner::Project,
+                    kind: SourceKind::StepSeq {
+                        values: vec![0.0, 0.25],
+                        step: BeatPoint::new(1, 48_000).unwrap(),
+                    },
+                },
+            );
+            let source = *controller
+                .live()
+                .control
+                .sources
+                .keys()
+                .next_back()
+                .unwrap();
+            apply(
+                controller,
+                ProjectOp::AddModulationAssignment {
+                    source,
+                    target: driver,
+                    depth: 1.0,
+                    depth_source: None,
+                    polarity: Polarity::Bipolar,
+                    transform: Transform::Identity,
+                    enabled: true,
+                },
+            );
+        }
+        Some(driver)
+    }
+}
+
 #[expect(
     clippy::too_many_lines,
     reason = "fixture independently seals the authored recipe and attestation"
@@ -1273,6 +1356,7 @@ const HOLD_CELL_1: u64 = 0x3fd3_56f9_4c0a_ce30;
 fn setup_authored_hold(
     root: &Path,
     stale_attestation: bool,
+    depth: HoldDepth,
 ) -> (
     RenderSnapshot,
     ExportRequest,
@@ -1331,13 +1415,14 @@ fn setup_authored_hold(
         .keys()
         .next_back()
         .unwrap();
+    let depth_source = depth.add_driver(&mut controller);
     apply(
         &mut controller,
         ProjectOp::AddModulationAssignment {
             source,
             target,
             depth: 1.0,
-            depth_source: None,
+            depth_source,
             polarity: Polarity::Bipolar,
             transform: Transform::Identity,
             enabled: true,
@@ -1372,8 +1457,9 @@ fn setup_authored_hold(
     };
     let commands = offline_node_transport_commands(HOLD_PLAY, frame_base);
     let mut builder = TransportPlanBuilder::new(frame_base, PlanGeneration::new(1));
-    for (sequence, (frame, bits)) in [(124, HOLD_CELL_0), (128, HOLD_CELL_1)]
+    for (sequence, (frame, bits)) in [124, 128]
         .into_iter()
+        .zip(depth.expected_cells())
         .enumerate()
     {
         builder
@@ -1426,10 +1512,20 @@ fn setup_authored_hold(
 
 #[test]
 fn standard_export_applies_authored_hold_at_absolute_frames_and_verifies_wav_pcm() {
-    let root = Scratch::new("authored-hold");
-    let (snapshot, request, probe, mut host) = setup_authored_hold(&root.0, false);
+    verify_authored_hold("authored-hold", HoldDepth::Direct);
+}
+
+#[test]
+fn standard_export_uses_frozen_project_depth_without_changing_hold_boundaries() {
+    verify_authored_hold("authored-hold-frozen-depth", HoldDepth::Frozen);
+}
+
+fn verify_authored_hold(case: &str, depth: HoldDepth) {
+    let root = Scratch::new(case);
+    let (snapshot, request, probe, mut host) = setup_authored_hold(&root.0, false, depth);
+    let [first, second] = depth.expected_cells();
     let hooks = OutputHooks {
-        expect_pcm: Some(Box::new(|planes| {
+        expect_pcm: Some(Box::new(move |planes| {
             planes.len() == 2
                 && planes.iter().enumerate().all(|(channel, plane)| {
                     plane.len() as u64 == HOLD_END + HOLD_TAIL - HOLD_START
@@ -1437,11 +1533,7 @@ fn standard_export_applies_authored_hold_at_absolute_frames_and_verifies_wav_pcm
                             let absolute = usize::try_from(HOLD_START).unwrap() + index;
                             // Independent literal f64-bit oracle from the SDK law.
                             // The boundary at 128 occurs inside the first callback.
-                            let bits = if absolute < 128 {
-                                HOLD_CELL_0
-                            } else {
-                                HOLD_CELL_1
-                            };
+                            let bits = if absolute < 128 { first } else { second };
                             #[allow(clippy::cast_possible_truncation)]
                             let gain = f64::from_bits(bits) as f32;
                             actual.to_bits()
@@ -1472,7 +1564,7 @@ fn standard_export_applies_authored_hold_at_absolute_frames_and_verifies_wav_pcm
             .iter()
             .map(|event| (event.abs_frame, event.param_id, event.value.to_bits()))
             .collect::<Vec<_>>(),
-        [(124, 7, HOLD_CELL_0), (128, 7, HOLD_CELL_1)],
+        [(124, 7, first), (128, 7, second)],
     );
 }
 
@@ -1484,7 +1576,8 @@ fn standard_export_refuses_stale_attestation_and_missing_parameter_snapshot_with
         } else {
             "hold-no-registry"
         });
-        let (snapshot, mut request, probe, mut host) = setup_authored_hold(&root.0, stale);
+        let (snapshot, mut request, probe, mut host) =
+            setup_authored_hold(&root.0, stale, HoldDepth::Direct);
         host.snapshot_available = stale;
         request.replace_existing = true;
         fs::write(&request.destination, b"previous destination").unwrap();
@@ -1519,4 +1612,33 @@ fn standard_export_refuses_stale_attestation_and_missing_parameter_snapshot_with
             b"previous destination"
         );
     }
+}
+
+#[test]
+fn standard_export_rejects_moving_hold_depth_before_processing_or_publication() {
+    let root = Scratch::new("authored-hold-moving-depth");
+    let (snapshot, mut request, probe, mut host) =
+        setup_authored_hold(&root.0, false, HoldDepth::Modulated);
+    request.replace_existing = true;
+    fs::write(&request.destination, b"previous destination").unwrap();
+    let outcome = export_with_host(
+        &snapshot,
+        &request,
+        OutputHooks::default(),
+        &ExportJob::new(),
+        &mut host,
+    );
+    let ExportOutcome::Failed {
+        stage: ExportStage::Preflight,
+        error: ExportError::Preflight(PreflightError::InvalidTransportProgram { detail, .. }),
+    } = outcome
+    else {
+        panic!("changing depth must fail in preflight: {outcome:?}");
+    };
+    assert!(detail.contains("dynamic-depth"), "{detail}");
+    assert!(probe.lock().unwrap().first_transport.is_none());
+    assert_eq!(
+        fs::read(&request.destination).unwrap(),
+        b"previous destination"
+    );
 }

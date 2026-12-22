@@ -5,7 +5,6 @@
 //! callback path の allocation/drop が増えないこと、sentinel が sink に出ない
 //! ことを検証する。GUI・physical device・real plugin の証拠ではない。
 
-use std::alloc::System;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -22,7 +21,6 @@ use ruviform_audio_test::clock::{
 };
 use ruviform_audio_test::pcm::{PcmFixture, PcmPattern, PcmScenario, PcmSegment};
 use ruviform_observability::logging::{LogFormat, SinkKind, build_logging};
-use stats_alloc::{INSTRUMENTED_SYSTEM, Region, StatsAlloc};
 use synvelis_app::logging::{LogSettings, to_logging_config};
 use synvelis_project::{
     CaptureStreamId, ClockEpochId, Command, CounterIdGenerator, DirectoryBundleStore, LaneId,
@@ -37,9 +35,6 @@ use synvelis_recording::{
 
 #[path = "common/obs_cases.rs"]
 mod obs_cases;
-
-#[global_allocator]
-static ALLOC: &StatsAlloc<System> = &INSTRUMENTED_SYSTEM;
 
 const RATE: u32 = 48_000;
 const STOP_TICK: i64 = 200;
@@ -520,6 +515,69 @@ struct AllocCounts {
     deallocations: usize,
 }
 
+// A sink can allocate concurrently. Only the thread synchronously pumping
+// the scripted callback belongs to the RT observation. Preserve independent
+// allocation and release counts, including an object allocated before entry.
+fn measure_callback<T>(f: impl FnOnce() -> T) -> (T, AllocCounts) {
+    let mut value = None;
+    let info = allocation_counter::measure(|| value = Some(f()));
+    let released = i128::from(info.count_total) - i128::from(info.count_current);
+    let counts = AllocCounts {
+        allocations: usize::try_from(info.count_total).expect("allocation count fits usize"),
+        deallocations: usize::try_from(released).expect("deallocation count fits usize"),
+    };
+    (value.expect("measured callback ran"), counts)
+}
+
+#[test]
+fn callback_allocator_excludes_other_threads_but_counts_own_alloc_and_free() {
+    use std::hint::black_box;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::thread;
+
+    // No channels, parking or I/O on the measured thread. A handshake
+    // forces a writer-like allocation/drop wholly inside the measured window.
+    let start = AtomicBool::new(false);
+    let finished = AtomicBool::new(false);
+    let ((), only_background) = thread::scope(|scope| {
+        scope.spawn(|| {
+            while !start.load(Ordering::Acquire) {
+                thread::yield_now();
+            }
+            drop(black_box(Box::new(731_u64)));
+            finished.store(true, Ordering::Release);
+        });
+        measure_callback(|| {
+            start.store(true, Ordering::Release);
+            while !finished.load(Ordering::Acquire) {
+                thread::yield_now();
+            }
+        })
+    });
+    assert_eq!(
+        only_background,
+        AllocCounts::default(),
+        "background allocation/deallocation must not be attributed to the callback"
+    );
+
+    let (held, created) = measure_callback(|| black_box(Box::new(197_u64)));
+    assert_eq!(
+        created,
+        AllocCounts {
+            allocations: 1,
+            deallocations: 0
+        }
+    );
+    let ((), released) = measure_callback(|| drop(black_box(held)));
+    assert_eq!(
+        released,
+        AllocCounts {
+            allocations: 0,
+            deallocations: 1
+        }
+    );
+}
+
 fn measure_rt_once() -> AllocCounts {
     let clock = clock();
     let mut backend = ScriptedBackend::new(Arc::clone(&clock));
@@ -547,15 +605,10 @@ fn measure_rt_once() -> AllocCounts {
         driver.advance_frames(u64::from(report.frames));
         adapter.pump(&plan.scheduler);
     }
-    let region = Region::new(ALLOC);
-    let report = device.pump_input_next().expect("measured pump");
-    let change = region.change();
+    let (report, counts) = measure_callback(|| device.pump_input_next().expect("measured pump"));
     driver.advance_frames(u64::from(report.frames));
     adapter.pump(&plan.scheduler);
-    AllocCounts {
-        allocations: change.allocations,
-        deallocations: change.deallocations,
-    }
+    counts
 }
 
 fn measure_rt(mode: LoggingMode, root: &Path) -> AllocCounts {
