@@ -64,25 +64,14 @@ pub(super) fn exercise(probe: &FixtureProbe, runner: &OsStr) {
     run_blocks(engine, 6, 256);
     quiesce(&c, ep);
     let (before, identity) = c.capture_plugin_state(gen_id, ep).unwrap();
-    assert!(!before.bytes.is_empty());
+    assert_ne!(before.bytes, [] as [u8; 0]);
     assert!(matches!(
         before.provenance,
         StateCaptureProvenance::Unverified {
             lifecycle: LifecycleState::Processing
         }
     ));
-    assert_eq!(
-        identity.host_mode.value(),
-        Some(&PluginHostMode::OutOfProcess)
-    );
-    assert_eq!(identity.abi.value().map(String::as_str), Some(probe.format));
-    assert_eq!(
-        identity.artifact.value(),
-        Some(&PluginArtifactIdentity::BinarySha256(probe.sha256.clone()))
-    );
-    assert!(identity.descriptor.value().unwrap().matches(&descriptor));
-    assert!(!identity.adapter_revision.value().unwrap().is_empty());
-    assert!(!identity.instance.value().unwrap().token.is_empty());
+    check_identity(probe, &descriptor, &identity);
 
     write_and_check_changed_pcm(&app, &c, ep, target);
     let (other, other_id) = c.capture_plugin_state(gen_id, ep).unwrap();
@@ -303,4 +292,23 @@ fn check_resumed_pcm(c: &StatefulRoutingComposition, ep: PluginStateEndpoint) {
             "restored unity PCM not delivered"
         );
     }
+}
+
+fn check_identity(
+    probe: &FixtureProbe,
+    descriptor: &ruviform_plugin_core::PluginDescriptor,
+    identity: &ruviform_plugin_core::PluginProvenance,
+) {
+    assert_eq!(
+        identity.host_mode.value(),
+        Some(&PluginHostMode::OutOfProcess)
+    );
+    assert_eq!(identity.abi.value().map(String::as_str), Some(probe.format));
+    assert_eq!(
+        identity.artifact.value(),
+        Some(&PluginArtifactIdentity::BinarySha256(probe.sha256.clone()))
+    );
+    assert!(identity.descriptor.value().unwrap().matches(descriptor));
+    assert_ne!(identity.adapter_revision.value().unwrap(), "");
+    assert_ne!(identity.instance.value().unwrap().token, "");
 }

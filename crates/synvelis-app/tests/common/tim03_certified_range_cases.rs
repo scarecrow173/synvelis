@@ -121,7 +121,7 @@ fn exercise_budget(
             ))),
         ) => {
             let report = run_blocks(e, 1, 256);
-            assert!(click_positions(&report).is_empty());
+            assert_eq!(click_positions(&report), [] as [usize; 0]);
             let (receipts, scheduled) = collect_cycles(e);
             assert!(
                 receipts.iter().all(|r| r.correlation.is_none()),
