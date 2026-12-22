@@ -336,6 +336,55 @@ fn base_row(
     })
 }
 
+// Other callback windows, stale generations and lookahead substitutions do not
+// certify the scheduled call. Preserve report order and forbid duplicates,
+// gaps or a report crossing into or out of the target window.
+fn observed_window_matches(
+    calls: impl Iterator<Item = (u64, u32, bool)>,
+    start: u64,
+    frames: u32,
+    boundary: u32,
+) -> bool {
+    let Some(end) = start.checked_add(u64::from(frames)) else {
+        return false;
+    };
+    if boundary >= frames {
+        return false;
+    }
+    let within = calls.filter(|&(at, len, _)| {
+        at < end && (at >= start || at.saturating_add(u64::from(len)) > start)
+    });
+    if boundary == 0 {
+        within.eq([(start, frames, true)])
+    } else {
+        within.eq([
+            (start, boundary, true),
+            (start + u64::from(boundary), frames - boundary, true),
+        ])
+    }
+}
+
+#[test]
+fn physical_length_oracle_binds_the_observed_calls_to_the_requested_window() {
+    let matches = |calls: &[(u64, u32, bool)], boundary| {
+        observed_window_matches(calls.iter().copied(), 512, 256, boundary)
+    };
+    let good = [(512, 100, true), (612, 156, true)];
+    assert!(matches(&good, 100));
+    assert!(matches(&[(512, 256, true)], 0));
+    assert!(!matches(
+        &[(256, 100, true), (356, 156, true), (512, 256, true)],
+        100
+    ));
+    assert!(!matches(&[(256, 256, true)], 0));
+    assert!(!matches(&[(512, 100, true), (613, 156, true)], 100));
+    assert!(!matches(&[(512, 100, true), (612, 156, false)], 100));
+    assert!(!matches(&[good[0], good[0], good[1]], 100));
+    assert!(!matches(&[good[1], good[0]], 100));
+    assert!(!matches(&[(500, 100, true), good[0], good[1]], 100));
+    assert!(!matches(&[(512, 257, true)], 0));
+}
+
 #[expect(clippy::too_many_lines, reason = "linear evidence scenario assembly")]
 fn positive_seek_row(
     probe: &FixtureProbe,
@@ -362,6 +411,8 @@ fn positive_seek_row(
             &request,
         )
         .expect("scheduled production transport application");
+    assert_eq!(staged.generation, setup.generation);
+    assert_eq!(usize::try_from(staged.window_frames).unwrap(), block_frames);
     assert_eq!(staged.commands.len(), 3);
     for item in &staged.commands {
         assert_eq!(item.schedule.offset_frames, boundary);
@@ -391,39 +442,44 @@ fn positive_seek_row(
         )
         .expect("production process-outcome drain surface")
         .report;
-    let mut physical_calls: Vec<_> = outcome_drain
-        .process_outcomes
+    let outcomes = &outcome_drain.process_outcomes;
+    assert!(outcomes.attached && !outcomes.inactive_gated && !outcomes.generation_gated);
+    assert_eq!(outcomes.generation, Some(setup.generation));
+    let brackets: Vec<_> = outcomes
+        .loss_brackets
+        .iter()
+        .filter(|bracket| bracket.processor == setup.processor)
+        .collect();
+    assert!(
+        matches!(brackets.as_slice(), [bracket] if
+        bracket.outcome_overflows_before == 0 && bracket.outcome_overflows_after == 0
+        && bracket.loss_while_draining == 0 && bracket.loss_since_previous_drain.unwrap_or(0) == 0),
+        "cannot certify the target window with missing process outcomes: {brackets:?}"
+    );
+    let physical_calls: Vec<_> = outcomes
         .outcomes
         .iter()
         .filter(|observation| observation.processor == setup.processor)
-        .map(|observation| observation.report)
+        .map(|observation| {
+            assert_eq!(observation.generation, setup.generation, "stale outcome");
+            observation.report
+        })
         .collect();
-    physical_calls.sort_by_key(|report| report.start);
-    if boundary == 0 {
-        assert!(
-            physical_calls.iter().any(|report| {
-                report.frames as usize == block_frames
-                    && report.provenance == ProcessOutcomeProvenance::Observed
-            }),
-            "head row must preserve an observed legacy full-block physical call"
-        );
-    } else {
-        let pair = [boundary, u32::try_from(block_frames).unwrap() - boundary];
-        let split_index = physical_calls
-            .windows(2)
-            .position(|window| [window[0].frames, window[1].frames] == pair);
-        assert!(
-            split_index.is_some_and(|index| {
-                physical_calls[index].provenance == ProcessOutcomeProvenance::Observed
-                    && physical_calls[index + 1].provenance == ProcessOutcomeProvenance::Observed
-            }),
-            "interior row must expose exact observed pre/post physical process lengths {pair:?}; got {:?}",
-            physical_calls
-                .iter()
-                .map(|report| (report.start, report.frames, report.provenance))
-                .collect::<Vec<_>>()
-        );
-    }
+    assert!(
+        observed_window_matches(
+            physical_calls.iter().map(|r| (
+                r.start,
+                r.frames,
+                r.provenance == ProcessOutcomeProvenance::Observed
+            )),
+            staged.call_start.frame(),
+            staged.window_frames,
+            boundary
+        ),
+        "wrong/gapped/substituted physical calls at {} W{} B{boundary}: {physical_calls:?}",
+        staged.call_start.frame(),
+        staged.window_frames
+    );
     assert_eq!(
         observed,
         vec![expected],
@@ -509,7 +565,7 @@ fn positive_seek_row(
     row["process"] = json!({
         "physical_block_frames": block_frames,
         "run_frames": run.frames,
-        "process_length_proof": "production ProcessOutcomeReport exact split physical calls; activation warmup substitutions are excluded from the split oracle",
+        "process_length_proof": "all overlapping physical ProcessOutcomeReports must exactly cover the requested generation/window in order, with Observed provenance and no loss",
         "physical_calls": physical_calls.iter().map(|report| json!({
             "start": report.start,
             "frames": report.frames,
