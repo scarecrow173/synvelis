@@ -1133,3 +1133,14 @@ fn aut_01_fixation_captures_begin_context() {
         WriterCloseReason::Cancelled
     );
 }
+
+#[test]
+fn even_a_same_position_seek_invalidates_in_flight_transport_work() {
+    let mut ws = fresh_ws();
+    let before = ws.session().control().transport_generation().unwrap();
+    ws.session_mut()
+        .control_with(|control, project| control.transport_seek(project, BeatPoint::ZERO));
+    let after = ws.session().control().transport_generation().unwrap();
+    assert!(after > before);
+    assert_eq!(ws.session().control().playback().position, BeatPoint::ZERO);
+}
