@@ -13,27 +13,101 @@ use super::*;
 
 pub(super) fn exercise(probe: &FixtureProbe, runner: &OsStr) {
     let range = certified_range_probe::qualify(probe, runner);
-    for (rate, frames) in [(44_100, 256), (48_000, 128)] {
-        reject_other_geometry(probe, runner, range.clone(), rate, frames);
-    }
+    exercise_environment(probe, runner, range.clone());
     for budget in [27, 28] {
         exercise_budget(probe, runner, range.clone(), budget);
     }
 }
 
-fn prepare_product(
+// Isolate the processor registration check from the unrelated session media-rate
+// gate. This wraps the real product host and forwards a genuine request lowered
+// by a 48 kHz session. The negative controls vary exactly one request field.
+struct EnvironmentProbe {
+    host: synvelis_player::host::PluginHostProcessors,
+    observed: std::rc::Rc<std::cell::Cell<bool>>,
+}
+
+impl synvelis_player::host::ProcessorHost for EnvironmentProbe {
+    fn connect(
+        &mut self,
+        request: synvelis_player::host::ProcessorConnectRequest,
+    ) -> Result<
+        synvelis_player::host::ProcessorConnection,
+        synvelis_player::host::ProcessorConnectError,
+    > {
+        use synvelis_player::host::{ProcessorConnectError, ProcessorHost};
+        assert_eq!(request.max_frames, 256);
+        assert_eq!(request.port_format.sample_rate.get(), 48_000);
+        for (rate, frames) in [(44_100, 256), (48_000, 128)] {
+            let mut changed = request.clone();
+            changed.port_format.sample_rate = ruviform_audio_core::SampleRate::new(rate).unwrap();
+            changed.max_frames = frames;
+            assert!(matches!(
+                ProcessorHost::connect(&mut self.host, changed),
+                Err(ProcessorConnectError::CapabilityUnsupported)
+            ));
+        }
+        let result = ProcessorHost::connect(&mut self.host, request)?;
+        assert!(!self.observed.replace(true));
+        Ok(result)
+    }
+}
+
+fn exercise_environment(probe: &FixtureProbe, runner: &OsStr, range: CertifiedProcessRange) {
+    let instrument = descriptor_named(probe, TEST_INSTRUMENT);
+    let root = scratch(&format!("{}-certified-geometry-controls", probe.format));
+    fs::create_dir_all(root.join("media")).unwrap();
+    let mut app = SynvelisApp::new(BackendReport::available(
+        "gpui",
+        "certified-geometry-controls".to_owned(),
+    ));
+    let id = build_project(&mut app, &root, instrument.id);
+    let mut host = synvelis_player::host::PluginHostProcessors::product_with_out_of_process(
+        Vec::new(),
+        [OutOfProcessSpec::new(instrument, runner.to_owned())],
+    )
+    .unwrap();
+    host.register_certified_process_range(id, boundary_declaration(), range);
+    let observed = std::rc::Rc::new(std::cell::Cell::new(false));
+    let engine = synvelis_app::SessionRoutingEngine::new(session_config_with_block_frames(
+        root.join("media"),
+        256,
+    ));
+    engine.set_processor_host(Box::new(EnvironmentProbe {
+        host,
+        observed: std::rc::Rc::clone(&observed),
+    }));
+    app.attach_routing_engine(engine.clone());
+    let revision = app.workspace().session().revision();
+    app.workspace_mut()
+        .session_mut()
+        .apply(
+            ProjectOp::SetProjectName {
+                name: "certified-geometry-controls".into(),
+            },
+            revision,
+        )
+        .unwrap();
+    let (generation, _) = activate_generation_paced(
+        &engine,
+        "qualified matching processor attaches after refusals",
+    );
+    assert!(observed.get());
+    assert_eq!(engine.plugin_state_handles(generation).len(), 1);
+    println!(
+        "SV127_CERTIFIED_ENV format={} rejected=44100/256,48000/128 accepted=48000/256 native_handles=1",
+        probe.format
+    );
+}
+
+fn product(
     probe: &FixtureProbe,
     runner: &OsStr,
     range: CertifiedProcessRange,
     budget: u32,
-    rate: u32,
-    frames: usize,
-) -> (SynvelisApp, StatefulRoutingComposition, ProcessorId) {
+) -> (SynvelisApp, StatefulRoutingComposition, ProcessorId, u64) {
     let instrument = descriptor_named(probe, TEST_INSTRUMENT);
-    let root = scratch(&format!(
-        "{}-qualified-range-b{budget}-{rate}-{frames}",
-        probe.format
-    ));
+    let root = scratch(&format!("{}-qualified-range-b{budget}", probe.format));
     fs::create_dir_all(root.join("media")).unwrap();
     let mut app = SynvelisApp::new(BackendReport::available(
         "gpui",
@@ -42,12 +116,9 @@ fn prepare_product(
     let processor = build_project(&mut app, &root, instrument.id);
     let mut declaration = boundary_declaration();
     declaration.consent = Some(DegradedConsent::grant(budget));
-    let mut config = session_config_with_block_frames(root.join("media"), frames);
-    config.engine.sample_rate = rate;
-    config.prefetch.sample_rate = rate;
     let composition = compose_routing_engine_with_certified_process_ranges(
         &mut app,
-        config,
+        session_config_with_block_frames(root.join("media"), 256),
         Vec::new(),
         vec![ProductOutOfProcessPlugin {
             spec: OutOfProcessSpec::new(instrument, runner.to_owned()),
@@ -66,53 +137,6 @@ fn prepare_product(
             revision,
         )
         .unwrap();
-    (app, composition, processor)
-}
-
-fn reject_other_geometry(
-    probe: &FixtureProbe,
-    runner: &OsStr,
-    range: CertifiedProcessRange,
-    rate: u32,
-    frames: usize,
-) {
-    let (_app, composition, _) = prepare_product(probe, runner, range, 28, rate, frames);
-    let engine = composition.engine();
-    assert!(
-        engine.last_prepare_error().is_none(),
-        "media resolution must not mask the processor rejection"
-    );
-    let receipt = engine
-        .receipt()
-        .expect("failed processor activation receipt");
-    assert!(
-        matches!(
-            receipt.state,
-            synvelis_project::RoutingActivationState::Failed {
-                fault: synvelis_project::RoutingFault::PluginUnavailable,
-                last_good_generation: None
-            }
-        ),
-        "{:?}",
-        receipt.state
-    );
-    assert!(
-        engine.plugin_state_handles(1).is_empty(),
-        "must not attach a fallback processor"
-    );
-    println!(
-        "SV127_CERTIFIED_ENV format={} rate={rate} callback={frames} refused=true",
-        probe.format
-    );
-}
-
-fn product(
-    probe: &FixtureProbe,
-    runner: &OsStr,
-    range: CertifiedProcessRange,
-    budget: u32,
-) -> (SynvelisApp, StatefulRoutingComposition, ProcessorId, u64) {
-    let (app, composition, processor) = prepare_product(probe, runner, range, budget, 48_000, 256);
     let (generation, _) =
         activate_generation_paced(composition.engine(), "qualified process range activation");
     // L1's latency uses the activation maximum (2 x 512), not the callback size.
