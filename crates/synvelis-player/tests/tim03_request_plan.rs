@@ -346,7 +346,8 @@ fn build_graph(
     let audio = |dir| ruviform_graph::PortDef {
         direction: dir,
         role: ruviform_graph::PortRole::Main,
-        format: ruviform_graph::PortFormat::Audio(fmt()),
+        // Source/sink must use the attached node's real negotiated rate.
+        format: attached.ports[0].format,
         multiplicity: ruviform_graph::Multiplicity::unbounded(0),
         capabilities: Vec::new(),
         availability: ruviform_graph::Availability::Always,
