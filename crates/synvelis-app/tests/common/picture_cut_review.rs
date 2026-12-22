@@ -1,5 +1,5 @@
-//! Shared deterministic Y′ inputs for the `FakeDriver` and GPUI picture-cut tests.
-//! A typed input is not decoder or native-display evidence.
+//! Typed frames and a real Matroska file for the mounted picture-cut tests.
+//! Only the real file exercises the decoder; neither input proves native display.
 
 use std::{cell::RefCell, rc::Rc};
 
@@ -151,5 +151,34 @@ pub(crate) fn fixture(backend: &'static str, candidates: u16) -> (SynvelisApp, C
     let commits = install_controller(&mut app, c);
     app.install_picture_cut_review(review, epoch, 0..1_000_000)
         .unwrap();
+    (app, commits)
+}
+
+#[path = "../../../synvelis-test-support/fixtures/native_cut_mkv.rs"]
+mod native_cut_mkv;
+use native_cut_mkv::mixed_native_mkv;
+
+pub(crate) fn native_bundle(
+    backend: &'static str,
+    root: &std::path::Path,
+) -> (SynvelisApp, Commits) {
+    let bytes = mixed_native_mkv();
+    let digest = ContentDigest::sha256(&bytes);
+    let digest_string = digest.to_string();
+    let parent = root.join("media/blobs/sha256");
+    std::fs::create_dir_all(&parent).unwrap();
+    std::fs::write(
+        parent.join(digest_string.strip_prefix("sha256:").unwrap()),
+        bytes,
+    )
+    .unwrap();
+    let controller = controller_for_asset(digest, 1, 2);
+    let mut app = synvelis_app::SynvelisApp::new_with_local_bundle_imports(
+        ruviform_ui::BackendReport::available(backend, "picture-cuts".to_owned()),
+    );
+    app.project_new(root.to_str().unwrap(), Some("native picture review"))
+        .unwrap();
+    let commits = install_controller(&mut app, controller);
+
     (app, commits)
 }

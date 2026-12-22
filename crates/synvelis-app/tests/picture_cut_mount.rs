@@ -17,7 +17,7 @@ use synvelis_app::{
 
 #[path = "common/picture_cut_review.rs"]
 mod picture_cut_review;
-use picture_cut_review::{Commits, controller_for_asset, fixture, install_controller};
+use picture_cut_review::{Commits, fixture};
 
 const TABLE: &str = "picture.cut_candidates";
 const ADOPT: &str = "picture.cut_candidates.adopt";
@@ -238,33 +238,11 @@ fn old_page_row_cannot_be_reinterpreted_as_new_page_candidate() {
     assert_eq!(mounted.commits.borrow()[0].1, [493_840]);
 }
 
-#[path = "../../synvelis-test-support/fixtures/native_cut_mkv.rs"]
-mod native_cut_mkv;
-use native_cut_mkv::mixed_native_mkv;
-
 #[test]
 fn native_worker_projects_real_pts_and_adopts_only_the_explicit_cue() {
-    use synvelis_project::snapshot::ContentDigest;
-
     let root = synvelis_test_support::test_tmp_dir()
         .join(format!("sv-app-native-cut-{}", std::process::id()));
-    let bytes = mixed_native_mkv();
-    let digest = ContentDigest::sha256(&bytes);
-    let digest_string = digest.to_string();
-    let parent = root.join("media/blobs/sha256");
-    std::fs::create_dir_all(&parent).unwrap();
-    std::fs::write(
-        parent.join(digest_string.strip_prefix("sha256:").unwrap()),
-        bytes,
-    )
-    .unwrap();
-    let controller = controller_for_asset(digest, 1, 2);
-    let mut app = synvelis_app::SynvelisApp::new_with_local_bundle_imports(
-        ruviform_ui::BackendReport::available("fake", "picture-cuts".to_owned()),
-    );
-    app.project_new(root.to_str().unwrap(), Some("native picture review"))
-        .unwrap();
-    let commits = install_controller(&mut app, controller);
+    let (app, commits) = picture_cut_review::native_bundle("fake", &root);
     // The mounted user command, not a direct decoder/test call, starts the
     // worker. No asset path, source identity, Cue or result crosses the wire.
     let mut mounted = Mounted::from_app(app, commits);
