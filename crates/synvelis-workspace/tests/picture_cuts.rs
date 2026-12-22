@@ -34,13 +34,24 @@ fn session_for_clock(
     duration: i64,
     clock: PictureClock,
 ) -> ProjectController {
+    session_for_asset(vfr, start, duration, clock, digest(), 0)
+}
+
+fn session_for_asset(
+    vfr: bool,
+    start: i64,
+    duration: i64,
+    clock: PictureClock,
+    asset_digest: ContentDigest,
+    stream_id: u32,
+) -> ProjectController {
     let mut p = Project::new(ProjectId::new(2), "cuts");
     let asset_id = AssetId::new(3);
     p.assets.insert(
         asset_id,
         Asset {
             id: asset_id,
-            digest: digest().to_string(),
+            digest: asset_digest.to_string(),
         },
     );
     let id = SourceId::new(4);
@@ -49,15 +60,15 @@ fn session_for_clock(
         Source {
             id,
             asset_id,
-            content_digest: digest().to_string(),
+            content_digest: asset_digest.to_string(),
             state: SourceState::Verified,
         },
     );
     let mut c = ProjectController::new(p, Box::new(CounterIdGenerator::new(5)));
     let clip = PictureRef {
         asset_id,
-        asset_digest: digest(),
-        stream_id: 0,
+        asset_digest,
+        stream_id,
         source_time_base: clock,
         source_in: start,
         duration,
@@ -610,4 +621,235 @@ fn reload_retires_cut_selections_while_save_and_failed_load_keep_them() {
     assert_eq!(session.revision(), revision);
     assert_eq!(session.project(), &saved);
     assert_eq!(session.engine().graph_builds(), 2);
+}
+
+#[path = "../../synvelis-test-support/fixtures/native_cut_mkv.rs"]
+mod native_cut_mkv;
+use native_cut_mkv::mixed_native_mkv;
+
+fn native_session(
+    root: &std::path::Path,
+    bytes: &[u8],
+    stream_id: u32,
+    start: i64,
+    duration: i64,
+) -> synvelis_workspace::ProjectSession {
+    let digest = ContentDigest::sha256(bytes);
+    let spelling = digest.to_string();
+    let parent = root.join("blobs/sha256");
+    std::fs::create_dir_all(&parent).unwrap();
+    std::fs::write(
+        parent.join(spelling.strip_prefix("sha256:").unwrap()),
+        bytes,
+    )
+    .unwrap();
+    synvelis_workspace::ProjectSession::new(session_for_asset(
+        false,
+        start,
+        duration,
+        PictureClock { num: 1, den: 25 },
+        digest,
+        stream_id,
+    ))
+}
+
+fn assert_native_evidence_table(page: &synvelis_workspace::picture_cuts::CutReviewPage) {
+    let mut epochs = AttachEpochAllocator::new();
+    let mut host = ViewHost::new(ViewInstanceId::new(7).unwrap(), epochs.mint());
+    host.mount(page.view_spec()).unwrap();
+    let ComponentSpec::Table(table) = &host.spec().unwrap().root else {
+        panic!("expected native review table");
+    };
+    let texts = table.rows[0]
+        .iter()
+        .map(|cell| match cell {
+            Some(CellValue::Text(value)) => value.as_str(),
+            _ => panic!("expected exact evidence"),
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        &texts[..7],
+        &[
+            "2320 @ 48000 Hz",
+            "200000000 @ 1/1000000000 s",
+            "240000000 @ 1/1000000000 s",
+            "Full",
+            "840",
+            "840",
+            "840/1020",
+        ]
+    );
+}
+
+#[test]
+fn real_mixed_matroska_review_table_adopts_exact_cue_and_undo() {
+    let root =
+        synvelis_test_support::test_tmp_dir().join(format!("sv-native-cut-{}", std::process::id()));
+    let bytes = mixed_native_mkv();
+    let mut session = native_session(&root, &bytes, 1, 5, 2);
+    let before = session.project().clone();
+    let prepare = |session: &synvelis_workspace::ProjectSession| {
+        session
+            .prepare_native_picture_cuts(SourceId::new(4), 8, 48000, CutThreshold::default())
+            .unwrap()
+    };
+    let request = prepare(&session);
+    let worker_root = root.clone();
+    let result = std::thread::spawn(move || request.run(&worker_root))
+        .join()
+        .unwrap()
+        .unwrap();
+    let review = result.finish(session.controller(), 8).unwrap();
+    let page = review
+        .review_page(session.controller(), 8, &(0..10_000), 0)
+        .unwrap();
+    assert_eq!(page.total(), 1);
+    let row = page.rows()[0];
+    let p = row.evidence;
+    assert_eq!((p.previous_frame, p.current_frame), (5, 6));
+    assert_eq!(
+        (p.delta.raw_sad, p.delta.clipped_sad, p.delta.denominator),
+        (840, 840, 1020)
+    );
+    assert_eq!(
+        p.delta.anchor_pts,
+        MediaTime::new(200_000_000, TimeBase::new(1, 1_000_000_000).unwrap())
+    );
+    assert_eq!(
+        p.delta.current_pts,
+        MediaTime::new(240_000_000, TimeBase::new(1, 1_000_000_000).unwrap())
+    );
+    assert_native_evidence_table(&page);
+    assert_eq!(session.project(), &before);
+    assert_eq!(session.engine().graph_builds(), 0);
+
+    // A replacement epoch and a cancellation after EOF both retire authority.
+    assert_eq!(
+        session.accept_picture_cut_candidates(&review, 9, &[row.key]),
+        Err(CutError::Stale)
+    );
+    let stale_result = prepare(&session).run(&root).unwrap();
+    assert!(matches!(
+        stale_result.finish(session.controller(), 9),
+        Err(CutError::Stale)
+    ));
+    let cancelled_request = prepare(&session);
+    let cancel = cancelled_request.cancellation();
+    let cancelled_review = cancelled_request
+        .run(&root)
+        .unwrap()
+        .finish(session.controller(), 8)
+        .unwrap();
+    let cancelled_key = cancelled_review
+        .review_page(session.controller(), 8, &(0..10_000), 0)
+        .unwrap()
+        .rows()[0]
+        .key;
+    cancel.cancel();
+    assert_eq!(
+        session.accept_picture_cut_candidates(&cancelled_review, 8, &[cancelled_key]),
+        Err(CutError::Stale)
+    );
+    assert_eq!(session.project(), &before);
+
+    session
+        .accept_picture_cut_candidates(&review, 8, &[row.key])
+        .unwrap();
+    let cue = session.project().cues.values().next().unwrap();
+    assert_eq!(session.project().cues.len(), 1);
+    assert_eq!(
+        cue.anchor,
+        CueAnchor::Absolute {
+            frame: 2320,
+            rate: 48000,
+        }
+    );
+    let synvelis_project::cue::CueOrigin::Analysis { span, .. } = &cue.origin else {
+        panic!("expected source grid provenance");
+    };
+    assert_eq!((span.start().value(), span.end().value()), (5, 7));
+    assert!(session.undo().unwrap());
+    assert_eq!(session.project(), &before);
+    assert_eq!(session.engine().graph_builds(), 2);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn real_mixed_matroska_refusals_never_return_partial_reviews() {
+    use synvelis_workspace::picture_cuts::NativeCutError;
+
+    let root = synvelis_test_support::test_tmp_dir()
+        .join(format!("sv-native-cut-refuse-{}", std::process::id()));
+    let bytes = mixed_native_mkv();
+    let prepare = |session: &synvelis_workspace::ProjectSession| {
+        session
+            .prepare_native_picture_cuts(SourceId::new(4), 8, 48000, CutThreshold::default())
+            .unwrap()
+    };
+    // The actual other video exists, but only has one picture. Missing
+    // ordinals, missing trim head and EOF before trim end are refusals.
+    for (stream, start, duration) in [(0, 5, 2), (1, 4, 3), (1, 5, 3)] {
+        let session = native_session(&root, &bytes, stream, start, duration);
+        assert!(matches!(
+            prepare(&session).run(&root),
+            Err(NativeCutError::Incomplete)
+        ));
+        assert!(session.project().cues.is_empty());
+    }
+    let session = native_session(&root, &bytes, 2, 5, 2);
+    assert!(matches!(
+        prepare(&session).run(&root),
+        Err(NativeCutError::Input(_))
+    ));
+
+    let second_block = bytes
+        .windows(6)
+        .position(|b| b == [0xa3, 0x8a, 0x87, 0x00, 0x28, 0x80])
+        .unwrap();
+    for tick in [0, 41, 80] {
+        let mut fixture = bytes.clone();
+        fixture[second_block + 4] = tick;
+        let session = native_session(&root, &fixture, 1, 5, 2);
+        assert!(matches!(
+            prepare(&session).run(&root),
+            Err(NativeCutError::Decode(_))
+        ));
+    }
+
+    // Remove the selected track's explicit Y' range, without changing lengths.
+    let range = bytes
+        .windows(4)
+        .rposition(|b| b == [0x55, 0xb9, 0x81, 0x02])
+        .unwrap();
+    let mut fixture = bytes.clone();
+    fixture[range + 1] = 0xb8;
+    let session = native_session(&root, &fixture, 1, 5, 2);
+    assert!(prepare(&session).run(&root).is_err());
+
+    let mut session = native_session(&root, &bytes, 1, 5, 2);
+    let request = prepare(&session);
+    request.cancellation().cancel();
+    assert!(matches!(request.run(&root), Err(NativeCutError::Cancelled)));
+    let result = prepare(&session).run(&root).unwrap();
+    PictureReview::prepare(session.controller(), None)
+        .unwrap()
+        .accept(session.controller_mut())
+        .unwrap();
+    assert!(matches!(
+        result.finish(session.controller(), 8),
+        Err(CutError::Stale)
+    ));
+
+    let session = native_session(&root, &bytes, 1, 5, 2);
+    let request = prepare(&session);
+    let digest = ContentDigest::sha256(&bytes).to_string();
+    std::fs::write(
+        root.join("blobs/sha256")
+            .join(digest.strip_prefix("sha256:").unwrap()),
+        b"replaced media",
+    )
+    .unwrap();
+    assert!(matches!(request.run(&root), Err(NativeCutError::Input(_))));
+    assert!(session.project().cues.is_empty());
+    std::fs::remove_dir_all(root).unwrap();
 }

@@ -3073,6 +3073,8 @@ impl SynvelisApp {
         let _ = self.drain_control_observations();
         self.drain_probe();
         self.pump_plugin_dock_sessions();
+        #[cfg(feature = "native")]
+        self.pump_picture_preview();
     }
 
     fn pump_control_delivery_projection(&mut self) {
@@ -8377,6 +8379,13 @@ impl SynvelisApp {
     pub fn op_control_dispatch(&mut self, params: &Value) -> Result<Value, ErrorBody> {
         let intent: CommandIntent = json_param(params, "intent")?;
         let ctx: DispatchContext = json_param(params, "ctx")?;
+        // A scrub commit is a seek boundary, not a new adjacent picture.
+        // Retire in-flight and displayed cut evidence before dispatch.
+        if intent.target() == TRANSPORT_POSITION_TARGET
+            && matches!(intent, CommandIntent::Commit { .. })
+        {
+            self.clear_picture_cut_review();
+        }
         let session = self.workspace.session_mut();
         self.ui.controls.dispatch(session, intent, ctx);
         self.ui_pump();

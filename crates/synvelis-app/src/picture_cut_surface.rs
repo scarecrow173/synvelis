@@ -1,7 +1,13 @@
 //! Product panel over one typed, already analyzed Workspace cut review.
-//! This is a UI/proposal boundary, not a decoder or playback integration.
+//! Native scans run detached from the app/session and enter only on completion.
 
-use std::{cell::RefCell, ops::Range, rc::Rc};
+use std::{
+    cell::RefCell,
+    ops::Range,
+    path::PathBuf,
+    rc::Rc,
+    sync::mpsc::{self, Receiver, TryRecvError},
+};
 
 use ruviform_ui::{
     WindowId,
@@ -9,18 +15,26 @@ use ruviform_ui::{
     view::{A11ySpec, ButtonSpec, ComponentSpec, ComponentVisualState, TableSelectionSpec},
 };
 use serde_json::{Value, json};
+use synvelis_project::{
+    ProjectRevision, SourceId, SourceState, controller::ProjectBaselineIdentity,
+    picture::PictureItem,
+};
 use synvelis_workspace::{
     ProjectSession,
-    picture_cuts::{CutCandidateKey, CutError, CutReview, CutReviewPage},
+    picture_cuts::{
+        CutCandidateKey, CutError, CutReview, CutReviewPage, CutThreshold, NativeCutCancellation,
+        NativeCutError, NativeCutResult,
+    },
 };
 
 use crate::{
-    app::{SynvelisApp, project_mutation_gate},
+    app::{LibraryImportBinding, SynvelisApp, project_mutation_gate},
     screens::{key, main_view_id, panel},
 };
 
 pub(crate) const OP: &str = "syn.picture.cuts.action";
 const PREFIX: &str = "synvelis.picture-cuts.";
+const START: &str = "picture.cut_candidates.analyze";
 const TABLE: &str = "picture.cut_candidates";
 const ADOPT: &str = "picture.cut_candidates.adopt";
 const NEXT: &str = "picture.cut_candidates.next";
@@ -28,6 +42,7 @@ const PREVIOUS: &str = "picture.cut_candidates.previous";
 
 #[derive(Debug, Clone, Copy)]
 enum Action {
+    Analyze,
     Select(usize),
     Adopt,
     Next,
@@ -62,6 +77,7 @@ pub(crate) fn decode(
     }
     let stamp = u64::from_str_radix(hex, 16).ok().filter(|n| *n != 0)?;
     let action = match (kind, control, action, params) {
+        ("scan", START, "analyze", None) => Action::Analyze,
         ("page", TABLE, "select", Some(Value::Object(m))) if m.len() == 1 => {
             Action::Select(usize::try_from(m.get("row")?.as_u64()?).ok()?)
         }
@@ -98,12 +114,30 @@ struct Live {
     selected: Option<(CutCandidateKey, usize, u64)>,
 }
 
+struct ScanOffer {
+    baseline: ProjectBaselineIdentity,
+    revision: ProjectRevision,
+    source: SourceId,
+    stamp: u64,
+    spec: Rc<ComponentSpec>,
+}
+
+struct NativeTask {
+    result: Receiver<Result<NativeCutResult, NativeCutError>>,
+    epoch: u64,
+    viewport: Range<i64>,
+}
+
 #[derive(Default)]
 pub(crate) struct PictureCutSurface {
     live: Option<Live>,
     mount: Option<Mount>,
     stamp: u64,
     spec: Option<Rc<ComponentSpec>>,
+    offer: Option<ScanOffer>,
+    native_task: Option<NativeTask>,
+    native_cancel: Option<NativeCutCancellation>,
+    native_error: Option<NativeCutError>,
 }
 
 fn error(kind: &'static str, description: &'static str) -> ErrorBody {
@@ -226,8 +260,26 @@ impl Live {
     }
 }
 
+impl Drop for PictureCutSurface {
+    fn drop(&mut self) {
+        self.retire_native();
+    }
+}
+
 impl PictureCutSurface {
+    fn retire_native(&mut self) {
+        if let Some(cancel) = self.native_cancel.take() {
+            cancel.cancel();
+        }
+        self.native_task = None;
+    }
+
     pub(crate) fn clear(&mut self) {
+        if self.native_task.is_some() {
+            self.native_error = Some(NativeCutError::Cancelled);
+        }
+        self.retire_native();
+        self.offer = None;
         self.live = None;
         self.spec = None;
         // Preserve the stamp counter: no old rendered token can be reused.
@@ -255,6 +307,78 @@ impl PictureCutSurface {
         Ok(())
     }
 
+    fn scan_offer(&mut self, session: &ProjectSession) -> Option<Rc<ComponentSpec>> {
+        if self.mount.is_none() || self.native_task.is_some() || self.live.is_some() {
+            return None;
+        }
+        let controller = session.controller();
+        if let Some(offer) = &self.offer
+            && offer.baseline.matches(controller)
+            && offer.revision == controller.live_revision()
+        {
+            return Some(Rc::clone(&offer.spec));
+        }
+        self.offer = None;
+        let project = controller.live();
+        let [PictureItem::Clip(clip)] = project.picture.as_ref()?.items.as_slice() else {
+            return None;
+        };
+        if clip.vfr.is_some() {
+            return None;
+        }
+        let digest = clip.asset_digest.to_string();
+        let mut sources = project.sources.values().filter(|source| {
+            source.state >= SourceState::Verified
+                && source.asset_id == clip.asset_id
+                && source.content_digest == digest
+        });
+        let source = sources.next()?.id;
+        // Never guess between distinct sources that name the same asset.
+        if sources.next().is_some() {
+            return None;
+        }
+        let serial = stamp(&mut self.stamp).ok()?;
+        let label = if self.native_error.is_some() {
+            "Analysis unavailable; retry picture cut analysis"
+        } else {
+            "Analyze picture cut candidates"
+        };
+        let spec = Rc::new(button(START, label, target("scan", serial), "analyze"));
+        self.offer = Some(ScanOffer {
+            baseline: controller.baseline_identity(),
+            revision: controller.live_revision(),
+            source,
+            stamp: serial,
+            spec: Rc::clone(&spec),
+        });
+        Some(spec)
+    }
+
+    fn poll_native(&mut self, session: &ProjectSession) {
+        let Some(task) = self.native_task.as_ref() else {
+            return;
+        };
+        let result = match task.result.try_recv() {
+            Ok(result) => result,
+            Err(TryRecvError::Empty) => return,
+            Err(TryRecvError::Disconnected) => Err(NativeCutError::WorkerUnavailable),
+        };
+        let Some(task) = self.native_task.take() else {
+            return;
+        };
+        let installed = result.and_then(|result| {
+            let review = result
+                .finish(session.controller(), task.epoch)
+                .map_err(NativeCutError::Review)?;
+            self.set(session, review, task.epoch, task.viewport)
+                .map_err(NativeCutError::Review)
+        });
+        if let Err(error) = installed {
+            self.retire_native();
+            self.native_error = Some(error);
+        }
+    }
+
     fn render(&mut self) {
         self.spec = self
             .mount
@@ -270,6 +394,18 @@ impl PictureCutSurface {
         session: &ProjectSession,
         owner: Option<(&str, u32)>,
     ) -> Option<Rc<ComponentSpec>> {
+        let mount = owner.map(|(w, generation)| Mount {
+            window: w.to_owned(),
+            generation,
+        });
+        // A native worker and its completed review belong to the window
+        // generation that started it. Never drain an old receiver into a
+        // newly attached owner, even if the project revision is unchanged.
+        if self.mount != mount && self.native_cancel.is_some() {
+            self.clear();
+            self.native_error = None;
+        }
+        self.poll_native(session);
         if self
             .live
             .as_ref()
@@ -277,12 +413,9 @@ impl PictureCutSurface {
         {
             self.clear();
         }
-        let mount = owner.map(|(w, generation)| Mount {
-            window: w.to_owned(),
-            generation,
-        });
         if self.mount != mount {
             self.mount = mount;
+            self.offer = None;
             if let Some(live) = &mut self.live {
                 if let Ok(next) = stamp(&mut self.stamp) {
                     live.page_stamp = next;
@@ -346,9 +479,56 @@ impl SynvelisApp {
         epoch: u64,
         viewport: Range<i64>,
     ) -> Result<(), CutError> {
-        self.picture_cut_surface
-            .get_mut()
-            .set(self.workspace.session(), review, epoch, viewport)
+        let surface = self.picture_cut_surface.get_mut();
+        surface.set(self.workspace.session(), review, epoch, viewport)?;
+        surface.retire_native();
+        surface.native_error = None;
+        Ok(())
+    }
+
+    /// Start an owned native analysis of the current verified picture trim.
+    /// The caller supplies the authorized media root. Media I/O and native
+    /// decoding run on a detached non-RT worker; the ordinary projection pump
+    /// uses `try_recv` and admits only a completed result. Replacing the request,
+    /// changing the project or seeking retires the previous authority.
+    ///
+    /// # Errors
+    /// Invalid review basis or viewport, or a worker could not be started.
+    fn start_native_picture_cut_review(
+        &mut self,
+        media_root: PathBuf,
+        source: SourceId,
+        epoch: u64,
+        rate: u32,
+        threshold: CutThreshold,
+        viewport: Range<i64>,
+    ) -> Result<(), NativeCutError> {
+        if viewport.is_empty() {
+            return Err(NativeCutError::Review(CutError::Unknown));
+        }
+        let request = self
+            .workspace
+            .session()
+            .prepare_native_picture_cuts(source, epoch, rate, threshold)
+            .map_err(NativeCutError::Review)?;
+        let surface = self.picture_cut_surface.get_mut();
+        surface.clear();
+        surface.native_error = None;
+        let cancel = request.cancellation();
+        let (tx, rx) = mpsc::channel();
+        let _worker = std::thread::Builder::new()
+            .name("picture-cut-review".to_owned())
+            .spawn(move || {
+                let _ = tx.send(request.run(&media_root));
+            })
+            .map_err(|_| NativeCutError::WorkerUnavailable)?;
+        surface.native_cancel = Some(cancel);
+        surface.native_task = Some(NativeTask {
+            result: rx,
+            epoch,
+            viewport,
+        });
+        Ok(())
     }
 
     /// Invalidates a prior typed input before its decoder/seek owner
@@ -366,9 +546,18 @@ impl SynvelisApp {
                 .and_then(|(window, generation, attached)| {
                     window.filter(|_| attached).map(|w| (w, generation))
                 });
-        self.picture_cut_surface
-            .borrow_mut()
-            .project(self.workspace.session(), owner)
+        let session = self.workspace.session();
+        let mut surface = self.picture_cut_surface.borrow_mut();
+        let projected = surface.project(session, owner);
+        if projected.is_some()
+            || !matches!(
+                self.library_import,
+                LibraryImportBinding::LocalBundle(Some(_))
+            )
+        {
+            return projected;
+        }
+        surface.scan_offer(session)
     }
 
     pub(crate) fn call_picture_cut(
@@ -398,6 +587,37 @@ impl SynvelisApp {
             ));
         };
         drop(inbox);
+        if matches!(queued.command.action, Action::Analyze) {
+            let session = self.workspace.session();
+            let surface = self.picture_cut_surface.get_mut();
+            let offer = surface
+                .offer
+                .as_ref()
+                .filter(|offer| {
+                    offer.stamp == queued.command.stamp
+                        && offer.baseline.matches(session.controller())
+                        && offer.revision == session.controller().live_revision()
+                })
+                .ok_or_else(|| cut_error(CutError::Stale))?;
+            let source = offer.source;
+            let epoch = offer.stamp;
+            let LibraryImportBinding::LocalBundle(Some(ports)) = &self.library_import else {
+                return Err(cut_error(CutError::Unknown));
+            };
+            self.start_native_picture_cut_review(
+                ports.store.media_root().to_owned(),
+                source,
+                epoch,
+                super::app::SEEK_MEDIA_RATE,
+                CutThreshold::default(),
+                i64::MIN..i64::MAX,
+            )
+            .map_err(|failure| match failure {
+                NativeCutError::Review(cause) => cut_error(cause),
+                _ => error("analysis", "Picture cut analysis could not start."),
+            })?;
+            return Ok(json!({ "analyzing": true }));
+        }
         self.picture_cut_surface
             .get_mut()
             .apply(self.workspace.session_mut(), &queued)

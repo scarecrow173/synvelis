@@ -8,7 +8,8 @@ use std::{
 };
 
 use ruviform_io_symphonia::{
-    MatroskaI420, MatroskaI420Error, MatroskaI420Limits, open_matroska_i420,
+    MatroskaI420, MatroskaI420Error, MatroskaI420Limits, matroska_i420_video_tracks,
+    open_matroska_i420,
 };
 use synvelis_project::snapshot::ContentDigest;
 
@@ -66,6 +67,29 @@ impl VerifiedMatroskaPicture {
             return Err(MatroskaPictureError::DigestMismatch);
         }
         Ok(Self { bytes })
+    }
+
+    /// Resolve the zero-based Project video ordinal against this exact
+    /// verified snapshot. Unsupported video codecs remain in the inventory;
+    /// a selected unsupported track is refused by the actual decoder.
+    ///
+    /// # Errors
+    /// Native inventory refusal, cancellation or missing ordinal.
+    pub fn resolve_video_ordinal(
+        &self,
+        ordinal: u32,
+        cancel: &AtomicBool,
+    ) -> Result<MatroskaTrackPin, MatroskaPictureError> {
+        let tracks = matroska_i420_video_tracks(&self.bytes, MatroskaI420Limits::default(), cancel)
+            .map_err(MatroskaPictureError::Decode)?;
+        let index = usize::try_from(ordinal).map_err(|_| MatroskaPictureError::TrackMismatch)?;
+        let track = tracks
+            .get(index)
+            .ok_or(MatroskaPictureError::TrackMismatch)?;
+        Ok(MatroskaTrackPin {
+            number: track.track_number,
+            uid: track.track_uid,
+        })
     }
 
     /// Open exactly the declared container track, with RF's native

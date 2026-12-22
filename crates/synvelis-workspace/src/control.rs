@@ -1151,6 +1151,7 @@ pub struct ControlSession {
     arms: BTreeMap<ParameterTargetId, WriteArm>,
     record_enabled: bool,
     playback: PlaybackState,
+    transport_generation: Option<u64>,
     gestures: BTreeMap<ParameterTargetId, ControlGesture>,
     manual_overrides: BTreeMap<ParameterTargetId, f64>,
     latch_held: BTreeMap<ParameterTargetId, f64>,
@@ -1201,6 +1202,7 @@ impl ControlSession {
             arms: BTreeMap::new(),
             record_enabled: false,
             playback: PlaybackState::default(),
+            transport_generation: Some(0),
             gestures: BTreeMap::new(),
             manual_overrides: BTreeMap::new(),
             latch_held: BTreeMap::new(),
@@ -1403,6 +1405,18 @@ impl ControlSession {
         &self.playback
     }
 
+    /// Monotone invalidation marker for work derived from an earlier transport
+    /// run, loop pass, or seek, even if the new position equals the old one.
+    /// Independent of the device clock anchor. Overflow disables presentation.
+    #[must_use]
+    pub const fn transport_generation(&self) -> Option<u64> {
+        self.transport_generation
+    }
+
+    fn invalidate_transport(&mut self) {
+        self.transport_generation = self.transport_generation.and_then(|n| n.checked_add(1));
+    }
+
     /// Starts rolling. Session-only. A non-`Playing` → `Playing` edge
     /// is a **new** transport run: every gesture/writer state is
     /// explicitly closed — nothing carries over from the previous run.
@@ -1412,6 +1426,7 @@ impl ControlSession {
     /// an old pass (issue #133).
     pub fn transport_play(&mut self, project: &Project) {
         if self.playback.status != PlaybackStatus::Playing {
+            self.invalidate_transport();
             self.close_write_range(
                 project,
                 SealReason::NewTransportPlay,
@@ -1447,6 +1462,7 @@ impl ControlSession {
     /// and is sealed: a stopped session never resumes into the same
     /// transaction on the next play.
     pub fn transport_stop(&mut self, project: &Project) {
+        self.invalidate_transport();
         self.playback.status = PlaybackStatus::Stopped;
         self.close_write_range(project, SealReason::Stopped, self.playback.position);
         self.close_runtime_state(WriterCloseReason::TransportStop);
@@ -1458,6 +1474,7 @@ impl ControlSession {
     /// at the pre-seek position — the recorded interval is no longer
     /// contiguous.
     pub fn transport_seek(&mut self, project: &Project, pos: BeatPoint) {
+        self.invalidate_transport();
         let bound = self.playback.position;
         self.playback.position = pos;
         self.close_write_range(project, SealReason::Seek, bound);
@@ -1595,6 +1612,7 @@ impl ControlSession {
         {
             pos = start;
             effect.wrapped = true;
+            self.invalidate_transport();
             // The pass ends at the loop end — `end` itself belongs to
             // the next pass and stays outside the half-open write
             // range (issue #133). The wrap boundary explicitly closes
