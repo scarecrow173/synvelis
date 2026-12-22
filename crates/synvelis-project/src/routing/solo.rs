@@ -34,6 +34,13 @@ pub struct AudibleRoutes {
 }
 
 impl AudibleRoutes {
+    /// Whether this strip participates in the audible mix. Use only for a
+    /// strip-local operation; this does not authorize any outgoing connection.
+    #[must_use]
+    pub fn contains_strip(&self, strip: StripId) -> bool {
+        self.strips.contains(&strip)
+    }
+
     /// Whether a currently enabled connection may carry signal between these strips.
     #[must_use]
     pub fn allows(&self, from: StripId, to: StripId) -> bool {
