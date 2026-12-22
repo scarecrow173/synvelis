@@ -514,6 +514,86 @@ fn two_clip_send_fixture(c: &mut ProjectController, root: &Path) -> (StripId, St
     (strip_a, strip_b)
 }
 
+/// A muted, solo-armed return cannot admit suppliers' separate dry paths.
+#[test]
+fn sf06_muted_solo_return_does_not_admit_other_tracks_dry_output() {
+    let root = scratch("muted-solo-return");
+    let mut c = controller();
+    let (a, b) = two_clip_send_fixture(&mut c, &root);
+    let media = root.join("media");
+    let ret = c
+        .live()
+        .routing
+        .buses
+        .values()
+        .find(|bus| bus.kind == BusKind::Return)
+        .unwrap()
+        .strip;
+    apply(
+        &mut c,
+        ProjectOp::SetStripMute {
+            strip_id: ret,
+            muted: true,
+        },
+    );
+    apply(
+        &mut c,
+        ProjectOp::SetStripSolo {
+            strip_id: ret,
+            soloed: true,
+        },
+    );
+    assert!(
+        c.live()
+            .routing
+            .audible_strips(&c.live().control)
+            .is_empty(),
+        "a muted return is still solo-armed; it must not fall back to the unsoloed mix"
+    );
+
+    apply(
+        &mut c,
+        ProjectOp::SetStripSolo {
+            strip_id: b,
+            soloed: true,
+        },
+    );
+    let audible = c.live().routing.audible_strips(&c.live().control);
+    assert_eq!(
+        audible,
+        std::collections::BTreeSet::from([b, master_strip(c.live())]),
+        "track {a:?} must not enter through the muted return"
+    );
+    let solo = render(&mut c, &media, 1, 4);
+    assert_eq!(solo.pcm.len(), 2);
+    for (ch, plane) in solo.pcm.iter().enumerate() {
+        assert_eq!(plane.len(), 4 * engine().block_frames);
+        for (frame, sample) in plane.iter().enumerate() {
+            let expected = if (CLIP_FRAMES..2 * CLIP_FRAMES).contains(&frame) {
+                fixture_sample_f32(ch, frame - CLIP_FRAMES)
+            } else {
+                0.0
+            };
+            assert_eq!(*sample, expected, "only B dry: ch{ch} frame{frame}");
+        }
+    }
+
+    apply(
+        &mut c,
+        ProjectOp::SetStripMute {
+            strip_id: ret,
+            muted: false,
+        },
+    );
+    let unmuted = render(&mut c, &media, 2, 4);
+    assert_two_clip_golden(
+        &unmuted.pcm,
+        1.5,
+        1.5,
+        "both suppliers of the audible soloed return",
+    );
+}
+
 /// CB-STRIP-05: fork and edit a real `StripFields` candidate. Only an
 /// explicit Project adopt changes the PCM that a fresh Player accepts.
 /// This does not test an in-flight runtime republish or UI/Gateway approval.

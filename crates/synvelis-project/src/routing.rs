@@ -680,7 +680,7 @@ impl RoutingModel {
             .filter(|s| self.strip_muted(control, **s))
             .copied()
             .collect();
-        let soloed: BTreeSet<StripId> = self
+        let mut soloed: BTreeSet<StripId> = self
             .strips
             .keys()
             .filter(|s| self.strip_soloed(control, **s))
@@ -700,6 +700,9 @@ impl RoutingModel {
                 .copied()
                 .collect();
         }
+        // A muted solo remains armed, but cannot admit its suppliers through
+        // unrelated outputs. Drop its seed only after the no-solo fallback.
+        soloed.retain(|strip| !muted.contains(strip));
         // Suppliers of a soloed strip are audible (a soloed bus plays
         // its content); strips downstream of a soloed strip are
         // audible only while they still feed the master.
