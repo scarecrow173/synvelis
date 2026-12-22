@@ -8,7 +8,7 @@ use ruviform_media_core::{MidiEvent, MidiKind, MidiValue};
 use synvelis_project::{
     ClipId, MidiControllerKind, Project,
     smf::{
-        native_import::SmpteSmfSourceError,
+        native_import::{SmpteSmfClip, SmpteSmfSourceError},
         native_preview::{EventKind, NativeSmfError},
     },
 };
@@ -118,13 +118,7 @@ pub fn compile_smpte_transport_clip(
     compile_smpte_clip(project, id, read_back, rate, EventScope::Transport)
 }
 
-fn compile_smpte_clip(
-    project: &Project,
-    id: ClipId,
-    read_back: &[u8],
-    rate: NonZeroU32,
-    scope: EventScope,
-) -> Result<Vec<(i64, MidiEvent)>, SmptePlaybackError> {
+fn bound_clip(project: &Project, id: ClipId) -> Result<&SmpteSmfClip, SmptePlaybackError> {
     use SmptePlaybackError as E;
     let clip = project.smpte_smf_clips.get(&id).ok_or(E::Binding)?;
     let lane = project.lanes.get(&clip.lane_id).ok_or(E::Binding)?;
@@ -138,6 +132,18 @@ fn compile_smpte_clip(
     {
         return Err(E::Binding);
     }
+    Ok(clip)
+}
+
+fn compile_smpte_clip(
+    project: &Project,
+    id: ClipId,
+    read_back: &[u8],
+    rate: NonZeroU32,
+    scope: EventScope,
+) -> Result<Vec<(i64, MidiEvent)>, SmptePlaybackError> {
+    use SmptePlaybackError as E;
+    let clip = bound_clip(project, id)?;
     let original = project
         .smpte_smf_imports
         .get(&clip.import_id)
