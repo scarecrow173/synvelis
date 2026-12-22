@@ -3073,6 +3073,8 @@ impl SynvelisApp {
         let _ = self.drain_control_observations();
         self.drain_probe();
         self.pump_plugin_dock_sessions();
+        #[cfg(feature = "native")]
+        self.pump_picture_preview();
     }
 
     fn pump_control_delivery_projection(&mut self) {
