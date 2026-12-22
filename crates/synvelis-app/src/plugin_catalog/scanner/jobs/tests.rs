@@ -472,3 +472,34 @@ fn scan_cancellation_relay_does_not_spawn_after_observed_cancellation() {
     );
     assert!(runtime_cancelled.load(Ordering::Acquire));
 }
+
+#[test]
+fn terminal_packet_checks_the_runtime_token_when_the_owner_drains_it() {
+    for cancel_after_enqueue in [false, true] {
+        let (tx, rx) = channel();
+        let (release, latch) = channel();
+        let spec = JobSpec::new("catalog-receipt-probe", move |ctx| {
+            tx.send(super::RuntimePacket::for_job(42_u64, ctx)).unwrap();
+            latch.recv_timeout(WAIT).unwrap();
+            ctx.check_cancel()?;
+            Ok(json!({}))
+        });
+        let mut rt = runtime(spec);
+        let id = start(&mut rt);
+        let packet = rx.recv_timeout(WAIT).unwrap();
+        if cancel_after_enqueue {
+            assert_eq!(
+                call(&mut rt, "job.cancel", json!({"job":id})).unwrap()["cancelling"],
+                true
+            );
+        }
+        assert_eq!(packet.into_live(), (!cancel_after_enqueue).then_some(42));
+        release.send(()).unwrap();
+        let expected = if cancel_after_enqueue {
+            JobState::Cancelled
+        } else {
+            JobState::Finished
+        };
+        let _ = await_terminal(&mut rt, id, expected);
+    }
+}

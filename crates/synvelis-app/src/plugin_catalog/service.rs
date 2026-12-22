@@ -386,11 +386,13 @@ impl SynvelisApp {
         else {
             return;
         };
-        let (measured, runtime_cancelled) = packet.into_parts();
-        if runtime_cancelled || owner_cancelled || now >= deadline {
+        let Some(measured) = packet
+            .into_live()
+            .filter(|_| !owner_cancelled && now < deadline)
+        else {
             self.plugin_scan.scan = None;
             return;
-        }
+        };
         let grants = match measured {
             Ok(grants) => grants,
             Err(error) => {
@@ -499,21 +501,19 @@ impl SynvelisApp {
             ScanDrain::Ready => {
                 let mut active = self.plugin_scan.scan.take().expect("ready scan");
                 let generation = active.generation;
-                let mut runtime_cancelled = active.cancelled.load(Ordering::Acquire);
-                let packets = std::mem::take(&mut active.completion_packets);
-                let mut completions = Vec::with_capacity(packets.len());
-                for packet in packets {
-                    let (completion, packet_cancelled) = packet.into_parts();
-                    runtime_cancelled |= packet_cancelled;
-                    completions.push(completion);
-                }
-                if runtime_cancelled {
+                let completions = std::mem::take(&mut active.completion_packets)
+                    .into_iter()
+                    .map(RuntimePacket::into_live)
+                    .collect::<Option<Vec<_>>>();
+                let Some(completions) =
+                    completions.filter(|_| !active.cancelled.load(Ordering::Acquire))
+                else {
                     if let Some(generation) = generation {
                         let _ = self.plugin_catalog_mut().cancel(generation);
                     }
                     send_owner_decision(&mut active.decision, CatalogWorkDecision::Cancelled);
                     return;
-                }
+                };
                 match self
                     .plugin_catalog_mut()
                     .capture_isolated_confirmation(completions)
@@ -588,25 +588,24 @@ impl SynvelisApp {
                     .confirmation
                     .take()
                     .expect("confirmation packet");
-                let (receipt, runtime_cancelled) = packet.into_parts();
-                if runtime_cancelled {
+                let Some(receipt) = packet.into_live() else {
                     let _ = active.cancellation.cancel();
                     let _ = self.plugin_catalog_mut().cancel(active.generation);
                     send_owner_decision(&mut active.decision, CatalogWorkDecision::Cancelled);
-                } else {
-                    match self.commit_plugin_catalog_receipt(receipt) {
-                        Ok(()) => {
-                            send_owner_decision(&mut active.decision, CatalogWorkDecision::Applied);
-                        }
-                        Err(error) => {
-                            tracing::warn!(error = ?error, "plugin catalog confirmation rejected");
-                            send_owner_decision(
-                                &mut active.decision,
-                                CatalogWorkDecision::Rejected(format!(
-                                    "plugin catalog confirmation rejected: {error:?}"
-                                )),
-                            );
-                        }
+                    return;
+                };
+                match self.commit_plugin_catalog_receipt(receipt) {
+                    Ok(()) => {
+                        send_owner_decision(&mut active.decision, CatalogWorkDecision::Applied);
+                    }
+                    Err(error) => {
+                        tracing::warn!(error = ?error, "plugin catalog confirmation rejected");
+                        send_owner_decision(
+                            &mut active.decision,
+                            CatalogWorkDecision::Rejected(format!(
+                                "plugin catalog confirmation rejected: {error:?}"
+                            )),
+                        );
                     }
                 }
             }
@@ -795,12 +794,9 @@ fn run_scan_job(
 
     let measured = measure_grants(selection, deadline, cancelled);
     let failure = measured.as_ref().err().copied();
-    let packet_runtime = runtime.clone();
     if io
         .admission_send
-        .send(RuntimePacket::new(measured, move || {
-            packet_runtime.is_cancelled()
-        }))
+        .send(RuntimePacket::for_job(measured, ctx))
         .is_err()
     {
         return Err(ErrorBody::new(
@@ -823,12 +819,9 @@ fn run_scan_job(
     let mut completed = 0usize;
     for plan in plans {
         let completion = plan.run(cancelled);
-        let packet_runtime = runtime.clone();
         if io
             .completion_send
-            .send(RuntimePacket::new(completion, move || {
-                packet_runtime.is_cancelled()
-            }))
+            .send(RuntimePacket::for_job(completion, ctx))
             .is_err()
         {
             return Err(ErrorBody::new(
@@ -883,13 +876,7 @@ fn run_confirmation_job(
     let cancelled =
         matches!(receipt.outcome(), Err(ConfirmationError::Cancelled)) || runtime.is_cancelled();
     drop(relay);
-    let packet_runtime = runtime.clone();
-    if send
-        .send(RuntimePacket::new(receipt, move || {
-            packet_runtime.is_cancelled()
-        }))
-        .is_err()
-    {
+    if send.send(RuntimePacket::for_job(receipt, ctx)).is_err() {
         return Err(ErrorBody::new(
             codes::CANCELLED,
             "confirmation result owner no longer present",
