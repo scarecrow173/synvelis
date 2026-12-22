@@ -1543,8 +1543,14 @@ fn shape_tracks(
     out_tracks
 }
 
-fn push_varlen(out: &mut Vec<u8>, mut value: u64) {
-    let mut buf = [0u8; 8];
+// RP-001 SMF quantities on the wire contain at most four groups of seven
+// bits. The reader and lossless source-byte replay retain their historical
+// tolerance, but a newly serialized file must be readable as standard SMF.
+fn push_varlen(out: &mut Vec<u8>, mut value: u64) -> Result<(), SmfError> {
+    if value > 0x0fff_ffff {
+        return Err(overflow("SMF variable-length quantity exceeds 28 bits"));
+    }
+    let mut buf = [0u8; 4];
     let mut n = 0;
     loop {
         buf[n] = (value & 0x7F) as u8;
@@ -1561,6 +1567,7 @@ fn push_varlen(out: &mut Vec<u8>, mut value: u64) {
         }
         out.push(b);
     }
+    Ok(())
 }
 
 fn encode_smf(
@@ -1620,7 +1627,7 @@ fn encode_smf(
             }
             let delta = u64::try_from(delta)
                 .map_err(|_| overflow("event delta exceeds u64".to_string()))?;
-            push_varlen(&mut body, delta);
+            push_varlen(&mut body, delta)?;
             encode_event(&mut body, kind)?;
             prev_tick = *tick;
         }
@@ -1720,18 +1727,18 @@ fn encode_event(out: &mut Vec<u8>, kind: &SmfEventKind) -> Result<(), SmfError> 
         SmfEventKind::TrackName { bytes } => {
             out.push(0xFF);
             out.push(0x03);
-            push_varlen(out, bytes.len() as u64);
+            push_varlen(out, bytes.len() as u64)?;
             out.extend_from_slice(bytes);
         }
         SmfEventKind::MetaOther { meta_kind, data } => {
             out.push(0xFF);
             out.push(*meta_kind);
-            push_varlen(out, data.len() as u64);
+            push_varlen(out, data.len() as u64)?;
             out.extend_from_slice(data);
         }
         SmfEventKind::Sysex { prefix, data } => {
             out.push(*prefix);
-            push_varlen(out, data.len() as u64);
+            push_varlen(out, data.len() as u64)?;
             out.extend_from_slice(data);
         }
     }
