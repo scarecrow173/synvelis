@@ -7,6 +7,8 @@ mod budget;
 
 #[path = "smpte/controllers.rs"]
 mod controllers;
+#[path = "smpte/pitch_bend.rs"]
+mod pitch_bend;
 use std::{num::NonZeroU32, path::Path};
 use synvelis_app::engine::{SmpteClipDelivery, SmpteClipEvidence, SmpteUnsupported};
 use synvelis_project::{
@@ -38,6 +40,13 @@ fn bundle_fixture(name: &str) -> (Fixture, PathBuf) {
         },
         root,
     )
+}
+
+fn format_zero(events: &[Vec<u8>]) -> Vec<u8> {
+    // 25 fps x 40 ticks/frame = 1 ms/tick; the App runs at 48 kHz.
+    let mut bytes = b"MThd\0\0\0\x06\0\0\0\x01\xe7\x28".to_vec();
+    bytes.extend(mtrk(events));
+    bytes
 }
 
 fn absolute_smf(key: u8) -> Vec<u8> {
@@ -376,11 +385,13 @@ enum ObservedMidi {
     On(u8, u8),
     Off(u8, u8),
     Cc(u8, u8, u32),
+    Bend(u8, i32),
 }
 
 fn midi_event(rec: &Rec) -> Option<ObservedMidi> {
     let channel = rec.event.channel.get();
     match rec.event.kind {
+        MidiKind::PitchBend { value } => Some(ObservedMidi::Bend(channel, value)),
         MidiKind::NoteOn { key, .. } => Some(ObservedMidi::On(channel, key.get())),
         MidiKind::NoteOff { key, .. } => Some(ObservedMidi::Off(channel, key.get())),
         MidiKind::ControlChange { controller, value } => {
