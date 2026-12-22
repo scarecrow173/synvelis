@@ -178,12 +178,6 @@ fn first_durable_bounce_reads_back_bit_exact_in_the_actual_player_on_its_own() {
 }
 
 fn saved_bounce_pcm(create: bool) {
-    use ruviform_audio_core::{AudioFormat, ChannelLayout, SampleFormat, SampleRate};
-    use ruviform_media_reader::PrefetchConfig;
-    use synvelis_player::{
-        EngineConfig, HeadlessDriver, PumpPolicy, fixture::fixture_sample_f32, lowering::lower,
-        resolver::prepare,
-    };
     let mut f = fixture();
     let mut t = prep(&f);
     let before = f.app.workspace().session().project().clone();
@@ -228,6 +222,33 @@ fn saved_bounce_pcm(create: bool) {
     f.app.project_save().unwrap();
     let mut reopened = app();
     reopened.project_open(f.root.0.to_str().unwrap()).unwrap();
+    let observed = audition_derived(&reopened, &f.root.0, receipt);
+    for (ch, channel) in observed.iter().enumerate() {
+        for (index, actual) in channel.iter().enumerate() {
+            let expected = if (17..24).contains(&index) {
+                synvelis_player::fixture::fixture_sample_f32(ch, index - 17 + 2)
+            } else {
+                0.0
+            };
+            assert_eq!(
+                actual.to_bits(),
+                expected.to_bits(),
+                "channel {ch} frame {index}"
+            );
+        }
+    }
+}
+
+fn audition_derived(
+    reopened: &SynvelisApp,
+    root: &std::path::Path,
+    receipt: synvelis_app::bounce_copy::BounceApplied,
+) -> Vec<Vec<f32>> {
+    use ruviform_audio_core::{AudioFormat, ChannelLayout, SampleFormat, SampleRate};
+    use ruviform_media_reader::PrefetchConfig;
+    use synvelis_player::{
+        EngineConfig, HeadlessDriver, PumpPolicy, lowering::lower, resolver::prepare,
+    };
     // A private audition clone isolates exactly the derived clip. The stored source
     // clips remain unchanged, and no playback buffer comes from the preview.
     let mut project = reopened.workspace().session().project().clone();
@@ -249,7 +270,7 @@ fn saved_bounce_pcm(create: bool) {
     let clip = prepare(
         &project,
         receipt.source,
-        &f.root.0.join("media"),
+        &root.join("media"),
         &PrefetchConfig {
             block_frames: 8,
             block_count: 8,
@@ -262,21 +283,8 @@ fn saved_bounce_pcm(create: bool) {
     player.activate(&lowered, vec![clip]).unwrap();
     let report = player.run(4, PumpPolicy::Every(1)).unwrap();
     assert_eq!(report.pcm.len(), 2);
-    for (ch, channel) in report.pcm.iter().enumerate() {
-        assert_eq!(channel.len(), 32);
-        for (index, actual) in channel.iter().enumerate() {
-            let expected = if (17..24).contains(&index) {
-                fixture_sample_f32(ch, index - 17 + 2)
-            } else {
-                0.0
-            };
-            assert_eq!(
-                actual.to_bits(),
-                expected.to_bits(),
-                "channel {ch} frame {index}"
-            );
-        }
-    }
+    assert!(report.pcm.iter().all(|channel| channel.len() == 32));
+    report.pcm
 }
 
 #[cfg(target_os = "linux")]

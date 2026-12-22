@@ -110,14 +110,49 @@ fn strict_frame_zero_onepole_restores_reloaded_state_and_bounces_post_fader_pcm_
         assert_eq!(data(audio.wav_bytes()), expected);
         let path = leaf(&f.root.0, &audio.evidence().wav_sha256.to_string());
         assert!(!path.exists());
-        let receipt = opened.publish_and_adopt_bounce(&mut ticket, &job).unwrap();
+        #[cfg(target_os = "linux")]
+        let applied = opened
+            .publish_and_adopt_bounce(&mut ticket, &job)
+            .unwrap()
+            .applied;
+        #[cfg(not(target_os = "linux"))]
+        let applied = {
+            // This OS has not demonstrated new-leaf durability. Exercise only existing-blob adoption.
+            fs::write(&path, audio.wav_bytes()).unwrap();
+            opened.adopt_existing_bounce(&mut ticket, &job).unwrap()
+        };
         assert_eq!(data(&fs::read(path).unwrap()), expected);
         assert_eq!(
-            opened.workspace().session().project().clips[&receipt.applied.clip].lane_id,
+            opened.workspace().session().project().clips[&applied.clip].lane_id,
             f.dest.lane
         );
+        let after = opened.workspace().session().project().clone();
+        assert_eq!(after.routing, before.routing);
+        assert_eq!(after.control, before.control);
         assert!(opened.workspace_mut().session_mut().undo().unwrap());
         assert_eq!(opened.workspace().session().project(), &before);
+        assert!(opened.workspace_mut().session_mut().redo().unwrap());
+        assert_eq!(opened.workspace().session().project(), &after);
+        opened.project_save().unwrap();
+        let mut reopened = app();
+        reopened.project_open(f.root.0.to_str().unwrap()).unwrap();
+        assert_eq!(reopened.workspace().session().project(), &after);
+        let observed = super::audition_derived(&reopened, &f.root.0, applied);
+        for (ch, channel) in observed.iter().enumerate() {
+            for (i, sample) in channel.iter().enumerate() {
+                let bytes = if (17..24).contains(&i) {
+                    let offset = ((i - 17) * 2 + ch) * 4;
+                    expected[offset..offset + 4].try_into().unwrap()
+                } else {
+                    [0; 4]
+                };
+                assert_eq!(
+                    sample.to_le_bytes(),
+                    bytes,
+                    "delay {delay}, channel {ch}, frame {i}"
+                );
+            }
+        }
     }
 }
 
@@ -156,7 +191,12 @@ fn replacement_geometry_and_incomplete_or_changed_preset_refuse_before_publicati
     f.app
         .save_bounce_onepole_presets(48_000, &BTreeMap::from([(id, changed)]))
         .unwrap();
-    assert!(f.app.publish_and_adopt_bounce(&mut ticket, &job).is_err());
+    assert!(matches!(
+        f.app.publish_and_adopt_bounce(&mut ticket, &job),
+        Err(synvelis_app::bounce_copy::PublishBounceError::Adoption(
+            super::E::Stale
+        ))
+    ));
     assert!(!old_output.exists());
     assert_eq!(f.app.workspace().session().project(), &before);
     assert_eq!(f.app.workspace().session().revision(), f.source.revision);
