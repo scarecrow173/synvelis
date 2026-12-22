@@ -1,5 +1,5 @@
 //! Real Matroska wire fixture: one PCM and two video tracks with out-of-order IDs.
-//! Selected video ordinal 1 is TrackNumber 7, TrackUID 901. Its 2×2 Y′
+//! Selected video ordinal 1 is `TrackNumber` 7, `TrackUID` 901. Its 2×2 Y′
 //! planes swap at 200/240 ms; audio is present but never counted as video.
 const NATIVE_MKV: &[u8] = &[
     0x1a, 0x45, 0xdf, 0xa3, 0xa3, 0x42, 0x82, 0x88, 0x6d, 0x61, 0x74, 0x72, 0x6f, 0x73, 0x6b, 0x61,

@@ -653,6 +653,34 @@ fn native_session(
     ))
 }
 
+fn assert_native_evidence_table(page: &synvelis_workspace::picture_cuts::CutReviewPage) {
+    let mut epochs = AttachEpochAllocator::new();
+    let mut host = ViewHost::new(ViewInstanceId::new(7).unwrap(), epochs.mint());
+    host.mount(page.view_spec()).unwrap();
+    let ComponentSpec::Table(table) = &host.spec().unwrap().root else {
+        panic!("expected native review table");
+    };
+    let texts = table.rows[0]
+        .iter()
+        .map(|cell| match cell {
+            Some(CellValue::Text(value)) => value.as_str(),
+            _ => panic!("expected exact evidence"),
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        &texts[..7],
+        &[
+            "2320 @ 48000 Hz",
+            "200000000 @ 1/1000000000 s",
+            "240000000 @ 1/1000000000 s",
+            "Full",
+            "840",
+            "840",
+            "840/1020",
+        ]
+    );
+}
+
 #[test]
 fn real_mixed_matroska_review_table_adopts_exact_cue_and_undo() {
     let root =
@@ -691,31 +719,7 @@ fn real_mixed_matroska_review_table_adopts_exact_cue_and_undo() {
         p.delta.current_pts,
         MediaTime::new(240_000_000, TimeBase::new(1, 1_000_000_000).unwrap())
     );
-    let mut epochs = AttachEpochAllocator::new();
-    let mut host = ViewHost::new(ViewInstanceId::new(7).unwrap(), epochs.mint());
-    host.mount(page.view_spec()).unwrap();
-    let ComponentSpec::Table(table) = &host.spec().unwrap().root else {
-        panic!("expected native review table");
-    };
-    let texts = table.rows[0]
-        .iter()
-        .map(|cell| match cell {
-            Some(CellValue::Text(value)) => value.as_str(),
-            _ => panic!("expected exact evidence"),
-        })
-        .collect::<Vec<_>>();
-    assert_eq!(
-        &texts[..7],
-        &[
-            "2320 @ 48000 Hz",
-            "200000000 @ 1/1000000000 s",
-            "240000000 @ 1/1000000000 s",
-            "Full",
-            "840",
-            "840",
-            "840/1020",
-        ]
-    );
+    assert_native_evidence_table(&page);
     assert_eq!(session.project(), &before);
     assert_eq!(session.engine().graph_builds(), 0);
 
