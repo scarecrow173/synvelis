@@ -360,11 +360,11 @@ fn resolve_substitutions(
                             (
                                 covered_count,
                                 std::cmp::Reverse(candidate.node_set.len()),
-                                candidate.artifact_id.as_str(),
+                                std::cmp::Reverse(candidate.artifact_id.as_str()),
                             ) > (
                                 inc_cov,
                                 std::cmp::Reverse(inc.node_set.len()),
-                                inc.artifact_id.as_str(),
+                                std::cmp::Reverse(inc.artifact_id.as_str()),
                             )
                         }
                     };

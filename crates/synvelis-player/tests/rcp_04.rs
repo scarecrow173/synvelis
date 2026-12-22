@@ -1773,3 +1773,50 @@ fn ex02_preview_never_counts_unavailable_fanin_or_weakens_a_required_minimum() {
         }
     }
 }
+
+#[test]
+fn ex01_checkpoint_ranking_prefers_coverage_then_smallest_region_then_lowest_id() {
+    let snap = chain_snapshot();
+    let candidate = |id: &str, last| {
+        let nodes: Vec<_> = (2..=last).collect();
+        artifact(
+            id,
+            &nodes,
+            vec![out(last, 0, SignalDomain::Audio, 0)],
+            BTreeSet::from([pin_in(2, 0)]),
+            ArtifactEligibility::EligibleExact,
+            ReproducibilityClass::BitExactCertified,
+        )
+    };
+    for (live_reverb, first_end, last_end, expected) in [
+        (true, 2, 2, "a-render"),  // Equal coverage, equal region.
+        (true, 3, 2, "z-render"),  // Same missing plugin; keep the extra EQ live.
+        (false, 2, 4, "z-render"), // Cover both missing plugins, not just the first.
+    ] {
+        let caps = if live_reverb {
+            all_live_caps(&["rev"])
+        } else {
+            caps(vec![])
+        };
+        for reverse in [false, true] {
+            let mut renders = index(
+                vec![
+                    candidate("a-render", first_end),
+                    candidate("z-render", last_end),
+                ],
+                &snap,
+            );
+            if reverse {
+                renders.candidates.reverse();
+            }
+            let selected =
+                ExecutionSelector::select(&snap, &ExecutionIntent::MainPlayback, &caps, &renders);
+            assert_eq!(selected.verdict, SelectionVerdict::Exact);
+            assert_eq!(selected.substitutions.len(), 1);
+            assert_eq!(
+                selected.substitutions[0].artifact_id, expected,
+                "live_reverb={live_reverb}, ends={first_end}/{last_end}, reversed={reverse}"
+            );
+        }
+    }
+}
