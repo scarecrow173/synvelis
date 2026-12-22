@@ -49,6 +49,57 @@ fn editor_authority_dispatches_through_registry_without_runtime() {
     assert_eq!(rhai.pending_count(), 0);
 }
 
+#[test]
+fn reanalysis_uses_the_current_authority_without_reopening_or_editing() {
+    let authority = |model: &ScriptApiModel| {
+        let mut registry = AnalyzerRegistry::new();
+        registry
+            .register(Box::new(LuauPortAnalyzer::new()))
+            .unwrap();
+        ScriptEditorAuthority::new(model, move |request| registry.analyze_described(request))
+            .unwrap()
+    };
+    let old = authority(&model_for(false));
+    let mut updated_surface = surface(false);
+    let play = updated_surface
+        .entries
+        .iter_mut()
+        .find(|entry| entry.name == "play")
+        .unwrap();
+    play.visibility = ScriptVisibility::Hidden;
+    let updated = authority(&ScriptApiModel::build(&snapshot(), &updated_surface).unwrap());
+    let source = "synvelisPlay";
+    let mut doc =
+        ScriptEditorDocument::open("song", "luau", source, Some(source.len()), Some(&old));
+    doc.analyze(Some(&old)).unwrap();
+    assert!(doc.api().iter().any(|row| row.name == "play"));
+    assert!(doc.completions().iter().any(|row| row.label == source));
+    let before = doc.view();
+    let (old_ticket, _) = doc.begin_tracked(wanted()).unwrap();
+
+    doc.analyze(Some(&updated)).unwrap();
+    let after = doc.view();
+    assert_eq!(after.text, before.text);
+    assert_eq!(after.revision, before.revision);
+    assert_eq!(after.cursor, before.cursor);
+    assert_ne!(after.definitions, before.definitions);
+    assert!(after.api.iter().any(|row| row.name == "addNote"));
+    assert!(!after.api.iter().any(|row| row.name == "play"));
+    assert!(!after.completions.iter().any(|row| row.label == source));
+    assert!(
+        after
+            .diagnostics
+            .iter()
+            .any(|row| row.code == "unknown-api")
+    );
+
+    assert_eq!(
+        doc.finish_tracked(&old_ticket, Err(AnalyzerError::Unavailable)),
+        Err(ScriptEditorError::StaleResult)
+    );
+    assert_eq!(doc.view(), after);
+}
+
 fn vid(text: &str) -> CapabilityId {
     CapabilityId::new(text).expect("fixture capability id")
 }
