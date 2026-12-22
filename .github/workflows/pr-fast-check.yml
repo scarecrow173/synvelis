@@ -111,3 +111,68 @@ jobs:
           trap 'rm -f .cargo/config.toml; rmdir .cargo' EXIT
           printf '[net]\noffline = true\n' > .cargo/config.toml
           mise run verify-pr-fast
+
+  native-tim03-qualified:
+    if: ${{ github.event.pull_request.draft && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'dot-qa/syn127-bound-window-real-abi' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - name: Check out the immutable production PR revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 5f834c7d1b7ce6a2dd2b63330821bb581abba5ca
+          persist-credentials: false
+          lfs: false
+      - name: Confirm checkout
+        shell: bash
+        run: test "$(git rev-parse HEAD)" = 5f834c7d1b7ce6a2dd2b63330821bb581abba5ca
+      - uses: scarecrow173/actions/actions/setup-ci-toolchain@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          tools: rust node sccache
+          cache_save: 'false'
+          mise_version: '2026.12.13'
+      - uses: scarecrow173/actions/actions/ruviform-dep-access@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          verify_lockfile: 'true'
+      - if: runner.os == 'Linux'
+        uses: scarecrow173/actions/actions/setup-gpui-linux-deps@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          profile: build
+      - if: runner.os == 'Linux'
+        run: sudo apt-get install --yes --no-install-recommends libasound2-dev
+      - uses: scarecrow173/actions/actions/compiler-cache@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          namespace: synvelis-v1-${{ runner.os }}
+          mode: read-only
+      - name: Run both locked real ABI suites and check exact callback evidence
+        shell: bash
+        run: |
+          set -euo pipefail
+          node tools/run-l1-fixture-test.mjs --profile ci -p synvelis-app --test tim03_l1_arbitrary_interior_scheduling -- --ignored --test-threads=1 --nocapture | tee "$RUNNER_TEMP/127-real-abi.log"
+          grep -F '2 passed; 0 failed; 0 ignored' "$RUNNER_TEMP/127-real-abi.log"
+          node --input-type=module <<'NODE'
+          import assert from 'node:assert/strict';
+          import { readFileSync } from 'node:fs';
+          for (const format of ['vst3', 'clap']) {
+            const rows = readFileSync('evidence/sv127/tim03-s1-arbitrary-interior-scheduling/' + format + '.jsonl','utf8').trim().split(/\r?\n/).map(s => JSON.parse(s));
+            const pair = rows.filter(r => r.row_key === 'seek-single-W256-B100');
+            assert.equal(pair.length, 1);
+            const [r] = pair;
+            assert.equal(r.verdict, 'pass');
+            assert.equal(r.synvelis_sha, '5f834c7d1b7ce6a2dd2b63330821bb581abba5ca');
+            assert.equal(r.ruviform_resolved_revision, '42ad2efc9eca3304540fa58e988b1ff43d72815c');
+            assert.equal(r.os, process.platform === 'win32' ? 'windows' : 'linux');
+            const first = r.window.start_frame;
+            const observed = r.process.physical_calls.filter(c => c.start < first + 256 && c.start + c.frames > first);
+            assert.deepEqual(observed.map(c => [c.start - first, c.frames, c.provenance]), [[0,100,'Observed'],[100,156,'Observed']]);
+            assert.deepEqual(r.observed_events.click_frames, r.expected_events.click_frames);
+            assert.match(r.fixture.sha256, /^[a-f0-9]{64}$/);
+            assert.match(r.runner.sha256, /^[a-f0-9]{64}$/);
+            console.log('SV127_CALLBACK_WINDOW '+JSON.stringify({os:r.os,format, rows:rows.length, window_start:first, observed, click:r.observed_events.click_frames, fixture:r.fixture.sha256, runner:r.runner.sha256}));
+          }
+          NODE
+          git diff --exit-code -- Cargo.lock
