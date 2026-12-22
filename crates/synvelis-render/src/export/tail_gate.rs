@@ -372,19 +372,16 @@ fn output_tail_bound(
         .port(output)
         .ok_or(L1TailExportError::UnsupportedShape)?
         .owner();
-    let mut parents = BTreeMap::<NodeId, Vec<NodeId>>::new();
+    let mut parents = BTreeMap::<NodeId, Vec<(NodeId, EdgeDelay)>>::new();
     for edge in spec.connections() {
         let port = spec
             .port(edge.to().port)
             .ok_or(L1TailExportError::UnsupportedShape)?;
         if matches!(port.format(), PortFormat::Audio(_)) {
-            if edge.delay() != EdgeDelay::Zero {
-                return Err(L1TailExportError::UnsupportedShape);
-            }
             parents
                 .entry(port.owner())
                 .or_default()
-                .push(edge.from().node);
+                .push((edge.from().node, edge.delay()));
         }
     }
 
@@ -393,7 +390,14 @@ fn output_tail_bound(
     let mut work = vec![output];
     while let Some(node) = work.pop() {
         if ancestors.insert(node) {
-            work.extend(parents.get(&node).into_iter().flatten().copied());
+            for &(parent, delay) in parents.get(&node).into_iter().flatten() {
+                // Only delays that feed this output affect its tail proof.
+                // Never treat an audible declared delay as zero.
+                if delay != EdgeDelay::Zero {
+                    return Err(L1TailExportError::UnsupportedShape);
+                }
+                work.push(parent);
+            }
         }
     }
 
@@ -403,7 +407,7 @@ fn output_tail_bound(
             continue;
         }
         let mut upstream = 0_u64;
-        for parent in parents.get(&node).into_iter().flatten() {
+        for (parent, _) in parents.get(&node).into_iter().flatten() {
             upstream = upstream.max(
                 *bounds
                     .get(parent)
@@ -533,6 +537,38 @@ mod tests {
             output_tail_bound(graph, sink.port, &local),
             Err(L1TailExportError::InsufficientTail)
         );
+    }
+
+    #[test]
+    fn delayed_audio_is_rejected_only_when_it_feeds_the_selected_output() {
+        let mut builder = GraphBuilder::new();
+        let (source, signal) = processor(&mut builder);
+        let (direct, _) = processor(&mut builder);
+        let (delayed, delayed_out) = processor(&mut builder);
+        let (downstream, _) = processor(&mut builder);
+        for (from, to, delay) in [
+            (signal, direct, EdgeDelay::Zero),
+            (signal, delayed, EdgeDelay::Declared),
+            (delayed_out, downstream, EdgeDelay::Zero),
+        ] {
+            builder.connect(&ConnDef {
+                from,
+                to,
+                delay,
+                channel_map: None,
+            });
+        }
+        let mut project = GraphProject::new();
+        project.prepare(builder.build()).unwrap();
+        let graph = project.published().unwrap().graph();
+        let local = BTreeMap::from([(source.node, 5), (direct.node, 2)]);
+        assert_eq!(output_tail_bound(graph, direct.port, &local), Ok(7));
+        for output in [delayed, downstream] {
+            assert_eq!(
+                output_tail_bound(graph, output.port, &local),
+                Err(L1TailExportError::UnsupportedShape),
+            );
+        }
     }
 
     #[test]
