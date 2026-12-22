@@ -223,6 +223,62 @@ fn import_submits_through_real_import_ports() {
     let _ = std::fs::remove_dir_all(lib_root.parent().unwrap());
 }
 
+#[test]
+fn import_uses_the_displayed_pin_when_the_local_file_changes() {
+    let (mut app, root, project) =
+        app_with_local_provider("displayed-pin", &[("take.wav", b"take-A")]);
+    let view = open_view(&mut app);
+    action(
+        &mut app,
+        &view,
+        json!({ "action": "provider.select", "provider": PROVIDER_TAG }),
+    );
+    let pin = json!({ "action": "entry.pin", "locator": "take.wav" });
+    let submit = |id: u64| {
+        json!({
+            "action": "import.submit", "locator": "take.wav", "import_id": id
+        })
+    };
+    action(&mut app, &view, pin.clone());
+    let before = authority(&app);
+    let original_pin = proj(&mut app, &view)["state"]["pin"].clone();
+    assert_eq!(original_pin["state"], "pinned");
+
+    // Same path and length, different bytes. Re-pinning at submit would
+    // import take-B and advance the Project without the operator seeing B.
+    std::fs::write(root.join("take.wav"), b"take-B").unwrap();
+    action(&mut app, &view, submit(21));
+    let failed = wait_job(&mut app, &import_key(21));
+    assert_eq!(failed["terminal"]["kind"], "failed", "{failed}");
+    assert_eq!(failed["terminal"]["reason"], "integrity-mismatch");
+    assert_eq!(authority(&app), before);
+    assert_eq!(proj(&mut app, &view)["state"]["pin"], original_pin);
+    let replacement_digest = "a02b5dc725a43259dbca75725a407b97126bf024cfb47af4d1f6ca391ab9eec6";
+    let replacement_blob = project.join("media/blobs/sha256").join(replacement_digest);
+    assert!(!replacement_blob.exists());
+
+    // Only an explicit new pin and a new intent select the replacement.
+    action(&mut app, &view, pin);
+    let replacement_pin = proj(&mut app, &view)["state"]["pin"].clone();
+    assert_ne!(
+        original_pin["proof_revision"],
+        replacement_pin["proof_revision"]
+    );
+    action(&mut app, &view, submit(22));
+    let committed = wait_job(&mut app, &import_key(22));
+    assert_eq!(
+        committed["terminal"]["kind"], "committed-live",
+        "{committed}"
+    );
+    assert_eq!(
+        proj(&mut app, &view)["state"]["import"]["content_digest"],
+        replacement_digest
+    );
+    assert_eq!(std::fs::read(replacement_blob).unwrap(), b"take-B");
+    assert_eq!(app.workspace().session().revision().0, before.0 + 1);
+    let _ = std::fs::remove_dir_all(root.parent().unwrap());
+}
+
 // ---------------------------------------------------------------------------
 // project-authority invariance (mount/attach/browse/pin/preview/close)
 // ---------------------------------------------------------------------------
