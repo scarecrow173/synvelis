@@ -104,6 +104,7 @@ fn session_config(media_root: PathBuf) -> SessionEngineConfig {
 struct Rec {
     abs_frame: i64,
     event: MidiEvent,
+    bend_at_attack: Option<i32>,
 }
 
 type InstanceLog = Arc<Mutex<Vec<Arc<Mutex<Vec<Rec>>>>>>;
@@ -145,6 +146,7 @@ const INSTRUMENT_PARAMS: [ParamInfo; 1] = [ParamInfo {
 
 struct InstrumentPlugin {
     delivered: Arc<Mutex<Vec<Rec>>>,
+    bends: [Option<i32>; 16],
 }
 
 impl PluginProcessor for InstrumentPlugin {
@@ -172,9 +174,19 @@ impl PluginProcessor for InstrumentPlugin {
         let mut log = self.delivered.lock().unwrap();
         for ev in events.iter() {
             if let EventKind::Midi(event) = ev.kind() {
+                let slot = &mut self.bends[usize::from(event.channel.get())];
+                let bend_at_attack = match event.kind {
+                    MidiKind::PitchBend { value } => {
+                        *slot = Some(value);
+                        None
+                    }
+                    MidiKind::NoteOn { .. } => *slot,
+                    _ => None,
+                };
                 log.push(Rec {
                     abs_frame: pos + i64::from(ev.frame_offset()),
                     event,
+                    bend_at_attack,
                 });
             }
         }
@@ -205,12 +217,18 @@ impl PluginFactory for InstrumentFactory {
     fn create(&self) -> Box<dyn ErasedPlugin> {
         let delivered = Arc::new(Mutex::new(Vec::new()));
         self.instances.lock().unwrap().push(Arc::clone(&delivered));
-        erase(InstrumentPlugin { delivered })
+        erase(InstrumentPlugin {
+            delivered,
+            bends: [None; 16],
+        })
     }
     fn create_sendable(&self) -> Option<Box<dyn ErasedPlugin + Send>> {
         let delivered = Arc::new(Mutex::new(Vec::new()));
         self.instances.lock().unwrap().push(Arc::clone(&delivered));
-        Some(erase_sendable(InstrumentPlugin { delivered }))
+        Some(erase_sendable(InstrumentPlugin {
+            delivered,
+            bends: [None; 16],
+        }))
     }
 }
 
@@ -497,6 +515,7 @@ fn compiled_clip_stages_on_chain_head_instrument() {
         .map(|(frame, event)| Rec {
             abs_frame: *frame,
             event: *event,
+            bend_at_attack: None,
         })
         .collect();
     assert_eq!(

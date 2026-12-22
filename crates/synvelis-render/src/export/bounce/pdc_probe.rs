@@ -167,9 +167,27 @@ struct Fixture {
     snapshot: RenderSnapshot,
     req: BounceRequest,
     processor: ProcessorId,
+    master_only: Option<ProcessorId>,
 }
 
-fn fixture() -> Fixture {
+fn insert_local_probe(c: &mut ProjectController, strip: StripId) -> ProcessorId {
+    edit(
+        c,
+        ProjectOp::InsertProcessor {
+            strip_id: strip,
+            index: 0,
+            name: "measured local filter".into(),
+            binding: ProcessorBinding::Unresolved {
+                descriptor: "test-only:one-pole".into(),
+            },
+            sidechain_input: false,
+        },
+    );
+    let chain = c.live().routing.strips[&strip].chain;
+    c.live().routing.chains[&chain].processors[0]
+}
+
+fn fixture(with_master_probe: bool) -> Fixture {
     let root = Scratch(synvelis_test_support::test_tmp_dir().join(format!(
         "syn-bounce-real-pdc-{}-{}",
         std::process::id(),
@@ -211,7 +229,7 @@ fn fixture() -> Fixture {
         },
     );
     let (a, _) = add_track(&mut c, source, 0);
-    add_track(&mut c, source, 32); // master-only, easily distinguishable at either channel.
+    let (other, _) = add_track(&mut c, source, 32); // Distinct master-only signal.
     let a = c.live().routing.strip_of_track(a).unwrap().id;
     let (src, dst) = (
         port(&c, a, PortDirection::Output),
@@ -226,19 +244,9 @@ fn fixture() -> Fixture {
             channel_map: None,
         },
     );
-    edit(
-        &mut c,
-        ProjectOp::InsertProcessor {
-            strip_id: a,
-            index: 0,
-            name: "measured local filter".into(),
-            binding: ProcessorBinding::Unresolved {
-                descriptor: "test-only:one-pole".into(),
-            },
-            sidechain_input: false,
-        },
-    );
-    let processor = *c.live().routing.processors.keys().next_back().unwrap();
+    let processor = insert_local_probe(&mut c, a);
+    let other = c.live().routing.strip_of_track(other).unwrap().id;
+    let master_only = with_master_probe.then(|| insert_local_probe(&mut c, other));
     let req = BounceRequest {
         project: c.live().project_id,
         revision: c.live_revision(),
@@ -253,6 +261,7 @@ fn fixture() -> Fixture {
         snapshot,
         req,
         processor,
+        master_only,
     }
 }
 
@@ -269,71 +278,99 @@ fn data(wav: &[u8]) -> &[u8] {
     panic!("verified WAV omitted data");
 }
 
+fn bind_counted(host: &mut StaticProcessorHost, id: ProcessorId, delay: u32) -> Arc<Count> {
+    let counts = Arc::new(Count::default());
+    host.insert(
+        id,
+        Box::new(Counted {
+            declared_only: false,
+            processor: OnePoleProc::new(0.5, delay, 2),
+            counts: Arc::clone(&counts),
+        }),
+    );
+    counts
+}
+
+fn check_bus_pcm(f: &Fixture, delay: u32, master_delay: u32, block: u32) {
+    let mut req = f.req;
+    req.max_block = block;
+    let (export, mut tap) = select_bus(&f.snapshot, req)
+        .map_err(|_| "named tap geometry")
+        .unwrap();
+    tap.measure_only = true;
+    let mut host = StaticProcessorHost::new();
+    let selected = bind_counted(&mut host, f.processor, delay);
+    let other = f
+        .master_only
+        .map(|id| bind_counted(&mut host, id, master_delay));
+    let result = dispatch(
+        &f.snapshot,
+        &export,
+        &[],
+        None,
+        Target::Bounce(tap),
+        &ExportJob::new(),
+        Some(&mut host),
+    )
+    .map_err(|stop| format!("{:?}", stop.into_export_outcome()))
+    .unwrap();
+    let Completed::Measured { capture, latency } = result else {
+        panic!("diagnostic must never mint a sealed bounce")
+    };
+    let max_delay = delay.max(master_delay);
+    assert_eq!(latency, u64::from(max_delay));
+    let driven = END + usize::try_from(max_delay).unwrap();
+    for counts in std::iter::once(selected).chain(other) {
+        assert_eq!(counts.frames.load(Ordering::Relaxed), driven);
+        assert_eq!(
+            counts.calls.load(Ordering::Relaxed),
+            driven.div_ceil(usize::try_from(block).unwrap())
+        );
+    }
+    let mut oracle = Vec::new();
+    let mut last = [0.0_f32; 2];
+    for frame in 0..END {
+        for (ch, sample) in last.iter_mut().enumerate() {
+            *sample = *sample * 0.5 + f32::from(input(ch, frame)) / 32768.0;
+            if frame >= START {
+                oracle.extend_from_slice(&(*sample * 0.5).to_le_bytes());
+            }
+        }
+    }
+    assert_eq!(
+        data(&capture.bytes),
+        oracle,
+        "selected bus: delay={delay}, master-only delay={master_delay}, block={block}"
+    );
+    assert_eq!(
+        capture.pcm_sha256,
+        <[u8; 32]>::from(Sha256::digest(&oracle))
+    );
+}
+
 #[test]
 fn named_post_fader_bus_preserves_warm_state_and_aligns_real_two_and_three_frame_delay() {
-    let f = fixture();
+    let f = fixture(false);
     let original = f.snapshot.project.clone();
     assert!(matches!(
         seal_bus_bounce(&f.snapshot, f.req, &ExportJob::new()),
         Err(stems::StemError::Failed(ExportStage::Preflight, _))
     ));
     for (delay, block) in [(2, 4), (3, 4), (2, 7), (3, 7)] {
-        let mut req = f.req;
-        req.max_block = block;
-        let (export, mut tap) = select_bus(&f.snapshot, req)
-            .map_err(|_| "named tap geometry")
-            .unwrap();
-        tap.measure_only = true;
-        let counts = Arc::new(Count::default());
-        let mut host = StaticProcessorHost::new();
-        host.insert(
-            f.processor,
-            Box::new(Counted {
-                declared_only: false,
-                processor: OnePoleProc::new(0.5, delay, 2),
-                counts: Arc::clone(&counts),
-            }),
-        );
-        let result = dispatch(
-            &f.snapshot,
-            &export,
-            &[],
-            None,
-            Target::Bounce(tap),
-            &ExportJob::new(),
-            Some(&mut host),
-        )
-        .map_err(|stop| format!("{:?}", stop.into_export_outcome()))
-        .unwrap();
-        let Completed::Measured { capture, latency } = result else {
-            panic!("diagnostic must never mint a sealed bounce")
-        };
-        assert_eq!(latency, u64::from(delay));
-        let driven = END + usize::try_from(delay).unwrap();
-        assert_eq!(counts.frames.load(Ordering::Relaxed), driven);
-        assert_eq!(
-            counts.calls.load(Ordering::Relaxed),
-            driven.div_ceil(usize::try_from(block).unwrap())
-        );
-        let mut oracle = Vec::new();
-        let mut last = [0.0_f32; 2];
-        for frame in 0..END {
-            for (ch, sample) in last.iter_mut().enumerate() {
-                *sample = *sample * 0.5 + f32::from(input(ch, frame)) / 32768.0;
-                if frame >= START {
-                    oracle.extend_from_slice(&(*sample * 0.5).to_le_bytes());
-                }
-            }
+        check_bus_pcm(&f, delay, 0, block);
+    }
+    assert_eq!(original, f.snapshot.project);
+    assert!(!f.root.0.join("HEAD").exists());
+}
+
+#[test]
+fn named_bus_preserves_pcm_when_an_independent_master_path_has_different_latency() {
+    let f = fixture(true);
+    let original = f.snapshot.project.clone();
+    for (selected, master_only) in [(2, 3), (3, 2)] {
+        for block in [4, 7] {
+            check_bus_pcm(&f, selected, master_only, block);
         }
-        assert_eq!(
-            data(&capture.bytes),
-            oracle,
-            "selected bus, delay={delay}, block={block}"
-        );
-        assert_eq!(
-            capture.pcm_sha256,
-            <[u8; 32]>::from(Sha256::digest(&oracle))
-        );
     }
     assert_eq!(original, f.snapshot.project);
     assert!(!f.root.0.join("HEAD").exists());
@@ -341,7 +378,7 @@ fn named_post_fader_bus_preserves_warm_state_and_aligns_real_two_and_three_frame
 
 #[test]
 fn named_bus_diagnostic_rejects_a_merely_declared_processor_before_a_callback() {
-    let f = fixture();
+    let f = fixture(false);
     let (export, mut tap) = select_bus(&f.snapshot, f.req)
         .map_err(|_| "named tap geometry")
         .unwrap();
