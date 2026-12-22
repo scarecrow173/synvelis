@@ -8,7 +8,7 @@ use std::{
     sync::Arc,
 };
 
-use ruviform_media_core::{MidiEvent, NOTE_LEDGER_CAPACITY, NoteLedger};
+use ruviform_media_core::{MidiEvent, MidiKind, MidiValue, NOTE_LEDGER_CAPACITY, NoteLedger};
 use synvelis_library::{ImportStore, ProjectBlobStore};
 use synvelis_player::{
     MidiStageReport, instrument_node_for_clip,
@@ -49,7 +49,8 @@ pub enum SmpteUnsupported {
         limit: usize,
     },
     /// Unsupported original record (legacy variant name). Only inert
-    /// meta, notes, CC7/CC10 and authored pitch bends are accepted.
+    /// meta and supported MIDI 1.0 channel voice records are accepted;
+    /// bank and channel-mode commands never imply standalone program support.
     NonNoteRecord {
         /// Source track, starting at zero.
         track: usize,
@@ -328,7 +329,8 @@ fn check_authored_note_capacity(
         .iter()
         .chain(absolute)
         .enumerate()
-        .filter(|(_, (_, midi))| midi.effective_note_state().is_some());
+        .filter(|(_, (_, midi))| midi.effective_note_state().is_some()
+            || matches!(midi.kind, MidiKind::ControlChange { controller, .. } if controller.get() == 64));
     let count = notes.clone().count();
     if count <= NOTE_LEDGER_CAPACITY {
         return Ok(());
@@ -342,9 +344,48 @@ fn check_authored_note_capacity(
     // changing the published stream or inventing note-off precedence.
     ordered.sort_unstable_by_key(|&(sequence, (frame, _))| (*frame, sequence));
     let mut ledger = NoteLedger::new();
+    // Key-up can leave an audible voice in a sustained absolute clip. Count
+    // these beside pressed keys across the instrument; the MIDI input here
+    // comes from the product's group-zero SMF lowering.
+    let mut down = [false; 16];
+    let mut retained = [0_u128; 16];
+    let mut pedal_count = 0_usize;
     for (_, (frame, midi)) in ordered {
-        ledger.feed(midi);
-        if ledger.take_overflow() {
+        let ch = usize::from(midi.channel.get());
+        match midi.kind {
+            MidiKind::ControlChange { controller, value } if controller.get() == 64 => {
+                down[ch] = MidiValue::as_u7(value) >= 64;
+                if !down[ch] {
+                    pedal_count -= retained[ch].count_ones() as usize;
+                    retained[ch] = 0;
+                }
+            }
+            MidiKind::NoteOn { key, velocity } if velocity != 0 => {
+                // The bounded absolute compiler already refuses an ambiguous
+                // re-attack; metrical sources keep their existing ledger rule.
+                let bit = 1_u128 << key.get();
+                if retained[ch] & bit != 0 {
+                    retained[ch] &= !bit;
+                    pedal_count -= 1;
+                }
+            }
+            _ => {}
+        }
+        let changed = ledger.feed(midi);
+        if changed
+            && down[ch]
+            && midi.is_note_off()
+            && let Some(id) = midi.note_identity()
+        {
+            let bit = 1_u128 << id.key.get();
+            if retained[ch] & bit == 0 {
+                retained[ch] |= bit;
+                pedal_count += 1;
+            }
+        }
+        if ledger.take_overflow()
+            || (pedal_count != 0 && ledger.active_count() + pedal_count > NOTE_LEDGER_CAPACITY)
+        {
             return Err(SmpteClipDelivery::Unsupported(
                 SmpteUnsupported::NoteLedgerCapacity {
                     frame: *frame,
