@@ -107,7 +107,7 @@ pub fn prepare_bus_bounce_copy(
     )
 }
 
-/// Restore first-party OnePole settings from the selected project store before
+/// Restore first-party `OnePole` settings from the selected project store before
 /// preparing the same non-mutating destination-bound bounce. No live instance
 /// or physical device is consulted. Other processors refuse this path.
 ///

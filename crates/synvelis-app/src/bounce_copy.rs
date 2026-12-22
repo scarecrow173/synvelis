@@ -180,7 +180,7 @@ impl SynvelisApp {
     }
 
     /// Explicitly persist frame-zero settings for every registered first-party
-    /// OnePole of the current saved project. Does not save the project, adopt a
+    /// `OnePole` of the current saved project. Does not save the project, adopt a
     /// bounce, overwrite a project edit or capture the running engine.
     ///
     /// # Errors

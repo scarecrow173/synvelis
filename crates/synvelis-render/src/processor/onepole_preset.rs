@@ -1,4 +1,4 @@
-//! Stable first-party OnePole preset. Only a newly restored, never-processed
+//! Stable first-party `OnePole` preset. Only a newly restored, never-processed
 //! instance can be captured here; this is not a continuation checkpoint.
 use super::OnePoleProc;
 use synvelis_project::PluginRef;

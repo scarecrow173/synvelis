@@ -197,6 +197,38 @@ fn replacement_geometry_and_incomplete_or_changed_preset_refuse_before_publicati
             super::E::Stale
         ))
     ));
+    // Re-select the new saved preset, then damage only that exact immutable
+    // input. Neither a previously prepared ticket nor a fresh render may use it.
+    let mut newest = f
+        .app
+        .prepare_existing_bounce(f.source, f.dest, &job)
+        .unwrap();
+    let new_out = leaf(
+        &f.root.0,
+        &newest.preview().audio().evidence().wav_sha256.to_string(),
+    );
+    let digest = ContentDigest::sha256(&changed.encode());
+    let blob = f
+        .root
+        .0
+        .join("plugin-state/blobs")
+        .join(synvelis_project::plugin_state::digest_hex(&digest));
+    let mut bytes = fs::read(&blob).unwrap();
+    assert_eq!(bytes, changed.encode());
+    *bytes.last_mut().unwrap() ^= 1;
+    fs::write(blob, bytes).unwrap();
+    assert!(
+        f.app
+            .prepare_existing_bounce(f.source, f.dest, &job)
+            .is_err()
+    );
+    assert!(matches!(
+        f.app.publish_and_adopt_bounce(&mut newest, &job),
+        Err(synvelis_app::bounce_copy::PublishBounceError::Adoption(
+            super::E::Stale
+        ))
+    ));
+    assert!(!new_out.exists());
     assert!(!old_output.exists());
     assert_eq!(f.app.workspace().session().project(), &before);
     assert_eq!(f.app.workspace().session().revision(), f.source.revision);
