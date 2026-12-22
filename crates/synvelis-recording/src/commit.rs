@@ -1029,6 +1029,16 @@ pub fn prepare_manifest(
     controller: &mut ProjectController,
     area: &StagingArea,
 ) -> Result<PreparedCommit, CommitError> {
+    prepare_manifest_checked(controller, area, |_| Ok(()))
+}
+
+// Explicit preparation remains a reservation. A commit, in contrast, must
+// validate the proposed media before consuming IDs or publishing a reservation.
+fn prepare_manifest_checked(
+    controller: &mut ProjectController,
+    area: &StagingArea,
+    check_media: impl Fn(&CommitPayload) -> Result<(), CommitError>,
+) -> Result<PreparedCommit, CommitError> {
     let session_id = RecordingSessionId::from_tagged(&area.manifest.session_id)
         .map_err(|_| CommitError::Manifest("bad session_id tag".into()))?;
 
@@ -1061,6 +1071,7 @@ pub fn prepare_manifest(
             &existing.identity.content_hash,
         ) {
             CommitStatus::AlreadyApplied | CommitStatus::IntegrityConflict => {
+                check_media(&existing.payload)?;
                 let recoverable = build_payload(controller.live(), area, session_id, &mut || 0)
                     .map_or_default(|(_, r)| r);
                 return Ok(PreparedCommit {
@@ -1094,6 +1105,7 @@ pub fn prepare_manifest(
             || check_clip_consistency(&existing.payload).is_err()
             || (lifecycle_ok && validate_commit(controller.live(), &existing).is_err());
         if !stale {
+            check_media(&existing.payload)?;
             return Ok(PreparedCommit {
                 manifest: existing,
                 recoverable,
@@ -1109,6 +1121,7 @@ pub fn prepare_manifest(
     // 確定し、controller から先にまとめて採番して build へ供給する。
     // build_payload は project を読むだけで draw は generator のみを
     // 進めるため、二重借りを避けるこの順序で安全。
+    check_media(&probe)?;
     let needed = count_new_ids(&probe);
     let mut reserved: Vec<u128> = Vec::with_capacity(needed);
     for _ in 0..needed {
@@ -1126,6 +1139,9 @@ pub fn prepare_manifest(
             "staging refs drifted during manifest build".into(),
         ));
     }
+    // Staging is read again during the build. Only the actual payload may
+    // authorize a durable manifest; the early check alone is insufficient.
+    check_media(&payload)?;
     let manifest = RecordingCommitManifest {
         schema_version: COMMIT_SCHEMA_VERSION,
         identity: CommitIdentity {
@@ -1227,16 +1243,14 @@ fn commit_session_inner(
 ) -> Result<CommitReport, CommitError> {
     let session_id = RecordingSessionId::from_tagged(&area.manifest.session_id)
         .map_err(|_| CommitError::Manifest("bad session_id tag".into()))?;
-    let prepared = prepare_manifest(controller, area)?;
-    // commit 決定は構築済み payload に対して行う — pre-state の probe
-    // ではなく、まさに commit されようとする digest 集合を検査する。
-    // canonical SHA-256 adoption を lease 無しで commit する経路は
-    // publish→commit 窓を無防備にするため、mutation 発行前に拒否する。
-    if write_lease.is_none() && payload_adopts_canonical_sha256(&prepared.manifest.payload) {
-        return Err(CommitError::Manifest(
-            "canonical SHA-256 media requires commit_session_with_publication".into(),
-        ));
-    }
+    let prepared = prepare_manifest_checked(controller, area, |payload| {
+        if write_lease.is_none() && payload_adopts_canonical_sha256(payload) {
+            return Err(CommitError::Manifest(
+                "canonical SHA-256 media requires commit_session_with_publication".into(),
+            ));
+        }
+        Ok(())
+    })?;
     let manifest = prepared.manifest;
     let hash = manifest.identity.content_hash.clone();
 
