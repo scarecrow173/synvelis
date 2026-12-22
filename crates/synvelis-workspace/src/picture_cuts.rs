@@ -7,7 +7,10 @@ use ruviform_video_core::{
 use ruviform_video_proc::{LumaDelta, LumaDeltaPlan, LumaRect, RowSelection, ScanLayout};
 use std::{
     collections::{BTreeMap, BTreeSet, btree_map::Entry},
-    sync::atomic::{AtomicU64, Ordering},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicU64, Ordering},
+    },
 };
 use synvelis_project::{
     ProjectController, ProjectId, ProjectRevision, SourceFrame, SourceId, SourceRange, SourceState,
@@ -17,7 +20,9 @@ use synvelis_project::{
     snapshot::ContentDigest,
 };
 
+mod native;
 mod presentation;
+pub use native::{NativeCutCancellation, NativeCutError, NativeCutRequest, NativeCutResult};
 pub use presentation::{CutCandidateKey, CutCandidateRow, CutReviewPage};
 
 fn next_review_id() -> Result<u64, CutError> {
@@ -67,6 +72,10 @@ pub struct CutProposal {
     pub epoch: u64,
     /// Full-frame ROI, range, both PTS, raw and clipped SAD, denominator.
     pub delta: LumaDelta,
+    /// Previous frame's exact CFR coordinate, independent of its native PTS.
+    pub previous_frame: i64,
+    /// Current frame's exact CFR coordinate, independent of its native PTS.
+    pub current_frame: i64,
     /// First eligible sample at the second frame's presentation time.
     pub sample: i64,
     /// Exact comparison used for this candidate.
@@ -88,7 +97,8 @@ pub struct CutReview {
     epoch: u64,
     rate: u32,
     threshold: CutThreshold,
-    prev: Option<VideoFrame>,
+    prev: Option<(i64, VideoFrame)>,
+    cancelled: Option<Arc<AtomicBool>>,
     proposals: Vec<CutProposal>,
     by_pts: BTreeMap<i64, usize>,
 }
@@ -140,6 +150,7 @@ impl CutReview {
             rate,
             threshold,
             prev: None,
+            cancelled: None,
             proposals: vec![],
             by_pts: BTreeMap::new(),
         })
@@ -150,11 +161,12 @@ impl CutReview {
         &self.proposals
     }
 
-    fn valid(&self, frame: &VideoFrame) -> bool {
+    fn valid(&self, frame: &VideoFrame, index: i64) -> bool {
         let t = frame.pts();
         let color = frame.color();
-        t.base() == self.frame_base
-            && (self.clip.source_in..self.clip.source_in + self.clip.duration).contains(&t.value())
+        t.convert_exact(self.frame_base)
+            .is_some_and(|pts| pts.value() == index)
+            && (self.clip.source_in..self.clip.source_in + self.clip.duration).contains(&index)
             && matches!(color.range, ColorRange::Full | ColorRange::Limited)
             && color.matrix != MatrixCoefficients::Unspecified
             && color.primaries != ColorPrimaries::Unspecified
@@ -176,22 +188,40 @@ impl CutReview {
         epoch: u64,
         frame: Option<VideoFrame>,
     ) -> Result<Option<LumaDelta>, CutError> {
+        if self.cancelled.is_some() {
+            return Err(CutError::Stale);
+        }
+        let index = frame
+            .as_ref()
+            .filter(|f| f.pts().base() == self.frame_base)
+            .map(|f| f.pts().value());
+        self.push_exact(digest, epoch, frame.zip(index))
+    }
+
+    fn push_exact(
+        &mut self,
+        digest: ContentDigest,
+        epoch: u64,
+        frame: Option<(VideoFrame, i64)>,
+    ) -> Result<Option<LumaDelta>, CutError> {
         let previous = self.prev.take();
         if epoch != self.epoch || digest != self.clip.asset_digest {
             return Err(CutError::Stale);
         }
-        let frame = frame.filter(|f| self.valid(f)).ok_or(CutError::Unknown)?;
-        let Some(prev) = previous else {
-            self.prev = Some(frame);
+        let (frame, index) = frame
+            .filter(|(f, index)| self.valid(f, *index))
+            .ok_or(CutError::Unknown)?;
+        let Some((previous_index, prev)) = previous else {
+            self.prev = Some((index, frame));
             return Ok(None);
         };
-        if prev.pts().value().checked_add(1) != Some(frame.pts().value())
+        if previous_index.checked_add(1) != Some(index)
             || prev.width() != frame.width()
             || prev.height() != frame.height()
             || prev.format() != frame.format()
             || prev.color() != frame.color()
         {
-            self.prev = Some(frame);
+            self.prev = Some((index, frame));
             return Ok(None);
         }
         let roi = LumaRect {
@@ -215,29 +245,31 @@ impl CutReview {
         let p = self.threshold;
         if u128::from(delta.clipped_sad) * u128::from(p.denominator)
             >= u128::from(delta.denominator) * u128::from(p.numerator)
-            && let Entry::Vacant(entry) = self.by_pts.entry(frame.pts().value())
+            && let Entry::Vacant(entry) = self.by_pts.entry(index)
         {
             if self.proposals.len() >= 65_536 {
                 return Err(CutError::Budget);
             }
-            let local = frame.pts().value() - self.clip.source_in;
+            let local = index - self.clip.source_in;
             let sample = self
                 .origin
                 .first_sample(self.clip.source_time_base, local, self.rate)
                 .map_err(|_| CutError::Unknown)?;
-            let index = self.proposals.len();
+            let proposal_index = self.proposals.len();
             self.proposals.push(CutProposal {
                 edition: self.edition,
                 digest,
                 epoch,
                 delta,
+                previous_frame: previous_index,
+                current_frame: index,
                 sample,
                 threshold: p,
                 algorithm: "RF/LumaDeltaPlan/8bit-progressive/v1",
             });
-            entry.insert(index);
+            entry.insert(proposal_index);
         }
-        self.prev = Some(frame);
+        self.prev = Some((index, frame));
         Ok(Some(delta))
     }
 
@@ -248,7 +280,11 @@ impl CutReview {
     }
 
     fn check_current(&self, c: &ProjectController, epoch: u64) -> Result<(), CutError> {
-        if self.epoch != epoch
+        if self
+            .cancelled
+            .as_ref()
+            .is_some_and(|cancel| cancel.load(Ordering::Acquire))
+            || self.epoch != epoch
             || !self.baseline.matches(c)
             || self.owner != c.live().project_id
             || self.revision != c.live_revision()
@@ -274,7 +310,7 @@ impl CutReview {
         let mut cues = Vec::new();
         for &i in indices {
             let p = self.proposals.get(i).ok_or(CutError::Selection)?;
-            if !unique.insert(p.delta.current_pts.value()) {
+            if !unique.insert(p.current_frame) {
                 return Err(CutError::Selection);
             }
             cues.push(CueV1 {
@@ -289,16 +325,9 @@ impl CutReview {
                     source_digest: p.digest.to_string(),
                     revision: self.revision,
                     span: SourceRange::try_new(
-                        SourceFrame::new(p.delta.anchor_pts.value())
+                        SourceFrame::new(p.previous_frame).map_err(|_| CutError::Unknown)?,
+                        SourceFrame::new(p.current_frame.checked_add(1).ok_or(CutError::Unknown)?)
                             .map_err(|_| CutError::Unknown)?,
-                        SourceFrame::new(
-                            p.delta
-                                .current_pts
-                                .value()
-                                .checked_add(1)
-                                .ok_or(CutError::Unknown)?,
-                        )
-                        .map_err(|_| CutError::Unknown)?,
                     )
                     .map_err(|_| CutError::Unknown)?,
                     algorithm: format!(
