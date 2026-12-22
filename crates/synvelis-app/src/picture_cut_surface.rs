@@ -482,7 +482,7 @@ impl SynvelisApp {
     /// Start an owned native analysis of the current verified picture trim.
     /// The caller supplies the authorized media root. Media I/O and native
     /// decoding run on a detached non-RT worker; the ordinary projection pump
-    /// uses try_recv and admits only a completed result. Replacing the request,
+    /// uses `try_recv` and admits only a completed result. Replacing the request,
     /// changing the project or seeking retires the previous authority.
     ///
     /// # Errors
