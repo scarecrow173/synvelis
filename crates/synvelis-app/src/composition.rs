@@ -1425,9 +1425,18 @@ impl PluginStateCaptureComposition {
 
     fn reactivate_after_restore(
         &self,
-        handle: PluginHandle,
+        generation: u64,
+        endpoint: PluginStateEndpoint,
+        project: &Project,
         config: ProcessConfig,
     ) -> RestoreLifecycleResult<()> {
+        if self.restore_process_config(generation, endpoint, project) != Some(config) {
+            return Err((
+                ProjectEngineStateRestoreLifecycleStage::Activate,
+                HostError::InvalidHandle,
+            ));
+        }
+        let handle = endpoint.handle;
         let mut host = self.host.borrow_mut();
         host.execute(HostCommand::Activate { handle, config })
             .map_err(|error| (ProjectEngineStateRestoreLifecycleStage::Activate, error))?;
@@ -1517,15 +1526,7 @@ impl PluginStateCaptureComposition {
                 .and_then(|parameter_notice_count| {
                     self.reenumerate_after_restore(project, endpoint.processor)
                         .and_then(|parameter_enumeration| {
-                            if self.restore_process_config(generation, endpoint, project)
-                                != Some(config)
-                            {
-                                return Err((
-                                    ProjectEngineStateRestoreLifecycleStage::Activate,
-                                    HostError::InvalidHandle,
-                                ));
-                            }
-                            self.reactivate_after_restore(handle, config)
+                            self.reactivate_after_restore(generation, endpoint, project, config)
                                 .map(|()| (parameter_notice_count, parameter_enumeration))
                         })
                 });
@@ -2170,7 +2171,7 @@ fn restored_config(
         .get(&endpoint.processor)
         .and_then(|p| match &p.binding {
             ProcessorBinding::Resolved(r) => Some(r),
-            _ => None,
+            ProcessorBinding::Unresolved { .. } => None,
         });
     if let Some(config) = ranges
         .recheck(

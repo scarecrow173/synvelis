@@ -27,7 +27,10 @@ fn product(
     let instrument = descriptor_named(probe, TEST_INSTRUMENT);
     let root = scratch(&format!("{}-qualified-range-b{budget}", probe.format));
     fs::create_dir_all(root.join("media")).unwrap();
-    let mut app = SynvelisApp::new(BackendReport::available("gpui", "tim03-range"));
+    let mut app = SynvelisApp::new(BackendReport::available(
+        "gpui",
+        format!("tim03-range-{}", probe.format),
+    ));
     let processor = build_project(&mut app, &root, instrument.id);
     let mut declaration = boundary_declaration();
     declaration.consent = Some(DegradedConsent::grant(budget));
@@ -175,6 +178,27 @@ fn exercise_budget(
         }
         (b, other) => panic!("unexpected budget {b} outcome {other:?}"),
     };
+    reject_stale(&app, &c, processor, generation);
+    println!(
+        "SV127_CERTIFIED_RANGE format={} budget={budget} start={start} W=256 B=100 physical={} outcome={} generation={generation} stale_rejected=true",
+        probe.format,
+        if budget == 27 { "256" } else { "128+128" },
+        if budget == 27 {
+            "refused"
+        } else {
+            "degraded_at_128"
+        }
+    );
+}
+
+fn reject_stale(
+    app: &SynvelisApp,
+    c: &StatefulRoutingComposition,
+    processor: ProcessorId,
+    generation: u64,
+) {
+    let e = c.engine();
+    let project = app.workspace().session().project();
     let endpoint = e
         .plugin_state_handles(generation)
         .into_iter()
@@ -199,14 +223,4 @@ fn exercise_budget(
         c.restore_plugin_state_quiesced(generation + 1, endpoint, project, vec![]),
         Err(ruviform_plugin_host::HostError::InvalidHandle)
     ));
-    println!(
-        "SV127_CERTIFIED_RANGE format={} budget={budget} start={start} W=256 B=100 physical={} outcome={} generation={generation} stale_rejected=true",
-        probe.format,
-        if budget == 27 { "256" } else { "128+128" },
-        if budget == 27 {
-            "refused"
-        } else {
-            "degraded_at_128"
-        }
-    );
 }
