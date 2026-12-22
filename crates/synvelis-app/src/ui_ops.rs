@@ -7142,11 +7142,22 @@ impl SynvelisApp {
                             json!({"ok": true, "view_id": view_name, "job_key": key, "status": "in-flight"})
                         );
                         let lock = || ledger.lock().map_err(|_| internal("library job ledger lock poisoned"));
-                        if lock()?.is_in_flight(&key) {
-                            break 'admit in_flight();
-                        }
-                        // Preparation may read a provider or durable manifest. No ledger
-                        // lock, new job, terminal replacement or live ID reservation yet.
+                        // Recovery owns an earlier attempt, unlike a fresh submit.
+                        // Keep its historical invalidation contract: if the durable
+                        // manifest/provider cannot be recovered, remove the obsolete
+                        // recovery job rather than advertising it as still retryable.
+                        let recovery_token = if matches!(&action, LibraryAction::ImportRetry { .. }) {
+                            match lock()?.begin(key.clone(), LibraryJobKind::ImportRetry, inst, Some(id.to_tagged()), None) {
+                                LibraryJobBegin::Spawn { token, .. } => Some(token),
+                                LibraryJobBegin::InFlight => break 'admit in_flight(),
+                            }
+                        } else {
+                            if lock()?.is_in_flight(&key) {
+                                break 'admit in_flight();
+                            }
+                            None
+                        };
+                        // Do not hold the ledger lock during provider or manifest I/O.
                         let (kind, label, allow_full_object, prepared) = match &action {
                             LibraryAction::ImportSubmit {
                                 import_id, locator, expected_project_revision, allow_full_object, target,
@@ -7162,14 +7173,21 @@ impl SynvelisApp {
                             _ => unreachable!("only submit and retry enter import admission"),
                         };
                         let Ok((provider, intent)) = prepared else {
+                            if recovery_token.is_some() {
+                                lock()?.abort(&key);
+                            }
                             break 'admit rejected();
                         };
                         let (token, seed) = {
                             let mut ledger = lock()?;
-                            let LibraryJobBegin::Spawn { token, .. } = ledger.begin(
-                                key.clone(), kind, inst, Some(id.to_tagged()), Some(intent.clone()),
-                            ) else {
-                                break 'admit in_flight();
+                            let token = if let Some(token) = recovery_token {
+                                ledger.set_intent(&key, intent.clone());
+                                token
+                            } else {
+                                match ledger.begin(key.clone(), kind, inst, Some(id.to_tagged()), Some(intent.clone())) {
+                                    LibraryJobBegin::Spawn { token, .. } => token,
+                                    LibraryJobBegin::InFlight => break 'admit in_flight(),
+                                }
                             };
                             (token, ledger.alloc_band(session.controller().peek_raw_id()))
                         };
