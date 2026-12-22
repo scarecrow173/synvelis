@@ -71,9 +71,11 @@ fn frame(pts: i64, y: [u8; 4]) -> VideoFrame {
     f
 }
 
-pub(crate) fn fixture(backend: &'static str, candidates: u16) -> (SynvelisApp, Commits) {
-    let duration = (i64::from(candidates) + 1).max(8);
-    let digest = ContentDigest::sha256(b"controlled 2x2 planar cut-review fixture");
+pub(crate) fn controller_for_asset(
+    digest: ContentDigest,
+    stream_id: u32,
+    duration: i64,
+) -> ProjectController {
     let asset = AssetId::new(2);
     let source = SourceId::new(3);
     let mut p = Project::new(ProjectId::new(1), "picture review mount");
@@ -106,7 +108,7 @@ pub(crate) fn fixture(backend: &'static str, candidates: u16) -> (SynvelisApp, C
             items: vec![PictureItem::Clip(PictureRef {
                 asset_id: asset,
                 asset_digest: digest,
-                stream_id: 0,
+                stream_id,
                 source_time_base: clock,
                 source_in: 5,
                 duration,
@@ -118,6 +120,25 @@ pub(crate) fn fixture(backend: &'static str, candidates: u16) -> (SynvelisApp, C
     .unwrap()
     .accept(&mut c)
     .unwrap();
+    c
+}
+
+pub(crate) fn app_for_controller(
+    backend: &'static str,
+    c: ProjectController,
+) -> (SynvelisApp, Commits) {
+    let commits = Rc::default();
+    let mut app = SynvelisApp::new(BackendReport::available(backend, "picture-cuts".to_owned()));
+    *app.workspace_mut().session_mut() =
+        ProjectSession::with_engine(c, Box::new(ObserveCommits(Rc::clone(&commits))));
+    (app, commits)
+}
+
+pub(crate) fn fixture(backend: &'static str, candidates: u16) -> (SynvelisApp, Commits) {
+    let duration = (i64::from(candidates) + 1).max(8);
+    let digest = ContentDigest::sha256(b"controlled 2x2 planar cut-review fixture");
+    let c = controller_for_asset(digest, 0, duration);
+    let source = SourceId::new(3);
     let epoch = 7;
     let mut review = CutReview::begin(&c, source, epoch, 48000, CutThreshold::default()).unwrap();
     for i in 0..=candidates {
@@ -130,10 +151,7 @@ pub(crate) fn fixture(backend: &'static str, candidates: u16) -> (SynvelisApp, C
             .push(digest, epoch, Some(frame(5 + i64::from(i), y)))
             .unwrap();
     }
-    let commits = Rc::default();
-    let mut app = SynvelisApp::new(BackendReport::available(backend, "picture-cuts".to_owned()));
-    *app.workspace_mut().session_mut() =
-        ProjectSession::with_engine(c, Box::new(ObserveCommits(Rc::clone(&commits))));
+    let (mut app, commits) = app_for_controller(backend, c);
     app.install_picture_cut_review(review, epoch, 0..1_000_000)
         .unwrap();
     (app, commits)

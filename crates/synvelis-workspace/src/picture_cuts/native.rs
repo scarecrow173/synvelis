@@ -26,6 +26,8 @@ pub enum NativeCutError {
     Decode(MatroskaCfrError),
     /// EOF did not cover the complete half-open trim.
     Incomplete,
+    /// The app worker could not be started or disconnected without a result.
+    WorkerUnavailable,
     /// Invalid project basis, obsolete result or unsupported measurement.
     Review(CutError),
 }

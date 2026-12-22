@@ -1,7 +1,13 @@
 //! Product panel over one typed, already analyzed Workspace cut review.
-//! This is a UI/proposal boundary, not a decoder or playback integration.
+//! Native scans run detached from the app/session and enter only on completion.
 
-use std::{cell::RefCell, ops::Range, rc::Rc};
+use std::{
+    cell::RefCell,
+    ops::Range,
+    path::PathBuf,
+    rc::Rc,
+    sync::mpsc::{self, Receiver, TryRecvError},
+};
 
 use ruviform_ui::{
     WindowId,
@@ -9,9 +15,13 @@ use ruviform_ui::{
     view::{A11ySpec, ButtonSpec, ComponentSpec, ComponentVisualState, TableSelectionSpec},
 };
 use serde_json::{Value, json};
+use synvelis_project::SourceId;
 use synvelis_workspace::{
     ProjectSession,
-    picture_cuts::{CutCandidateKey, CutError, CutReview, CutReviewPage},
+    picture_cuts::{
+        CutCandidateKey, CutError, CutReview, CutReviewPage, CutThreshold, NativeCutCancellation,
+        NativeCutError, NativeCutResult,
+    },
 };
 
 use crate::{
@@ -98,12 +108,21 @@ struct Live {
     selected: Option<(CutCandidateKey, usize, u64)>,
 }
 
+struct NativeTask {
+    result: Receiver<Result<NativeCutResult, NativeCutError>>,
+    epoch: u64,
+    viewport: Range<i64>,
+}
+
 #[derive(Default)]
 pub(crate) struct PictureCutSurface {
     live: Option<Live>,
     mount: Option<Mount>,
     stamp: u64,
     spec: Option<Rc<ComponentSpec>>,
+    native_task: Option<NativeTask>,
+    native_cancel: Option<NativeCutCancellation>,
+    native_error: Option<NativeCutError>,
 }
 
 fn error(kind: &'static str, description: &'static str) -> ErrorBody {
@@ -226,8 +245,25 @@ impl Live {
     }
 }
 
+impl Drop for PictureCutSurface {
+    fn drop(&mut self) {
+        self.retire_native();
+    }
+}
+
 impl PictureCutSurface {
+    fn retire_native(&mut self) {
+        if let Some(cancel) = self.native_cancel.take() {
+            cancel.cancel();
+        }
+        self.native_task = None;
+    }
+
     pub(crate) fn clear(&mut self) {
+        if self.native_task.is_some() {
+            self.native_error = Some(NativeCutError::Cancelled);
+        }
+        self.retire_native();
         self.live = None;
         self.spec = None;
         // Preserve the stamp counter: no old rendered token can be reused.
@@ -255,6 +291,31 @@ impl PictureCutSurface {
         Ok(())
     }
 
+    fn poll_native(&mut self, session: &ProjectSession) {
+        let Some(task) = self.native_task.as_ref() else {
+            return;
+        };
+        let result = match task.result.try_recv() {
+            Ok(result) => result,
+            Err(TryRecvError::Empty) => return,
+            Err(TryRecvError::Disconnected) => Err(NativeCutError::WorkerUnavailable),
+        };
+        let Some(task) = self.native_task.take() else {
+            return;
+        };
+        let installed = result.and_then(|result| {
+            let review = result
+                .finish(session.controller(), task.epoch)
+                .map_err(NativeCutError::Review)?;
+            self.set(session, review, task.epoch, task.viewport)
+                .map_err(NativeCutError::Review)
+        });
+        if let Err(error) = installed {
+            self.retire_native();
+            self.native_error = Some(error);
+        }
+    }
+
     fn render(&mut self) {
         self.spec = self
             .mount
@@ -270,6 +331,7 @@ impl PictureCutSurface {
         session: &ProjectSession,
         owner: Option<(&str, u32)>,
     ) -> Option<Rc<ComponentSpec>> {
+        self.poll_native(session);
         if self
             .live
             .as_ref()
@@ -346,9 +408,63 @@ impl SynvelisApp {
         epoch: u64,
         viewport: Range<i64>,
     ) -> Result<(), CutError> {
-        self.picture_cut_surface
-            .get_mut()
-            .set(self.workspace.session(), review, epoch, viewport)
+        let surface = self.picture_cut_surface.get_mut();
+        surface.set(self.workspace.session(), review, epoch, viewport)?;
+        surface.retire_native();
+        surface.native_error = None;
+        Ok(())
+    }
+
+    /// Start an owned native analysis of the current verified picture trim.
+    /// The caller supplies the authorized media root. Media I/O and native
+    /// decoding run on a detached non-RT worker; the ordinary projection pump
+    /// uses try_recv and admits only a completed result. Replacing the request,
+    /// changing the project or seeking retires the previous authority.
+    ///
+    /// # Errors
+    /// Invalid review basis or viewport, or a worker could not be started.
+    pub fn start_native_picture_cut_review(
+        &mut self,
+        media_root: PathBuf,
+        source: SourceId,
+        epoch: u64,
+        rate: u32,
+        threshold: CutThreshold,
+        viewport: Range<i64>,
+    ) -> Result<(), NativeCutError> {
+        if viewport.is_empty() {
+            return Err(NativeCutError::Review(CutError::Unknown));
+        }
+        let request = self
+            .workspace
+            .session()
+            .prepare_native_picture_cuts(source, epoch, rate, threshold)
+            .map_err(NativeCutError::Review)?;
+        let surface = self.picture_cut_surface.get_mut();
+        surface.clear();
+        surface.native_error = None;
+        let cancel = request.cancellation();
+        let (tx, rx) = mpsc::channel();
+        let _worker = std::thread::Builder::new()
+            .name("picture-cut-review".to_owned())
+            .spawn(move || {
+                let _ = tx.send(request.run(&media_root));
+            })
+            .map_err(|_| NativeCutError::WorkerUnavailable)?;
+        surface.native_cancel = Some(cancel);
+        surface.native_task = Some(NativeTask {
+            result: rx,
+            epoch,
+            viewport,
+        });
+        Ok(())
+    }
+
+    /// Consume the most recent native refusal or interruption, if any.
+    /// Successful completion is represented by the installed review, never
+    /// by a fabricated empty page on failure.
+    pub fn take_native_picture_cut_error(&mut self) -> Option<NativeCutError> {
+        self.picture_cut_surface.get_mut().native_error.take()
     }
 
     /// Invalidates a prior typed input before its decoder/seek owner
