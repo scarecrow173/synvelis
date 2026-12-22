@@ -13,6 +13,9 @@
 //! runs on every candidate state, so a rejected command leaves the live
 //! project untouched.
 
+mod solo;
+pub use solo::{AudibleRoutes, SoloRoutingPolicy};
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
@@ -51,6 +54,9 @@ const MASTER_OUT_RAW: u128 = WELL_KNOWN_BASE + 5;
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RoutingModel {
+    /// Audition semantics. Old snapshots have no marker and keep their legacy dry paths.
+    #[serde(default, skip_serializing_if = "SoloRoutingPolicy::is_legacy")]
+    pub solo_policy: SoloRoutingPolicy,
     /// The single logical master bus (exactly one).
     pub master: BusId,
     /// Buses by ID (includes the master).
@@ -89,6 +95,7 @@ impl RoutingModel {
         let port_in = SemanticPortId::new(MASTER_IN_RAW);
         let port_out = SemanticPortId::new(MASTER_OUT_RAW);
         Self {
+            solo_policy: SoloRoutingPolicy::LegacyStripSet,
             master,
             buses: BTreeMap::from([(
                 master,
@@ -663,7 +670,14 @@ impl RoutingModel {
     /// the enabled strip graph, not a runtime PCM claim (SF-03 owns
     /// the runtime projection).
     ///
-    /// Policy (Issue #105): mute silences the strip's own audible
+    /// `solo_policy` determines whether a supplier's unrelated dry output may pass.
+    /// Use [`Self::audible_routes`] for a specific connection, not just its endpoints.
+    #[must_use]
+    pub fn audible_strips(&self, control: &ControlModel) -> BTreeSet<StripId> {
+        self.audible_routes(control).strips
+    }
+
+    /// Legacy policy (Issue #105): mute silences the strip's own audible
     /// output — every edge *out of* a muted strip stops carrying
     /// signal, including its send and sidechain supplies. When at
     /// least one strip is soloed, audible strips are those upstream
@@ -672,15 +686,14 @@ impl RoutingModel {
     /// sources stay audible; only the soloed contribution flows).
     /// Multiple solos union. A muted strip never becomes audible and
     /// never relays signal for others.
-    #[must_use]
-    pub fn audible_strips(&self, control: &ControlModel) -> BTreeSet<StripId> {
+    fn legacy_audible_strips(&self, control: &ControlModel) -> BTreeSet<StripId> {
         let muted: BTreeSet<StripId> = self
             .strips
             .keys()
             .filter(|s| self.strip_muted(control, **s))
             .copied()
             .collect();
-        let mut soloed: BTreeSet<StripId> = self
+        let soloed: BTreeSet<StripId> = self
             .strips
             .keys()
             .filter(|s| self.strip_soloed(control, **s))
@@ -700,9 +713,6 @@ impl RoutingModel {
                 .copied()
                 .collect();
         }
-        // A muted solo remains armed, but cannot admit its suppliers through
-        // unrelated outputs. Drop its seed only after the no-solo fallback.
-        soloed.retain(|strip| !muted.contains(strip));
         // Suppliers of a soloed strip are audible (a soloed bus plays
         // its content); strips downstream of a soloed strip are
         // audible only while they still feed the master.

@@ -485,6 +485,27 @@ impl<'p> AudibilityOracle<'p> {
     }
 }
 
+/// Enumerate every simple path ending at the master, independently of the
+/// production reachability algorithm. Include every suffix (a bus may itself
+/// be soloed or muted), and the zero-edge master path.
+fn master_paths(oracle: &AudibilityOracle<'_>) -> Vec<Vec<StripId>> {
+    let edges = oracle.edges(&BTreeSet::new());
+    let master = oracle.project.routing.buses[&oracle.project.routing.master].strip;
+    let mut todo = vec![vec![master]];
+    let mut found = Vec::new();
+    while let Some(path) = todo.pop() {
+        for (src, sinks) in &edges {
+            if !path.contains(src) && sinks.contains(&path[0]) {
+                let mut extended = vec![*src];
+                extended.extend_from_slice(&path);
+                todo.push(extended);
+            }
+        }
+        found.push(path);
+    }
+    found
+}
+
 /// Exhaustive mute×solo sweep: every persisted Boolean combination is
 /// applied to a cloned [`ControlModel`] and the SUT's
 /// `audible_strips` is compared against the oracle's independent
@@ -525,6 +546,10 @@ fn sweep_audibility(project: &Project, label: &str) {
     }
 
     let oracle = AudibilityOracle::new(project);
+    let mut legacy = project.routing.clone();
+    legacy.solo_policy = synvelis_project::routing::SoloRoutingPolicy::LegacyStripSet;
+    let paths = master_paths(&oracle);
+    let edges = oracle.edges(&BTreeSet::new());
     let combos = 1u64 << (2 * n);
     for mask in 0..combos {
         let mut control = project.control.clone();
@@ -534,12 +559,43 @@ fn sweep_audibility(project: &Project, label: &str) {
             control.targets.get_mut(&solo_ids[strip]).unwrap().base =
                 if (mask >> (n + i)) & 1 == 1 { 1.0 } else { 0.0 };
         }
-        let observed = project.routing.audible_strips(&control);
+        // The original oracle protects every v24-and-earlier mute × solo combination.
+        let observed = legacy.audible_strips(&control);
         let expected = oracle.audible(&control);
         assert_eq!(
             observed, expected,
             "{label}: audibility diverged at mute/solo mask {mask:016b}"
         );
+        let muted = oracle.muted_set(&control);
+        let soloed = oracle.soloed_set(&control);
+        let selected = if soloed.is_empty() {
+            None
+        } else {
+            Some(
+                paths
+                    .iter()
+                    .filter(|path| {
+                        path.iter().all(|s| !muted.contains(s))
+                            && path.iter().any(|s| soloed.contains(s))
+                    })
+                    .flat_map(|path| path.windows(2).map(|pair| (pair[0], pair[1])))
+                    .collect::<BTreeSet<_>>(),
+            )
+        };
+        let actual = project.routing.audible_routes(&control);
+        for (src, sinks) in &edges {
+            for dst in sinks {
+                let want = selected.as_ref().map_or_else(
+                    || !muted.contains(src) && !muted.contains(dst),
+                    |sel| sel.contains(&(*src, *dst)),
+                );
+                assert_eq!(
+                    actual.allows(*src, *dst),
+                    want,
+                    "{label}: {src}->{dst}, mask {mask:016b}"
+                );
+            }
+        }
     }
 }
 
