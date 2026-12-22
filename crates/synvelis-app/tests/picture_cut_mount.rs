@@ -17,7 +17,7 @@ use synvelis_app::{
 
 #[path = "common/picture_cut_review.rs"]
 mod picture_cut_review;
-use picture_cut_review::{Commits, app_for_controller, controller_for_asset, fixture};
+use picture_cut_review::{Commits, controller_for_asset, fixture, install_controller};
 
 const TABLE: &str = "picture.cut_candidates";
 const ADOPT: &str = "picture.cut_candidates.adopt";
@@ -238,72 +238,20 @@ fn old_page_row_cannot_be_reinterpreted_as_new_page_candidate() {
     assert_eq!(mounted.commits.borrow()[0].1, [493_840]);
 }
 
-// Same wire fixture as Workspace's native cut review. This is real mixed
-// PCM + two I420 tracks, and stream ordinal 1 resolves to TrackNumber 7.
-const NATIVE_MKV: &[u8] = &[
-    0x1a, 0x45, 0xdf, 0xa3, 0xa3, 0x42, 0x82, 0x88, 0x6d, 0x61, 0x74, 0x72, 0x6f, 0x73, 0x6b, 0x61,
-    0x42, 0x87, 0x81, 0x04, 0x42, 0x85, 0x81, 0x02, 0x42, 0x86, 0x81, 0x01, 0x42, 0xf7, 0x81, 0x01,
-    0x42, 0xf2, 0x81, 0x04, 0x42, 0xf3, 0x81, 0x08, 0x18, 0x53, 0x80, 0x67, 0x40, 0xe7, 0x15, 0x49,
-    0xa9, 0x66, 0x9b, 0x4d, 0x80, 0x87, 0x66, 0x69, 0x78, 0x74, 0x75, 0x72, 0x65, 0x57, 0x41, 0x87,
-    0x66, 0x69, 0x78, 0x74, 0x75, 0x72, 0x65, 0x2a, 0xd7, 0xb1, 0x83, 0x0f, 0x42, 0x40, 0x16, 0x54,
-    0xae, 0x6b, 0x40, 0x95, 0xae, 0xc8, 0xd7, 0x81, 0x02, 0x73, 0xc5, 0x81, 0x66, 0x83, 0x81, 0x01,
-    0x86, 0x8e, 0x56, 0x5f, 0x55, 0x4e, 0x43, 0x4f, 0x4d, 0x50, 0x52, 0x45, 0x53, 0x53, 0x45, 0x44,
-    0x23, 0xe3, 0x83, 0x84, 0x02, 0x62, 0x5a, 0x00, 0xe0, 0xa4, 0xb0, 0x81, 0x02, 0xba, 0x81, 0x02,
-    0x2e, 0xb5, 0x24, 0x84, 0x49, 0x34, 0x32, 0x30, 0x55, 0xb0, 0x90, 0x55, 0xb1, 0x81, 0x01, 0x55,
-    0xba, 0x81, 0x01, 0x55, 0xb9, 0x81, 0x02, 0x55, 0xbb, 0x81, 0x01, 0x9a, 0x81, 0x02, 0xae, 0xc9,
-    0xd7, 0x81, 0x07, 0x73, 0xc5, 0x82, 0x03, 0x85, 0x83, 0x81, 0x01, 0x86, 0x8e, 0x56, 0x5f, 0x55,
-    0x4e, 0x43, 0x4f, 0x4d, 0x50, 0x52, 0x45, 0x53, 0x53, 0x45, 0x44, 0x23, 0xe3, 0x83, 0x84, 0x02,
-    0x62, 0x5a, 0x00, 0xe0, 0xa4, 0xb0, 0x81, 0x02, 0xba, 0x81, 0x02, 0x2e, 0xb5, 0x24, 0x84, 0x49,
-    0x34, 0x32, 0x30, 0x55, 0xb0, 0x90, 0x55, 0xb1, 0x81, 0x01, 0x55, 0xba, 0x81, 0x01, 0x55, 0xb9,
-    0x81, 0x02, 0x55, 0xbb, 0x81, 0x01, 0x9a, 0x81, 0x02, 0x1f, 0x43, 0xb6, 0x75, 0xa7, 0xe7, 0x81,
-    0xc8, 0xa3, 0x8a, 0x82, 0x00, 0x00, 0x80, 0x63, 0x62, 0x61, 0x60, 0x80, 0x80, 0xa3, 0x8a, 0x87,
-    0x00, 0x00, 0x80, 0x14, 0x14, 0xe6, 0xe6, 0x80, 0x80, 0xa3, 0x8a, 0x87, 0x00, 0x28, 0x80, 0xe6,
-    0xe6, 0x14, 0x14, 0x80, 0x80,
-];
-
-fn mixed_native_mkv() -> Vec<u8> {
-    // Add real mono 48kHz PCM audio as TrackNumber 1 before both video
-    // tracks and one interleaved PCM block. The Project ordinal is still
-    // video-only and must select TrackNumber 7 (not ordinal + 1).
-    let mut bytes = NATIVE_MKV.to_vec();
-    let audio = [
-        0xae, 0xa8, 0xd7, 0x81, 0x01, 0x73, 0xc5, 0x81, 0x01, 0x83, 0x81, 0x02, 0x86, 0x8d, b'A',
-        b'_', b'P', b'C', b'M', b'/', b'I', b'N', b'T', b'/', b'L', b'I', b'T', 0xe1, 0x8d, 0xb5,
-        0x84, 0x47, 0x3b, 0x80, 0x00, 0x9f, 0x81, 0x01, 0x62, 0x64, 0x81, 0x10,
-    ];
-    let block = [0xa3, 0x86, 0x81, 0x00, 0x00, 0x80, 0x00, 0x00];
-    let tracks = bytes
-        .windows(6)
-        .position(|b| b == [0x16, 0x54, 0xae, 0x6b, 0x40, 0x95])
-        .unwrap();
-    bytes[tracks + 5] += u8::try_from(audio.len()).unwrap();
-    bytes.splice(tracks + 6..tracks + 6, audio);
-    let cluster = bytes
-        .windows(8)
-        .position(|b| b == [0x1f, 0x43, 0xb6, 0x75, 0xa7, 0xe7, 0x81, 0xc8])
-        .unwrap();
-    bytes[cluster + 4] += u8::try_from(block.len()).unwrap();
-    bytes.splice(cluster + 8..cluster + 8, block);
-    let segment = bytes
-        .windows(6)
-        .position(|b| b == [0x18, 0x53, 0x80, 0x67, 0x40, 0xe7])
-        .unwrap();
-    let encoded_size = 0x40e7_u16 + u16::try_from(audio.len() + block.len()).unwrap();
-    bytes[segment + 4..segment + 6].copy_from_slice(&encoded_size.to_be_bytes());
-    bytes
-}
+#[path = "../../synvelis-test-support/fixtures/native_cut_mkv.rs"]
+mod native_cut_mkv;
+use native_cut_mkv::mixed_native_mkv;
 
 #[test]
 fn native_worker_projects_real_pts_and_adopts_only_the_explicit_cue() {
-    use synvelis_project::{SourceId, snapshot::ContentDigest};
-    use synvelis_workspace::picture_cuts::CutThreshold;
+    use synvelis_project::snapshot::ContentDigest;
 
     let root = synvelis_test_support::test_tmp_dir()
         .join(format!("sv-app-native-cut-{}", std::process::id()));
     let bytes = mixed_native_mkv();
     let digest = ContentDigest::sha256(&bytes);
     let digest_string = digest.to_string();
-    let parent = root.join("blobs/sha256");
+    let parent = root.join("media/blobs/sha256");
     std::fs::create_dir_all(&parent).unwrap();
     std::fs::write(
         parent.join(digest_string.strip_prefix("sha256:").unwrap()),
@@ -311,19 +259,22 @@ fn native_worker_projects_real_pts_and_adopts_only_the_explicit_cue() {
     )
     .unwrap();
     let controller = controller_for_asset(digest, 1, 2);
-    let (mut app, commits) = app_for_controller("fake", controller);
-    app.start_native_picture_cut_review(
-        root.clone(),
-        SourceId::new(3),
-        7,
-        48000,
-        CutThreshold::default(),
-        0..10_000,
-    )
-    .unwrap();
-    // Seal the app and attach its production surface *without* ever opening
-    // the blob or installing a typed result on this test's owner thread.
+    let mut app = synvelis_app::SynvelisApp::new_with_local_bundle_imports(
+        ruviform_ui::BackendReport::available("fake", "picture-cuts".to_owned()),
+    );
+    app.project_new(root.to_str().unwrap(), Some("native picture review"))
+        .unwrap();
+    let commits = install_controller(&mut app, controller);
+    // The mounted user command, not a direct decoder/test call, starts the
+    // worker. No asset path, source identity, Cue or result crosses the wire.
     let mut mounted = Mounted::from_app(app, commits);
+    let window = mounted.window;
+    assert!(mounted.host.observe(&ComponentKey::from(TABLE)).is_none());
+    let analyze = mounted.invoke("picture.cut_candidates.analyze");
+    assert_eq!(
+        mounted.send(window, analyze, true).unwrap()["analyzing"],
+        true
+    );
     for _ in 0..500 {
         mounted.refresh();
         if mounted.host.observe(&ComponentKey::from(TABLE)).is_some() {
@@ -348,7 +299,6 @@ fn native_worker_projects_real_pts_and_adopts_only_the_explicit_cue() {
     assert!(mounted.host.observe(&ComponentKey::from(ADOPT)).is_none());
     assert!(mounted.commits.borrow().is_empty());
 
-    let window = mounted.window;
     let select = mounted.select(0);
     assert_eq!(mounted.send(window, select, true).unwrap()["selected"], 0);
     assert!(mounted.commits.borrow().is_empty());

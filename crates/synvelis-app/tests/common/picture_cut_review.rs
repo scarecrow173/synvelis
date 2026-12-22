@@ -123,15 +123,11 @@ pub(crate) fn controller_for_asset(
     c
 }
 
-pub(crate) fn app_for_controller(
-    backend: &'static str,
-    c: ProjectController,
-) -> (SynvelisApp, Commits) {
+pub(crate) fn install_controller(app: &mut SynvelisApp, c: ProjectController) -> Commits {
     let commits = Rc::default();
-    let mut app = SynvelisApp::new(BackendReport::available(backend, "picture-cuts".to_owned()));
     *app.workspace_mut().session_mut() =
         ProjectSession::with_engine(c, Box::new(ObserveCommits(Rc::clone(&commits))));
-    (app, commits)
+    commits
 }
 
 pub(crate) fn fixture(backend: &'static str, candidates: u16) -> (SynvelisApp, Commits) {
@@ -151,7 +147,8 @@ pub(crate) fn fixture(backend: &'static str, candidates: u16) -> (SynvelisApp, C
             .push(digest, epoch, Some(frame(5 + i64::from(i), y)))
             .unwrap();
     }
-    let (mut app, commits) = app_for_controller(backend, c);
+    let mut app = SynvelisApp::new(BackendReport::available(backend, "picture-cuts".to_owned()));
+    let commits = install_controller(&mut app, c);
     app.install_picture_cut_review(review, epoch, 0..1_000_000)
         .unwrap();
     (app, commits)
