@@ -111,3 +111,42 @@ jobs:
           trap 'rm -f .cargo/config.toml; rmdir .cargo' EXIT
           printf '[net]\noffline = true\n' > .cargo/config.toml
           mise run verify-pr-fast
+
+  native-cut-gpui:
+    if: ${{ github.event.pull_request.draft && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'dot-qa/syn1064-native-cut-gpui' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Check out the immutable production PR revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 8ca6cc84a35df6fe54424fd88d331876a9ec6fc3
+          persist-credentials: false
+          lfs: false
+      - name: Confirm checkout
+        run: test "$(git rev-parse HEAD)" = 8ca6cc84a35df6fe54424fd88d331876a9ec6fc3
+      - uses: scarecrow173/actions/actions/setup-ci-toolchain@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          tools: rust node sccache
+          cache_save: 'false'
+          mise_version: '2026.12.13'
+      - uses: scarecrow173/actions/actions/ruviform-dep-access@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          verify_lockfile: 'true'
+      - uses: scarecrow173/actions/actions/setup-gpui-linux-deps@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          profile: build
+      - run: sudo apt-get install --yes --no-install-recommends libasound2-dev
+      - uses: scarecrow173/actions/actions/compiler-cache@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          namespace: synvelis-v1-Linux
+          mode: read-only
+      - name: Require both real Matroska and typed GPUI pointer-to-Cue-and-Undo proofs
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --locked --profile ci -p synvelis-app --features gpui-test,uitest --test product_headless picture_cut:: -- --test-threads=1 | tee "$RUNNER_TEMP/cut-gpui.log"
+          grep -F 'gpui_starts_native_cut_scan_and_adopts_the_drawn_second_frame_on_click ... ok' "$RUNNER_TEMP/cut-gpui.log"
+          grep -F 'gpui_picture_cut_paints_exact_pts_and_only_pointer_adoption_creates_a_cue ... ok' "$RUNNER_TEMP/cut-gpui.log"
+          grep -F '2 passed; 0 failed; 0 ignored' "$RUNNER_TEMP/cut-gpui.log"
+          git diff --exit-code -- Cargo.lock
