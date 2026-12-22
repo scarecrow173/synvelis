@@ -6,7 +6,9 @@ use ruviform_dsp::{HoldCoordinate, HoldStream, UniformHoldV1};
 
 use ruviform_media_core::{MediaTime, TimeBase};
 
-use super::{AutomationTimeScope, BeatPoint, ControlPosition, SourceKind, ValueKind, eval_inner};
+use super::{
+    AutomationTimeScope, BeatPoint, ControlPosition, LfoShape, SourceKind, ValueKind, eval_inner,
+};
 use crate::{
     Error, ModulationAssignmentId, ParameterTargetId, Project, ProjectController, ProjectId,
     ProjectRevision, SessionFrame, SessionRange,
@@ -15,7 +17,7 @@ use crate::{
 /// Maximum frames (and therefore samples) in a single preview.
 pub const MAX_BAKE_PREVIEW_POINTS: usize = 65_536;
 
-/// One preview of a macro, step sequence or authored `RandomHoldV1` assignment.
+/// One preview of a macro, step sequence, square LFO or authored `RandomHoldV1` assignment.
 ///
 /// Frames are relative to the project's media-time zero at the requested rate.
 /// The scope is internal, continuous, project-musical targets. The named
@@ -142,7 +144,7 @@ pub enum BakePreviewError {
     UnsupportedAssignment,
     /// This source kind is not yet supported.
     UnsupportedSource,
-    /// The evaluator's lossy source position changed a step value.
+    /// The evaluator's lossy source position changed a step-sequence or square-LFO level.
     StepPrecision {
         /// First sample whose step value could not be certified.
         frame: SessionFrame,
@@ -296,16 +298,16 @@ impl BakePreviewIntent {
                 &mut visiting,
             )?;
             if law.is_none()
-                && let SourceKind::StepSeq { values, step } = source
+                && !exact_stepped_sample_matches(
+                    source,
+                    beat,
+                    evaluation
+                        .contributions
+                        .first()
+                        .map(|contribution| contribution.raw),
+                )
             {
-                let exact = exact_step_value(beat, *step, values);
-                if evaluation
-                    .contributions
-                    .first()
-                    .is_none_or(|actual| Some(actual.raw.to_bits()) != exact.map(f64::to_bits))
-                {
-                    return Err(BakePreviewError::StepPrecision { frame });
-                }
+                return Err(BakePreviewError::StepPrecision { frame });
             }
             if !evaluation.reference.is_finite() || !evaluation.raw_total.is_finite() {
                 return Err(
@@ -369,7 +371,15 @@ impl BakePreviewIntent {
         if !matches!(
             source,
             SourceKind::Macro { .. } | SourceKind::StepSeq { .. }
-        ) && (audition || !matches!(source, SourceKind::RandomHoldV1 { .. }))
+        ) && (audition
+            || !matches!(
+                source,
+                SourceKind::RandomHoldV1 { .. }
+                    | SourceKind::Lfo {
+                        shape: LfoShape::Square,
+                        ..
+                    }
+            ))
         {
             return Err(BakePreviewError::UnsupportedSource);
         }
@@ -384,6 +394,39 @@ fn check_cancelled(cancelled: &mut impl FnMut() -> bool) -> Result<(), BakePrevi
     } else {
         Ok(())
     }
+}
+
+// Verify discontinuous signals against the exact project beat without
+// substituting new values into the control evaluator or inventing interpolation.
+fn exact_stepped_sample_matches(source: &SourceKind, beat: BeatPoint, actual: Option<f64>) -> bool {
+    let expected = match source {
+        SourceKind::StepSeq { values, step } => exact_step_value(beat, *step, values),
+        SourceKind::Lfo {
+            rate,
+            shape: LfoShape::Square,
+            bipolar,
+        } => {
+            // The period was validated in source(). All factors are i64 × u32,
+            // including the doubled remainder, well within i128.
+            let position = i128::from(beat.num()) * i128::from(rate.den());
+            let period = i128::from(rate.num()) * i128::from(beat.den());
+            if period <= 0 {
+                return false;
+            }
+            let high = position.rem_euclid(period) * 2 < period;
+            Some(if high {
+                1.0
+            } else if *bipolar {
+                -1.0
+            } else {
+                0.0
+            })
+        }
+        _ => return true,
+    };
+    actual
+        .zip(expected)
+        .is_some_and(|(evaluated, exact)| evaluated.to_bits() == exact.to_bits())
 }
 
 // Only certifies the StepSeq discontinuity against the rational beat grid.

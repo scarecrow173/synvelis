@@ -894,6 +894,7 @@ set -- ${TEST_TMP_ARGS[@]+"${TEST_TMP_ARGS[@]}"}
 selection=$(cargo test --locked -p synvelis-app --features gpui-offscreen-test --test product_headless -- offscreen:: --list)
 printf '%s\n' "$selection" | grep -Fx 'offscreen::two_product_windows_draw_for_each_theme_density_and_viewport: test' >/dev/null
 printf '%s\n' "$selection" | grep -Fx 'offscreen::live_transport_motion_changes_the_visible_deck_without_remount: test' >/dev/null
+printf '%s\n' "$selection" | grep -Fx 'offscreen::real_avi_reaches_the_product_picture_tab_from_the_project_blob_store: test' >/dev/null
 printf '%s\n' "$selection" | grep -Fx 'offscreen::user_theme_commands_apply_to_both_fixed_mounts_and_persist_without_touching_transport: test' >/dev/null
 cargo test --locked -p synvelis-app --features gpui-offscreen-test --test product_headless -- --include-ignored --test-threads=1 ${1+"$@"}
 '''

@@ -1262,6 +1262,50 @@ fn tim03_node_degraded_consented_boundary() {
     )));
 }
 
+#[test]
+fn tim03_node_degraded_refuses_seek_28_frames_beyond_a_27_frame_budget() {
+    let hosted = host_plugin(128, 512, DeliveryPolicy::Degraded, 27);
+    let (graph, proc, srcs) = build_graph(&hosted.attached);
+    let node = hosted.attached.node;
+    let mut control = hosted.attached.control;
+    let mut drive = Drive::new(&graph, node, proc, srcs);
+    control.request(TransportCommand::Play, 0).unwrap();
+    control
+        .request(TransportCommand::Seek(t(1000)), 100)
+        .unwrap();
+    drive.process(256);
+
+    let log = hosted.log.lock().unwrap();
+    assert_eq!(
+        log.len(),
+        1,
+        "no illegal 100-frame call or out-of-budget 128-frame split"
+    );
+    let hit = log.hit(0);
+    assert_eq!(hit.frames, 256);
+    assert!(hit.playing);
+    assert_eq!(hit.position, 0, "the original playing position survives");
+    let reports = control.drain_reports();
+    let mut rejected = 0;
+    for report in &reports {
+        if let NodeReport::Receipt(r) = report
+            && r.requested_frame.frame() == 100
+        {
+            assert!(r.applied_frame.is_none());
+            assert!(r.degradation.is_none());
+            assert_ne!(r.status, ApplyStatus::Applied);
+            if r.status == ApplyStatus::Rejected {
+                assert_eq!(r.reason, Some(RejectReason::DeferralExceeded));
+                rejected += 1;
+            }
+        }
+    }
+    assert_eq!(
+        rejected, 1,
+        "the refused seek must have one terminal rejection"
+    );
+}
+
 /// Param event inside a loop: delivered exactly once per loop
 /// occurrence, each at the verified process-start-relative offset —
 /// the wrap boundary never produces an illegal call.

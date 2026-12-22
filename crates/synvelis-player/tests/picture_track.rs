@@ -10,61 +10,9 @@ use synvelis_project::{
     },
     snapshot::ContentDigest,
 };
-fn riff(tag: [u8; 4], v: &[u8]) -> Vec<u8> {
-    let mut b = Vec::from(tag);
-    b.extend(u32::try_from(v.len()).unwrap().to_le_bytes());
-    b.extend(v);
-    if !v.len().is_multiple_of(2) {
-        b.push(0);
-    }
-    b
-}
-fn list(kind: [u8; 4], chunks: Vec<Vec<u8>>) -> Vec<u8> {
-    let mut body = Vec::from(kind);
-    body.extend(chunks.into_iter().flatten());
-    riff(*b"LIST", &body)
-}
-fn words(fields: &[(usize, u32)]) -> [u8; 56] {
-    let mut b = [0; 56];
-    for &(i, value) in fields {
-        b[i..i + 4].copy_from_slice(&value.to_le_bytes());
-    }
-    b
-}
+use synvelis_test_support::picture_avi::{riff, video_avi};
 fn avi() -> Vec<u8> {
     video_avi(1, 25, 4, 40_000, [0; 4])
-}
-fn video_avi(scale: u32, rate: u32, count: u8, micros: u32, encoding: [u8; 4]) -> Vec<u8> {
-    // Uncompressed 2x2 DIBs unless explicitly asking for an unsupported codec. Both raster rows have identical pixels;
-    // blue and green are independent markers, red increments every frame.
-    let head = words(&[
-        (0, micros),
-        (16, u32::from(count)),
-        (24, 1),
-        (32, 2),
-        (36, 2),
-    ]);
-    let mut stream = words(&[(20, scale), (24, rate), (32, u32::from(count))]);
-    stream[0..4].copy_from_slice(b"vids");
-    let mut dib = words(&[(0, 40), (4, 2), (8, 2), (12, (24 << 16) | 1), (20, 16)]);
-    dib[16..20].copy_from_slice(&encoding);
-    let hdrl = list(
-        *b"hdrl",
-        vec![
-            riff(*b"avih", &head),
-            list(
-                *b"strl",
-                vec![riff(*b"strh", &stream), riff(*b"strf", &dib[..40])],
-            ),
-        ],
-    );
-    let frames = (21..21 + count)
-        .map(|red| riff(*b"00db", &[3, 7, red, 3, 7, red, 0, 0].repeat(2)))
-        .collect();
-    riff(
-        *b"RIFF",
-        &[b"AVI ".to_vec(), hdrl, list(*b"movi", frames)].concat(),
-    )
 }
 fn indexed_avi() -> Vec<u8> {
     let source = avi();

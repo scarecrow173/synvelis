@@ -146,6 +146,70 @@ fn manifest_row(app: &mut SynvelisApp, import_id: u64) -> Option<Value> {
 }
 
 #[test]
+fn rejected_and_duplicate_imports_preserve_id_watermark_and_terminal_receipts() {
+    let gate = Gate::new();
+    let (mut app, dir) = app_with_publisher_arcs(
+        "admission",
+        Arc::new(GatePublisher::new(gate.clone())),
+        vec![Arc::new(FakeProvider::new(1, true, true, true))],
+    );
+    let view = open_view(&mut app);
+    select_provider(&mut app, &view);
+    let watermark = |app: &SynvelisApp| {
+        app.workspace()
+            .session()
+            .controller()
+            .snapshot_id_watermark()
+    };
+    let before = watermark(&app);
+    targeted_retry(&mut app, &view, 900);
+    assert_eq!(
+        common::library::proj(&mut app, &view)["state"]["import"]["reason"],
+        "manifest-missing"
+    );
+    assert!(job(&mut app, &import_key(900)).is_none());
+    assert_eq!(watermark(&app), before);
+
+    submit(&mut app, &view, 901);
+    wait_stage(&mut app, &import_key(901), "materializing");
+    let accepted_width = watermark(&app) - before;
+    assert!(accepted_width > 0);
+    for action in [
+        json!({"action":"import.submit","import_id":901,"locator":"loc-a"}),
+        json!({"action":"import.retry","import_id":901}),
+    ] {
+        assert_eq!(action_json(&mut app, &view, action)["status"], "in-flight");
+    }
+    assert_eq!(watermark(&app), before + accepted_width);
+    gate.open();
+    let receipt = wait_job(&mut app, &import_key(901));
+    assert_eq!(receipt["terminal"]["kind"], "committed-live");
+    let committed = watermark(&app);
+    let counts = project_import_counts(&app);
+    action_json(
+        &mut app,
+        &view,
+        json!({"action":"import.submit","import_id":901,"locator":""}),
+    );
+    assert_eq!(
+        common::library::proj(&mut app, &view)["state"]["fault"]["reason"],
+        "malformed"
+    );
+    assert_eq!(job(&mut app, &import_key(901)).as_ref(), Some(&receipt));
+    assert_eq!(watermark(&app), committed);
+    assert_eq!(project_import_counts(&app), counts);
+
+    // Duplicate requests must not silently consume *future* reservation bands.
+    submit(&mut app, &view, 902);
+    assert_eq!(watermark(&app), committed + accepted_width);
+    assert_eq!(
+        wait_job(&mut app, &import_key(902))["terminal"]["kind"],
+        "committed-live"
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
 fn publish_interruption_targeted_retry_recovers_once_without_repin() {
     let gate = Gate::new();
     let provider = Arc::new(FakeProvider::new(1, true, true, true));

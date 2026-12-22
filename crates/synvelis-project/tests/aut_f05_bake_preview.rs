@@ -375,12 +375,93 @@ fn bake_never_silently_drops_other_enabled_assignments() {
 }
 
 #[test]
+fn square_lfo_bake_preview_checks_half_open_levels_without_editing_or_admitting_audition() {
+    // At 120 BPM and four frames/second every frame advances one half beat.
+    // A two-beat period gives two high samples followed by two low samples.
+    for (bipolar, low) in [(true, 0.25_f64), (false, 0.5)] {
+        let (c, intent) = fixture(
+            project(),
+            SourceKind::Lfo {
+                rate: bp(2, 1),
+                shape: LfoShape::Square,
+                bipolar,
+            },
+            0.5,
+            0.25,
+        );
+        let intent = BakePreviewIntent {
+            sample_rate: 4,
+            frames: span(1, 7),
+            max_points: 6,
+            ..intent
+        };
+        let before = c.live().clone();
+        let history: Vec<_> = c.history_states().cloned().collect();
+        let watermark = c.snapshot_id_watermark();
+        let preview = intent.preview(&c, || false).unwrap();
+        assert_eq!(
+            references_and_values(&preview),
+            [0.75, low, low, 0.75, 0.75, low].map(|level| (0.5_f64.to_bits(), level.to_bits()))
+        );
+        for (start, end, expected) in [
+            (4, 7, &preview.samples()[3..]),
+            (1, 4, &preview.samples()[..3]),
+        ] {
+            assert_eq!(
+                BakePreviewIntent {
+                    frames: span(start, end),
+                    ..intent
+                }
+                .preview(&c, || false)
+                .unwrap()
+                .samples(),
+                expected
+            );
+        }
+        assert_eq!(
+            intent.audition_uniform_hold_v1(&c, hold_preset(0), || false),
+            Err(BakePreviewError::UnsupportedSource)
+        );
+        assert_eq!(c.live(), &before);
+        assert_eq!(c.live_revision(), intent.revision);
+        assert_eq!(c.history_states().cloned().collect::<Vec<_>>(), history);
+        assert_eq!(c.snapshot_id_watermark(), watermark);
+    }
+}
+
+#[test]
+fn square_lfo_bake_rejects_a_float_cycle_boundary_instead_of_returning_partial_samples() {
+    let (c, intent) = fixture(
+        project(),
+        SourceKind::Lfo {
+            rate: bp(1, 10),
+            shape: LfoShape::Square,
+            bipolar: true,
+        },
+        0.5,
+        0.25,
+    );
+    // Frame 7200 is exactly beat 3/10 at 48 kHz/120 BPM. The authored square
+    // starts its third new cycle here, but binary64 (0.3 / 0.1) is below 3.
+    let intent = BakePreviewIntent {
+        frames: span(7199, 7201),
+        ..intent
+    };
+    assert_eq!(
+        intent.preview(&c, || false),
+        Err(BakePreviewError::StepPrecision {
+            frame: SessionFrame::new(7200).unwrap(),
+        })
+    );
+}
+
+#[test]
 fn bake_declines_unsupported_sources_and_wrong_target_instead_of_falling_back() {
     let (c, intent) = fixture(
         project(),
         SourceKind::Lfo {
             rate: bp(1, 1),
-            shape: LfoShape::Square,
+            shape: LfoShape::Sine,
             bipolar: true,
         },
         0.25,

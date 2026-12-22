@@ -25,6 +25,7 @@ ruviform-audio-core.workspace = true
 ruviform-audio-plugin-bridge.workspace = true
 ruviform-media-core.workspace = true
 ruviform-media-reader.workspace = true
+ruviform-video-core = { git = "https://github.com/scarecrow173/ruviform.git" }
 ruviform-plugin-core.workspace = true
 # SV176 (synvelis#176): the product PluginDock panel model drives the
 # driver-neutral `editor_session` state machine (`PluginEditorSessions`
@@ -48,13 +49,13 @@ synvelis-theme = { workspace = true, optional = true }
 keyring.workspace = true
 
 [dev-dependencies]
+# Per-thread measurement only for tests/obs_noninterference.rs.
+allocation-counter = "=0.8.1"
 synvelis-test-support.workspace = true
 stats_alloc = "0.1"
 # Enables the player crate's feature-gated controlled binding replay seam
 # only for test builds. The feature is absent from production builds.
 synvelis-player = { path = "../synvelis-player", features = ["binding-replay-test"] }
-# Controlled typed Y-prime review fixture, no product decode edge.
-ruviform-video-core = { git = "https://github.com/scarecrow173/ruviform.git" }
 ruviform-ui-test.workspace = true
 # synvelis#176 slice S1 — `tests/plugin_dock_probe.rs` runs the upstream
 # `rf631.plugin-dock` HEADLESS_MATRIX via `ruviform-plugin-dock-test`,
