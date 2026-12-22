@@ -705,8 +705,8 @@ impl ScriptAnalyzer for LuauPortAnalyzer {
                 // Prefix = identifier chars immediately before cursor.
                 let before = &text[..cursor.byte_offset];
                 let prefix_start = before
-                    .rfind(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
-                    .map_or(0, |i| i + 1);
+                    .trim_end_matches(|c: char| c.is_ascii_alphanumeric() || c == '_')
+                    .len();
                 let prefix = &before[prefix_start..];
                 functions
                     .iter()

@@ -494,6 +494,38 @@ fn luau_adapter_completion_lists_only_public_apis() {
 }
 
 #[test]
+fn completion_preserves_a_multibyte_delimiter_at_the_cursor() {
+    let registry = registry_with_luau();
+    for (source, start_column, end_column) in [
+        ("-- テスト\n　synvelisPl", 3, 13),
+        ("-- test\n　", 3, 3),
+        ("-- test\n🎵synvelisPl", 4, 14),
+        ("-- test\nsynvelisPl", 0, 10),
+    ] {
+        let result = analyze_with_injection(
+            &registry,
+            luau_source(source, 9),
+            &injection(),
+            wanted(None, true),
+            Some(synvelis_script::Cursor {
+                byte_offset: source.len(),
+            }),
+        )
+        .unwrap();
+        let candidates = result.completions.unwrap();
+        let play = candidates
+            .iter()
+            .find(|c| c.label == "synvelisPlay")
+            .unwrap();
+        assert_eq!(play.replace_range.start.line, 1);
+        assert_eq!(play.replace_range.end.line, 1);
+        assert_eq!(play.replace_range.start.column, start_column);
+        assert_eq!(play.replace_range.end.column, end_column);
+        assert_eq!(play.source_revision, SourceRevision(9));
+    }
+}
+
+#[test]
 fn luau_adapter_rejects_invalid_requests() {
     let analyzer = LuauPortAnalyzer::new();
     // Language mismatch.
