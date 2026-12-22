@@ -111,3 +111,38 @@ jobs:
           trap 'rm -f .cargo/config.toml; rmdir .cargo' EXIT
           printf '[net]\noffline = true\n' > .cargo/config.toml
           mise run verify-pr-fast
+
+  catalog-abi-only:
+    if: ${{ github.event.pull_request.draft && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'dot-qa/syn1263-catalog-abi' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Check out exact production PR revision, not the QA workflow
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 1b8cf83b3ef8dae87cda858a1ee7c5dde412b16f
+          persist-credentials: false
+          lfs: false
+      - name: Confirm the product revision
+        run: test "$(git rev-parse HEAD)" = 1b8cf83b3ef8dae87cda858a1ee7c5dde412b16f
+      - uses: scarecrow173/actions/actions/setup-ci-toolchain@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          tools: rust node sccache
+          cache_save: 'false'
+          mise_version: '2026.12.13'
+      - uses: scarecrow173/actions/actions/ruviform-dep-access@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          verify_lockfile: 'true'
+      - uses: scarecrow173/actions/actions/setup-gpui-linux-deps@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          profile: build
+      - run: sudo apt-get install --yes --no-install-recommends libasound2-dev
+      - uses: scarecrow173/actions/actions/compiler-cache@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          namespace: synvelis-v1-Linux
+          mode: read-only
+      - name: Exercise real scan cancellation and confirmation through both catalog owners
+        run: |
+          mise run test-plugin-catalog-real-abi
+          node -e "const r = require('./evidence/sv1047/plugin-catalog-real-abi.json'); console.log(r.platform, r.ruviform_revision, r.test_counts); if (r.platform !== 'linux' || r.test_counts.total.passed !== 8) process.exit(1);"
+          git diff --exit-code -- Cargo.lock
