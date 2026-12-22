@@ -5,7 +5,6 @@
 //! callback path の allocation/drop が増えないこと、sentinel が sink に出ない
 //! ことを検証する。GUI・physical device・real plugin の証拠ではない。
 
-use std::alloc::System;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -22,7 +21,6 @@ use ruviform_audio_test::clock::{
 };
 use ruviform_audio_test::pcm::{PcmFixture, PcmPattern, PcmScenario, PcmSegment};
 use ruviform_observability::logging::{LogFormat, SinkKind, build_logging};
-use stats_alloc::{INSTRUMENTED_SYSTEM, Region, StatsAlloc};
 use synvelis_app::logging::{LogSettings, to_logging_config};
 use synvelis_project::{
     CaptureStreamId, ClockEpochId, Command, CounterIdGenerator, DirectoryBundleStore, LaneId,
@@ -37,9 +35,6 @@ use synvelis_recording::{
 
 #[path = "common/obs_cases.rs"]
 mod obs_cases;
-
-#[global_allocator]
-static ALLOC: &StatsAlloc<System> = &INSTRUMENTED_SYSTEM;
 
 const RATE: u32 = 48_000;
 const STOP_TICK: i64 = 200;
@@ -520,17 +515,18 @@ struct AllocCounts {
     deallocations: usize,
 }
 
+// A sink can allocate concurrently. Only the thread synchronously pumping
+// the scripted callback belongs to the RT observation. Preserve independent
+// allocation and release counts, including an object allocated before entry.
 fn measure_callback<T>(f: impl FnOnce() -> T) -> (T, AllocCounts) {
-    let region = Region::new(ALLOC);
-    let value = f();
-    let change = region.change();
-    (
-        value,
-        AllocCounts {
-            allocations: change.allocations,
-            deallocations: change.deallocations,
-        },
-    )
+    let mut value = None;
+    let info = allocation_counter::measure(|| value = Some(f()));
+    let released = i128::from(info.count_total) - i128::from(info.count_current);
+    let counts = AllocCounts {
+        allocations: usize::try_from(info.count_total).expect("allocation count fits usize"),
+        deallocations: usize::try_from(released).expect("deallocation count fits usize"),
+    };
+    (value.expect("measured callback ran"), counts)
 }
 
 #[test]
