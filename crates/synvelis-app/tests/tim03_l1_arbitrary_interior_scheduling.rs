@@ -8,6 +8,8 @@
 mod certified_range_cases;
 #[path = "common/tim03_certified_range_probe.rs"]
 mod certified_range_probe;
+#[path = "common/tim03_certified_range_restore.rs"]
+mod certified_range_restore;
 mod common;
 
 use std::env;
@@ -987,6 +989,7 @@ fn exercise_format(probe: &FixtureProbe, runner_env: &str, runner_stem: &str) {
     let (_runner_size, runner_sha256) = file_facts(&runner_path);
     assert_eq!(staged_sha256, probe.sha256);
     certified_range_cases::exercise(probe, &runner);
+    certified_range_restore::exercise(probe, &runner);
     let mut rows = Vec::new();
     for block_frames in [100_usize, 128, 256] {
         rows.extend(exercise_geometry(probe, &runner, block_frames));

@@ -13,8 +13,8 @@ use ruviform_audio_core::{PlanarBufferView, PlanarBufferViewMut, SampleRate};
 use ruviform_media_core::{BeatPosition, MediaTime, MusicalTimeInfo, TimeBase, TransportStatus};
 use ruviform_plugin_core::{
     EventList, FrameRingCallObservation, FrameRingCompletionObservation,
-    FrameRingOutputObservation, HostInput, HostOutput, PluginArtifactIdentity, PluginHostMode,
-    ProcessConfig, ProcessResult, TransportInfo,
+    FrameRingOutputObservation, HostInput, HostOutput, PluginArtifactIdentity, PluginDescriptor,
+    PluginHostMode, PluginProvenance, ProcessConfig, ProcessResult, TransportInfo,
 };
 use ruviform_plugin_host::{
     PluginEndpoint, PluginHandle, PluginHost, ProcessOutcomeProvenance, ProcessOutcomeSubstitution,
@@ -29,6 +29,19 @@ const LOOKAHEAD: u32 = 2;
 const LATENCY: u64 = (LOOKAHEAD * MAX) as u64;
 const REVISION: u64 = 0;
 const CLICK: f32 = 0.5;
+
+#[derive(Clone, Copy)]
+enum Signal {
+    // Closed-form click on the last frame of each measured call.
+    Instrument,
+    // Exact dyadic and signed, unique in this sweep (125248 frames).
+    // Swapping stereo, dropping a frame or replaying an adjacent frame fails.
+    StereoIdentity,
+}
+
+fn stereo_marker(frame: u64) -> f32 {
+    f32::from_bits(0x3e80_0000 + u32::try_from(frame).unwrap())
+}
 
 /// At 48 kHz and 2812.5 BPM one beat is exactly 1024 samples. A
 /// position of (1024 - n + 1)/1024 beat therefore makes the ONLY click
@@ -82,10 +95,18 @@ fn drive(
     transport: Option<TransportInfo>,
     cursor: u64,
     oracle: &[f32],
+    signal: Signal,
 ) -> (FrameRingCallObservation, u64) {
     let n = usize::try_from(frames).unwrap();
-    let silent = vec![0.0; n];
-    let channels: [&[f32]; 2] = [&silent, &silent];
+    let mut left_in = vec![0.0; n];
+    let mut right_in = vec![0.0; n];
+    if matches!(signal, Signal::StereoIdentity) {
+        for (i, (l, r)) in left_in.iter_mut().zip(&mut right_in).enumerate() {
+            *l = stereo_marker(cursor + i as u64);
+            *r = -*l;
+        }
+    }
+    let channels: [&[f32]; 2] = [&left_in, &right_in];
     let input = PlanarBufferView::new(&channels).unwrap();
     let (mut left, mut right) = (vec![f32::NAN; n], vec![f32::NAN; n]);
     let mut outputs: [&mut [f32]; 2] = [&mut left, &mut right];
@@ -133,14 +154,21 @@ fn drive(
     );
     let first = usize::try_from(start).unwrap();
     let mut clicks = 0;
-    for ((l, r), want) in left.iter().zip(&right).zip(&oracle[first..first + n]) {
+    for (i, (l, r)) in left.iter().zip(&right).enumerate() {
+        let (want_l, want_r) = match signal {
+            Signal::Instrument => (oracle[first + i], oracle[first + i]),
+            Signal::StereoIdentity => (
+                stereo_marker(start + i as u64),
+                -stereo_marker(start + i as u64),
+            ),
+        };
         assert_eq!(
             (l.to_bits(), r.to_bits()),
-            (want.to_bits(), want.to_bits()),
+            (want_l.to_bits(), want_r.to_bits()),
             "stereo PCM mismatch in source [{first}, {})",
             first + n
         );
-        clicks += u64::from(*want != 0.0);
+        clicks += u64::from(matches!(signal, Signal::Instrument) && want_l != 0.0);
     }
     (ring, clicks)
 }
@@ -148,16 +176,76 @@ fn drive(
 /// Accepts only lengths observed on this exact instance, at this rate,
 /// artifact and host placement. Never qualifies by declared max alone.
 pub fn qualify(probe: &FixtureProbe, runner: &OsStr) -> CertifiedProcessRange {
+    qualify_fixture(probe, runner, TEST_INSTRUMENT, Signal::Instrument)
+}
+
+pub(super) fn qualify_stateful(probe: &FixtureProbe, runner: &OsStr) -> CertifiedProcessRange {
+    qualify_fixture(probe, runner, "test_stateful", Signal::StereoIdentity)
+}
+
+fn qualify_fixture(
+    probe: &FixtureProbe,
+    runner: &OsStr,
+    fixture: &str,
+    signal: Signal,
+) -> CertifiedProcessRange {
     let runner = Path::new(runner);
     let config = ProcessConfig::new(SampleRate::new(SAMPLE_RATE).unwrap(), MIN, MAX).unwrap();
     stage_fixture_sibling(probe, runner);
-    let instrument = descriptor_named(probe, TEST_INSTRUMENT);
-    CertifiedProcessRange::qualify(runner,instrument,config,CALLBACK,REVISION,|endpoint,host,handle,provenance|{
-        assert_eq!(provenance.abi.value().map(String::as_str),Some(probe.format));
-        assert_eq!(provenance.host_mode.value(),Some(&PluginHostMode::OutOfProcess));
-        assert_eq!(provenance.artifact.value(),Some(&PluginArtifactIdentity::BinarySha256(probe.sha256.clone())));
-        assert!(provenance.descriptor.value().unwrap().matches(&instrument));
-        assert_eq!(u64::from(endpoint.latency_frames()),LATENCY);
+    let descriptor = descriptor_named(probe, fixture);
+    let trial = Trial {
+        probe,
+        runner,
+        descriptor,
+        signal,
+    };
+    CertifiedProcessRange::qualify(
+        runner,
+        descriptor,
+        config,
+        CALLBACK,
+        REVISION,
+        |ep, host, handle, identity| Ok(measure(&trial, ep, host, handle, identity)),
+    )
+    .expect("the real processor must qualify on the entire measured range")
+}
+
+struct Trial<'a> {
+    probe: &'a FixtureProbe,
+    runner: &'a Path,
+    descriptor: PluginDescriptor,
+    signal: Signal,
+}
+
+fn measure(
+    fixture: &Trial<'_>,
+    endpoint: &mut PluginEndpoint,
+    host: &PluginHost,
+    handle: PluginHandle,
+    provenance: &PluginProvenance,
+) -> Vec<ProcessRangeObservation> {
+    assert_eq!(
+        provenance.abi.value().map(String::as_str),
+        Some(fixture.probe.format)
+    );
+    assert_eq!(
+        provenance.host_mode.value(),
+        Some(&PluginHostMode::OutOfProcess)
+    );
+    assert_eq!(
+        provenance.artifact.value(),
+        Some(&PluginArtifactIdentity::BinarySha256(
+            fixture.probe.sha256.clone()
+        ))
+    );
+    assert!(
+        provenance
+            .descriptor
+            .value()
+            .unwrap()
+            .matches(&fixture.descriptor)
+    );
+    assert_eq!(u64::from(endpoint.latency_frames()), LATENCY);
     let schedule = [None, None]
         .into_iter()
         .chain((MIN..=MAX).map(Some))
@@ -166,22 +254,27 @@ pub fn qualify(probe: &FixtureProbe, runner: &OsStr) -> CertifiedProcessRange {
     let mut next_output = 0_u64;
     let mut clicks = 0_u64;
     let mut generation = None;
-    let mut observations=Vec::new();
+    let mut observations = Vec::new();
     let mut lengths = Vec::new();
     let mut oracle = Vec::new();
     for (call, measured) in schedule.enumerate() {
         let frames = measured.unwrap_or(MAX);
         let end = cursor + u64::from(frames);
-        oracle.resize(usize::try_from(end).unwrap(), 0.0);
-        if measured.is_some() {
-            *oracle.last_mut().unwrap() = CLICK;
+        if matches!(fixture.signal, Signal::Instrument) {
+            oracle.resize(usize::try_from(end).unwrap(), 0.0);
+            if measured.is_some() {
+                *oracle.last_mut().unwrap() = CLICK;
+            }
         }
         let (ring, seen) = drive(
             endpoint,
             frames,
-            measured.map(end_marker),
+            measured
+                .filter(|_| matches!(fixture.signal, Signal::Instrument))
+                .map(end_marker),
             cursor,
             &oracle,
+            fixture.signal,
         );
         observations.push(ProcessRangeObservation::capture(endpoint).unwrap());
         let call = u64::try_from(call).unwrap();
@@ -205,19 +298,21 @@ pub fn qualify(probe: &FixtureProbe, runner: &OsStr) -> CertifiedProcessRange {
         next_output,
         LATENCY + (MIN..=MAX).map(u64::from).sum::<u64>()
     );
-    assert_eq!(clicks, u64::from(MAX - MIN + 1));
+    if matches!(fixture.signal, Signal::Instrument) {
+        assert_eq!(clicks, u64::from(MAX - MIN + 1));
+    }
     println!(
         "tim03-certified-range {}",
         json!({
-            "abi": probe.format, "fixture_sha256": probe.sha256, "runner_sha256": file_facts(runner).1,
+            "abi": fixture.probe.format, "fixture_sha256": fixture.probe.sha256, "runner_sha256": file_facts(fixture.runner).1,
             "descriptor": provenance.descriptor.value().unwrap().id, "adapter": provenance.adapter_revision.value(),
             "os": std::env::consts::OS, "arch": std::env::consts::ARCH, "sdk": ruviform_revision(),
             "rate": SAMPLE_RATE, "callback": CALLBACK, "config": [MIN,MAX], "capability_revision": REVISION,
             "endpoint": "L1/bundled/frame-indexed-pcm-v1", "latency_frames": LATENCY,
             "generation": generation, "physical_lengths_observed": lengths,
-            "matched_stereo_last_sample_markers": clicks, "verified_source_frames_including_warmup": next_output,
+            "matched_stereo_last_sample_markers": matches!(fixture.signal,Signal::Instrument).then_some(clicks),
+            "matched_stereo_identity_frames": matches!(fixture.signal,Signal::StereoIdentity).then_some(next_output), "verified_source_frames_including_warmup": next_output,
         })
     );
-    Ok(observations)
-    }).expect("the real processor must qualify on the entire measured range")
+    observations
 }
