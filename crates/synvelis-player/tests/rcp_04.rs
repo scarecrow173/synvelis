@@ -1728,10 +1728,16 @@ fn ex02_preview_never_counts_unavailable_fanin_or_weakens_a_required_minimum() {
             );
             if expected == SelectionVerdict::NonEquivalent {
                 assert_eq!(selected.skipped.len(), 2);
-                assert!(selected.unresolved.is_empty());
+                assert_eq!(
+                    selected.unresolved,
+                    [] as [synvelis_player::rcp::UnresolvedNode; 0]
+                );
             } else {
                 assert_eq!(selected.unresolved.len(), 2);
-                assert!(selected.skipped.is_empty());
+                assert_eq!(
+                    selected.skipped,
+                    [] as [synvelis_player::rcp::SkippedNode; 0]
+                );
             }
             if minimum == 2 && live_count == 1 {
                 let checkpoint = artifact(
@@ -1752,7 +1758,10 @@ fn ex02_preview_never_counts_unavailable_fanin_or_weakens_a_required_minimum() {
                 assert_eq!(rendered.substitutions.len(), 1);
                 assert_eq!(rendered.skipped.len(), 1);
                 assert_eq!(rendered.skipped[0].node, RcpNodeId(2));
-                assert!(rendered.unresolved.is_empty());
+                assert_eq!(
+                    rendered.unresolved,
+                    [] as [synvelis_player::rcp::UnresolvedNode; 0]
+                );
             }
             let exact = ExecutionSelector::select(
                 &snap,
