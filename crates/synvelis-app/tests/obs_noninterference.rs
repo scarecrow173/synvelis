@@ -543,7 +543,7 @@ fn callback_allocator_excludes_other_threads_but_counts_own_alloc_and_free() {
     // forces a writer-like allocation/drop wholly inside the measured window.
     let start = AtomicBool::new(false);
     let finished = AtomicBool::new(false);
-    let (_, only_background) = thread::scope(|scope| {
+    let ((), only_background) = thread::scope(|scope| {
         scope.spawn(|| {
             while !start.load(Ordering::Acquire) {
                 thread::yield_now();
