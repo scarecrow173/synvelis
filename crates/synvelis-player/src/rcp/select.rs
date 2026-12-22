@@ -549,7 +549,10 @@ fn reproducibility_rank(class: ReproducibilityClass) -> u8 {
 
 fn is_preview_class(intent: &ExecutionIntent, candidate: &RenderCandidate) -> bool {
     candidate.eligibility == ArtifactEligibility::EligiblePreview
-        || candidate.reproducibility == ReproducibilityClass::PreviewOnly
+        || matches!(
+            candidate.reproducibility,
+            ReproducibilityClass::PreviewOnly | ReproducibilityClass::Unknown
+        )
         || (intent.is_preview()
             && candidate.reproducibility == ReproducibilityClass::ReplayOfVerifiedArtifact)
 }
@@ -573,6 +576,12 @@ fn gate_candidate(
     {
         return Err("stale snapshot pin".to_string());
     }
+    // Use the same classification that labels an accepted substitution. A lower
+    // offline minimum is not preview consent, and preview may never silently
+    // opt in on the user's behalf.
+    if is_preview_class(intent, candidate) && !intent.non_equivalent_opted_in() {
+        return Err("non-equivalent substitution without opt-in".to_string());
+    }
     match intent {
         ExecutionIntent::MainPlayback | ExecutionIntent::BranchAudition { .. } => {
             if candidate.eligibility != ArtifactEligibility::EligibleExact {
@@ -585,23 +594,10 @@ fn gate_candidate(
                 return Err("preview-class reproducibility".to_string());
             }
         }
-        ExecutionIntent::EditingPreview {
-            allow_non_equivalent,
-            ..
-        } => {
-            match candidate.eligibility {
-                ArtifactEligibility::EligibleExact => {}
-                ArtifactEligibility::EligiblePreview if *allow_non_equivalent => {}
-                other => return Err(format!("eligibility {other:?}")),
-            }
-            if matches!(
-                candidate.reproducibility,
-                ReproducibilityClass::PreviewOnly | ReproducibilityClass::Unknown
-            ) && !*allow_non_equivalent
-            {
-                return Err("preview-class reproducibility without opt-in".to_string());
-            }
-        }
+        ExecutionIntent::EditingPreview { .. } => match candidate.eligibility {
+            ArtifactEligibility::EligibleExact | ArtifactEligibility::EligiblePreview => {}
+            other => return Err(format!("eligibility {other:?}")),
+        },
         ExecutionIntent::OfflineRender {
             min_reproducibility,
         } => {

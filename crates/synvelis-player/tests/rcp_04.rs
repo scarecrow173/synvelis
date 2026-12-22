@@ -488,6 +488,67 @@ fn ex01_offline_render_and_export_require_exact() {
     assert_eq!(sel.verdict, SelectionVerdict::Exact);
 }
 
+#[test]
+fn ex01_preview_consent_and_offline_evidence_floor_agree_with_reported_verdict() {
+    let snap = chain_snapshot();
+    let caps = caps(vec![("rev", env_live("rev"))]);
+    for class in [
+        ReproducibilityClass::Unknown,
+        ReproducibilityClass::PreviewOnly,
+        ReproducibilityClass::ReplayOfVerifiedArtifact,
+        ReproducibilityClass::BitExactCertified,
+    ] {
+        let renders = index(
+            vec![artifact(
+                "ckpt",
+                &[2],
+                vec![out(2, 0, SignalDomain::Audio, 0)],
+                BTreeSet::from([pin_in(2, 0)]),
+                ArtifactEligibility::EligibleExact,
+                class,
+            )],
+            &snap,
+        );
+        let select = |intent| ExecutionSelector::select(&snap, &intent, &caps, &renders);
+        for opt_in in [false, true] {
+            let selected = select(ExecutionIntent::EditingPreview {
+                live_regions: vec![],
+                allow_non_equivalent: opt_in,
+            });
+            let expected = match (class, opt_in) {
+                (ReproducibilityClass::BitExactCertified, _) => SelectionVerdict::Exact,
+                (_, true) => SelectionVerdict::NonEquivalent,
+                (_, false) => SelectionVerdict::Blocked,
+            };
+            assert_eq!(selected.verdict, expected, "{class:?}, consent={opt_in}");
+            assert_eq!(
+                selected.non_equivalent,
+                expected == SelectionVerdict::NonEquivalent
+            );
+            assert_eq!(
+                selected.substitutions.len(),
+                usize::from(expected != SelectionVerdict::Blocked)
+            );
+            if let Some(sub) = selected.substitutions.first() {
+                assert_eq!(sub.preview_class, selected.non_equivalent);
+            }
+        }
+        let offline = select(ExecutionIntent::OfflineRender {
+            min_reproducibility: ReproducibilityClass::Unknown,
+        });
+        if matches!(
+            class,
+            ReproducibilityClass::Unknown | ReproducibilityClass::PreviewOnly
+        ) {
+            assert_eq!(offline.verdict, SelectionVerdict::Blocked, "{class:?}");
+            assert!(offline.substitutions.is_empty());
+        } else {
+            assert_eq!(offline.verdict, SelectionVerdict::Exact, "{class:?}");
+            assert_eq!(offline.substitutions.len(), 1);
+        }
+    }
+}
+
 // ---------------------------------------------------------------------------
 // RCP-EX-02: cutset boundary rules
 // ---------------------------------------------------------------------------
