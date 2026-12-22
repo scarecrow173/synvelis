@@ -69,6 +69,19 @@ impl AuthoredTargets {
             .filter(|lane| !lane.regions.is_empty())
             .map(|lane| lane.target)
             .collect();
+        // A frozen project-owned internal parameter with only its base value
+        // cannot introduce sample transitions. Let the ordinary control graph
+        // apply its normalization/quantization when resolving assignment depth.
+        let assigned: BTreeSet<_> = enabled().map(|link| link.target).collect();
+        let frozen_depth = |id: ParameterTargetId| {
+            control.targets.get(&id).is_some_and(|driver| {
+                driver.owner == ControlOwner::Project
+                    && driver.time_scope == AutomationTimeScope::ProjectMusical
+                    && driver.capability.is_none()
+                    && !assigned.contains(&id)
+                    && !animated.contains(&id)
+            })
+        };
         let mut targets: BTreeMap<_, BTreeMap<_, Vec<_>>> = BTreeMap::new();
         for link in enabled().filter(|link| influenced.contains(&link.target)) {
             let target = control.targets.get(&link.target).ok_or_else(|| {
@@ -84,7 +97,7 @@ impl AuthoredTargets {
                 ));
             };
             if target.time_scope != AutomationTimeScope::ProjectMusical
-                || link.depth_source.is_some()
+                || link.depth_source.is_some_and(|id| !frozen_depth(id))
                 || animated.contains(&link.target)
             {
                 return Err(invalid(
