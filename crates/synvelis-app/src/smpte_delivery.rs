@@ -49,7 +49,7 @@ pub enum SmpteUnsupported {
         limit: usize,
     },
     /// Unsupported original record (legacy variant name). Only inert
-    /// meta, notes and allowlisted channel control changes are accepted.
+    /// meta, notes, CC7/CC10 and authored pitch bends are accepted.
     NonNoteRecord {
         /// Source track, starting at zero.
         track: usize,
