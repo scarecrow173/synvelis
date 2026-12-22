@@ -95,6 +95,77 @@ fn drain(
         .collect()
 }
 
+fn expect_stereo_extent(report: &synvelis_player::driver::PlayReport, frames: usize) {
+    assert_eq!(report.frames, u64::try_from(frames).unwrap());
+    assert_eq!(report.pcm.len(), 2);
+    assert!(report.pcm.iter().all(|channel| channel.len() == frames));
+}
+
+fn assert_deferred_receipts(
+    staged: &synvelis_app::engine::ScheduledTransportApplicationReport,
+    receipts: &[ruviform_media_core::AppliedReceipt],
+    next: u64,
+) {
+    let correlated: Vec<_> = receipts
+        .iter()
+        .filter(|r| r.correlation.is_some())
+        .collect();
+    assert_eq!(correlated.len(), 9);
+    assert_eq!(staged.commands.len(), 3);
+    for command in &staged.commands {
+        let statuses: Vec<_> = correlated
+            .iter()
+            .filter(|r| r.correlation == Some(command.correlation))
+            .map(|r| r.status)
+            .collect();
+        assert_eq!(
+            statuses,
+            [
+                ApplyStatus::Requested,
+                ApplyStatus::Pending,
+                ApplyStatus::Applied
+            ]
+        );
+    }
+    let terminal: Vec<_> = correlated
+        .into_iter()
+        .filter(|r| r.status == ApplyStatus::Applied)
+        .collect();
+    assert_eq!(terminal.len(), 3, "all three grouped commands");
+    for (r, command) in terminal.iter().zip(&staged.commands) {
+        assert_eq!(r.reason, None);
+        assert_eq!(r.correlation, Some(command.correlation));
+        assert_eq!(r.requested_frame.epoch(), staged.call_start.epoch());
+        assert_eq!(r.requested_frame.frame(), next + 100);
+        let applied = r.applied_frame.unwrap();
+        assert_eq!(applied.epoch(), staged.call_start.epoch());
+        assert_eq!(applied.frame(), next + 128);
+        assert!(
+            matches!(r.degradation,Some(ApplyDegradation::DeferredApply{requested,applied}) if requested.frame()==next+100&&applied.frame()==next+128)
+        );
+    }
+}
+
+fn expect_unchanged_callbacks(
+    physical: &[(u64, u32, ProcessOutcomeProvenance)],
+    next: u64,
+    blocks: usize,
+) {
+    let expected: Vec<_> = (0..blocks)
+        .map(|index| {
+            (
+                next + u64::try_from(index * 256).unwrap(),
+                256,
+                ProcessOutcomeProvenance::Observed,
+            )
+        })
+        .collect();
+    assert_eq!(
+        physical, expected,
+        "rejection changed physical callback geometry"
+    );
+}
+
 fn exercise_budget(
     probe: &FixtureProbe,
     runner: &OsStr,
@@ -111,6 +182,8 @@ fn exercise_budget(
     let delta = 288;
     let request = scheduled_request(8 * i64::from(PROJECT_PPQN) - delta, 100);
     let result = e.control_apply_transport_scheduled(project, processor, &request);
+    let click = independent_click_frame(delta, BASE_BPM_MILLI, 512, 128);
+    let blocks = click / 256 + 2;
     let start = match (budget, result) {
         (
             27,
@@ -120,7 +193,8 @@ fn exercise_budget(
                 }),
             ))),
         ) => {
-            let report = run_blocks(e, 1, 256);
+            let report = run_blocks(e, blocks, 256);
+            expect_stereo_extent(&report, blocks * 256);
             assert_eq!(click_positions(&report), [] as [usize; 0]);
             let (receipts, scheduled) = collect_cycles(e);
             assert!(
@@ -131,10 +205,8 @@ fn exercise_budget(
                 scheduled.is_empty(),
                 "partial scheduled work: {scheduled:?}"
             );
-            assert_eq!(
-                drain(&app, &c, processor, generation),
-                [(next, 256, ProcessOutcomeProvenance::Observed)]
-            );
+            let physical = drain(&app, &c, processor, generation);
+            expect_unchanged_callbacks(&physical, next, blocks);
             next
         }
         (28, Ok(staged)) => {
@@ -145,8 +217,8 @@ fn exercise_budget(
             assert!(
                 matches!(staged.plan.degradations.as_slice(),[d] if d.requested==100&&d.applied==128)
             );
-            let click = independent_click_frame(delta, BASE_BPM_MILLI, 512, 128);
-            let report = run_blocks(e, click / 256 + 2, 256);
+            let report = run_blocks(e, blocks, 256);
+            expect_stereo_extent(&report, blocks * 256);
             let physical: Vec<_> = drain(&app, &c, processor, generation)
                 .into_iter()
                 .filter(|&(s, n, _)| s < next + 256 && s + u64::from(n) > next)
@@ -164,33 +236,29 @@ fn exercise_budget(
                     (next + 128, 128, ProcessOutcomeProvenance::Observed)
                 ]
             );
-            let terminal: Vec<_> = receipts
-                .iter()
-                .filter(|r| r.status == ApplyStatus::Applied && r.correlation.is_some())
-                .collect();
-            assert_eq!(terminal.len(), 3, "all three grouped commands");
-            for (r, command) in terminal.iter().zip(&staged.commands) {
-                assert_eq!(r.correlation, Some(command.correlation));
-                assert_eq!(r.requested_frame.frame(), next + 100);
-                assert_eq!(r.applied_frame.unwrap().frame(), next + 128);
-                assert!(
-                    matches!(r.degradation,Some(ApplyDegradation::DeferredApply{requested,applied}) if requested.frame()==next+100&&applied.frame()==next+128)
-                );
-            }
+            assert!(
+                matches!(
+                    groups.as_slice(),
+                    [synvelis_player::dispatch::ScheduledControlObservation::Accepted { .. }]
+                ),
+                "expected one atomic accepted group: {groups:?}"
+            );
+            assert_deferred_receipts(&staged, &receipts, next);
             next
         }
         (b, other) => panic!("unexpected budget {b} outcome {other:?}"),
     };
     reject_stale(&app, &c, processor, generation);
     println!(
-        "SV127_CERTIFIED_RANGE format={} budget={budget} start={start} W=256 B=100 physical={} outcome={} generation={generation} stale_rejected=true",
+        "SV127_CERTIFIED_RANGE format={} budget={budget} start={start} W=256 B=100 physical={} outcome={} pcm_frames_per_channel={} generation={generation} stale_rejected=true",
         probe.format,
         if budget == 27 { "256" } else { "128+128" },
         if budget == 27 {
             "refused"
         } else {
             "degraded_at_128"
-        }
+        },
+        blocks * 256
     );
 }
 
