@@ -73,6 +73,12 @@ impl fmt::Display for SmptePlaybackError {
 }
 impl std::error::Error for SmptePlaybackError {}
 
+#[derive(Clone, Copy)]
+enum EventScope {
+    Notes,
+    Transport,
+}
+
 /// Compile one real arrangement clip's note stream at the supplied sample
 /// rate. Authenticate the asset, original bytes and native metadata before
 /// using the *clip* origin. Final-frame floor is performed only after exact
@@ -87,13 +93,16 @@ pub fn compile_smpte_note_clip(
     read_back: &[u8],
     rate: NonZeroU32,
 ) -> Result<Vec<(i64, MidiEvent)>, SmptePlaybackError> {
-    compile_smpte_clip(project, id, read_back, rate, &[])
+    compile_smpte_clip(project, id, read_back, rate, EventScope::Notes)
 }
 
-/// Compile one authenticated absolute clip's notes and allowlisted CC7/CC10.
+/// Compile one authenticated absolute clip's notes, CC7/CC10 and 14-bit pitch bends.
 /// Authored controller order is native order, just like note order. The
 /// existing node chases the most recent authored controller value before a
 /// discontinuity; values exactly on its new frame belong to normal playback.
+/// Pitch-bend re-entry is ordered by the transport node before its generated
+/// attacks. Only an authored value establishes the channel's starting pitch;
+/// without one the prior instrument state is unknown, not implicitly centered.
 /// This does not seed values before the first authored CC, reset controllers
 /// on Stop or provide sustain/channel-mode/other MIDI state emulation.
 /// A complete, correctly paired note is still required.
@@ -106,13 +115,7 @@ pub fn compile_smpte_transport_clip(
     read_back: &[u8],
     rate: NonZeroU32,
 ) -> Result<Vec<(i64, MidiEvent)>, SmptePlaybackError> {
-    compile_smpte_clip(
-        project,
-        id,
-        read_back,
-        rate,
-        &SMPTE_TRANSPORT_CONTROL_CHANGES,
-    )
+    compile_smpte_clip(project, id, read_back, rate, EventScope::Transport)
 }
 
 fn compile_smpte_clip(
@@ -120,7 +123,7 @@ fn compile_smpte_clip(
     id: ClipId,
     read_back: &[u8],
     rate: NonZeroU32,
-    supported_controls: &[u8],
+    scope: EventScope,
 ) -> Result<Vec<(i64, MidiEvent)>, SmptePlaybackError> {
     use SmptePlaybackError as E;
     let clip = project.smpte_smf_clips.get(&id).ok_or(E::Binding)?;
@@ -165,9 +168,24 @@ fn compile_smpte_clip(
             EventKind::Channel {
                 status: s @ 0xb0..=0xbf,
                 data: [number, value],
-            } if supported_controls.contains(number) => {
+            } if matches!(scope, EventScope::Transport)
+                && SMPTE_TRANSPORT_CONTROL_CHANGES.contains(number) =>
+            {
                 let kind = chase_kind(MidiControllerKind::Cc(*number), i32::from(*value))
                     .map_err(E::Wire)?;
+                events.push((
+                    event.position.frame,
+                    voice_event(s & 15, kind).map_err(E::Wire)?,
+                ));
+                continue;
+            }
+            EventKind::Channel {
+                status: s @ 0xe0..=0xef,
+                data: [lsb, msb],
+            } if matches!(scope, EventScope::Transport) => {
+                // SMF preserves both data bytes and their little-endian MIDI order.
+                let raw = i32::from(*lsb) | (i32::from(*msb) << 7);
+                let kind = chase_kind(MidiControllerKind::PitchBend, raw).map_err(E::Wire)?;
                 events.push((
                     event.position.frame,
                     voice_event(s & 15, kind).map_err(E::Wire)?,
