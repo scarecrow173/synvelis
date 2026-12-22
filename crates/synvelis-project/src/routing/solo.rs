@@ -20,6 +20,7 @@ pub enum SoloRoutingPolicy {
 }
 
 impl SoloRoutingPolicy {
+    #[allow(clippy::trivially_copy_pass_by_ref)] // serde's skip predicate takes a borrowed field
     pub(super) fn is_legacy(&self) -> bool {
         *self == Self::LegacyStripSet
     }
