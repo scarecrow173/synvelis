@@ -8311,11 +8311,13 @@ impl SynvelisApp {
             .variant_diff
             .as_mut()
         {
-            state.target = Some(VariantDiffTarget {
+            let target = VariantDiffTarget {
                 variant_set,
                 left: left.clone(),
                 right: right.clone(),
-            });
+            };
+            let _ =
+                apply_variant_diff_view_local(state, &VariantDiffViewAction::SetTarget { target });
         }
         self.ui.variant_diff.sessions.insert(
             inst,

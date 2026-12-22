@@ -393,6 +393,43 @@ fn cb09_app_compare_stores_pin_scoped_evidence() {
 }
 
 #[test]
+fn changing_the_compared_pair_does_not_reinterpret_the_old_selected_row() {
+    let mut f = fixture();
+    let view = f.open_view();
+    let left = f.pin(f.adopted);
+    let right = f.pin(f.candidate);
+    let forward = json!({"action":"compare","left":left,"right":right});
+    let backward = json!({"action":"compare","left":right,"right":left});
+    let select = json!({"action":"select","row":0});
+    let revision = f.app.workspace().session().revision();
+
+    f.action(&view, forward.clone()).unwrap();
+    f.action(&view, select.clone()).unwrap();
+    f.action(&view, forward).unwrap();
+    let unchanged = f.view(&view).unwrap();
+    assert_eq!(unchanged["state"]["selected_row"], json!(0));
+    assert!(unchanged["spec"].to_string().contains("selected:"));
+
+    // The same row index in a reversed comparison has the opposite meaning.
+    f.action(&view, backward).unwrap();
+    let reversed = f.view(&view).unwrap();
+    assert_eq!(reversed["state"]["target"]["left"], json!(right));
+    assert!(reversed["state"]["selected_row"].is_null());
+    assert!(!reversed["spec"].to_string().contains("selected:"));
+
+    // The explicit target picker and a completed Compare share the same rule.
+    f.action(&view, select).unwrap();
+    let set = f.variant_set;
+    f.action(
+        &view,
+        json!({"action":"set-target","variant_set":set,"left":left,"right":right}),
+    )
+    .unwrap();
+    assert!(f.view(&view).unwrap()["state"]["selected_row"].is_null());
+    assert_eq!(f.app.workspace().session().revision(), revision);
+}
+
+#[test]
 fn cb09_app_compare_rejects_stale_and_implicit_pins() {
     let mut f = fixture();
     let view_id = f.open_view();
