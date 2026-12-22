@@ -104,7 +104,7 @@ pub(crate) const SIGNAL_FLOW_MAX_EDGES: usize = 512;
 /// Media rate of the seconds axis the project length is measured on.
 /// Only resolves clip spans to whole frames; the seconds value does not
 /// depend on it for musical clips.
-const SEEK_MEDIA_RATE: u32 = 48_000;
+pub(crate) const SEEK_MEDIA_RATE: u32 = 48_000;
 
 /// The VCS-facing project file inside a project bundle — a single
 /// file holding the canonical [`synvelis_project::SnapshotEnvelope`]
