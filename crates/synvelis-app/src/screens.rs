@@ -2131,23 +2131,27 @@ fn main_tabs(state: &MainScreenState, seek_range: f64) -> Vec<TabSpec> {
         },
         crate::plugin_catalog::screen::tab(state.plugin_catalog_panel.as_deref()),
         crate::random_hold_screen::tab(&state.random_hold_entries),
-        TabSpec {
-            key: key("tab.picture"),
-            title: "Picture".into(),
-            child: Box::new(ComponentSpec::ImageSlot(
-                ruviform_ui::image::ImageSlotSpec {
-                    key: key("picture.preview"),
-                    fit: ruviform_ui::image::ImageFit::Contain,
-                    size: Some([240_u16.try_into().unwrap(), 135_u16.try_into().unwrap()]),
-                    visual: ComponentVisualState::default(),
-                    a11y: A11ySpec {
-                        label: Some("Reference picture".into()),
-                        ..A11ySpec::default()
-                    },
-                },
-            )),
-        },
+        picture_tab(),
     ]
+}
+
+fn picture_tab() -> TabSpec {
+    TabSpec {
+        key: key("tab.picture"),
+        title: "Picture".into(),
+        child: Box::new(ComponentSpec::ImageSlot(
+            ruviform_ui::image::ImageSlotSpec {
+                key: key("picture.preview"),
+                fit: ruviform_ui::image::ImageFit::Contain,
+                size: Some([240_u16.try_into().unwrap(), 135_u16.try_into().unwrap()]),
+                visual: ComponentVisualState::default(),
+                a11y: A11ySpec {
+                    label: Some("Reference picture".into()),
+                    ..A11ySpec::default()
+                },
+            },
+        )),
+    }
 }
 
 /// The secondary window's minimal screen spec (SV-GUI-04 slice 1,
