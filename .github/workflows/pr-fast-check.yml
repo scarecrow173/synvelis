@@ -124,12 +124,12 @@ jobs:
       - name: Check out the immutable production PR revision
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: 7c92f15e75df31824494641b69c48dad53a5f64e
+          ref: 0a60dbdefdfcd5c48be6b165c3f1eb05ccac1bfc
           persist-credentials: false
           lfs: false
       - name: Confirm checkout
         shell: bash
-        run: test "$(git rev-parse HEAD)" = 7c92f15e75df31824494641b69c48dad53a5f64e
+        run: test "$(git rev-parse HEAD)" = 0a60dbdefdfcd5c48be6b165c3f1eb05ccac1bfc
       - uses: scarecrow173/actions/actions/setup-ci-toolchain@d6d1f54d19dac43678409b2626738dc922953ee1
         with:
           tools: rust node sccache
@@ -158,4 +158,10 @@ jobs:
             grep -F "SV127_CERTIFIED_RANGE format=$format budget=27" "$RUNNER_TEMP/127-real-abi.log" | grep -F "physical=256 outcome=refused"
             grep -F "SV127_CERTIFIED_RANGE format=$format budget=28" "$RUNNER_TEMP/127-real-abi.log" | grep -F "physical=128+128 outcome=degraded_at_128"
           done
+          git diff --exit-code -- Cargo.lock
+      - name: Requalify the existing counted TIM-03 acceptance on the same locked SDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          node tools/run-tim03-ci-counted.mjs
           git diff --exit-code -- Cargo.lock
