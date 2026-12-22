@@ -24,7 +24,9 @@
 //! threads is out of this slice's contract.
 
 mod certified_range;
-pub use certified_range::{CertifiedProcessRange, CertifiedRangeActivations};
+pub use certified_range::{
+    CertifiedProcessRange, CertifiedRangeActivations, ProcessRangeObservation,
+};
 
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};

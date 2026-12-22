@@ -4,6 +4,10 @@
 //! seam. Negative rows preserve typed fail-closed evidence and never promote
 //! fake or runner-reported expectations to production ABI evidence.
 
+#[path = "common/tim03_certified_range_cases.rs"]
+mod certified_range_cases;
+#[path = "common/tim03_certified_range_probe.rs"]
+mod certified_range_probe;
 mod common;
 
 use std::env;
@@ -982,6 +986,7 @@ fn exercise_format(probe: &FixtureProbe, runner_env: &str, runner_stem: &str) {
     let (_staged_size, staged_sha256) = file_facts(&staged_fixture);
     let (_runner_size, runner_sha256) = file_facts(&runner_path);
     assert_eq!(staged_sha256, probe.sha256);
+    certified_range_cases::exercise(probe, &runner);
     let mut rows = Vec::new();
     for block_frames in [100_usize, 128, 256] {
         rows.extend(exercise_geometry(probe, &runner, block_frames));

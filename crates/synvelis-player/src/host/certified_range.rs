@@ -6,11 +6,13 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use ruviform_plugin_core::{
-    OwnedPluginDescriptor, PluginArtifactIdentity, PluginHostMode, PluginProvenance, ProcessConfig,
-    ProvenanceAuthority, ProvenanceField,
+    FrameRingCallObservation, FrameRingOutputObservation, OwnedPluginDescriptor,
+    PluginArtifactIdentity, PluginHostMode, PluginProvenance, ProcessConfig, ProvenanceAuthority,
+    ProvenanceField,
 };
 use ruviform_plugin_host::{
-    HostCommand, HostReply, OutOfProcessIsolation, OutOfProcessSpec, PluginHandle, PluginHost,
+    EndpointDetachStatus, EndpointDetachToken, EndpointDetachUnobservability, HostCommand,
+    HostReply, OutOfProcessIsolation, OutOfProcessSpec, PluginEndpoint, PluginHandle, PluginHost,
 };
 use sha2::{Digest, Sha256};
 use synvelis_project::{BuildMode, PluginRef, ProcessorBinding, ProcessorId};
@@ -84,6 +86,83 @@ fn runner_digest(path: &Path) -> Result<[u8; 32], ProcessorConnectError> {
     Ok(digest.finalize().into())
 }
 
+/// One non-forgeable-by-construction observation read directly from the SDK
+/// endpoint. Keeping the detach token prevents pooling traces across instances.
+pub struct ProcessRangeObservation {
+    token: EndpointDetachToken,
+    call: FrameRingCallObservation,
+}
+
+impl ProcessRangeObservation {
+    /// Captures the latest diagnostics observation; caller must first enable
+    /// diagnostics on a frame-indexed L1 endpoint. Non-RT qualification only.
+    ///
+    /// # Errors
+    /// Rejects a missing physical call, diagnostics or endpoint token.
+    pub fn capture(endpoint: &PluginEndpoint) -> Result<Self, ProcessorConnectError> {
+        Ok(Self {
+            token: endpoint.detach_token().ok_or(REFUSED)?,
+            call: endpoint.frame_ring_observation().ok_or(REFUSED)?,
+        })
+    }
+}
+
+fn sweep_valid(
+    config: ProcessConfig,
+    calls: impl IntoIterator<Item = FrameRingCallObservation>,
+) -> bool {
+    let max = config.max_frames();
+    let min = config.min_frames();
+    if min == 0 || min > max {
+        return false;
+    }
+    let latency = 2 * u64::from(max);
+    let shapes = [max, max].into_iter().chain(min..=max).chain([max, max]);
+    let mut received = calls.into_iter();
+    let mut cursor = 0_u64;
+    let mut output = 0_u64;
+    let mut generation = None;
+    for (index, n) in shapes.enumerate() {
+        let Some(r) = received.next() else {
+            return false;
+        };
+        let Some(end) = cursor.checked_add(u64::from(n)) else {
+            return false;
+        };
+        if *generation.get_or_insert(r.activation_generation) != r.activation_generation
+            || usize::try_from(r.physical_block_index) != Ok(index)
+            || r.fixed_latency_frames != latency
+            || r.stream_cursor_before != cursor
+            || r.stream_cursor_after != end
+            || r.production_input_start != cursor
+            || r.production_input_frames != n
+            || r.submit_drops_total != 0
+            || r.invalidations_total != 0
+        {
+            return false;
+        }
+        if cursor < latency {
+            if r.coverage.warmup_frames != n || r.coverage.classified_frames() != n {
+                return false;
+            }
+        } else {
+            if r.output != FrameRingOutputObservation::Validated
+                || r.coverage.validated_frames != n
+                || r.coverage.classified_frames() != n
+                || r.output_source_start != output
+                || r.output_source_frames != n
+            {
+                return false;
+            }
+            output += u64::from(n);
+        }
+        cursor = end;
+    }
+    // The two flush callbacks are exactly the fixed latency. Every submitted
+    // frame from the qualified sweep has now been observed at its output turn.
+    received.next().is_none() && output == cursor - latency
+}
+
 /// Non-persistable evidence for one build, native OS/architecture, real L1
 /// backend, rate, callback and authoring capability revision. This does not
 /// certify timing precision, grant degraded consent or authorize an offline render.
@@ -97,35 +176,52 @@ pub struct CertifiedProcessRange {
 }
 
 impl CertifiedProcessRange {
-    /// Records a trusted measurement supplier's complete, ordered physical sizes
-    /// under one activation of the given build on this OS/architecture. The
-    /// supplier must pass only sizes actually processed and observed by the
-    /// child, not requested sizes or substituted output. The supported backend
-    /// is the unmodified L1 route (bundled, lookahead 2, no custom argv).
-    /// A scan/descriptor alone, endpoints of a range, and a single block
-    /// measurement cannot certify an unobserved integer inside the interval.
+    /// Binds a real endpoint trace to the still-live host instance. Submit two
+    /// maximum-sized warmup calls, each integer in min..=max exactly once, and
+    /// two maximum-sized flush calls. Every measured input frame must reappear
+    /// in a validated output span after the fixed L1 latency. Callers check
+    /// their independent PCM oracle separately; range evidence grants no event
+    /// precision. Scoped to the native OS/architecture running this probe.
     ///
     /// # Errors
-    /// Rejects incomplete coverage, unverifiable identity, invalid geometry,
-    /// or an unreadable runner. Non-RT only; hashes the runner's binary.
+    /// Rejects incomplete or mixed traces, wrong instance, non-observed output,
+    /// missing ABI/build provenance or an unreadable runner. Non-RT only.
     pub fn from_observations(
-        provenance: &PluginProvenance,
+        live: (&mut PluginHost, PluginHandle),
         runner: &Path,
         config: ProcessConfig,
         callback_frames: u32,
         capability_revision: u64,
-        observed_lengths: impl IntoIterator<Item = u32>,
+        observations: impl IntoIterator<Item = ProcessRangeObservation>,
     ) -> Result<Self, ProcessorConnectError> {
-        if config.min_frames() == 0
+        let (host, handle) = live;
+        let mut trace = observations.into_iter().peekable();
+        let token = trace.peek().ok_or(REFUSED)?.token;
+        let mut mixed = false;
+        if token.slot() != handle.slot()
+            || token.instance_generation() != handle.generation()
+            || host.endpoint_detach_receipt(token).status
+                != EndpointDetachStatus::Unobserved(EndpointDetachUnobservability::ReturnPending)
             || !(config.min_frames()..=config.max_frames()).contains(&callback_frames)
-            || !observed_lengths
-                .into_iter()
-                .eq(config.min_frames()..=config.max_frames())
+            || !sweep_valid(
+                config,
+                trace.map(|x| {
+                    mixed |= x.token != token;
+                    x.call
+                }),
+            )
+            || mixed
         {
             return Err(REFUSED);
         }
+        let HostReply::Provenance { provenance } = host
+            .execute(HostCommand::QueryProvenance { handle })
+            .map_err(|_| REFUSED)?
+        else {
+            return Err(REFUSED);
+        };
         Ok(Self {
-            build: LoadedBuild::read(provenance).ok_or(REFUSED)?,
+            build: LoadedBuild::read(&provenance).ok_or(REFUSED)?,
             runner: runner_digest(runner)?,
             config,
             callback_frames,
@@ -256,7 +352,7 @@ impl CertifiedRangeActivations {
         );
         let registry = self.clone();
         Ok(Some(ProcessorLease::new(move || {
-            registry.retire(key.0, key.1, handle)
+            registry.retire(key.0, key.1, handle);
         })))
     }
 
@@ -338,28 +434,57 @@ mod tests {
     }
 
     #[test]
-    fn requires_each_integer_in_the_same_range_and_corroborated_load_identity() {
-        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
-        let cfg = ProcessConfig::new(SampleRate::new(48_000).unwrap(), 128, 512).unwrap();
-        let full = |p: &PluginProvenance, window| {
-            CertifiedProcessRange::from_observations(p, &path, cfg, window, 7, 128..=512)
-        };
-        let p = provenance();
-        assert!(full(&p, 256).is_ok());
-        assert!(full(&p, 64).is_err());
-        for sparse in [vec![128], vec![128, 512], vec![128, 128, 512]] {
-            assert!(
-                CertifiedProcessRange::from_observations(&p, &path, cfg, 256, 7, sparse).is_err()
-            );
+    fn validates_all_inputs_at_their_later_output_turn_without_mixing_activations() {
+        let cfg = ProcessConfig::new(SampleRate::new(48_000).unwrap(), 2, 4).unwrap();
+        let mut rows = Vec::new();
+        let mut at = 0;
+        for (i, n) in [4, 4, 2, 3, 4, 4, 4].into_iter().enumerate() {
+            let mut r = FrameRingCallObservation::default();
+            r.physical_block_index = u64::try_from(i).unwrap();
+            r.fixed_latency_frames = 8;
+            r.production_input_start = at;
+            r.stream_cursor_before = at;
+            at += u64::from(n);
+            r.stream_cursor_after = at;
+            r.production_input_frames = n;
+            if i < 2 {
+                r.coverage.warmup_frames = n;
+            } else {
+                r.output_source_start = r.stream_cursor_before - 8;
+                r.output_source_frames = n;
+                r.output = FrameRingOutputObservation::Validated;
+                r.coverage.validated_frames = n;
+            }
+            rows.push(r);
         }
+        assert!(sweep_valid(cfg, rows.iter().copied()));
+        assert!(!sweep_valid(cfg, rows[..6].iter().copied()));
+        let mut wrong = rows.clone();
+        wrong[3].production_input_frames = 2;
+        assert!(!sweep_valid(cfg, wrong));
+        let mut wrong = rows.clone();
+        wrong[4].activation_generation = 1;
+        assert!(!sweep_valid(cfg, wrong));
+        rows[5].coverage.validated_frames -= 1;
+        rows[5].coverage.provisional_frames = 1;
+        assert!(!sweep_valid(cfg, rows));
+    }
+
+    #[test]
+    fn requires_each_integer_in_the_same_range_and_corroborated_load_identity() {
+        let cfg = ProcessConfig::new(SampleRate::new(48_000).unwrap(), 128, 512).unwrap();
+        assert!(!sweep_valid(cfg, []));
+        assert!(!sweep_valid(cfg, [FrameRingCallObservation::default()]));
+        let p = provenance();
+        assert!(LoadedBuild::read(&p).is_some());
         let mut altered = provenance();
         altered.abi = ProvenanceField::plugin_reported("clap".into());
-        assert!(full(&altered, 256).is_err());
+        assert!(LoadedBuild::read(&altered).is_none());
         let mut missing = provenance();
         missing.artifact = ProvenanceField::Unknown;
-        assert!(full(&missing, 256).is_err());
+        assert!(LoadedBuild::read(&missing).is_none());
         let mut misplaced = provenance();
         misplaced.host_mode = ProvenanceField::host_observed(PluginHostMode::InProcess);
-        assert!(full(&misplaced, 256).is_err());
+        assert!(LoadedBuild::read(&misplaced).is_none());
     }
 }
