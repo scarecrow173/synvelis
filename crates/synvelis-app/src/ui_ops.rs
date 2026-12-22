@@ -7083,98 +7083,6 @@ impl SynvelisApp {
                             Err(_) => return Err(internal("library job ledger lock poisoned")),
                         }
                     }
-                    synvelis_workspace::LibraryAction::ImportSubmit {
-                        import_id,
-                        locator,
-                        expected_project_revision,
-                        allow_full_object,
-                        target,
-                    } => {
-                        let Some(services) = import else {
-                            model.apply(&action, None, Some(session.controller_mut()));
-                            return Ok(LibraryActionEffect::Result(
-                                json!({ "ok": true, "view_id": view_name }),
-                            ));
-                        };
-                        let parsed = match synvelis_workspace::LibraryViewModel::parse_import_id(
-                            import_id,
-                        ) {
-                            Ok(id) => id,
-                            Err(f) => {
-                                model.set_fault(f);
-                                return Ok(LibraryActionEffect::Result(
-                                    json!({ "ok": true, "view_id": view_name }),
-                                ));
-                            }
-                        };
-                        let key = LibraryJobLedger::import_key(parsed);
-                        match ledger.lock().map(|mut l| {
-                            (
-                                l.begin(
-                                    key.clone(),
-                                    LibraryJobKind::ImportSubmit,
-                                    inst,
-                                    Some(parsed.to_tagged()),
-                                    None,
-                                ),
-                                l.alloc_band(session.controller().peek_raw_id()),
-                            )
-                        }) {
-                            Ok((LibraryJobBegin::InFlight, _)) => LibraryActionEffect::Result(
-                                json!({"ok": true, "view_id": view_name, "job_key": key,
-                                       "status": "in-flight"}),
-                            ),
-                            Ok((LibraryJobBegin::Spawn { token, .. }, seed)) => {
-                                // Reserve the band on the live generator
-                                // — its next draws skip past the
-                                // scratch seed entirely.
-                                while session.controller().peek_raw_id() <= seed + JOB_ID_BAND {
-                                    let _ = session.controller_mut().draw_raw_id();
-                                }
-                                if let Ok((provider, intent)) = model.prepare_import_job(
-                                    import_id,
-                                    locator,
-                                    *expected_project_revision,
-                                    *allow_full_object,
-                                    target.as_deref(),
-                                    session.controller().live_revision().0,
-                                    &key,
-                                ) {
-                                    if let Ok(mut l) = ledger.lock() {
-                                        l.set_intent(&key, intent.clone());
-                                    }
-                                    LibraryActionEffect::Job {
-                                        plan: Box::new(LibraryJobPlan {
-                                            key: key.clone(),
-                                            kind: LibraryJobKind::ImportSubmit,
-                                            view: inst,
-                                            provider,
-                                            cx: job_cx(token),
-                                            ledger: ledger.clone(),
-                                            intent: Some(intent),
-                                            store: Some(services.store.clone()),
-                                            blobs: Some(services.blobs.clone()),
-                                            publisher: Some(services.publisher.clone()),
-                                            project: Some(session.controller().live().clone()),
-                                            live_revision: session.controller().live_revision().0,
-                                            id_seed: seed,
-                                            asset: None,
-                                            allow_full_object: *allow_full_object,
-                                        }),
-                                        label: "syn.library.import.submit",
-                                    }
-                                } else {
-                                    if let Ok(mut l) = ledger.lock() {
-                                        l.abort(&key);
-                                    }
-                                    LibraryActionEffect::Result(
-                                        json!({ "ok": true, "view_id": view_name }),
-                                    )
-                                }
-                            }
-                            Err(_) => return Err(internal("library job ledger lock poisoned")),
-                        }
-                    }
                     synvelis_workspace::LibraryAction::ImportRebase { import_id, .. } => {
                         let in_flight = if let Ok(target) =
                             synvelis_workspace::LibraryViewModel::parse_import_id(import_id)
@@ -7200,95 +7108,105 @@ impl SynvelisApp {
                             LibraryActionEffect::Result(json!({ "ok": true, "view_id": view_name }))
                         }
                     }
-                    synvelis_workspace::LibraryAction::ImportRetry { import_id } => {
+                    synvelis_workspace::LibraryAction::ImportSubmit { .. }
+                    | synvelis_workspace::LibraryAction::ImportRetry { .. } => 'admit: {
+                        use synvelis_workspace::{LibraryAction, LibraryViewModel};
+                        let rejected = || LibraryActionEffect::Result(
+                            json!({"ok": true, "view_id": view_name})
+                        );
                         let Some(services) = import else {
                             model.apply(&action, None, Some(session.controller_mut()));
-                            return Ok(LibraryActionEffect::Result(
-                                json!({ "ok": true, "view_id": view_name }),
-                            ));
+                            break 'admit rejected();
                         };
-                        let target = if let Some(raw) = import_id.as_ref() {
-                            match synvelis_workspace::LibraryViewModel::parse_import_id(raw) {
+                        let raw_id = match &action {
+                            LibraryAction::ImportSubmit { import_id, .. } => Some(import_id),
+                            LibraryAction::ImportRetry { import_id } => import_id.as_ref(),
+                            _ => unreachable!("only submit and retry enter import admission"),
+                        };
+                        let id = if let Some(raw) = raw_id {
+                            match LibraryViewModel::parse_import_id(raw) {
                                 Ok(id) => id,
-                                Err(f) => {
-                                    model.set_fault(f);
-                                    return Ok(LibraryActionEffect::Result(
-                                        json!({ "ok": true, "view_id": view_name }),
-                                    ));
+                                Err(fault) => {
+                                    model.set_fault(fault);
+                                    break 'admit rejected();
                                 }
+                            }
+                        } else if let Some(pending) = model.pending_import_id() {
+                            pending
+                        } else {
+                            model.apply(&action, ports.as_ref(), Some(session.controller_mut()));
+                            break 'admit rejected();
+                        };
+                        let key = LibraryJobLedger::import_key(id);
+                        let in_flight = || LibraryActionEffect::Result(
+                            json!({"ok": true, "view_id": view_name, "job_key": key, "status": "in-flight"})
+                        );
+                        let lock = || ledger.lock().map_err(|_| internal("library job ledger lock poisoned"));
+                        // Recovery owns an earlier attempt, unlike a fresh submit.
+                        // Keep its historical invalidation contract: if the durable
+                        // manifest/provider cannot be recovered, remove the obsolete
+                        // recovery job rather than advertising it as still retryable.
+                        let recovery_token = if matches!(&action, LibraryAction::ImportRetry { .. }) {
+                            match lock()?.begin(key.clone(), LibraryJobKind::ImportRetry, inst, Some(id.to_tagged()), None) {
+                                LibraryJobBegin::Spawn { token, .. } => Some(token),
+                                LibraryJobBegin::InFlight => break 'admit in_flight(),
                             }
                         } else {
-                            let Some(pending) = model.pending_import_id() else {
-                                model.apply(
-                                    &action,
-                                    ports.as_ref(),
-                                    Some(session.controller_mut()),
-                                );
-                                return Ok(LibraryActionEffect::Result(
-                                    json!({ "ok": true, "view_id": view_name }),
-                                ));
-                            };
-                            pending
-                        };
-                        let key = LibraryJobLedger::import_key(target);
-                        match ledger.lock().map(|mut l| {
-                            (
-                                l.begin(
-                                    key.clone(),
-                                    LibraryJobKind::ImportRetry,
-                                    inst,
-                                    Some(target.to_tagged()),
-                                    None,
-                                ),
-                                l.alloc_band(session.controller().peek_raw_id()),
-                            )
-                        }) {
-                            Ok((LibraryJobBegin::InFlight, _)) => LibraryActionEffect::Result(
-                                json!({"ok": true, "view_id": view_name, "job_key": key,
-                                       "status": "in-flight"}),
-                            ),
-                            Ok((LibraryJobBegin::Spawn { token, .. }, seed)) => {
-                                while session.controller().peek_raw_id() <= seed + JOB_ID_BAND {
-                                    let _ = session.controller_mut().draw_raw_id();
-                                }
-                                if let Ok((provider, intent)) = model.prepare_import_retry(
-                                    &key,
-                                    import_id.as_ref(),
-                                    ports.as_ref(),
-                                ) {
-                                    if let Ok(mut l) = ledger.lock() {
-                                        l.set_intent(&key, intent.clone());
-                                    }
-                                    LibraryActionEffect::Job {
-                                        plan: Box::new(LibraryJobPlan {
-                                            key: key.clone(),
-                                            kind: LibraryJobKind::ImportRetry,
-                                            view: inst,
-                                            provider,
-                                            cx: job_cx(token),
-                                            ledger: ledger.clone(),
-                                            intent: Some(intent),
-                                            store: Some(services.store.clone()),
-                                            blobs: Some(services.blobs.clone()),
-                                            publisher: Some(services.publisher.clone()),
-                                            project: Some(session.controller().live().clone()),
-                                            live_revision: session.controller().live_revision().0,
-                                            id_seed: seed,
-                                            asset: None,
-                                            allow_full_object: false,
-                                        }),
-                                        label: "syn.library.import.retry",
-                                    }
-                                } else {
-                                    if let Ok(mut l) = ledger.lock() {
-                                        l.abort(&key);
-                                    }
-                                    LibraryActionEffect::Result(
-                                        json!({ "ok": true, "view_id": view_name }),
-                                    )
-                                }
+                            if lock()?.is_in_flight(&key) {
+                                break 'admit in_flight();
                             }
-                            Err(_) => return Err(internal("library job ledger lock poisoned")),
+                            None
+                        };
+                        // Do not hold the ledger lock during provider or manifest I/O.
+                        let (kind, label, allow_full_object, prepared) = match &action {
+                            LibraryAction::ImportSubmit {
+                                import_id, locator, expected_project_revision, allow_full_object, target,
+                            } => (
+                                LibraryJobKind::ImportSubmit, "syn.library.import.submit", *allow_full_object,
+                                model.prepare_import_job(import_id, locator, *expected_project_revision,
+                                    *allow_full_object, target.as_deref(), session.revision().0, &key),
+                            ),
+                            LibraryAction::ImportRetry { import_id } => (
+                                LibraryJobKind::ImportRetry, "syn.library.import.retry", false,
+                                model.prepare_import_retry(&key, import_id.as_ref(), ports.as_ref()),
+                            ),
+                            _ => unreachable!("only submit and retry enter import admission"),
+                        };
+                        let Ok((provider, intent)) = prepared else {
+                            if recovery_token.is_some() {
+                                lock()?.abort(&key);
+                            }
+                            break 'admit rejected();
+                        };
+                        let (token, seed) = {
+                            let mut ledger = lock()?;
+                            let token = if let Some(token) = recovery_token {
+                                ledger.set_intent(&key, intent.clone());
+                                token
+                            } else {
+                                match ledger.begin(key.clone(), kind, inst, Some(id.to_tagged()), Some(intent.clone())) {
+                                    LibraryJobBegin::Spawn { token, .. } => token,
+                                    LibraryJobBegin::InFlight => break 'admit in_flight(),
+                                }
+                            };
+                            (token, ledger.alloc_band(session.controller().peek_raw_id()))
+                        };
+                        // Keep the scratch job's existing disjoint reservation; never
+                        // draw IDs for a rejected request or a duplicate in-flight job.
+                        while session.controller().peek_raw_id() <= seed + JOB_ID_BAND {
+                            let _ = session.controller_mut().draw_raw_id();
+                        }
+                        LibraryActionEffect::Job {
+                            plan: Box::new(LibraryJobPlan {
+                                key, kind, view: inst, provider, cx: job_cx(token),
+                                ledger: ledger.clone(), intent: Some(intent),
+                                store: Some(services.store.clone()), blobs: Some(services.blobs.clone()),
+                                publisher: Some(services.publisher.clone()),
+                                project: Some(session.controller().live().clone()),
+                                live_revision: session.revision().0, id_seed: seed,
+                                asset: None, allow_full_object,
+                            }),
+                            label,
                         }
                     }
                     _ => {
