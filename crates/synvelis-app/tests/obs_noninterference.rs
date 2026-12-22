@@ -520,6 +520,68 @@ struct AllocCounts {
     deallocations: usize,
 }
 
+fn measure_callback<T>(f: impl FnOnce() -> T) -> (T, AllocCounts) {
+    let region = Region::new(ALLOC);
+    let value = f();
+    let change = region.change();
+    (
+        value,
+        AllocCounts {
+            allocations: change.allocations,
+            deallocations: change.deallocations,
+        },
+    )
+}
+
+#[test]
+fn callback_allocator_excludes_other_threads_but_counts_own_alloc_and_free() {
+    use std::hint::black_box;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::thread;
+
+    // No channels, parking or I/O on the measured thread. A handshake
+    // forces a writer-like allocation/drop wholly inside the measured window.
+    let start = AtomicBool::new(false);
+    let finished = AtomicBool::new(false);
+    let (_, only_background) = thread::scope(|scope| {
+        scope.spawn(|| {
+            while !start.load(Ordering::Acquire) {
+                thread::yield_now();
+            }
+            drop(black_box(Box::new(731_u64)));
+            finished.store(true, Ordering::Release);
+        });
+        measure_callback(|| {
+            start.store(true, Ordering::Release);
+            while !finished.load(Ordering::Acquire) {
+                thread::yield_now();
+            }
+        })
+    });
+    assert_eq!(
+        only_background,
+        AllocCounts::default(),
+        "background allocation/deallocation must not be attributed to the callback"
+    );
+
+    let (held, created) = measure_callback(|| black_box(Box::new(197_u64)));
+    assert_eq!(
+        created,
+        AllocCounts {
+            allocations: 1,
+            deallocations: 0
+        }
+    );
+    let ((), released) = measure_callback(|| drop(black_box(held)));
+    assert_eq!(
+        released,
+        AllocCounts {
+            allocations: 0,
+            deallocations: 1
+        }
+    );
+}
+
 fn measure_rt_once() -> AllocCounts {
     let clock = clock();
     let mut backend = ScriptedBackend::new(Arc::clone(&clock));
@@ -547,15 +609,10 @@ fn measure_rt_once() -> AllocCounts {
         driver.advance_frames(u64::from(report.frames));
         adapter.pump(&plan.scheduler);
     }
-    let region = Region::new(ALLOC);
-    let report = device.pump_input_next().expect("measured pump");
-    let change = region.change();
+    let (report, counts) = measure_callback(|| device.pump_input_next().expect("measured pump"));
     driver.advance_frames(u64::from(report.frames));
     adapter.pump(&plan.scheduler);
-    AllocCounts {
-        allocations: change.allocations,
-        deallocations: change.deallocations,
-    }
+    counts
 }
 
 fn measure_rt(mode: LoggingMode, root: &Path) -> AllocCounts {
