@@ -37,8 +37,9 @@ use ruviform_plugin_host::{
 };
 
 use synvelis_player::host::{
-    AttestedProcessorConnection, BoundaryDeclaration, PluginHostProcessors,
-    PluginParameterSnapshotEndpoint, PluginReportDrain,
+    AttestedProcessorConnection, BoundaryDeclaration, CertifiedProcessRange,
+    CertifiedRangeActivations, PluginHostProcessors, PluginParameterSnapshotEndpoint,
+    PluginReportDrain,
 };
 use synvelis_player::process_boundary::BoundarySessionSpec;
 use synvelis_player::{
@@ -1182,6 +1183,7 @@ pub(crate) struct PluginStateCaptureComposition {
     host: Rc<RefCell<PluginHost>>,
     endpoints: Rc<dyn PublishedPluginStateEndpoints>,
     geometry: EngineConfig,
+    certified_ranges: CertifiedRangeActivations,
     restore_coverage_extra_processors: Vec<ProcessorId>,
 }
 
@@ -1192,11 +1194,13 @@ impl PluginStateCaptureComposition {
         host: Rc<RefCell<PluginHost>>,
         engine: SessionRoutingEngine<B>,
         geometry: EngineConfig,
+        certified_ranges: CertifiedRangeActivations,
     ) -> Self {
         Self {
             host,
             endpoints: Rc::new(engine),
             geometry,
+            certified_ranges,
             restore_coverage_extra_processors: Vec::new(),
         }
     }
@@ -1437,10 +1441,21 @@ impl PluginStateCaptureComposition {
             .map(|_| ())
     }
 
-    fn restore_process_config(&self) -> Option<ProcessConfig> {
-        let sample_rate = SampleRate::new(self.geometry.sample_rate).ok()?;
-        let max_frames = u32::try_from(self.geometry.block_frames).ok()?;
-        ProcessConfig::new(sample_rate, 1, max_frames).ok()
+    fn restore_process_config(
+        &self,
+        generation: u64,
+        endpoint: PluginStateEndpoint,
+        project: &Project,
+    ) -> Option<ProcessConfig> {
+        restored_config(
+            &self.certified_ranges,
+            &mut self.host.borrow_mut(),
+            self.geometry,
+            generation,
+            endpoint,
+            project,
+        )
+        .ok()
     }
 
     fn execute_restore_record(
@@ -1492,7 +1507,7 @@ impl PluginStateCaptureComposition {
                 Some(ProjectEngineStateRestoreEndpointRejection::ControlGenerationMismatch),
             );
         }
-        let Some(config) = self.restore_process_config() else {
+        let Some(config) = self.restore_process_config(generation, endpoint, project) else {
             return not_attempted(ProjectEngineStateRestoreRecordOutcome::Failed, None, None);
         };
 
@@ -1502,6 +1517,14 @@ impl PluginStateCaptureComposition {
                 .and_then(|parameter_notice_count| {
                     self.reenumerate_after_restore(project, endpoint.processor)
                         .and_then(|parameter_enumeration| {
+                            if self.restore_process_config(generation, endpoint, project)
+                                != Some(config)
+                            {
+                                return Err((
+                                    ProjectEngineStateRestoreLifecycleStage::Activate,
+                                    HostError::InvalidHandle,
+                                ));
+                            }
                             self.reactivate_after_restore(handle, config)
                                 .map(|()| (parameter_notice_count, parameter_enumeration))
                         })
@@ -2127,7 +2150,44 @@ pub struct ObservedRoutingComposition {
 }
 
 /// Production routing and its generation-gated plugin state surface.
-pub struct StatefulRoutingComposition(ObservedRoutingComposition, EngineConfig);
+pub struct StatefulRoutingComposition(
+    ObservedRoutingComposition,
+    EngineConfig,
+    CertifiedRangeActivations,
+);
+
+fn restored_config(
+    ranges: &CertifiedRangeActivations,
+    host: &mut PluginHost,
+    geometry: EngineConfig,
+    generation: u64,
+    endpoint: PluginStateEndpoint,
+    project: &Project,
+) -> Result<ProcessConfig, HostError> {
+    let plugin = project
+        .routing
+        .processors
+        .get(&endpoint.processor)
+        .and_then(|p| match &p.binding {
+            ProcessorBinding::Resolved(r) => Some(r),
+            _ => None,
+        });
+    if let Some(config) = ranges
+        .recheck(
+            generation,
+            endpoint.processor,
+            endpoint.handle,
+            plugin,
+            host,
+        )
+        .map_err(|_| HostError::InvalidHandle)?
+    {
+        return Ok(config);
+    }
+    let rate = SampleRate::new(geometry.sample_rate).map_err(|_| HostError::InvalidValue)?;
+    let frames = u32::try_from(geometry.block_frames).map_err(|_| HostError::InvalidValue)?;
+    ProcessConfig::new(rate, 1, frames).map_err(|_| HostError::InvalidValue)
+}
 
 impl StatefulRoutingComposition {
     /// The engine paired with the capture surface.
@@ -2204,11 +2264,14 @@ impl StatefulRoutingComposition {
         {
             return Err(HostError::InvalidHandle);
         }
-        let sample_rate =
-            SampleRate::new(self.1.sample_rate).map_err(|_| HostError::InvalidValue)?;
-        let max_frames = u32::try_from(self.1.block_frames).map_err(|_| HostError::InvalidValue)?;
-        let config =
-            ProcessConfig::new(sample_rate, 1, max_frames).map_err(|_| HostError::InvalidValue)?;
+        let config = restored_config(
+            &self.2,
+            &mut self.observer().host.borrow_mut(),
+            self.1,
+            generation,
+            endpoint,
+            project,
+        )?;
         let handle = endpoint.handle;
         let mut notices = Vec::new();
         {
@@ -2227,6 +2290,9 @@ impl StatefulRoutingComposition {
             })
             .ok_or(HostError::InvalidHandle)??;
         let mut host = self.observer().host.borrow_mut();
+        if restored_config(&self.2, &mut host, self.1, generation, endpoint, project)? != config {
+            return Err(HostError::InvalidHandle);
+        }
         host.execute(HostCommand::Activate { handle, config })?;
         host.execute(HostCommand::StartProcessing { handle })?;
         Ok((status, notices))
@@ -2287,7 +2353,47 @@ pub fn compose_routing_engine_with_state_capture(
         out_of_process,
         boundaries,
     )
-    .map(|observed| StatefulRoutingComposition(observed, geometry))
+    .map(|observed| {
+        StatefulRoutingComposition(observed, geometry, CertifiedRangeActivations::default())
+    })
+}
+
+/// Composes a real L1 host with processor-scoped, measured physical ranges.
+/// Unregistered processors retain their existing geometry. Scope/ABI/build
+/// mismatches refuse the registered connection, including on reactivation.
+/// Registration does not grant consent or promote timing precision.
+///
+/// # Errors
+/// Returns a host route error or rejects duplicate processor registrations.
+pub fn compose_routing_engine_with_certified_process_ranges(
+    app: &mut SynvelisApp,
+    config: SessionEngineConfig,
+    plugins: Vec<ProductPlugin>,
+    out_of_process: Vec<ProductOutOfProcessPlugin>,
+    ranges: Vec<(ProcessorId, BoundaryDeclaration, CertifiedProcessRange)>,
+) -> Result<StatefulRoutingComposition, HostError> {
+    let mut processors = processors_for_routes(plugins, out_of_process, Vec::new())?;
+    let mut seen = std::collections::BTreeSet::new();
+    for (id, declaration, range) in ranges {
+        if !seen.insert(id) {
+            return Err(HostError::InvalidValue);
+        }
+        processors.register_certified_process_range(id, declaration, range);
+    }
+    let geometry = config.engine;
+    let activations = processors.certified_range_activations();
+    let failure_observer = PluginHostFailureObserver::new(processors.host());
+    let report_drain = processors.report_drain();
+    let engine = finish_composition(app, config, processors);
+    Ok(StatefulRoutingComposition(
+        ObservedRoutingComposition {
+            engine,
+            failure_observer,
+            report_drain,
+        },
+        geometry,
+        activations,
+    ))
 }
 
 fn processors_for_routes(
@@ -2328,6 +2434,7 @@ fn finish_composition_with_live_inputs(
         .collect::<BTreeMap<_, _>>();
     let owner = LiveMidiInputOwner::new(registry, live_inputs);
     let geometry = config.engine;
+    let certified_ranges = processors.certified_range_activations();
     let host = processors.host();
     let drain = processors.report_drain();
     let engine = SessionRoutingEngine::new(config);
@@ -2344,6 +2451,7 @@ fn finish_composition_with_live_inputs(
         host.clone(),
         engine.clone(),
         geometry,
+        certified_ranges,
     ));
     app.set_composition_plugin_editor_host(Box::new(SameInstancePluginEditorHost::new(
         host,
@@ -2358,6 +2466,7 @@ fn finish_split_composition(
     processors: PluginHostProcessors,
 ) -> SessionRoutingSplit {
     let geometry = config.engine;
+    let certified_ranges = processors.certified_range_activations();
     let host = processors.host();
     let drain = processors.report_drain();
     let split = SessionRoutingControl::new_split(config);
@@ -2373,6 +2482,7 @@ fn finish_split_composition(
         host.clone(),
         split.control.clone(),
         geometry,
+        certified_ranges,
     ));
     app.set_composition_plugin_editor_host(Box::new(SameInstancePluginEditorHost::new(
         host,
@@ -3698,6 +3808,7 @@ mod tests {
                 endpoints,
                 enumeration,
             }),
+            certified_ranges: CertifiedRangeActivations::default(),
             geometry: synvelis_player::lowering::EngineConfig {
                 sample_rate: 48_000,
                 channels: 2,
