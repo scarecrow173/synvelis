@@ -127,8 +127,9 @@ pub fn classify_invalidation(
             plan.reasons.insert(InvalidationReason::TemporalDomain);
             continue;
         }
-        let Some(base) = change.interval else {
-            // Unknown extent — fail closed to the whole interval.
+        let Some(base) = change.interval.filter(|iv| iv.start < iv.end) else {
+            // Deserialization and public fields can bypass FrameInterval::new.
+            // A changed closure member with unusable bounds is not a no-op.
             full = true;
             plan.reasons.insert(InvalidationReason::UnknownExtent);
             continue;
@@ -197,6 +198,7 @@ pub fn classify_invalidation(
             _ => merged.push(iv),
         }
     }
+    plan.full = merged.as_slice() == [temporal.interval];
     plan.dirty_intervals = merged;
     plan
 }

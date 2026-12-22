@@ -46,7 +46,7 @@ use synvelis_render::artifact::publish::{
 use synvelis_render::artifact::store::{
     ArtifactReference, ArtifactStore, InMemoryArtifactStore, ReferenceRecord,
 };
-use synvelis_render::invalidation::{ChangedObject, classify_invalidation};
+use synvelis_render::invalidation::{ChangedObject, InvalidationReason, classify_invalidation};
 use synvelis_render::recipe::{
     ClockDependency, DenormalMode, FrameInterval, OutputContract, OutputPortContract, PcmFormat,
     RecipeKey, RecipeResolution, RenderBoundary, RenderPrecision, RenderRecipeV1, RendererProfile,
@@ -966,6 +966,63 @@ fn rcp05_closure_control_edit_invalidates_key_exact_reuse_and_temporal_plan() {
         fader.to_tagged(),
     )));
     assert_eq!(plan.dirty_intervals, vec![after_recipe.temporal.interval]);
+}
+
+#[test]
+fn rcp05_invalidation_uses_actual_extent_and_never_reuses_an_ambiguous_change() {
+    let (mut c, fx, _) = base();
+    let unrelated = register_unreferenced_source(&mut c, 0xC3);
+    let live = c.live();
+    let member = object_ref(live, ObjectKind::Clip, fx.clip.to_tagged());
+    let foreign = object_ref(live, ObjectKind::MediaSource, unrelated.to_tagged());
+    let mut fixture = BranchFixture::new(c);
+    let fork = fixture.fork(audio_scope(fx.clip));
+    let span = FrameInterval::new(0, CLIP_FRAMES).unwrap();
+    let rf = render_fixture(fixture.controller.live());
+    let req = request(&rf, fixture.controller.live_revision(), span);
+    let artifacts = InMemoryArtifactStore::new();
+    let projection = view(&fixture, &artifacts, fork.variant_set, fork.adopted, &req);
+    let (recipe, _) = resolved_parts(&projection);
+    let change = |object: &SemanticObjectRef, start: u64, end: u64| -> ChangedObject {
+        serde_json::from_value(serde_json::json!({
+            "object": object,
+            "interval": { "start": start, "end": end },
+        }))
+        .unwrap()
+    };
+
+    // Empty and inverted extents are neither a known partial span nor a
+    // reason to invalidate an unrelated source. Keep the original wire shape.
+    for (start, end) in [(2_000, 2_000), (40_000, 2_000)] {
+        let outside = classify_invalidation(recipe, &[change(&foreign, start, end)]);
+        assert!(!outside.full);
+        assert_eq!(outside.dirty_intervals, [] as [FrameInterval; 0]);
+        assert!(outside.affected_objects.is_empty());
+        let inside = classify_invalidation(recipe, &[change(&member, start, end)]);
+        assert!(inside.full);
+        assert_eq!(inside.dirty_intervals, [span]);
+        assert!(inside.reasons.contains(&InvalidationReason::UnknownExtent));
+    }
+
+    // Canonical union, including lookahead/PDC/tail margins: a positive
+    // one-frame hole at 24_000 must distinguish partial from full coverage.
+    let first = change(&member, 0, 23_520);
+    let partial = classify_invalidation(
+        recipe,
+        &[first.clone(), change(&member, 24_097, CLIP_FRAMES)],
+    );
+    assert!(!partial.full);
+    assert_eq!(
+        partial.dirty_intervals,
+        [
+            FrameInterval::new(0, 24_000).unwrap(),
+            FrameInterval::new(24_001, CLIP_FRAMES).unwrap(),
+        ]
+    );
+    let joined = classify_invalidation(recipe, &[first, change(&member, 24_096, CLIP_FRAMES)]);
+    assert!(joined.full);
+    assert_eq!(joined.dirty_intervals, [span]);
+    assert!(!joined.reasons.contains(&InvalidationReason::UnknownExtent));
 }
 
 struct NoopRuntime;

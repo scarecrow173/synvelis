@@ -814,6 +814,8 @@ fn x_04_capability_substitution_fails_closed() {
     // drop + silent re-acquire is the substitution shape: the capability
     // is gone, and no commit entry accepts a bare or re-acquired lease.
     drop(publication);
+    let next_id = c.peek_raw_id();
+    let revision = c.live_revision();
     let refused = commit_session(&mut c, &area).expect_err("drop must close the unleased path");
     assert!(
         refused
@@ -827,6 +829,27 @@ fn x_04_capability_substitution_fails_closed() {
         "nothing rooted without continuity"
     );
 
+    assert_eq!(c.peek_raw_id(), next_id, "a refusal must not reserve IDs");
+    assert_eq!(c.live_revision(), revision);
+    assert_eq!(
+        synvelis_recording::commit_receipt(c.live(), &area, None)
+            .unwrap()
+            .stage,
+        synvelis_recording::ReceiptStage::Empty,
+        "no durable reservation for a commit the caller cannot perform"
+    );
+    assert!(read_commit_manifest(&area).unwrap().is_none());
+
+    // An intentional public reservation still works and cannot be changed
+    // by a refused retry. The next qualified retry must reuse its exact IDs.
+    let reserved = synvelis_recording::prepare_manifest(&mut c, &area)
+        .expect("explicit reservation")
+        .manifest;
+    let reserved_next_id = c.peek_raw_id();
+    assert!(commit_session(&mut c, &area).is_err());
+    assert_eq!(c.peek_raw_id(), reserved_next_id);
+    assert_eq!(read_commit_manifest(&area).unwrap(), Some(reserved.clone()));
+
     // explicit recovery: re-publish re-establishes protection and the
     // fresh capability commits — the same digest, never re-encoded.
     let (recovered, republish) = publish_recorded(&area, &media_root).expect("re-publish");
@@ -834,6 +857,7 @@ fn x_04_capability_substitution_fails_closed() {
     assert_eq!(republish.published, Vec::new());
     let report = commit_session_with_publication(&mut c, &area, &recovered).expect("commit");
     assert!(matches!(report.outcome, CommitOutcome::Applied { .. }));
+    assert_eq!(report.content_hash, reserved.identity.content_hash);
     assert_eq!(c.live().sources.len(), 1);
     let digest = c
         .live()
