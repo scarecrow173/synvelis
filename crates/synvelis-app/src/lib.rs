@@ -54,6 +54,10 @@ pub mod logging;
 pub mod midi_input;
 pub mod monitoring;
 mod picture_cut_surface;
+#[cfg(feature = "native")]
+mod picture_preview;
+#[cfg(feature = "native")]
+pub use picture_preview::ProductPictureOutput;
 pub mod plugin_catalog;
 pub mod plugin_dock;
 pub mod plugin_registry;

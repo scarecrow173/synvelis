@@ -167,6 +167,12 @@ pub struct NativeShell {
     script_editor_screens: ScriptEditorScreens,
     script_editor_host: Option<Box<dyn ScriptEditorHost>>,
     appearance_host: Option<Box<dyn AppearanceHost>>,
+    #[cfg(feature = "native")]
+    pending_picture: Option<(
+        ruviform_ui_gpui::GpuiDriver,
+        ruviform_ui_gpui::ViewMountPin,
+        crate::ProductPictureOutput,
+    )>,
     picture_cut_inbox: crate::picture_cut_surface::Inbox,
     random_hold_inbox: crate::random_hold_screen::Inbox,
     native_branch_inbox: crate::ui_ops::native_smf_branch_surface::Inbox,
@@ -300,6 +306,8 @@ impl NativeShell {
             script_editor_screens,
             script_editor_host: None,
             appearance_host: None,
+            #[cfg(feature = "native")]
+            pending_picture: None,
             picture_cut_inbox,
             random_hold_inbox,
             native_branch_inbox,
@@ -320,6 +328,29 @@ impl NativeShell {
             library_delivery: None,
             teardown_seq: 0,
         })
+    }
+
+    /// Bind the product picture slot only after the main window reports Ready.
+    #[cfg(feature = "native")]
+    pub fn install_picture_mount(
+        &mut self,
+        driver: ruviform_ui_gpui::GpuiDriver,
+        pin: ruviform_ui_gpui::ViewMountPin,
+        output: crate::ProductPictureOutput,
+    ) {
+        self.pending_picture = Some((driver, pin, output));
+    }
+
+    #[cfg(feature = "native")]
+    fn bind_ready_picture(&mut self, window: WindowId) {
+        if self
+            .pending_picture
+            .as_ref()
+            .is_some_and(|(_, pin, _)| pin.window == window)
+            && let Some((gpui, pin, output)) = self.pending_picture.take()
+        {
+            output.bind(&gpui, pin);
+        }
     }
 
     /// Installs the view-host adapter before the driver loop starts.
@@ -905,6 +936,8 @@ impl NativeShell {
                 );
             }
             WindowLifecycle::Ready => {
+                #[cfg(feature = "native")]
+                self.bind_ready_picture(window);
                 // First `Ready` only — the boot app-state push is
                 // once per window.
                 let ready = self.windows.entry(window).or_insert(false);

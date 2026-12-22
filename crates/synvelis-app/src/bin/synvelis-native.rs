@@ -1024,6 +1024,12 @@ fn compose_app(
     let autx_screens = app.automation_screen_cell();
     let attach_epochs = app.attach_epoch_allocator();
     let (main_host, secondary_host) = mount_views(&attach_epochs, &screen_state)?;
+    let picture_output = app.picture_output();
+    let picture_origin = (
+        main_host.view_id(),
+        main_host.attach_epoch(),
+        main_host.generation(),
+    );
     let vcs_host = if vcs_history_enabled() {
         Some(open_vcs_history_view(
             &mut app,
@@ -1066,6 +1072,18 @@ fn compose_app(
         autx_hosts,
         library_host,
     )?;
+    if let Some(main) = mounts.first() {
+        shell.install_picture_mount(
+            driver.clone(),
+            ViewMountPin::new(
+                main.window,
+                picture_origin.0,
+                picture_origin.1,
+                picture_origin.2,
+            ),
+            picture_output,
+        );
+    }
     shell.install_gpui_library_delivery(driver.clone(), library_pin);
     Ok(Composed {
         shell,
