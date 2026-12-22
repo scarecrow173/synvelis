@@ -104,7 +104,7 @@ pub(crate) const SIGNAL_FLOW_MAX_EDGES: usize = 512;
 /// Media rate of the seconds axis the project length is measured on.
 /// Only resolves clip spans to whole frames; the seconds value does not
 /// depend on it for musical clips.
-const SEEK_MEDIA_RATE: u32 = 48_000;
+pub(crate) const SEEK_MEDIA_RATE: u32 = 48_000;
 
 /// The VCS-facing project file inside a project bundle — a single
 /// file holding the canonical [`synvelis_project::SnapshotEnvelope`]
@@ -486,6 +486,8 @@ pub struct SynvelisApp {
     /// the `ui` gateway state (method accessors would borrow all of
     /// `self`).
     pub(crate) workspace: WorkspaceManager<ShellWindowHost>,
+    #[cfg(feature = "native")]
+    pub(crate) picture_preview: crate::picture_preview::Preview,
     pub(crate) picture_cut_surface: RefCell<crate::picture_cut_surface::PictureCutSurface>,
     pub(crate) picture_cut_inbox: crate::picture_cut_surface::Inbox,
     pub(crate) random_hold_screen: RefCell<crate::random_hold_screen::Screen>,
@@ -750,6 +752,8 @@ impl SynvelisApp {
                 ShellWindowHost::new(),
                 Self::fresh_session("untitled"),
             ),
+            #[cfg(feature = "native")]
+            picture_preview: crate::picture_preview::Preview::default(),
             picture_cut_surface: RefCell::default(),
             picture_cut_inbox: Rc::default(),
             random_hold_screen: RefCell::default(),

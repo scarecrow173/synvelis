@@ -104,6 +104,12 @@ impl Mounted {
         let automation = app.automation_screen_cell();
         let epochs = app.attach_epoch_allocator();
         let main_host = mount_main_view(&epochs, &screen.borrow()).expect("production main spec");
+        let picture_output = app.picture_output();
+        let pin = (
+            main_host.view_id(),
+            main_host.attach_epoch(),
+            main_host.generation(),
+        );
         let deck_host =
             mount_secondary_view(&epochs, &screen.borrow()).expect("production deck spec");
         let spec = WindowSpec {
@@ -127,6 +133,11 @@ impl Mounted {
         let main = mount(main_host).expect("mount main");
         let deck = mount(deck_host).expect("mount deck");
         let mut shell = NativeShell::new(app, Duration::from_millis(16)).expect("seal app service");
+        shell.install_picture_mount(
+            ui.driver().clone(),
+            ruviform_ui_gpui::ViewMountPin::new(main, pin.0, pin.1, pin.2),
+            picture_output,
+        );
         if let Some(appearance) = appearance {
             shell.install_appearance_host(appearance.host(ui.driver().clone()));
         }
@@ -388,6 +399,119 @@ mod offscreen {
                 }
             }
         }
+    }
+
+    #[test]
+    #[ignore = "requires real offscreen GPU readback; this is not a physical window assertion"]
+    fn real_avi_reaches_the_product_picture_tab_from_the_project_blob_store() {
+        use std::sync::Arc;
+        use synvelis_library::{ImportStore, LocalBlobDir, StagedBlobPublisher};
+        use synvelis_project::{
+            Asset, AssetId, CounterIdGenerator, Project, ProjectController, ProjectId,
+            picture::{
+                PictureClock, PictureEditV1, PictureItem, PictureOrigin, PictureRef, PictureReview,
+            },
+            snapshot::ContentDigest,
+        };
+        let fixture = PreferenceFixture::new("picture-preview");
+        let avi = synvelis_test_support::picture_avi::video_avi(1, 25, 4, 40_000, [0; 4]);
+        let digest = ContentDigest::sha256(&avi);
+        let store = ImportStore::new(fixture.dir.join("staging"), fixture.dir.join("media"));
+        let blob = store.blob_path(&synvelis_library::ContentDigest::new(
+            synvelis_library::DigestAlgorithm::Sha256,
+            digest.as_bytes(),
+        ));
+        std::fs::create_dir_all(blob.parent().unwrap()).unwrap();
+        std::fs::write(blob, avi).unwrap();
+        let asset = AssetId::new(4);
+        let mut project = Project::new(ProjectId::new(75), "reference");
+        project.assets.insert(
+            asset,
+            Asset {
+                id: asset,
+                digest: digest.to_string(),
+            },
+        );
+        let mut c = ProjectController::new(project, Box::new(CounterIdGenerator::new(5)));
+        let clock = PictureClock { num: 1, den: 25 };
+        PictureReview::prepare(
+            &c,
+            Some(PictureEditV1 {
+                sequence_clock: clock,
+                origin: PictureOrigin::Sample {
+                    frame: 0,
+                    rate: 48_000,
+                },
+                items: vec![PictureItem::Clip(PictureRef {
+                    asset_id: asset,
+                    asset_digest: digest,
+                    stream_id: 0,
+                    source_time_base: clock,
+                    source_in: 0,
+                    duration: 4,
+                    source_end: 4,
+                    vfr: None,
+                })],
+            }),
+        )
+        .unwrap()
+        .accept(&mut c)
+        .unwrap();
+        let mut app = SynvelisApp::new(BackendReport::available("gpui", "real AVI".to_owned()));
+        *app.workspace_mut().session_mut() = synvelis_workspace::ProjectSession::new(c);
+        app.set_library_import(synvelis_app::LibraryImportServices {
+            blobs: Arc::new(LocalBlobDir::new(store.blob_dir())),
+            store,
+            publisher: Arc::new(StagedBlobPublisher),
+        });
+        let mut mounted = Mounted::compose_app(GpuiObserver::offscreen().unwrap(), app, None, None);
+        let main = mounted.main;
+        mounted
+            .ui
+            .set_offscreen_viewport(main, VIEWPORT, 1.0)
+            .unwrap();
+        mounted.settle();
+        // At least a solid tile's worth of the decoded first frame, not a
+        // label, a synthetic drawing, or an echo of the CPU bytes.
+        let visible = |m: &mut Mounted| {
+            let image = m.ui.capture_offscreen(main).unwrap().frame.image;
+            image
+                .pixels()
+                .chunks_exact(4)
+                .filter(|rgba| *rgba == [21, 7, 3, 255])
+                .count()
+                >= 1024
+        };
+        assert!(
+            !visible(&mut mounted),
+            "Arrangement must not show the picture slot"
+        );
+        mounted
+            .ui
+            .press_tab_key(main, &ComponentKey::from("screen.tabs"), "end")
+            .unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            mounted
+                .adapter
+                .borrow_mut()
+                .on_event(ruviform_ui::DriverEvent::Tick, mounted.ui.driver_mut());
+            mounted.settle();
+            if visible(&mut mounted) {
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "real decoded pixels never reached the selected Picture tab"
+            );
+            std::thread::park_timeout(Duration::from_millis(5));
+        }
+        mounted
+            .ui
+            .press_tab_key(main, &ComponentKey::from("screen.tabs"), "home")
+            .unwrap();
+        mounted.settle();
+        assert!(!visible(&mut mounted), "hidden tab must not paint");
     }
 
     fn status_band(image: &RgbaImage, end_row: usize) -> &[u8] {
