@@ -124,12 +124,12 @@ jobs:
       - name: Check out the immutable production PR revision
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: 0a60dbdefdfcd5c48be6b165c3f1eb05ccac1bfc
+          ref: d4003ff5ae578f85a23a0afe9c4a6f987d3fc36e
           persist-credentials: false
           lfs: false
       - name: Confirm checkout
         shell: bash
-        run: test "$(git rev-parse HEAD)" = 0a60dbdefdfcd5c48be6b165c3f1eb05ccac1bfc
+        run: test "$(git rev-parse HEAD)" = d4003ff5ae578f85a23a0afe9c4a6f987d3fc36e
       - uses: scarecrow173/actions/actions/setup-ci-toolchain@d6d1f54d19dac43678409b2626738dc922953ee1
         with:
           tools: rust node sccache
