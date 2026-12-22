@@ -516,6 +516,45 @@ fn two_clip_send_fixture(c: &mut ProjectController, root: &Path) -> (StripId, St
     (strip_a, strip_b)
 }
 
+fn assert_v24_solo_compatibility(c: &ProjectController, stored: &InMemoryStore, media: &Path) {
+    use synvelis_project::routing::SoloRoutingPolicy;
+    // Decode the actual pre-policy representation: no policy field, schema
+    // 24. Changing only a loaded in-memory option would not exercise migration.
+    let head = stored.head().unwrap().unwrap();
+    let mut env: serde_json::Value =
+        serde_json::from_slice(&stored.read_snapshot(&head).unwrap()).unwrap();
+    assert_eq!(env["project"]["routing"]["solo_policy"], "in-place-paths");
+    env["project"]["routing"]
+        .as_object_mut()
+        .unwrap()
+        .remove("solo_policy")
+        .unwrap();
+    env["schema_version"] = serde_json::json!(24);
+    let mut old = InMemoryStore::new();
+    old.save("mix", c.live_revision(), &serde_json::to_vec(&env).unwrap())
+        .unwrap();
+    let mut legacy = controller();
+    legacy.load(&old).unwrap();
+    assert_eq!(
+        legacy.live().routing.solo_policy,
+        SoloRoutingPolicy::LegacyStripSet
+    );
+    assert_ne!(
+        routing_fingerprint(legacy.live()),
+        routing_fingerprint(c.live())
+    );
+    let original = render(&mut legacy, media, 5, 4);
+    assert_two_clip_golden(&original.pcm, 1.0, 1.0, "v24: old dry mix remains audible");
+    legacy.save(&mut old).unwrap();
+    let saved_head = old.head().unwrap().unwrap();
+    let saved: serde_json::Value =
+        serde_json::from_slice(&old.read_snapshot(&saved_head).unwrap()).unwrap();
+    assert!(saved["project"]["routing"].get("solo_policy").is_none());
+    let mut reopened = controller();
+    reopened.load(&old).unwrap();
+    assert_eq!(render(&mut reopened, media, 6, 4).pcm, original.pcm);
+}
+
 /// Compare every stereo PCM sample of two independently identifiable
 /// source windows, through actual Player graphs (not calculated strip flags).
 #[test]
@@ -570,37 +609,7 @@ fn sf06_solo_in_place_routes_wet_and_dry_separately_and_preserves_legacy_pcm() {
     current.load(&stored).unwrap();
     assert_eq!(render(&mut current, &media, 4, 4).pcm, dry.pcm);
 
-    // Decode the actual pre-policy representation: no policy field, schema
-    // 24. Changing only a loaded in-memory option would not exercise migration.
-    let head = stored.head().unwrap().unwrap();
-    let mut env: serde_json::Value =
-        serde_json::from_slice(&stored.read_snapshot(&head).unwrap()).unwrap();
-    assert_eq!(env["project"]["routing"]["solo_policy"], "in-place-paths");
-    env["project"]["routing"]
-        .as_object_mut()
-        .unwrap()
-        .remove("solo_policy")
-        .unwrap();
-    env["schema_version"] = serde_json::json!(24);
-    let mut old = InMemoryStore::new();
-    old.save("mix", c.live_revision(), &serde_json::to_vec(&env).unwrap())
-        .unwrap();
-    let mut legacy = controller();
-    legacy.load(&old).unwrap();
-    assert_eq!(
-        legacy.live().routing.solo_policy,
-        SoloRoutingPolicy::LegacyStripSet
-    );
-    assert_ne!(
-        routing_fingerprint(legacy.live()),
-        routing_fingerprint(c.live())
-    );
-    let original = render(&mut legacy, &media, 5, 4);
-    assert_two_clip_golden(&original.pcm, 1.0, 1.0, "v24: old dry mix remains audible");
-    legacy.save(&mut old).unwrap();
-    let mut reopened = controller();
-    reopened.load(&old).unwrap();
-    assert_eq!(render(&mut reopened, &media, 6, 4).pcm, original.pcm);
+    assert_v24_solo_compatibility(&c, &stored, &media);
 
     apply(
         &mut c,
