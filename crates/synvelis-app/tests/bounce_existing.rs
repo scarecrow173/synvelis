@@ -10,6 +10,8 @@ use synvelis_render::ExportJob;
 
 #[path = "support/bounce_fixture.rs"]
 mod bounce_fixture;
+#[path = "bounce_existing/onepole.rs"]
+mod onepole;
 use bounce_fixture::{Fixture, app, fixture, leaf, prep};
 
 fn publish(f: &Fixture, t: &ExistingBounce) -> PathBuf {

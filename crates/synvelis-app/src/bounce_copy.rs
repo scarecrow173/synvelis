@@ -16,7 +16,8 @@ use synvelis_render::{
     ExportJob,
     export::bounce::{
         BounceCopyError, BounceDestination, BounceRequest, PreparedBounceCopy,
-        prepare_bus_bounce_copy,
+        onepole::{save_onepole_presets, verify_onepole_selection},
+        prepare_bus_bounce_copy, prepare_bus_bounce_copy_with_onepole,
     },
 };
 
@@ -38,6 +39,7 @@ pub struct ExistingBounce {
     dir: RootedDir,
     frames: i64,
     applied: Option<BounceApplied>,
+    state_basis: Option<(ProjectRevision, String)>,
     delivery: Option<BounceDelivery>,
     publish_uncertain: bool,
 }
@@ -177,6 +179,39 @@ impl SynvelisApp {
         Ok((root, ports.store.media_root()))
     }
 
+    /// Explicitly persist frame-zero settings for every registered first-party
+    /// OnePole of the current saved project. Does not save the project, adopt a
+    /// bounce, overwrite a project edit or capture the running engine.
+    ///
+    /// # Errors
+    /// Refuses an unsaved project, an active transport/recording, partial or
+    /// foreign registrations, incompatible geometry, or a failed strict save.
+    pub fn save_bounce_onepole_presets(
+        &self,
+        rate: u32,
+        presets: &std::collections::BTreeMap<
+            synvelis_project::ProcessorId,
+            synvelis_render::processor::onepole_preset::OnePoleFrameZero,
+        >,
+    ) -> Result<synvelis_project::PluginStateReceipt, String> {
+        let session = self.workspace.session();
+        project_mutation_gate(session, "saving first-party bounce presets")
+            .map_err(|e| e.message)?;
+        self.bounce_store().map_err(|_| "no local bounce bundle")?;
+        let store = self
+            .store
+            .as_ref()
+            .ok_or("no selected project store")?
+            .plugin_state_store()
+            .map_err(|e| e.to_string())?;
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_err(|e| e.to_string())?
+            .as_secs()
+            .to_string();
+        save_onepole_presets(session.controller(), store, rate, presets, now)
+    }
+
     /// Render a non-mutating preview from the App's actual local bundle. This ticket is usable
     /// for adoption only if its exact WAV already exists under its canonical digest.
     ///
@@ -197,19 +232,35 @@ impl SynvelisApp {
             .checked_sub(source.range.start)
             .and_then(|f| i64::try_from(f).ok())
             .ok_or(ExistingBounceError::Prepare(BounceCopyError::InvalidRange))?;
-        let prepared = prepare_bus_bounce_copy(
-            self.workspace.session().controller(),
-            media,
-            source,
-            target,
-            job,
-        )
-        .map_err(ExistingBounceError::Prepare)?;
+        let controller = self.workspace.session().controller();
+        let (prepared, state_basis) = if controller.live().routing.processors.is_empty() {
+            (
+                prepare_bus_bounce_copy(controller, media, source, target, job)
+                    .map_err(ExistingBounceError::Prepare)?,
+                None,
+            )
+        } else {
+            let saved = controller
+                .saved()
+                .filter(|s| s.revision == controller.live_revision())
+                .ok_or(ExistingBounceError::Stale)?;
+            let store = self
+                .store
+                .as_ref()
+                .ok_or(ExistingBounceError::NoLocalBundle)?
+                .plugin_state_store()
+                .map_err(|_| ExistingBounceError::Unavailable)?;
+            let restored =
+                prepare_bus_bounce_copy_with_onepole(controller, media, source, target, job, store)
+                    .map_err(ExistingBounceError::Prepare)?;
+            (restored, Some((saved.revision, saved.head.clone())))
+        };
         Ok(ExistingBounce {
             prepared,
             root,
             dir,
             frames,
+            state_basis,
             applied: None,
             delivery: None,
             publish_uncertain: false,
@@ -319,6 +370,21 @@ impl SynvelisApp {
             None => project_mutation_gate(session, "adopting a bounce")
                 .map_err(|_| ExistingBounceError::MutationUnavailable)?,
             Some(_) => (),
+        }
+        if let Some((rev, head)) = &ticket.state_basis {
+            let name = ticket
+                .prepared
+                .audio()
+                .onepole_manifest()
+                .ok_or(ExistingBounceError::Stale)?;
+            let store = self
+                .store
+                .as_ref()
+                .ok_or(ExistingBounceError::NoLocalBundle)?
+                .plugin_state_store()
+                .map_err(|_| ExistingBounceError::Unavailable)?;
+            verify_onepole_selection(&store, controller.live(), *rev, head, name)
+                .map_err(|_| ExistingBounceError::Stale)?;
         }
         let mut inputs = BTreeSet::new();
         let p = controller.live();
