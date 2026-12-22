@@ -27,8 +27,8 @@ use synvelis_project::{
 use super::cutset::{CutsetReport, validate_cutset};
 use super::intent::ExecutionIntent;
 use super::model::{
-    AccessState, ArtifactEligibility, RcpNodeId, RenderCandidate, RenderCandidateIndex,
-    ReproducibilityClass, ResolvedGraphSnapshot,
+    AccessState, ArtifactEligibility, PortEndpoint, RcpNodeId, RenderCandidate,
+    RenderCandidateIndex, ReproducibilityClass, ResolvedGraphSnapshot, ResolvedPort,
 };
 use super::verify::{PluginVerdict, verify_snapshot};
 
@@ -213,27 +213,17 @@ impl ExecutionSelector {
 
         // Remaining unexecutable nodes: skip (preview opt-in) or
         // unresolved/degraded.
+        let unavailable: BTreeSet<_> = unexecutable.difference(&covered).copied().collect();
         let (skipped, final_unresolved, degraded) = resolve_leftovers(
             snapshot,
             intent,
-            &unexecutable,
-            &covered,
+            &unavailable,
             &substitutions,
             &verdicts,
             &mut degraded_marks,
         );
 
-        // Required outputs must remain fed — checked against live
-        // executable nodes plus substitution coverage plus skips.
-        let substituted_regions: Vec<BTreeSet<RcpNodeId>> =
-            substitutions.iter().map(|s| s.nodes.clone()).collect();
-        let required_ok = required_outputs_fed(
-            snapshot,
-            &covered,
-            &substituted_regions,
-            &skipped,
-            &final_unresolved,
-        );
+        let required_ok = required_outputs_fed(snapshot, &covered, &unavailable);
 
         let verdict = if !final_unresolved.is_empty() || !required_ok {
             SelectionVerdict::Blocked
@@ -469,8 +459,7 @@ fn evaluate_candidate(
 fn resolve_leftovers(
     snapshot: &ResolvedGraphSnapshot,
     intent: &ExecutionIntent,
-    unexecutable: &BTreeSet<RcpNodeId>,
-    covered: &BTreeSet<RcpNodeId>,
+    unavailable: &BTreeSet<RcpNodeId>,
     substitutions: &[Substitution],
     verdicts: &BTreeMap<RcpNodeId, PluginVerdict>,
     degraded_marks: &mut bool,
@@ -481,10 +470,7 @@ fn resolve_leftovers(
     let mut unresolved: Vec<UnresolvedNode> = Vec::new();
     let mut degraded: Vec<RcpNodeId> = Vec::new();
 
-    for node_id in unexecutable {
-        if covered.contains(node_id) {
-            continue;
-        }
+    for node_id in unavailable {
         let verdict = verdicts
             .get(node_id)
             .cloned()
@@ -495,7 +481,7 @@ fn resolve_leftovers(
                 .required_live_regions()
                 .iter()
                 .any(|r| r.contains(node_id))
-            && skip_keeps_outputs_fed(snapshot, *node_id, &substituted_regions);
+            && skip_keeps_outputs_fed(snapshot, *node_id, unavailable);
         if can_skip {
             skipped.push(SkippedNode {
                 node: *node_id,
@@ -622,64 +608,51 @@ fn gate_candidate(
     Ok(())
 }
 
-/// `true` when removing `node` keeps every destination port it
-/// feeds sufficiently supplied — live alternate feeds, enforced
-/// multiplicity minimums, and required outputs all accounted for.
+/// An explicit session boundary requires at least one feed; it does not
+/// relax a stronger enabled port minimum.
+fn minimum_feeds(port: &ResolvedPort, is_boundary: bool) -> usize {
+    let minimum = if port.requirement_enforced() {
+        usize::from(port.multiplicity.min)
+    } else {
+        0
+    };
+    minimum.max(usize::from(is_boundary))
+}
+
+/// Every source in `unavailable` is neither executable nor covered by a
+/// verified substitution. In particular, two missing sources cannot be
+/// counted as alternate providers for one another.
+fn remaining_feeds(
+    snapshot: &ResolvedGraphSnapshot,
+    port: PortEndpoint,
+    unavailable: &BTreeSet<RcpNodeId>,
+) -> usize {
+    snapshot
+        .edges
+        .iter()
+        .filter(|edge| edge.to == port && !unavailable.contains(&edge.from.node))
+        .count()
+}
+
 fn skip_keeps_outputs_fed(
     snapshot: &ResolvedGraphSnapshot,
     node: RcpNodeId,
-    substituted_regions: &[BTreeSet<RcpNodeId>],
+    unavailable: &BTreeSet<RcpNodeId>,
 ) -> bool {
-    for edge in &snapshot.edges {
-        if edge.from.node != node {
-            continue;
-        }
-        let dest_node = snapshot.node(edge.to.node);
-        let Some(dest_port) = dest_node.and_then(|n| n.port(edge.to.port)) else {
-            continue;
-        };
-        let required = if snapshot.required_outputs.iter().any(|r| r.port == edge.to) {
-            1
-        } else if dest_port.requirement_enforced() {
-            usize::from(dest_port.multiplicity.min)
-        } else {
-            0
-        };
-        if required == 0 {
-            continue;
-        }
-        // Count feeds into edge.to excluding edges from `node`.
-        let feeds = snapshot
-            .edges
-            .iter()
-            .filter(|e| {
-                e.to == edge.to
-                    && e.from.node != node
-                    && !substituted_regions
-                        .iter()
-                        .any(|r| r.contains(&e.from.node))
-            })
-            .count()
-            // Substitution coverage: boundary edges from region
-            // nodes count as feeds when their source port is
-            // covered — approximated here by counting region edges
-            // whose destination is this port (the cutset validator
-            // already guaranteed coverage for accepted candidates).
-            + snapshot
-                .edges
-                .iter()
-                .filter(|e| {
-                    e.to == edge.to
-                        && substituted_regions
-                            .iter()
-                            .any(|r| r.contains(&e.from.node))
-                })
-                .count();
-        if feeds < required {
-            return false;
-        }
-    }
-    true
+    snapshot
+        .edges
+        .iter()
+        .filter(|edge| edge.from.node == node)
+        .all(|edge| {
+            let Some(port) = snapshot
+                .node(edge.to.node)
+                .and_then(|n| n.port(edge.to.port))
+            else {
+                return false;
+            };
+            let is_boundary = snapshot.required_outputs.iter().any(|r| r.port == edge.to);
+            remaining_feeds(snapshot, edge.to, unavailable) >= minimum_feeds(port, is_boundary)
+        })
 }
 
 /// `true` when `node` can reach a required output through edges —
@@ -726,47 +699,25 @@ fn feeds_required_output(
     false
 }
 
-/// Final required-output check: every declared boundary output
-/// must retain ≥1 feed from live executable nodes or accepted
-/// substitution coverage.
+/// Every declared output must retain its full minimum after all skips,
+/// not just one feed. Inputs baked inside an accepted cut were already
+/// checked by the cutset validator.
 fn required_outputs_fed(
     snapshot: &ResolvedGraphSnapshot,
     covered: &BTreeSet<RcpNodeId>,
-    substituted_regions: &[BTreeSet<RcpNodeId>],
-    skipped: &[SkippedNode],
-    unresolved: &[UnresolvedNode],
+    unavailable: &BTreeSet<RcpNodeId>,
 ) -> bool {
-    let removed: BTreeSet<RcpNodeId> = skipped
-        .iter()
-        .map(|s| s.node)
-        .chain(unresolved.iter().map(|u| u.node))
-        .collect();
-    for req in &snapshot.required_outputs {
-        let feeds = snapshot.edges.iter().filter(|e| {
-            if e.to != req.port {
-                return false;
-            }
-            if removed.contains(&e.from.node) {
-                return false;
-            }
-            // Sources inside a substitution are fine — the cutset
-            // validator guaranteed their outputs are covered.
-            true
-        });
-        if feeds.count() == 0 {
-            // Also accept coverage via substitution: the required
-            // port's producer inside a region is covered iff the
-            // region's cutset passed (already enforced).
-            let producer_covered = covered.contains(&req.port.node)
-                || substituted_regions
-                    .iter()
-                    .any(|r| r.contains(&req.port.node));
-            if !producer_covered {
-                return false;
-            }
-        }
-    }
-    true
+    snapshot.required_outputs.iter().all(|req| {
+        let Some(port) = snapshot
+            .node(req.port.node)
+            .and_then(|n| n.port(req.port.port))
+        else {
+            return false;
+        };
+        !unavailable.contains(&req.port.node)
+            && (covered.contains(&req.port.node)
+                || remaining_feeds(snapshot, req.port, unavailable) >= minimum_feeds(port, true))
+    })
 }
 
 /// Connected components of executable nodes → live regions.
