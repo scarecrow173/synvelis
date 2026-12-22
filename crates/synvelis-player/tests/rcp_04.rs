@@ -488,6 +488,67 @@ fn ex01_offline_render_and_export_require_exact() {
     assert_eq!(sel.verdict, SelectionVerdict::Exact);
 }
 
+#[test]
+fn ex01_preview_consent_and_offline_evidence_floor_agree_with_reported_verdict() {
+    let snap = chain_snapshot();
+    let caps = caps(vec![("rev", env_live("rev"))]);
+    for class in [
+        ReproducibilityClass::Unknown,
+        ReproducibilityClass::PreviewOnly,
+        ReproducibilityClass::ReplayOfVerifiedArtifact,
+        ReproducibilityClass::BitExactCertified,
+    ] {
+        let renders = index(
+            vec![artifact(
+                "ckpt",
+                &[2],
+                vec![out(2, 0, SignalDomain::Audio, 0)],
+                BTreeSet::from([pin_in(2, 0)]),
+                ArtifactEligibility::EligibleExact,
+                class,
+            )],
+            &snap,
+        );
+        let select = |intent| ExecutionSelector::select(&snap, &intent, &caps, &renders);
+        for opt_in in [false, true] {
+            let selected = select(ExecutionIntent::EditingPreview {
+                live_regions: vec![],
+                allow_non_equivalent: opt_in,
+            });
+            let expected = match (class, opt_in) {
+                (ReproducibilityClass::BitExactCertified, _) => SelectionVerdict::Exact,
+                (_, true) => SelectionVerdict::NonEquivalent,
+                (_, false) => SelectionVerdict::Blocked,
+            };
+            assert_eq!(selected.verdict, expected, "{class:?}, consent={opt_in}");
+            assert_eq!(
+                selected.non_equivalent,
+                expected == SelectionVerdict::NonEquivalent
+            );
+            assert_eq!(
+                selected.substitutions.len(),
+                usize::from(expected != SelectionVerdict::Blocked)
+            );
+            if let Some(sub) = selected.substitutions.first() {
+                assert_eq!(sub.preview_class, selected.non_equivalent);
+            }
+        }
+        let offline = select(ExecutionIntent::OfflineRender {
+            min_reproducibility: ReproducibilityClass::Unknown,
+        });
+        if matches!(
+            class,
+            ReproducibilityClass::Unknown | ReproducibilityClass::PreviewOnly
+        ) {
+            assert_eq!(offline.verdict, SelectionVerdict::Blocked, "{class:?}");
+            assert!(offline.substitutions.is_empty());
+        } else {
+            assert_eq!(offline.verdict, SelectionVerdict::Exact, "{class:?}");
+            assert_eq!(offline.substitutions.len(), 1);
+        }
+    }
+}
+
 // ---------------------------------------------------------------------------
 // RCP-EX-02: cutset boundary rules
 // ---------------------------------------------------------------------------
@@ -1623,4 +1684,92 @@ fn ex02_overflowing_latency_is_not_a_verified_maximum() {
         ReproducibilityClass::BitExactCertified,
     );
     assert!(!validate_cutset(&snap, &cand).accepted);
+}
+
+#[test]
+fn ex02_preview_never_counts_unavailable_fanin_or_weakens_a_required_minimum() {
+    // Two absent plugins feed the same input. The input sits either at
+    // the declared output or one live builtin upstream of that output.
+    // In both cases the remaining live sources must meet its minimum.
+    for internal in [false, true] {
+        for (minimum, live_count, expected) in [
+            (1, 0_u64, SelectionVerdict::Blocked),
+            (1, 1, SelectionVerdict::NonEquivalent),
+            (2, 1, SelectionVerdict::Blocked),
+            (2, 2, SelectionVerdict::NonEquivalent),
+        ] {
+            let input = mkport(0, Direction::Input, PortRole::Main, audio_format(), minimum);
+            let (dest, output) = if internal { (8, 9) } else { (8, 8) };
+            let mut nodes = vec![plugin_node(1, "first"), plugin_node(2, "second")];
+            let mut edges = Vec::new();
+            for n in 3..3 + live_count {
+                nodes.push(source_node(n));
+            }
+            for n in 1..3 + live_count {
+                edges.push(edge(n, (n, OUT_BASE), (dest, 0), EdgeKind::Main));
+            }
+            if internal {
+                nodes.push(node(dest, NodeClass::Builtin, vec![input, audio_out(0)]));
+                nodes.push(sink_node(output));
+                edges.push(edge(10, (dest, OUT_BASE), (output, 0), EdgeKind::Main));
+            } else {
+                nodes.push(node(dest, NodeClass::Sink, vec![input]));
+            }
+            let snap = snapshot(nodes, edges, vec![main_out_req(output)]);
+            let renders = index(vec![], &snap);
+            let preview = ExecutionIntent::EditingPreview {
+                live_regions: vec![],
+                allow_non_equivalent: true,
+            };
+            let selected = ExecutionSelector::select(&snap, &preview, &caps(vec![]), &renders);
+            assert_eq!(
+                selected.verdict, expected,
+                "internal={internal}, min={minimum}, live={live_count}"
+            );
+            if expected == SelectionVerdict::NonEquivalent {
+                assert_eq!(selected.skipped.len(), 2);
+                assert_eq!(
+                    selected.unresolved,
+                    [] as [synvelis_player::rcp::UnresolvedNode; 0]
+                );
+            } else {
+                assert_eq!(selected.unresolved.len(), 2);
+                assert_eq!(
+                    selected.skipped,
+                    [] as [synvelis_player::rcp::SkippedNode; 0]
+                );
+            }
+            if minimum == 2 && live_count == 1 {
+                let checkpoint = artifact(
+                    "first-verified",
+                    &[1],
+                    vec![out(1, 0, SignalDomain::Audio, 0)],
+                    BTreeSet::new(),
+                    ArtifactEligibility::EligibleExact,
+                    ReproducibilityClass::BitExactCertified,
+                );
+                let rendered = ExecutionSelector::select(
+                    &snap,
+                    &preview,
+                    &caps(vec![]),
+                    &index(vec![checkpoint], &snap),
+                );
+                assert_eq!(rendered.verdict, SelectionVerdict::NonEquivalent);
+                assert_eq!(rendered.substitutions.len(), 1);
+                assert_eq!(rendered.skipped.len(), 1);
+                assert_eq!(rendered.skipped[0].node, RcpNodeId(2));
+                assert_eq!(
+                    rendered.unresolved,
+                    [] as [synvelis_player::rcp::UnresolvedNode; 0]
+                );
+            }
+            let exact = ExecutionSelector::select(
+                &snap,
+                &ExecutionIntent::MainPlayback,
+                &all_live_caps(&["first", "second"]),
+                &renders,
+            );
+            assert_eq!(exact.verdict, SelectionVerdict::Exact);
+        }
+    }
 }
