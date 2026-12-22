@@ -1,5 +1,5 @@
 //! Real production `ViewHost` + `NativeShell` + `ProjectSession`, with a controlled
-//! typed Y' fixture. This does not exercise a decoder, physical display or audio.
+//! typed Y' fixtures and a detached native Matroska worker. No physical display or audio.
 
 use std::{cell::RefCell, rc::Rc, time::Duration};
 
@@ -55,6 +55,10 @@ impl Mounted {
 
     fn with_candidates(candidates: u16) -> Self {
         let (app, commits) = fixture("fake", candidates);
+        Self::from_app(app, commits)
+    }
+
+    fn from_app(app: synvelis_app::SynvelisApp, commits: Commits) -> Self {
         let screen = app.main_screen_cell();
         let mut shell = NativeShell::new(app, Duration::from_millis(16)).unwrap();
         let mut driver = FakeDriver::new();
@@ -81,6 +85,30 @@ impl Mounted {
                 self.host.generation(),
             )
             .unwrap();
+    }
+
+    fn start_native_and_wait(&mut self) {
+        let analyze = self.invoke("picture.cut_candidates.analyze");
+        assert_eq!(
+            self.send(self.window, analyze, true).unwrap()["analyzing"],
+            true
+        );
+        for _ in 0..500 {
+            self.refresh();
+            if self.host.observe(&ComponentKey::from(TABLE)).is_some() {
+                break;
+            }
+            self.driver.inject(DriverEvent::Tick);
+            let shell = &mut self.shell;
+            assert!(
+                self.driver
+                    .pump(&mut |event, driver| shell.handle(event, driver))
+                    .is_empty()
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        self.refresh();
+        assert!(self.host.observe(&ComponentKey::from(TABLE)).is_some());
     }
 
     fn take_intent(&mut self) -> Intent {
@@ -232,4 +260,87 @@ fn old_page_row_cannot_be_reinterpreted_as_new_page_candidate() {
     mounted.send(window, adopt, true);
     assert_eq!(mounted.commits.borrow().len(), 1);
     assert_eq!(mounted.commits.borrow()[0].1, [493_840]);
+}
+
+#[test]
+fn native_worker_projects_real_pts_and_adopts_only_the_explicit_cue() {
+    let root = synvelis_test_support::test_tmp_dir()
+        .join(format!("sv-app-native-cut-{}", std::process::id()));
+    let (app, commits) = picture_cut_review::native_bundle("fake", &root);
+    // The mounted user command, not a direct decoder/test call, starts the
+    // worker. No asset path, source identity, Cue or result crosses the wire.
+    let mut mounted = Mounted::from_app(app, commits);
+    let window = mounted.window;
+    assert!(mounted.host.observe(&ComponentKey::from(TABLE)).is_none());
+    mounted.start_native_and_wait();
+    let screen = serde_json::to_string(&main_screen_spec(&mounted.screen.borrow())).unwrap();
+    assert!(screen.contains("200000000 @ 1/1000000000 s"));
+    assert!(screen.contains("240000000 @ 1/1000000000 s"));
+    assert!(screen.contains("840/1020"));
+    assert!(mounted.host.observe(&ComponentKey::from(ADOPT)).is_none());
+    assert!(mounted.commits.borrow().is_empty());
+
+    let select = mounted.select(0);
+    assert_eq!(mounted.send(window, select, true).unwrap()["selected"], 0);
+    assert!(mounted.commits.borrow().is_empty());
+    mounted.refresh();
+    let adopt = mounted.adopt();
+    assert_eq!(mounted.send(window, adopt, true).unwrap()["adopted"], 1);
+    assert_eq!(mounted.commits.borrow().len(), 1);
+    assert_eq!(mounted.commits.borrow()[0].1, [2320]);
+    mounted.refresh();
+    assert!(mounted.host.observe(&ComponentKey::from(TABLE)).is_none());
+    mounted.send(
+        window,
+        Intent::new("native-picture-undo", "syn.project.undo", json!({})),
+        true,
+    );
+    let commits = mounted.commits.borrow();
+    assert_eq!(commits.len(), 2);
+    assert_eq!(commits[1].1, [] as [i64; 0]);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn reattaching_arrangement_retires_native_evidence_even_for_the_same_project() {
+    let root = synvelis_test_support::test_tmp_dir()
+        .join(format!("sv-app-native-cut-reattach-{}", std::process::id()));
+    let (app, commits) = picture_cut_review::native_bundle("fake", &root);
+    let mut mounted = Mounted::from_app(app, commits);
+    let window = mounted.window;
+    mounted.start_native_and_wait();
+    let select = mounted.select(0);
+    mounted.send(window, select, true);
+    mounted.refresh();
+    let delayed = mounted.adopt();
+    mounted.send(
+        window,
+        Intent::new(
+            "retire-cut-owner",
+            "syn.view.detach",
+            json!({ "view_id": main_view_id() }),
+        ),
+        true,
+    );
+    mounted
+        .shell
+        .attach_view(
+            &mut mounted.driver,
+            window,
+            &main_view_id(),
+            &main_view_targets(),
+        )
+        .unwrap();
+    mounted.refresh();
+    assert!(mounted.host.observe(&ComponentKey::from(TABLE)).is_none());
+    assert!(mounted.host.observe(&ComponentKey::from(ADOPT)).is_none());
+    assert!(
+        mounted
+            .host
+            .observe(&ComponentKey::from("picture.cut_candidates.analyze"))
+            .is_some()
+    );
+    mounted.send(window, delayed, false);
+    assert!(mounted.commits.borrow().is_empty());
+    std::fs::remove_dir_all(root).unwrap();
 }

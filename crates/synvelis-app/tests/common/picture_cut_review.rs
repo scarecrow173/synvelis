@@ -1,5 +1,5 @@
-//! Shared deterministic Y′ inputs for the `FakeDriver` and GPUI picture-cut tests.
-//! A typed input is not decoder or native-display evidence.
+//! Typed frames and a real Matroska file for the mounted picture-cut tests.
+//! Only the real file exercises the decoder; neither input proves native display.
 
 use std::{cell::RefCell, rc::Rc};
 
@@ -71,9 +71,11 @@ fn frame(pts: i64, y: [u8; 4]) -> VideoFrame {
     f
 }
 
-pub(crate) fn fixture(backend: &'static str, candidates: u16) -> (SynvelisApp, Commits) {
-    let duration = (i64::from(candidates) + 1).max(8);
-    let digest = ContentDigest::sha256(b"controlled 2x2 planar cut-review fixture");
+pub(crate) fn controller_for_asset(
+    digest: ContentDigest,
+    stream_id: u32,
+    duration: i64,
+) -> ProjectController {
     let asset = AssetId::new(2);
     let source = SourceId::new(3);
     let mut p = Project::new(ProjectId::new(1), "picture review mount");
@@ -106,7 +108,7 @@ pub(crate) fn fixture(backend: &'static str, candidates: u16) -> (SynvelisApp, C
             items: vec![PictureItem::Clip(PictureRef {
                 asset_id: asset,
                 asset_digest: digest,
-                stream_id: 0,
+                stream_id,
                 source_time_base: clock,
                 source_in: 5,
                 duration,
@@ -118,6 +120,21 @@ pub(crate) fn fixture(backend: &'static str, candidates: u16) -> (SynvelisApp, C
     .unwrap()
     .accept(&mut c)
     .unwrap();
+    c
+}
+
+pub(crate) fn install_controller(app: &mut SynvelisApp, c: ProjectController) -> Commits {
+    let commits = Rc::default();
+    *app.workspace_mut().session_mut() =
+        ProjectSession::with_engine(c, Box::new(ObserveCommits(Rc::clone(&commits))));
+    commits
+}
+
+pub(crate) fn fixture(backend: &'static str, candidates: u16) -> (SynvelisApp, Commits) {
+    let duration = (i64::from(candidates) + 1).max(8);
+    let digest = ContentDigest::sha256(b"controlled 2x2 planar cut-review fixture");
+    let c = controller_for_asset(digest, 0, duration);
+    let source = SourceId::new(3);
     let epoch = 7;
     let mut review = CutReview::begin(&c, source, epoch, 48000, CutThreshold::default()).unwrap();
     for i in 0..=candidates {
@@ -130,11 +147,38 @@ pub(crate) fn fixture(backend: &'static str, candidates: u16) -> (SynvelisApp, C
             .push(digest, epoch, Some(frame(5 + i64::from(i), y)))
             .unwrap();
     }
-    let commits = Rc::default();
     let mut app = SynvelisApp::new(BackendReport::available(backend, "picture-cuts".to_owned()));
-    *app.workspace_mut().session_mut() =
-        ProjectSession::with_engine(c, Box::new(ObserveCommits(Rc::clone(&commits))));
+    let commits = install_controller(&mut app, c);
     app.install_picture_cut_review(review, epoch, 0..1_000_000)
         .unwrap();
+    (app, commits)
+}
+
+#[path = "../../../synvelis-test-support/fixtures/native_cut_mkv.rs"]
+mod native_cut_mkv;
+use native_cut_mkv::mixed_native_mkv;
+
+pub(crate) fn native_bundle(
+    backend: &'static str,
+    root: &std::path::Path,
+) -> (SynvelisApp, Commits) {
+    let bytes = mixed_native_mkv();
+    let digest = ContentDigest::sha256(&bytes);
+    let digest_string = digest.to_string();
+    let parent = root.join("media/blobs/sha256");
+    std::fs::create_dir_all(&parent).unwrap();
+    std::fs::write(
+        parent.join(digest_string.strip_prefix("sha256:").unwrap()),
+        bytes,
+    )
+    .unwrap();
+    let controller = controller_for_asset(digest, 1, 2);
+    let mut app = synvelis_app::SynvelisApp::new_with_local_bundle_imports(
+        ruviform_ui::BackendReport::available(backend, "picture-cuts".to_owned()),
+    );
+    app.project_new(root.to_str().unwrap(), Some("native picture review"))
+        .unwrap();
+    let commits = install_controller(&mut app, controller);
+
     (app, commits)
 }
