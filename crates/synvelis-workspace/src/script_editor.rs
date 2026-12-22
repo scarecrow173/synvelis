@@ -68,7 +68,9 @@ impl ScriptEditorAuthority {
         if *document.language() == ScriptLanguageId::luau() {
             document.set_definitions(&self.definitions);
         }
-        document.set_api_rows(self.api.clone());
+        if document.api != self.api {
+            document.set_api_rows(self.api.clone());
+        }
     }
 }
 
@@ -441,6 +443,11 @@ impl ScriptEditorDocument {
         &mut self,
         authority: Option<&ScriptEditorAuthority>,
     ) -> Result<(), AnalyzerError> {
+        // A document can outlive the registry snapshot used when it opened.
+        // Pin the current dispatcher's definitions and verdicts before issuing its ticket.
+        if let Some(authority) = authority {
+            authority.prepare(self);
+        }
         let (ticket, request) = self.begin_tracked(WantedCapabilities {
             diagnostics: Some(DiagnosticLevel::SyntaxAndType),
             completion: self.cursor.is_some(),
