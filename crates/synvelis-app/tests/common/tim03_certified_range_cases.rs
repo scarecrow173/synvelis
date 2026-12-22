@@ -147,20 +147,23 @@ fn exercise_budget(
             );
             let click = independent_click_frame(delta, BASE_BPM_MILLI, 512, 128);
             let report = run_blocks(e, click / 256 + 2, 256);
-            assert_eq!(click_positions(&report), [click], "independent click PCM");
-            let calls = drain(&app, &c, processor, generation);
+            let physical: Vec<_> = drain(&app, &c, processor, generation)
+                .into_iter()
+                .filter(|&(s, n, _)| s < next + 256 && s + u64::from(n) > next)
+                .collect();
+            let (receipts, groups) = collect_cycles(e);
             assert_eq!(
-                calls
-                    .iter()
-                    .copied()
-                    .filter(|&(s, n, _)| s < next + 256 && s + u64::from(n) > next)
-                    .collect::<Vec<_>>(),
+                click_positions(&report),
+                [click],
+                "independent PCM at {next}, physical={physical:?}, groups={groups:?}, receipts={receipts:?}"
+            );
+            assert_eq!(
+                physical,
                 [
                     (next, 128, ProcessOutcomeProvenance::Observed),
                     (next + 128, 128, ProcessOutcomeProvenance::Observed)
                 ]
             );
-            let (receipts, _) = collect_cycles(e);
             let terminal: Vec<_> = receipts
                 .iter()
                 .filter(|r| r.status == ApplyStatus::Applied && r.correlation.is_some())
