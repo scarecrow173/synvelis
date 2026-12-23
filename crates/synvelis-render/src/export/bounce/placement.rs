@@ -97,6 +97,52 @@ pub fn prepare_bus_bounce_copy(
     destination: BounceDestination,
     job: &ExportJob,
 ) -> Result<PreparedBounceCopy, BounceCopyError> {
+    prepare_copy(
+        controller,
+        media_root,
+        source,
+        destination,
+        job,
+        |snapshot| seal_bus_bounce(snapshot, source, job),
+    )
+}
+
+/// Restore first-party `OnePole` settings from the selected project store before
+/// preparing the same non-mutating destination-bound bounce. No live instance
+/// or physical device is consulted. Other processors refuse this path.
+///
+/// # Errors
+/// Refuses mismatched or unmeasured state, an unsaved revision, and any of the
+/// destination, source or render errors of [`prepare_bus_bounce_copy`].
+pub fn prepare_bus_bounce_copy_with_onepole<S: synvelis_project::PluginStateStore>(
+    controller: &ProjectController,
+    media_root: &Path,
+    source: BounceRequest,
+    destination: BounceDestination,
+    job: &ExportJob,
+    store: S,
+) -> Result<PreparedBounceCopy, BounceCopyError> {
+    prepare_copy(
+        controller,
+        media_root,
+        source,
+        destination,
+        job,
+        |snapshot| {
+            let (host, projection) = super::onepole::restore(controller, store, source)?;
+            super::seal(snapshot, source, job, Some((host, projection)))
+        },
+    )
+}
+
+fn prepare_copy(
+    controller: &ProjectController,
+    media_root: &Path,
+    source: BounceRequest,
+    destination: BounceDestination,
+    job: &ExportJob,
+    seal: impl FnOnce(&RenderSnapshot) -> Result<SealedBounceAudio, StemError>,
+) -> Result<PreparedBounceCopy, BounceCopyError> {
     let project = controller.live();
     if project.project_id != source.project || controller.live_revision() != source.revision {
         return Err(BounceCopyError::StaleProject);
@@ -165,7 +211,7 @@ pub fn prepare_bus_bounce_copy(
         ),
     };
     let snapshot = RenderSnapshot::freeze(controller, media_root);
-    let audio = seal_bus_bounce(&snapshot, source, job).map_err(BounceCopyError::Render)?;
+    let audio = seal(&snapshot).map_err(BounceCopyError::Render)?;
     Ok(PreparedBounceCopy {
         baseline: controller.baseline_identity(),
         destination,

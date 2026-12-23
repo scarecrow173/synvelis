@@ -823,7 +823,7 @@ fn smf_document_survives_save_load_and_schema_is_v10() {
         .unwrap();
     let env: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
     assert_eq!(env["schema_version"], serde_json::json!(SCHEMA_VERSION));
-    assert_eq!(SCHEMA_VERSION, 24);
+    assert_eq!(SCHEMA_VERSION, 25);
     // The document is persisted inside the project snapshot.
     assert!(env["project"]["smf_documents"].is_object());
 
@@ -1052,6 +1052,38 @@ fn smf_v8_snapshot_without_documents_loads_with_empty_map() {
 
 fn options(format: SmfFormat, division: u32) -> SmfExportOptions {
     SmfExportOptions { format, division }
+}
+
+#[test]
+fn smf_canonical_export_limits_each_delta_not_the_absolute_track_time() {
+    // Two legal deltas reach an absolute time above the wire limit. Change
+    // the format to force serialization rather than the raw identity path.
+    let mut body = vec![0xff, 0xff, 0xff, 0x7f, 0xb0, 64, 127];
+    body.extend_from_slice(&[1, 0xff, 0x2f, 0]);
+    let track = raw_mtrk(&body);
+    let mut c = controller();
+    let (_, source) = import_doc(&mut c, &smf_file(0, 480, std::slice::from_ref(&track)));
+    let rebuilt = export_smf(c.live(), &source, &options(SmfFormat::Format1, 480)).unwrap();
+    assert_eq!(rebuilt.bytes, smf_file(1, 480, &[track]));
+
+    // The source EOT delta is legal. Doubling the division makes that
+    // single gap exactly 0x1000_0000: do not emit a five-byte delta, add a
+    // synthetic timing event or silently reduce the requested end time.
+    let original = smf_file(
+        0,
+        480,
+        &[raw_mtrk(&[0xc0, 0x80, 0x80, 0x00, 0xff, 0x2f, 0])],
+    );
+    let mut c = controller();
+    let (_, source) = import_doc(&mut c, &original);
+    for format in [SmfFormat::Format0, SmfFormat::Format1] {
+        assert!(matches!(
+            export_smf(c.live(), &source, &options(format, 960)),
+            Err(SmfError::Overflow { .. })
+        ));
+    }
+    let identity = export_smf(c.live(), &source, &options(SmfFormat::Format0, 480)).unwrap();
+    assert_eq!(identity.bytes, original);
 }
 
 #[test]

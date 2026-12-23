@@ -42,9 +42,9 @@ use synvelis_project::{
     ConnectionKind, ConnectionRef, ControlOwner, CounterIdGenerator, ExplicitChannelMap,
     ExplicitConversionPolicy, InMemoryStore, MediaDuration, MediaTimeValue, ParameterRole,
     PlaybackMapping, PortDirection, PortRef, Project, ProjectController, ProjectId, ProjectOp,
-    ProjectRevision, RoutingBuildRequestId, RoutingCompileRequest, RoutingEdit, RoutingEditIntent,
-    RuntimeClockEpochRef, RuntimeInstanceId, SendGainSpec, SendTap, SourceFrame, SourceId,
-    SourceRange, StripId, StripRef, TempBusId, TempConnectionId, TempSendId, TimeAnchor,
+    ProjectRevision, ProjectStore, RoutingBuildRequestId, RoutingCompileRequest, RoutingEdit,
+    RoutingEditIntent, RuntimeClockEpochRef, RuntimeInstanceId, SendGainSpec, SendTap, SourceFrame,
+    SourceId, SourceRange, StripId, StripRef, TempBusId, TempConnectionId, TempSendId, TimeAnchor,
     port_capability_generation, routing_fingerprint,
 };
 
@@ -353,6 +353,8 @@ fn assert_golden(pcm: &[Vec<f32>], gain: f32, label: &str) {
 /// source `[0, CLIP_FRAMES)`; clip B covers `[CLIP_FRAMES, 2·CLIP)`
 /// reading the same source range — `src` is the source frame.
 fn assert_two_clip_golden(pcm: &[Vec<f32>], gain_a: f32, gain_b: f32, label: &str) {
+    // An inaudible path is digital silence, not a signed product with zero gain.
+    let scaled = |value: f32, gain: f32| if gain == 0.0 { 0.0 } else { value * gain };
     assert_eq!(pcm.len(), 2, "{label}: expected stereo");
     for (ch, plane) in pcm.iter().enumerate() {
         assert_eq!(
@@ -362,9 +364,9 @@ fn assert_two_clip_golden(pcm: &[Vec<f32>], gain_a: f32, gain_b: f32, label: &st
         );
         for (f, s) in plane.iter().enumerate() {
             let expected = if f < CLIP_FRAMES {
-                fixture_sample_f32(ch, f) * gain_a
+                scaled(fixture_sample_f32(ch, f), gain_a)
             } else if f < 2 * CLIP_FRAMES {
-                fixture_sample_f32(ch, f - CLIP_FRAMES) * gain_b
+                scaled(fixture_sample_f32(ch, f - CLIP_FRAMES), gain_b)
             } else {
                 0.0
             };
@@ -512,6 +514,129 @@ fn two_clip_send_fixture(c: &mut ProjectController, root: &Path) -> (StripId, St
         ],
     );
     (strip_a, strip_b)
+}
+
+fn assert_v24_solo_compatibility(c: &ProjectController, stored: &InMemoryStore, media: &Path) {
+    use synvelis_project::routing::SoloRoutingPolicy;
+    // Decode the actual pre-policy representation: no policy field, schema
+    // 24. Changing only a loaded in-memory option would not exercise migration.
+    let head = stored.head().unwrap().unwrap();
+    let mut env: serde_json::Value =
+        serde_json::from_slice(&stored.read_snapshot(&head).unwrap()).unwrap();
+    assert_eq!(env["project"]["routing"]["solo_policy"], "in-place-paths");
+    env["project"]["routing"]
+        .as_object_mut()
+        .unwrap()
+        .remove("solo_policy")
+        .unwrap();
+    env["schema_version"] = serde_json::json!(24);
+    let mut old = InMemoryStore::new();
+    old.save("mix", c.live_revision(), &serde_json::to_vec(&env).unwrap())
+        .unwrap();
+    let mut legacy = controller();
+    legacy.load(&old).unwrap();
+    assert_eq!(
+        legacy.live().routing.solo_policy,
+        SoloRoutingPolicy::LegacyStripSet
+    );
+    assert_ne!(
+        routing_fingerprint(legacy.live()),
+        routing_fingerprint(c.live())
+    );
+    let original = render(&mut legacy, media, 5, 4);
+    assert_two_clip_golden(&original.pcm, 1.0, 1.0, "v24: old dry mix remains audible");
+    legacy.save(&mut old).unwrap();
+    let saved_head = old.head().unwrap().unwrap();
+    let saved: serde_json::Value =
+        serde_json::from_slice(&old.read_snapshot(&saved_head).unwrap()).unwrap();
+    assert!(saved["project"]["routing"].get("solo_policy").is_none());
+    let mut reopened = controller();
+    reopened.load(&old).unwrap();
+    assert_eq!(render(&mut reopened, media, 6, 4).pcm, original.pcm);
+}
+
+/// Compare every stereo PCM sample of two independently identifiable
+/// source windows, through actual Player graphs (not calculated strip flags).
+#[test]
+fn sf06_solo_in_place_routes_wet_and_dry_separately_and_preserves_legacy_pcm() {
+    use synvelis_project::routing::SoloRoutingPolicy;
+    let root = scratch("solo-path-compat");
+    let mut c = controller();
+    let (_, b) = two_clip_send_fixture(&mut c, &root);
+    let media = root.join("media");
+    let ret = c
+        .live()
+        .routing
+        .buses
+        .values()
+        .find(|bus| bus.kind == BusKind::Return)
+        .unwrap()
+        .strip;
+    assert_eq!(
+        c.live().routing.solo_policy,
+        SoloRoutingPolicy::InPlacePaths
+    );
+    apply(
+        &mut c,
+        ProjectOp::SetStripSolo {
+            strip_id: ret,
+            soloed: true,
+        },
+    );
+    let wet = render(&mut c, &media, 1, 4);
+    assert_two_clip_golden(&wet.pcm, 0.5, 0.5, "return solo: sends, no dry suppliers");
+    apply(
+        &mut c,
+        ProjectOp::SetStripSolo {
+            strip_id: b,
+            soloed: true,
+        },
+    );
+    let mixed = render(&mut c, &media, 2, 4);
+    assert_two_clip_golden(&mixed.pcm, 0.5, 1.5, "B + return: B dry and both sends");
+    apply(
+        &mut c,
+        ProjectOp::SetStripMute {
+            strip_id: ret,
+            muted: true,
+        },
+    );
+    let dry = render(&mut c, &media, 3, 4);
+    assert_two_clip_golden(&dry.pcm, 0.0, 1.0, "muted solo return + B: only B dry");
+    let mut stored = InMemoryStore::new();
+    c.save(&mut stored).unwrap();
+    let mut current = controller();
+    current.load(&stored).unwrap();
+    assert_eq!(render(&mut current, &media, 4, 4).pcm, dry.pcm);
+
+    assert_v24_solo_compatibility(&c, &stored, &media);
+
+    apply(
+        &mut c,
+        ProjectOp::SetStripSolo {
+            strip_id: b,
+            soloed: false,
+        },
+    );
+    assert_two_clip_golden(
+        &render(&mut c, &media, 7, 4).pcm,
+        0.0,
+        0.0,
+        "only a muted solo is armed",
+    );
+    apply(
+        &mut c,
+        ProjectOp::SetStripSolo {
+            strip_id: ret,
+            soloed: false,
+        },
+    );
+    assert_two_clip_golden(
+        &render(&mut c, &media, 8, 4).pcm,
+        1.0,
+        1.0,
+        "no solos: both dry",
+    );
 }
 
 /// CB-STRIP-05: fork and edit a real `StripFields` candidate. Only an

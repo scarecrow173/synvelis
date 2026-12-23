@@ -86,6 +86,31 @@ fn production_authority_uses_native_luau_and_live_public_api_definitions() {
         "generated completions must exactly match invocable public API definitions"
     );
 
+    // The document can be opened before the composition root supplies an
+    // authority. Its first real analysis must match a normally opened editor.
+    let mut waiting = ScriptEditorDocument::open(
+        "waiting",
+        "luau",
+        completion_source,
+        Some(completion_source.len()),
+        None,
+    );
+    assert_eq!(waiting.status(), &ScriptAnalyzerStatus::Unavailable);
+    waiting.analyze(Some(&authority)).unwrap();
+    assert_eq!(waiting.status(), completion_document.status());
+    assert_eq!(waiting.api(), completion_document.api());
+    assert_eq!(
+        waiting.view().definitions,
+        completion_document.view().definitions
+    );
+    let recovered: BTreeSet<&str> = waiting
+        .completions()
+        .iter()
+        .filter(|row| row.label.starts_with("synvelis"))
+        .map(|row| row.label.as_str())
+        .collect();
+    assert_eq!(recovered, generated);
+
     let mut type_document =
         production_document("local x: number = \"text\"\nreturn x", None, &authority);
     type_document.analyze(Some(&authority)).unwrap();

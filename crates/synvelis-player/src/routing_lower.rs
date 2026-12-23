@@ -17,7 +17,7 @@
 //! *output* port resolves to the fader's post-out. The fader node also
 //! exposes a dry `pre_out` carrying the post-chain/pre-fader signal
 //! for `SendTap::PreFader`. Mute/solo are baked at lowering time via
-//! [`RoutingModel::audible_strips`] — edges out of non-audible strips
+//! [`RoutingModel::audible_routes`] — non-audible signal paths
 //! are simply not emitted (the same authority the semantic oracle
 //! uses), never a runtime mute guess.
 //!
@@ -25,7 +25,7 @@
 //! compile factory must supply an instance or the build fails closed
 //! (`PluginUnavailable`) — no silent bypass, no fake silence.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use ruviform_audio::typed::{GraphProcessor, NodeIo, OfflineRenderSupport};
 use ruviform_audio_core::{AudioFormat, ChannelLayout, SampleFormat, SampleRate};
@@ -394,7 +394,7 @@ struct Lower<'a> {
     output_inserts: Vec<InsertBinding>,
     /// Terminal device-output non-finite policy node (realtime only).
     nonfinite_output: Option<InsertBinding>,
-    audible: BTreeSet<StripId>,
+    audible: synvelis_project::routing::AudibleRoutes,
     strip_wiring: BTreeMap<StripId, StripWiring>,
     processor_wiring: BTreeMap<ProcessorId, ProcessorWiring>,
     /// Send gain stages created lazily in first-use order:
@@ -436,7 +436,7 @@ impl<'a> Lower<'a> {
             output_channel_map,
             output_inserts: Vec::with_capacity(output.insert_count),
             nonfinite_output: None,
-            audible: project.routing.audible_strips(&project.control),
+            audible: project.routing.audible_routes(&project.control),
             strip_wiring: BTreeMap::new(),
             processor_wiring: BTreeMap::new(),
             send_gain_nodes: BTreeMap::new(),
@@ -1130,7 +1130,7 @@ impl<'a> Lower<'a> {
 
         // Audibility gate — the same authority the semantic oracle
         // uses.
-        if !self.audible.contains(&ends.src_strip) || !self.audible.contains(&ends.dst_strip) {
+        if !self.audible.allows(ends.src_strip, ends.dst_strip) {
             return Ok(MappingResolution::NotLowered(NotLoweredReason::MutedStrip));
         }
 

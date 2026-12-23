@@ -1351,6 +1351,23 @@ impl ProcessBoundarySession {
             .map_err(BoundarySessionError::Evaluate)
     }
 
+    // Planning is pure; staging must also verify the real recipient clock.
+    // A matching caller-supplied provenance record cannot turn a replacement
+    // 44.1 kHz control into the 48 kHz endpoint the session inspected.
+    fn plan_for_control(
+        &self,
+        control: &PluginNodeControl,
+        current: &PrecisionProvenance,
+        window_frames: u32,
+        points: Vec<BoundaryPoint>,
+    ) -> Result<ProcessBoundaryPlan, BoundarySessionError> {
+        let plan = self.plan_window(current, window_frames, points)?;
+        self.clock
+            .check_frame_base(control.frame_base())
+            .map_err(BoundarySessionError::FrameBaseMismatch)?;
+        Ok(plan)
+    }
+
     /// [`Self::plan_window`] plus staging `commands` on `control` —
     /// the per-request wiring of transport discontinuities.
     ///
@@ -1367,7 +1384,8 @@ impl ProcessBoundarySession {
     /// same contract as `PluginNodeControl::request`).
     ///
     /// # Errors
-    /// As [`Self::plan_window`], plus [`BoundarySessionError::QueueFull`].
+    /// As [`Self::plan_window`], plus [`BoundarySessionError::FrameBaseMismatch`]
+    /// for a foreign control clock, or [`BoundarySessionError::QueueFull`].
     pub fn stage_window(
         &self,
         control: &mut PluginNodeControl,
@@ -1382,7 +1400,7 @@ impl ProcessBoundarySession {
                 points.push(point);
             }
         }
-        let plan = self.plan_window(current, window_frames, points)?;
+        let plan = self.plan_for_control(control, current, window_frames, points)?;
         for (cmd, due) in commands {
             control
                 .request(*cmd, *due)
@@ -1402,8 +1420,8 @@ impl ProcessBoundarySession {
     /// path never falls back to per-item legacy `request` pushes.
     ///
     /// # Errors
-    /// As [`Self::plan_window`], plus
-    /// [`BoundarySessionError::ScheduledControl`] for upstream typed
+    /// As [`Self::plan_window`], plus [`BoundarySessionError::FrameBaseMismatch`]
+    /// for a foreign control clock, or [`BoundarySessionError::ScheduledControl`] for upstream typed
     /// group construction/enqueue failure.
     pub(crate) fn stage_window_scheduled_group(
         &self,
@@ -1433,7 +1451,7 @@ impl ProcessBoundarySession {
                 }
             }
         }
-        let plan = self.plan_window(current, window_frames, points)?;
+        let plan = self.plan_for_control(control, current, window_frames, points)?;
         let mut group = ScheduledControlGroup::new();
         for item in items {
             match item {
@@ -1481,7 +1499,8 @@ impl ProcessBoundarySession {
     /// not this window's boundary.
     ///
     /// # Errors
-    /// As [`Self::plan_window`], plus [`BoundarySessionError::InstallPlan`].
+    /// As [`Self::plan_window`], plus [`BoundarySessionError::FrameBaseMismatch`]
+    /// for a foreign control clock, or [`BoundarySessionError::InstallPlan`].
     pub fn stage_plan(
         &self,
         control: &mut PluginNodeControl,
@@ -1498,7 +1517,7 @@ impl ProcessBoundarySession {
                 kind: BoundaryKind::PlanInstall,
             });
         }
-        let evaluated = self.plan_window(current, window_frames, points)?;
+        let evaluated = self.plan_for_control(control, current, window_frames, points)?;
         control
             .install_plan(plan, due_frames)
             .map_err(BoundarySessionError::InstallPlan)?;

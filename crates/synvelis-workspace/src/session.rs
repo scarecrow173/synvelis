@@ -577,6 +577,28 @@ impl ProjectSession {
         self.control.note_project_changed(self.controller.live());
     }
 
+    /// Capture an owned native picture-cut request without reading media.
+    /// Run it on a non-RT worker, then admit its result against the current
+    /// controller and seek epoch before presenting the review.
+    ///
+    /// # Errors
+    /// No verified single-CFR picture basis or invalid review settings.
+    pub fn prepare_native_picture_cuts(
+        &self,
+        source: synvelis_project::SourceId,
+        epoch: u64,
+        rate: u32,
+        threshold: crate::picture_cuts::CutThreshold,
+    ) -> Result<crate::picture_cuts::NativeCutRequest, crate::picture_cuts::CutError> {
+        crate::picture_cuts::NativeCutRequest::prepare(
+            &self.controller,
+            source,
+            epoch,
+            rate,
+            threshold,
+        )
+    }
+
     /// Executes the existing picture review's single-writer Cue command,
     /// then notifies engine/control only after a successful commit.
     /// Refused selections never retire the live control basis.

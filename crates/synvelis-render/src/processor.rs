@@ -5,6 +5,8 @@
 //! master-bus DSP inserts; every processor here reports
 //! [`OfflineRenderSupport::Verified`] honestly.
 
+pub mod onepole_preset;
+
 use ruviform_audio::typed::{GraphProcessor, NodeIo, OfflineRenderSupport};
 use ruviform_rt::RtContext;
 
