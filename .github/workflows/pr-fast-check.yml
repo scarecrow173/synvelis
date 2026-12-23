@@ -124,14 +124,14 @@ jobs:
       - name: Check out the immutable production PR revision
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: 38f49d6a5379a21cd280bb76a76022285b0b3527
+          ref: 8528b6201f05c2f20479be4dbeec9b9a54d1454a
           fetch-depth: 0
           persist-credentials: false
           lfs: false
       - name: Confirm checkout
         shell: bash
         run: |
-          test "$(git rev-parse HEAD)" = 38f49d6a5379a21cd280bb76a76022285b0b3527
+          test "$(git rev-parse HEAD)" = 8528b6201f05c2f20479be4dbeec9b9a54d1454a
           git merge-base HEAD origin/main
       - uses: scarecrow173/actions/actions/setup-ci-toolchain@d6d1f54d19dac43678409b2626738dc922953ee1
         with:
@@ -164,5 +164,6 @@ jobs:
           grep -F '2 passed; 0 failed; 0 ignored' "$RUNNER_TEMP/127-rollback.log"
           for format in vst3 clap; do
             grep -F "SV127_INSTALL_ROLLBACK format=$format queued=2 rejected_batch=64 preserved=2 applied=2" "$RUNNER_TEMP/127-rollback.log"
+            grep -E "^SV127_VAULT format=$format W=100 root=[0-9]+ aborted=63 earlier_applied=2 rejected_applied=0" "$RUNNER_TEMP/127-rollback.log"
           done
           git diff --exit-code -- Cargo.lock
