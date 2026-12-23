@@ -987,8 +987,14 @@ fn decode_channel_event(
     if *pos + data_len > data.len() {
         return Err(malformed(*pos, "truncated channel event data"));
     }
-    let d1 = data[*pos];
-    let d2 = data.get(*pos + 1).copied().unwrap_or(0);
+    let payload = &data[*pos..*pos + data_len];
+    // Both pitch-bend bytes must be 7-bit before combining them. A
+    // status bit in the low byte could otherwise alias a legal bend.
+    if let Some(index) = payload.iter().position(|byte| byte & 0x80 != 0) {
+        return Err(malformed(*pos + index, "status byte in channel event data"));
+    }
+    let d1 = payload[0];
+    let d2 = payload.get(1).copied().unwrap_or(0);
     *pos += data_len;
     Ok(match status & 0xF0 {
         0x80 => SmfEventKind::NoteOff {
