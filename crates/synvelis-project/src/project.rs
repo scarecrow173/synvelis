@@ -556,7 +556,10 @@ impl Project {
     /// An empty project with the given identity and name.
     #[must_use]
     pub fn new(project_id: ProjectId, name: impl Into<String>) -> Self {
-        let routing = RoutingModel::default();
+        let routing = RoutingModel {
+            solo_policy: crate::routing::SoloRoutingPolicy::InPlacePaths,
+            ..RoutingModel::default()
+        };
         // The bootstrap routing model always carries the master bus and
         // its strip — the fader target's owner (synvelis#185).
         let master_strip = routing.buses[&routing.master].strip;

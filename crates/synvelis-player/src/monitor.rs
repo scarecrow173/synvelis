@@ -31,7 +31,7 @@ pub use synvelis_recording::MonitorRoute;
 /// 1 block 分の monitor 入力。
 ///
 /// `input`/`playback` は channel-major の PCM（`channels × frames`）。
-/// `route == Input` で `input` が `None` の場合、adapter は
+/// `route == Input` で `input` が未供給、または必要な channel/frame に足りない場合、adapter は
 /// `Muted` に fail-closed し `input_missing` notice を立てる
 /// （PCM を捏造しない）。`playback` が空でも silence として扱う。
 #[derive(Clone, Debug)]
@@ -154,8 +154,17 @@ impl MonitorAdapter {
     /// へ即時切替する。`Muted` は両 gain を 0 へ ramp する。
     pub fn process_block(&mut self, block: &MonitorBlock) -> MonitorOutput {
         let frames = block.frames.min(self.block_frames);
+        // Do not report or mix a partially supplied input as a complete
+        // monitor block. Check only the prefix this adapter will consume.
+        let input = block.input.as_ref().filter(|pcm| {
+            pcm.len() >= self.channels
+                && pcm
+                    .iter()
+                    .take(self.channels)
+                    .all(|plane| plane.len() >= frames)
+        });
         let (effective, input_missing) = match block.route {
-            MonitorRoute::Input if block.input.is_none() => (MonitorRoute::Muted, true),
+            MonitorRoute::Input if input.is_none() => (MonitorRoute::Muted, true),
             route => (route, false),
         };
         let in_target = if effective == MonitorRoute::Input {
@@ -177,7 +186,7 @@ impl MonitorAdapter {
             self.pb_gain_scratch[i] = self.playback_gain;
         }
         for c in 0..self.channels {
-            let in_ch = block.input.as_ref().and_then(|v| v.get(c));
+            let in_ch = input.and_then(|v| v.get(c));
             let pb_ch = block.playback.get(c);
             let out = &mut self.scratch[c];
             for (i, o) in out.iter_mut().enumerate().take(frames) {
