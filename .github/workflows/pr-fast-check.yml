@@ -111,3 +111,72 @@ jobs:
           trap 'rm -f .cargo/config.toml; rmdir .cargo' EXIT
           printf '[net]\noffline = true\n' > .cargo/config.toml
           mise run verify-pr-fast
+
+  native-w100-deferral:
+    if: ${{ github.event.pull_request.draft && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'dot-qa/syn127-w100-deferral-native' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - name: Check out the immutable production PR revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 23c6489d98b07bfa96175933858be22c56b1aee4
+          fetch-depth: 0
+          persist-credentials: false
+          lfs: false
+      - name: Confirm checkout
+        shell: bash
+        run: |
+          test "$(git rev-parse HEAD)" = 23c6489d98b07bfa96175933858be22c56b1aee4
+          git merge-base HEAD origin/main
+      - uses: scarecrow173/actions/actions/setup-ci-toolchain@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          tools: rust node sccache
+          cache_save: 'false'
+          mise_version: '2026.12.13'
+      - uses: scarecrow173/actions/actions/ruviform-dep-access@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          verify_lockfile: 'true'
+      - if: runner.os == 'Linux'
+        uses: scarecrow173/actions/actions/setup-gpui-linux-deps@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          profile: build
+      - if: runner.os == 'Linux'
+        run: sudo apt-get install --yes --no-install-recommends libasound2-dev
+      - uses: scarecrow173/actions/actions/compiler-cache@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          namespace: synvelis-v1-${{ runner.os }}
+          mode: read-only
+      - name: Check both native formats, measured lengths, refusals and applied PCM
+        shell: bash
+        run: |
+          set -euo pipefail
+          node tools/run-l1-fixture-test.mjs --profile ci -p synvelis-app --test tim03_l1_arbitrary_interior_scheduling -- --ignored --test-threads=1 --nocapture | tee "$RUNNER_TEMP/127-w100.log"
+          grep -F '2 passed; 0 failed; 0 ignored' "$RUNNER_TEMP/127-w100.log"
+          for format in vst3 clap; do
+            grep -E "SV127_CERTIFIED_RANGE format=$format budget=9 start=[0-9]+ W=100 B=40 physical=100 outcome=refused" "$RUNNER_TEMP/127-w100.log"
+            grep -E "SV127_CERTIFIED_RANGE format=$format budget=10 start=[0-9]+ W=100 B=40 physical=50\+50 outcome=degraded_at_50" "$RUNNER_TEMP/127-w100.log"
+            grep -E "SV127_CERTIFIED_RANGE format=$format budget=27 start=[0-9]+ W=256 B=100 physical=256 outcome=refused" "$RUNNER_TEMP/127-w100.log"
+            grep -E "SV127_CERTIFIED_RANGE format=$format budget=28 start=[0-9]+ W=256 B=100 physical=128\+128 outcome=degraded_at_128" "$RUNNER_TEMP/127-w100.log"
+          done
+          node - "$RUNNER_TEMP/127-w100.log" <<'NODE'
+          const fs = require("node:fs");
+          const assert = require("node:assert/strict");
+          const marker = "tim03-certified-range ";
+          const rows = fs.readFileSync(process.argv[2], "utf8").split(/\r?\n/).filter(l => l.includes(marker)).map(l => JSON.parse(l.slice(l.indexOf(marker) + marker.length)));
+          for (const abi of ["vst3", "clap"]) {
+            for (const [lo, hi, w] of [[50, 100, 100], [128, 512, 256]]) {
+              const matched = rows.filter(r => r.abi === abi && r.callback === w && r.matched_stereo_last_sample_markers === hi - lo + 1);
+              assert.equal(matched.length, 1);
+              const row = matched[0];
+              assert.deepEqual(row.config, [lo, hi]);
+              assert.deepEqual(row.physical_lengths_observed, Array.from({length: hi - lo + 1}, (_, i) => lo + i));
+              console.log("QUALIFIED", abi, "W", w, "all", hi - lo + 1, "lengths & independent stereo markers");
+            }
+          }
+          NODE
+          git diff --exit-code -- Cargo.lock
