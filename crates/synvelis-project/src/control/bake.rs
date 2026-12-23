@@ -24,8 +24,9 @@ pub const MAX_BAKE_PREVIEW_POINTS: usize = 65_536;
 /// The scope is internal, continuous, project-musical targets. The named
 /// assignment must be the only enabled assignment on the target; its current
 /// Reference (base or automation) is read as-is, with no live gesture override.
-/// Authored previews may also use a project-owned, base-only depth driver;
-/// its ordinary normalized/quantized value scales the assignment.
+/// Authored previews may also use a project-owned depth driver with no
+/// automation and only direct project Macro inputs. Its ordinary resolved,
+/// normalized/quantized value scales the assignment.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BakePreviewIntent {
     /// The project to read.
@@ -394,7 +395,9 @@ impl BakePreviewIntent {
 }
 
 // Decide eligibility once per pinned preview. eval_inner remains the only
-// evaluator: in particular a discrete driver's resolved value, not its raw
+// evaluator: a directly mapped project Macro is constant in this revision,
+// but a nested depth driver or a time-varying source is not certified here.
+// In particular a discrete driver's resolved value, not its raw
 // base, determines the effective depth. Never treat automation as constant
 // merely because this preview window does not intersect a written region.
 fn fixed_project_depth(project: &Project, id: ParameterTargetId) -> bool {
@@ -403,10 +406,17 @@ fn fixed_project_depth(project: &Project, id: ParameterTargetId) -> bool {
         driver.owner == ControlOwner::Project
             && driver.time_scope == AutomationTimeScope::ProjectMusical
             && driver.capability.is_none()
-            && !control
+            && control
                 .assignments
                 .values()
-                .any(|a| a.target == id && a.enabled)
+                .filter(|a| a.target == id && a.enabled)
+                .all(|a| {
+                    a.depth_source.is_none()
+                        && control.sources.get(&a.source).is_some_and(|s| {
+                            s.owner == ControlOwner::Project
+                                && matches!(s.kind, SourceKind::Macro { .. })
+                        })
+                })
             && !control
                 .lanes
                 .values()
