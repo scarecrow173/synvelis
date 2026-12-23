@@ -8,7 +8,7 @@ use std::{
     sync::Arc,
 };
 
-use ruviform_media_core::{MidiEvent, NOTE_LEDGER_CAPACITY, NoteLedger};
+use ruviform_media_core::{MidiEvent, MidiKind, MidiValue, NOTE_LEDGER_CAPACITY, NoteLedger};
 use synvelis_library::{ImportStore, ProjectBlobStore};
 use synvelis_player::{
     MidiStageReport, instrument_node_for_clip,
@@ -49,7 +49,8 @@ pub enum SmpteUnsupported {
         limit: usize,
     },
     /// Unsupported original record (legacy variant name). Only inert
-    /// meta, notes, CC7/CC10 and authored pitch bends are accepted.
+    /// meta and supported MIDI 1.0 channel voice records are accepted;
+    /// bank and channel-mode commands never imply standalone program support.
     NonNoteRecord {
         /// Source track, starting at zero.
         track: usize,
@@ -328,7 +329,8 @@ fn check_authored_note_capacity(
         .iter()
         .chain(absolute)
         .enumerate()
-        .filter(|(_, (_, midi))| midi.effective_note_state().is_some());
+        .filter(|(_, (_, midi))| midi.effective_note_state().is_some()
+            || matches!(midi.kind, MidiKind::ControlChange { controller, .. } if controller.get() == 64));
     let count = notes.clone().count();
     if count <= NOTE_LEDGER_CAPACITY {
         return Ok(());
@@ -342,9 +344,50 @@ fn check_authored_note_capacity(
     // changing the published stream or inventing note-off precedence.
     ordered.sort_unstable_by_key(|&(sequence, (frame, _))| (*frame, sequence));
     let mut ledger = NoteLedger::new();
-    for (_, (frame, midi)) in ordered {
-        ledger.feed(midi);
-        if ledger.take_overflow() {
+    // Key-up can leave an audible voice in a sustained absolute clip. Count
+    // these beside pressed keys across the instrument; the MIDI input here
+    // comes from the product's group-zero SMF lowering.
+    let mut down = [false; 16];
+    let mut retained = [0_u128; 16];
+    let mut pedal_count = 0_usize;
+    let mut first_scratch_overflow = None;
+    let mut ordered = ordered.into_iter().peekable();
+    while let Some((_, (frame, midi))) = ordered.next() {
+        let ch = usize::from(midi.channel.get());
+        match midi.kind {
+            MidiKind::ControlChange { controller, value } if controller.get() == 64 => {
+                down[ch] = MidiValue::as_u7(value) >= 64;
+                if !down[ch] {
+                    pedal_count -= retained[ch].count_ones() as usize;
+                    retained[ch] = 0;
+                }
+            }
+            MidiKind::NoteOn { key, velocity } if velocity != 0 => {
+                // The bounded absolute compiler already refuses an ambiguous
+                // re-attack; metrical sources keep their existing ledger rule.
+                let bit = 1_u128 << key.get();
+                if retained[ch] & bit != 0 {
+                    retained[ch] &= !bit;
+                    pedal_count -= 1;
+                }
+            }
+            _ => {}
+        }
+        let changed = ledger.feed(midi);
+        if changed
+            && down[ch]
+            && midi.is_note_off()
+            && let Some(id) = midi.note_identity()
+        {
+            let bit = 1_u128 << id.key.get();
+            if retained[ch] & bit == 0 {
+                retained[ch] |= bit;
+                pedal_count += 1;
+            }
+        }
+        if ledger.take_overflow()
+            || (pedal_count != 0 && ledger.active_count() + pedal_count > NOTE_LEDGER_CAPACITY)
+        {
             return Err(SmpteClipDelivery::Unsupported(
                 SmpteUnsupported::NoteLedgerCapacity {
                     frame: *frame,
@@ -352,6 +395,30 @@ fn check_authored_note_capacity(
                 },
             ));
         }
+        // One pedal controller per retained channel and a key-on/off pair
+        // per pedal-only voice are indispensable, even with no expression.
+        // Check a reachable inter-event position, never a transient ordering
+        // within a single frame. The node still owns live/history limits.
+        if pedal_count != 0
+            && first_scratch_overflow.is_none()
+            && ordered
+                .peek()
+                .is_some_and(|(_, (next, _))| next.saturating_sub(*frame) > 1)
+        {
+            let pedal_channels = retained.iter().filter(|keys| **keys != 0).count();
+            let needed = pedal_channels + 2 * pedal_count + ledger.active_count();
+            if needed > ruviform_plugin_core::ChaseStats::EVENT_CAPACITY {
+                first_scratch_overflow = Some((*frame, needed));
+            }
+        }
+    }
+    // Preserve the more fundamental note-ledger refusal if the same
+    // authored stream also exceeded its voice limit.
+    if let Some((frame, needed)) = first_scratch_overflow {
+        return Err(SmpteClipDelivery::Invalid(format!(
+            "pedal chase after frame {frame} needs at least {needed} events; SDK capacity is {}",
+            ruviform_plugin_core::ChaseStats::EVENT_CAPACITY
+        )));
     }
     Ok(())
 }

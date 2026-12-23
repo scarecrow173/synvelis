@@ -162,9 +162,9 @@ fn absolute_controller_only_channel_cannot_override_metrical_owned_channel() {
 #[test]
 fn unsupported_messages_reject_the_whole_clip_not_just_the_record() {
     for (name, record) in [
-        ("sustain", &[0xb2, 64, 127][..]),
+        ("bank-msb", &[0xb2, 0, 1][..]),
         ("channel-mode", &[0xb2, 123, 0][..]),
-        ("program", &[0xc2, 1][..]),
+        ("bank-lsb", &[0xb2, 32, 2][..]),
         ("sysex", &[0xf0, 2, 0x43, 0xf7][..]),
         ("midi-port", &[0xff, 0x21, 1, 1][..]),
     ] {
@@ -173,6 +173,7 @@ fn unsupported_messages_reject_the_whole_clip_not_just_the_record() {
             ev(10, &[0xb2, 7, 20]),
             ev(0, &note_on(2, 71, 90)),
             ev(0, record),
+            ev(0, &[0xc2, 3]), // the independent program cannot make an unresolved bank playable
             ev(10, &note_off(2, 71, 0)),
             ev(0, &eot()),
         ]);

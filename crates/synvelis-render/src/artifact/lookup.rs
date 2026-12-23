@@ -285,7 +285,10 @@ fn eval_fitness(
     access: &AccessState,
     access_rejection: Option<FitRejection>,
 ) -> (Option<IntendedUse>, Option<FitRejection>) {
-    let span_ok = manifest.temporal.interval.start <= query.requested_span.start
+    // The public (and deserializable) interval can bypass FrameInterval::new.
+    // Coverage of no forward frames must never qualify an artifact for reuse.
+    let span_ok = query.requested_span.start < query.requested_span.end
+        && manifest.temporal.interval.start <= query.requested_span.start
         && manifest.temporal.interval.end >= query.requested_span.end;
     if !span_ok {
         return (None, Some(FitRejection::InsufficientSpan));
