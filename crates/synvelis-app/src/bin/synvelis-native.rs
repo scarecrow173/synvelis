@@ -82,6 +82,8 @@ mod appearance;
 mod library_connections;
 #[path = "synvelis-native/library_git.rs"]
 mod library_git;
+#[path = "synvelis-native/workspace_window.rs"]
+mod workspace_window;
 use appearance::LiveAppearance;
 
 use synvelis_app::composition::{
@@ -531,26 +533,34 @@ fn mount_views(
     Ok((main, secondary))
 }
 
-/// Reserves one view window; `what` names the window in the failure
-/// diagnostics. Window creation happens before `run`, so a failure
-/// here is a composition defect (exit 3).
-fn create_view_window(
-    driver: &mut GpuiDriver,
-    spec: &WindowSpec,
-    host: ViewHost,
-    appearance: Option<&LiveAppearance>,
-    what: &str,
-) -> Result<WindowId, ExitCode> {
-    let created = if let Some(appearance) = appearance {
-        appearance.mount(driver, spec, host)
-    } else {
-        driver.create_view_window(spec, ViewMount { host, theme: None })
-    };
-    created.map_err(|e| {
-        eprintln!("synvelis-native: {what} failed: {e}");
-        tracing::error!(error = %e, "{what} failed");
-        ExitCode::from(3)
-    })
+/// Boot-time GPUI reservation and workspace adoption share one specification.
+struct BootWindows<'a> {
+    driver: &'a mut GpuiDriver,
+    appearance: Option<&'a LiveAppearance>,
+    app: &'a mut SynvelisApp,
+}
+
+impl BootWindows<'_> {
+    fn create(
+        &mut self,
+        spec: &WindowSpec,
+        host: ViewHost,
+        what: &str,
+    ) -> Result<WindowId, ExitCode> {
+        workspace_window::reserve(self.app, spec, |requested| {
+            if let Some(appearance) = self.appearance {
+                appearance.mount(self.driver, requested, host)
+            } else {
+                self.driver
+                    .create_view_window(requested, ViewMount { host, theme: None })
+            }
+        })
+        .map_err(|e| {
+            eprintln!("synvelis-native: {what} failed: {e}");
+            tracing::error!(error = %e, "{what} failed");
+            ExitCode::from(3)
+        })
+    }
 }
 
 struct GpuiScriptEditorHost {
@@ -728,8 +738,7 @@ fn open_library_view(
 }
 
 fn open_library_window(
-    driver: &mut GpuiDriver,
-    appearance: Option<&LiveAppearance>,
+    boot: &mut BootWindows<'_>,
     view_id: String,
     instance: ViewInstanceId,
     host: ViewHost,
@@ -742,13 +751,7 @@ fn open_library_window(
         position: Some(LogicalPosition::new(160, 160)),
         resizable: true,
     };
-    let window = create_view_window(
-        driver,
-        &window_spec,
-        host,
-        appearance,
-        "asset library window creation",
-    )?;
+    let window = boot.create(&window_spec, host, "asset library window creation")?;
     tracing::info!(window = %window, view_id = %view_id, "asset library window reserved");
     let mount = PendingMount {
         window,
@@ -769,22 +772,19 @@ fn open_library_window(
 /// opened one — and returns the run-loop mount records in creation
 /// order.
 fn open_windows(
-    driver: &mut GpuiDriver,
-    appearance: Option<&LiveAppearance>,
+    boot: &mut BootWindows<'_>,
     main_host: ViewHost,
     secondary_host: Option<ViewHost>,
     vcs_host: Option<(String, ViewInstanceId, ViewHost)>,
     autx_hosts: Vec<(String, ViewInstanceId, ViewHost, &'static str)>,
     library_host: Option<(String, ViewInstanceId, ViewHost, ViewSpec)>,
 ) -> Result<(Vec<PendingMount>, Option<ViewMountPin>), ExitCode> {
-    let window = create_view_window(
-        driver,
+    let window = boot.create(
         &WindowSpec {
             title: "Synvelis".to_string(),
             ..WindowSpec::default()
         },
         main_host,
-        appearance,
         "window creation",
     )?;
     let mut mounts = vec![PendingMount {
@@ -802,8 +802,7 @@ fn open_windows(
             position: Some(LogicalPosition::new(80, 80)),
             resizable: true,
         };
-        let window =
-            create_view_window(driver, &spec, host, appearance, "secondary window creation")?;
+        let window = boot.create(&spec, host, "secondary window creation")?;
         tracing::info!(window = %window, "secondary window reserved");
         mounts.push(PendingMount {
             window,
@@ -821,13 +820,7 @@ fn open_windows(
             position: Some(LogicalPosition::new(160, 160)),
             resizable: true,
         };
-        let window = create_view_window(
-            driver,
-            &spec,
-            host,
-            appearance,
-            "vcs history window creation",
-        )?;
+        let window = boot.create(&spec, host, "vcs history window creation")?;
         tracing::info!(window = %window, view_id = %view_id, "vcs history window reserved");
         mounts.push(PendingMount {
             window,
@@ -847,13 +840,7 @@ fn open_windows(
             position: Some(LogicalPosition::new(160, 160)),
             resizable: true,
         };
-        let window = create_view_window(
-            driver,
-            &spec,
-            host,
-            appearance,
-            "autx surface window creation",
-        )?;
+        let window = boot.create(&spec, host, "autx surface window creation")?;
         tracing::info!(window = %window, view_id = %view_id, title, "autx surface window reserved");
         mounts.push(PendingMount {
             window,
@@ -867,7 +854,7 @@ fn open_windows(
     }
 
     let library_pin = if let Some((view_id, instance, host, spec)) = library_host {
-        let (mount, pin) = open_library_window(driver, appearance, view_id, instance, host, spec)?;
+        let (mount, pin) = open_library_window(boot, view_id, instance, host, spec)?;
         mounts.push(mount);
         Some(pin)
     } else {
@@ -1019,6 +1006,28 @@ struct Composed {
     autx_screens: Rc<RefCell<BTreeMap<ViewInstanceId, AutomationScreenPublish>>>,
 }
 
+/// Installs the native auxiliary-window hosts after startup reservations have
+/// recorded their specs on the app and before the event loop starts.
+fn compose_window_shell(
+    app: SynvelisApp,
+    driver: &GpuiDriver,
+    appearance: Option<&LiveAppearance>,
+) -> Result<NativeShell, ExitCode> {
+    let mut shell = NativeShell::new(app, TICK).map_err(|e| {
+        eprintln!("synvelis-native: failed to compose shell: {e}");
+        tracing::error!(error = %e, "service registration failed");
+        ExitCode::from(3)
+    })?;
+    if let Some(appearance) = appearance {
+        shell.install_appearance_host(appearance.host(driver.clone()));
+    }
+    shell.install_script_editor_host(GpuiScriptEditorHost {
+        driver: driver.clone(),
+        appearance: appearance.cloned(),
+    });
+    Ok(shell)
+}
+
 /// The full product composition — shared verbatim by the normal
 /// entry path and the `rvf.uitest.v1` seam so the externally-driven
 /// lane boots the identical app (env-gated secondary/VCS/automation
@@ -1096,28 +1105,20 @@ fn compose_app(
         None
     };
 
-    let mut shell = NativeShell::new(app, TICK).map_err(|e| {
-        eprintln!("synvelis-native: failed to compose shell: {e}");
-        tracing::error!(error = %e, "service registration failed");
-        ExitCode::from(3)
-    })?;
     let appearance = product_appearance();
-    if let Some(appearance) = &appearance {
-        shell.install_appearance_host(appearance.host(driver.clone()));
-    }
-    shell.install_script_editor_host(GpuiScriptEditorHost {
-        driver: driver.clone(),
-        appearance: appearance.clone(),
-    });
     let (mounts, library_pin) = open_windows(
-        driver,
-        appearance.as_ref(),
+        &mut BootWindows {
+            driver,
+            appearance: appearance.as_ref(),
+            app: &mut app,
+        },
         main_host,
         secondary_host,
         vcs_host,
         autx_hosts,
         library_host,
     )?;
+    let mut shell = compose_window_shell(app, driver, appearance.as_ref())?;
     if let Some(main) = mounts.first() {
         shell.install_picture_mount(
             driver.clone(),
