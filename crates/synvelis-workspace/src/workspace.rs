@@ -8,7 +8,7 @@
 
 use ruviform_ui::dock::{
     DockError, DockTarget, DockTree, DockWorkspace, LayoutSnapshot, MoveReport, MoveToken,
-    ViewInstanceId, WindowCloseDisposition, WindowGeometry,
+    ViewInstanceId, WindowCloseDisposition, WindowGeometry, WindowPlacement,
 };
 use ruviform_ui::event::HostEvent;
 use ruviform_ui::window::{MonitorInfo, WindowConfig, WindowHandle, WindowId};
@@ -263,31 +263,51 @@ impl<H: WindowHandle> WorkspaceManager<H> {
         width: u32,
         height: u32,
     ) -> Result<WindowId, WorkspaceError> {
-        let config = WindowConfig {
-            title: title.to_string(),
+        let geometry = WindowGeometry {
+            x,
+            y,
             width,
             height,
-            position: Some((x, y)),
+            monitor: self.host.monitors().first().map(Into::into),
         };
-        let id = self.host.create_window(&config)?;
-        self.dock.register_window(id);
-        self.windows.push(WindowRecord {
-            id,
-            title: title.to_string(),
-            geometry: WindowGeometry {
-                x,
-                y,
-                width,
-                height,
-                monitor: self
-                    .host
-                    .monitors()
-                    .first()
-                    .map(ruviform_ui::dock::MonitorHint::from),
+        self.create_window_with_geometry(title, geometry)
+    }
+
+    // The resolved monitor is an index into the exact inventory supplied
+    // to SDK restore, not the primary display of a fresh host enumeration.
+    pub(crate) fn create_restored_window(
+        &mut self,
+        title: &str,
+        placement: &WindowPlacement,
+        monitors: &[MonitorInfo],
+    ) -> Result<WindowId, WorkspaceError> {
+        self.create_window_with_geometry(
+            title,
+            WindowGeometry {
+                x: placement.x,
+                y: placement.y,
+                width: placement.width,
+                height: placement.height,
+                monitor: placement
+                    .monitor
+                    .and_then(|i| monitors.get(i))
+                    .map(Into::into),
             },
-            veto_close: false,
-            disposition: WindowCloseDisposition::DetachViews,
-        });
+        )
+    }
+
+    fn create_window_with_geometry(
+        &mut self,
+        title: &str,
+        geometry: WindowGeometry,
+    ) -> Result<WindowId, WorkspaceError> {
+        let id = self.host.create_window(&WindowConfig {
+            title: title.to_string(),
+            width: geometry.width,
+            height: geometry.height,
+            position: Some((geometry.x, geometry.y)),
+        })?;
+        self.adopt_window(id, title, geometry)?;
         Ok(id)
     }
 
@@ -2204,13 +2224,7 @@ impl<H: WindowHandle> WorkspaceManager<H> {
                 .get(i)
                 .cloned()
                 .unwrap_or_else(|| format!("window {}", i + 1));
-            let window = self.create_window_at(
-                &title,
-                placement.x,
-                placement.y,
-                placement.width,
-                placement.height,
-            )?;
+            let window = self.create_restored_window(&title, placement, monitors)?;
             if let Some(tree) = &placement.tree {
                 self.dock.apply_restored_tree(window, tree.clone())?;
             }
