@@ -111,3 +111,53 @@ jobs:
           trap 'rm -f .cargo/config.toml; rmdir .cargo' EXIT
           printf '[net]\noffline = true\n' > .cargo/config.toml
           mise run verify-pr-fast
+
+  native-consent-paired-abi:
+    if: ${{ github.event.pull_request.draft && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'dot-qa/syn127-consent-paired-abi' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - name: Check out the immutable production PR revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 300620059378712599f6f252875eadea4991cdee
+          fetch-depth: 0
+          persist-credentials: false
+          lfs: false
+      - name: Confirm checkout
+        shell: bash
+        run: |
+          test "$(git rev-parse HEAD)" = 300620059378712599f6f252875eadea4991cdee
+          git merge-base HEAD origin/main
+      - uses: scarecrow173/actions/actions/setup-ci-toolchain@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          tools: rust node sccache
+          cache_save: 'false'
+          mise_version: '2026.12.13'
+      - uses: scarecrow173/actions/actions/ruviform-dep-access@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          verify_lockfile: 'true'
+      - if: runner.os == 'Linux'
+        uses: scarecrow173/actions/actions/setup-gpui-linux-deps@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          profile: build
+      - if: runner.os == 'Linux'
+        run: sudo apt-get install --yes --no-install-recommends libasound2-dev
+      - uses: scarecrow173/actions/actions/compiler-cache@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          namespace: synvelis-v1-${{ runner.os }}
+          mode: read-only
+      - name: Run both locked real ABI suites and check exact callback evidence
+        shell: bash
+        run: |
+          set -euo pipefail
+          node tools/run-l1-fixture-test.mjs --profile ci -p synvelis-app --test tim03_l1_arbitrary_interior_scheduling -- --ignored --test-threads=1 --nocapture | tee "$RUNNER_TEMP/127-real-abi.log"
+          grep -F '2 passed; 0 failed; 0 ignored' "$RUNNER_TEMP/127-real-abi.log"
+          for format in vst3 clap; do
+            grep -F "SV127_NO_CONSENT format=$format W=256 refused=100 unchanged=256 exact=128 physical=128+128" "$RUNNER_TEMP/127-real-abi.log"
+          done
+          git diff --exit-code -- Cargo.lock
