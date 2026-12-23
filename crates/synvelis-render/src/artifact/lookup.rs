@@ -68,7 +68,7 @@ pub struct CacheLookup {
     pub intended_use: IntendedUse,
     /// Half-open frame span the artifact must cover.
     pub requested_span: FrameInterval,
-    /// Required output port contract — every entry must be present
+    /// Nonempty output port contract — every entry must be present
     /// with matching channel count and PCM format.
     pub required_ports: Vec<OutputPortContract>,
     /// Trust scope.
@@ -292,6 +292,11 @@ fn eval_fitness(
         && manifest.temporal.interval.end >= query.requested_span.end;
     if !span_ok {
         return (None, Some(FitRejection::InsufficientSpan));
+    }
+    // Verified media and a nonempty span do not identify any output signal.
+    // An empty request is not a wildcard for the master or all manifest ports.
+    if query.required_ports.is_empty() {
+        return (None, Some(FitRejection::PortContract));
     }
     for required in &query.required_ports {
         let found = manifest.ports.iter().any(|port| {

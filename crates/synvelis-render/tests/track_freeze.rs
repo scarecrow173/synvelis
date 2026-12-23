@@ -366,6 +366,62 @@ fn expected_frozen_pcm() -> [u8; 32] {
 }
 
 #[test]
+fn freeze_checks_the_selected_cut_geometry_not_an_unrelated_bus() {
+    let mut fixture = Fixture::new();
+    apply(
+        &mut fixture.control,
+        ProjectOp::AddBus {
+            kind: BusKind::Group,
+            name: "unrelated".into(),
+        },
+    );
+    let original = fixture.control.live();
+    let routing = &original.routing;
+    let master = routing.buses[&routing.master].strip;
+    let other = routing
+        .buses
+        .values()
+        .find(|b| b.kind == BusKind::Group)
+        .unwrap()
+        .strip;
+    let cancel = CancellationToken::new();
+    let destination = fixture.temp.0.join("do-not-publish.wav");
+    for (strip, direction, allow) in [
+        (other, PortDirection::Input, true),
+        (fixture.strip, PortDirection::Input, false),
+        (master, PortDirection::Output, false),
+    ] {
+        let mut project = original.clone();
+        let changed = port(&project, strip, direction);
+        project.routing.ports.get_mut(&changed).unwrap().channels = 1;
+        project.validate_references().unwrap();
+        assert_eq!(project.routing.port_channel_count(), None);
+        let controller = ProjectController::new(project, Box::new(CounterIdGenerator::new(1000)));
+        let before = controller.live().clone();
+        let revision = controller.live_revision();
+        let cut = FreezeIntent::prepare(
+            &controller,
+            fixture.temp.0.join("media"),
+            fixture.track,
+            ENGINE,
+            &cancel,
+        );
+        if allow {
+            let intent = cut.unwrap();
+            let mut stage = intent.stage_wav(&destination, &cancel).unwrap();
+            let receipt = stage.verify_for(&controller, &cancel).unwrap();
+            assert_eq!((receipt.channels, receipt.frames), (2, 64));
+            assert_eq!(receipt.pcm_sha256, expected_frozen_pcm());
+        } else {
+            assert!(matches!(cut, Err(FreezeError::EngineFormat)));
+        }
+        assert!(!destination.exists());
+        assert_eq!(controller.live(), &before);
+        assert_eq!(controller.live_revision(), revision);
+    }
+}
+
+#[test]
 fn freeze_stage_keeps_both_pre_fader_channels_and_does_not_replace_anything() {
     let mut fixture = Fixture::new();
     let control = &mut fixture.control;
