@@ -1518,13 +1518,18 @@ fn shape_tracks(
                 let mut iter = items.into_iter().peekable();
                 for ti in 0..n {
                     let mut track: Vec<(i64, SmfEventKind)> = Vec::new();
+                    // Imported bytes may have missing, early or repeated end
+                    // markers. A canonical MTrk must not hide later events
+                    // from readers that stop at the first EOT. Keep the
+                    // track's own extent, including any trailing silence.
+                    let mut end_tick = 0;
                     while let Some(c) = iter.next_if(|c| usize::from(c.track) == ti) {
-                        track.push((c.tick, c.kind));
+                        end_tick = c.tick;
+                        if !matches!(c.kind, SmfEventKind::EndOfTrack) {
+                            track.push((c.tick, c.kind));
+                        }
                     }
-                    let last_tick = track.last().map_or(0, |(t, _)| *t);
-                    if !matches!(track.last().map(|(_, k)| k), Some(SmfEventKind::EndOfTrack)) {
-                        track.push((last_tick, SmfEventKind::EndOfTrack));
-                    }
+                    track.push((end_tick, SmfEventKind::EndOfTrack));
                     out_tracks.push(track);
                 }
             } else {

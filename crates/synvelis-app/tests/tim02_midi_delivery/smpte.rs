@@ -9,6 +9,8 @@ mod budget;
 mod controllers;
 #[path = "smpte/pitch_bend.rs"]
 mod pitch_bend;
+#[path = "smpte/voice_state.rs"]
+mod voice_state;
 use std::{num::NonZeroU32, path::Path};
 use synvelis_app::engine::{SmpteClipDelivery, SmpteClipEvidence, SmpteUnsupported};
 use synvelis_project::{

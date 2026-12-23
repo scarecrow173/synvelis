@@ -44,6 +44,9 @@ use synvelis_player::process_boundary::TimingPrecision;
 
 use ruviform_media_core::{InBlockTransportSupport, MidiEvent, MidiKind, ScheduleBudget};
 
+#[path = "tim02_midi_delivery/receiver.rs"]
+mod receiver;
+
 #[path = "tim02_midi_delivery/smpte.rs"]
 mod smpte;
 
@@ -105,6 +108,7 @@ struct Rec {
     abs_frame: i64,
     event: MidiEvent,
     bend_at_attack: Option<i32>,
+    receiver: receiver::Snapshot,
 }
 
 type InstanceLog = Arc<Mutex<Vec<Arc<Mutex<Vec<Rec>>>>>>;
@@ -147,6 +151,7 @@ const INSTRUMENT_PARAMS: [ParamInfo; 1] = [ParamInfo {
 struct InstrumentPlugin {
     delivered: Arc<Mutex<Vec<Rec>>>,
     bends: [Option<i32>; 16],
+    receiver: receiver::Instrument,
 }
 
 impl PluginProcessor for InstrumentPlugin {
@@ -161,7 +166,7 @@ impl PluginProcessor for InstrumentPlugin {
     fn process<I, O>(
         &mut self,
         _inputs: &[I],
-        _outputs: &mut [O],
+        outputs: &mut [O],
         events: EventList<'_>,
         transport: Option<TransportInfo>,
         _context: &mut ProcessContext,
@@ -172,8 +177,13 @@ impl PluginProcessor for InstrumentPlugin {
     {
         let pos = transport.map_or(0, |t| t.position().value());
         let mut log = self.delivered.lock().unwrap();
-        for ev in events.iter() {
-            if let EventKind::Midi(event) = ev.kind() {
+        let output = &mut outputs[0];
+        let mut it = events.iter().peekable();
+        for frame in 0..output.frames() {
+            while let Some(ev) = it.next_if(|ev| usize::try_from(ev.frame_offset()) == Ok(frame)) {
+                let EventKind::Midi(event) = ev.kind() else {
+                    continue;
+                };
                 let slot = &mut self.bends[usize::from(event.channel.get())];
                 let bend_at_attack = match event.kind {
                     MidiKind::PitchBend { value } => {
@@ -187,8 +197,12 @@ impl PluginProcessor for InstrumentPlugin {
                     abs_frame: pos + i64::from(ev.frame_offset()),
                     event,
                     bend_at_attack,
+                    receiver: self.receiver.receive(event),
                 });
             }
+            let [left, right] = self.receiver.pcm();
+            output.channel_mut(0).unwrap()[frame] = left;
+            output.channel_mut(1).unwrap()[frame] = right;
         }
         ProcessResult::CONTINUE
     }
@@ -220,6 +234,7 @@ impl PluginFactory for InstrumentFactory {
         erase(InstrumentPlugin {
             delivered,
             bends: [None; 16],
+            receiver: receiver::Instrument::default(),
         })
     }
     fn create_sendable(&self) -> Option<Box<dyn ErasedPlugin + Send>> {
@@ -228,6 +243,7 @@ impl PluginFactory for InstrumentFactory {
         Some(erase_sendable(InstrumentPlugin {
             delivered,
             bends: [None; 16],
+            receiver: receiver::Instrument::default(),
         }))
     }
 }
@@ -508,18 +524,17 @@ fn compiled_clip_stages_on_chain_head_instrument() {
     apply_play(&f, processor);
     f.engine.run(12, PumpPolicy::Every(1)).unwrap();
     let got = delivered(f.instances.as_ref().unwrap(), 0);
-    let expected: Vec<Rec> = entry
+    let expected: Vec<_> = entry
         .events
         .iter()
         .filter(|(frame, _)| *frame < 3_072)
-        .map(|(frame, event)| Rec {
-            abs_frame: *frame,
-            event: *event,
-            bend_at_attack: None,
-        })
+        .map(|(frame, event)| (*frame, *event, None))
         .collect();
     assert_eq!(
-        got, expected,
+        got.iter()
+            .map(|r| (r.abs_frame, r.event, r.bend_at_attack))
+            .collect::<Vec<_>>(),
+        expected,
         "the instrument's EventList must carry the staged events at their engine frames"
     );
     assert!(

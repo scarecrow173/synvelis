@@ -97,6 +97,37 @@ fn input_missing_fails_closed_to_muted() {
 }
 
 #[test]
+fn partial_input_matches_missing_even_during_a_live_gain_ramp() {
+    let complete_silence = pcm_const(2, 4, 0.0);
+    let loud = pcm_const(2, 4, 1.0);
+    for partial in [vec![], vec![vec![1.0; 4]], vec![vec![1.0; 4], vec![1.0; 3]]] {
+        let mut a = MonitorAdapter::new(2, 4, 4);
+        let warm = a.process_block(&block(MonitorRoute::Input, 4, Some(loud.clone())));
+        assert_eq!(warm.effective_route, MonitorRoute::Input);
+        let mut bad = block(MonitorRoute::Input, 4, Some(partial));
+        bad.playback = loud.clone();
+        let out = a.process_block(&bad);
+        assert_eq!(out.effective_route, MonitorRoute::Muted);
+        assert!(out.notices.input_missing);
+        assert_eq!(
+            out.pcm, complete_silence,
+            "no partial input during the gain ramp"
+        );
+        let recovered = a.process_block(&block(
+            MonitorRoute::Input,
+            4,
+            Some(complete_silence.clone()),
+        ));
+        assert_eq!(recovered.effective_route, MonitorRoute::Input);
+        assert!(
+            !recovered.notices.input_missing,
+            "actual silent input is supplied"
+        );
+        assert_eq!(recovered.pcm, complete_silence);
+    }
+}
+
+#[test]
 fn gain_ramp_crossfades_over_ramp_frames() {
     // Playback 定常 → Input へ遷移、ramp_frames=4。
     let mut a = MonitorAdapter::new(1, 16, 4);
