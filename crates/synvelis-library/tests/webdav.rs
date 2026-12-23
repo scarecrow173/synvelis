@@ -512,6 +512,67 @@ fn preview_range_honored_206() {
 }
 
 #[test]
+fn preview_recognizes_mixed_case_byte_units_at_eof() {
+    let server = MockServer::start(Arc::new(|req| {
+        if req.method == "PROPFIND" {
+            return propfind_response("/a.wav", &[("/a.wav", &file_props(11, None))]);
+        }
+        assert_eq!(req.header("range"), Some("bytes=9-12"));
+        MockResponse::new(206)
+            .header("content-range", "ByTeS 9-10/11")
+            .header("content-length", "2")
+            .body(b"ld".to_vec())
+    }));
+    let p = provider(&server);
+    let mut preview = p
+        .open_preview(
+            &aref(provider_id(), "/a.wav"),
+            Some(ByteRange { offset: 9, len: 4 }),
+            &cx(),
+        )
+        .unwrap();
+    assert_eq!(preview.claims.expected_size, Some(2));
+    let mut bytes = Vec::new();
+    preview.reader.read_to_end(&mut bytes).unwrap();
+    assert_eq!(bytes, b"ld");
+}
+
+#[test]
+fn whole_preview_does_not_succeed_with_an_unsolicited_partial_or_empty_range() {
+    for status in [200, 206, 416] {
+        let server = MockServer::start(Arc::new(move |req| {
+            if req.method == "PROPFIND" {
+                return propfind_response("/a.wav", &[("/a.wav", &file_props(11, None))]);
+            }
+            assert!(req.header("range").is_none());
+            match status {
+                200 => MockResponse::new(200)
+                    .header("content-length", "11")
+                    .body(b"hello world".to_vec()),
+                206 => MockResponse::new(206)
+                    .header("content-range", "bytes 6-8/11")
+                    .header("content-length", "3")
+                    .body(b"wor".to_vec()),
+                _ => 416.into(),
+            }
+        }));
+        let result = provider(&server).open_preview(&aref(provider_id(), "/a.wav"), None, &cx());
+        match status {
+            200 => {
+                let mut bytes = Vec::new();
+                result.unwrap().reader.read_to_end(&mut bytes).unwrap();
+                assert_eq!(bytes, b"hello world");
+            }
+            206 => assert_eq!(result.unwrap_err().kind(), ProviderErrorKind::Internal),
+            _ => assert_eq!(
+                result.unwrap_err().kind(),
+                ProviderErrorKind::PreconditionFailed
+            ),
+        }
+    }
+}
+
+#[test]
 fn preview_range_ignored_falls_back_to_client_skip() {
     let server = MockServer::start(Arc::new(|req| {
         if req.method == "PROPFIND" {

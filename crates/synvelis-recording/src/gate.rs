@@ -190,6 +190,11 @@ fn push_template(
 ) -> Result<(), Error> {
     let f_in = mapping.tick_to_media(seg_in, 1, sample_rate)?.value();
     let f_out = mapping.tick_to_media(seg_out, 1, sample_rate)?.value();
+    // Tempo boundaries are authored in ticks, but the capture window is in frames.
+    // A zero-width piece has no PCM or project-to-source mapping to schedule.
+    if f_in == f_out {
+        return Ok(());
+    }
     templates.push(Template {
         off_in: f_in.checked_sub(base_frame).ok_or(Error::Overflow)?,
         off_out: f_out.checked_sub(base_frame).ok_or(Error::Overflow)?,
@@ -283,6 +288,11 @@ impl GateScheduler {
                 (base, len, true)
             }
         };
+        if templates.is_empty() {
+            return Err(Error::Validation(
+                "recording gate contains no sample frames".into(),
+            ));
+        }
         Ok(Self {
             templates,
             pass_base,
