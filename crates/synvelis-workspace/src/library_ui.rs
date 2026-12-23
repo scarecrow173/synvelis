@@ -2228,6 +2228,16 @@ impl LibraryViewModel {
         import_id: Option<&str>,
         terminal: &LibraryJobTerminal,
     ) {
+        // Imports have project-wide ledger receipts but this view has one
+        // active intent. A late completion for an older accepted import must
+        // not replace the newer intent's progress, fault or terminal card.
+        // With no pending intent, preserve existing restore/switch behavior.
+        if kind != LibraryJobKind::PreviewFetch
+            && let Some(owner) = self.pending_import_id()
+            && import_id != Some(owner.to_tagged().as_str())
+        {
+            return;
+        }
         if kind == LibraryJobKind::PreviewFetch
             && (self.preview_epoch.is_some()
                 || !matches!(&self.state.preview, PreviewUiState::InFlight { .. }))

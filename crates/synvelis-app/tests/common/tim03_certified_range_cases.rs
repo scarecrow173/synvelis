@@ -1,5 +1,5 @@
 //! Native ABI acceptance for the processor-scoped constrained activation.
-//! Each case uses an independent product graph with explicit realtime consent.
+//! Both explicit consent and its absence are tested through the product graph.
 use std::ffi::OsStr;
 
 use ruviform_media_core::ApplyDegradation;
@@ -14,6 +14,7 @@ use super::*;
 pub(super) fn exercise(probe: &FixtureProbe, runner: &OsStr) {
     let range = certified_range_probe::qualify(probe, runner);
     exercise_environment(probe, runner, range.clone());
+    exercise_without_consent(probe, runner, range.clone());
     for budget in [27, 28] {
         exercise_budget(probe, runner, range.clone(), budget);
     }
@@ -104,10 +105,11 @@ fn product(
     probe: &FixtureProbe,
     runner: &OsStr,
     range: CertifiedProcessRange,
-    budget: u32,
+    budget: Option<u32>,
 ) -> (SynvelisApp, StatefulRoutingComposition, ProcessorId, u64) {
     let instrument = descriptor_named(probe, TEST_INSTRUMENT);
-    let root = scratch(&format!("{}-qualified-range-b{budget}", probe.format));
+    let label = budget.map_or_else(|| "no-consent".to_owned(), |n| format!("budget-{n}"));
+    let root = scratch(&format!("{}-qualified-range-{label}", probe.format));
     fs::create_dir_all(root.join("media")).unwrap();
     let mut app = SynvelisApp::new(BackendReport::available(
         "gpui",
@@ -115,7 +117,7 @@ fn product(
     ));
     let processor = build_project(&mut app, &root, instrument.id);
     let mut declaration = boundary_declaration();
-    declaration.consent = Some(DegradedConsent::grant(budget));
+    declaration.consent = budget.map(DegradedConsent::grant);
     let composition = compose_routing_engine_with_certified_process_ranges(
         &mut app,
         session_config_with_block_frames(root.join("media"), 256),
@@ -132,7 +134,7 @@ fn product(
         .session_mut()
         .apply(
             ProjectOp::SetProjectName {
-                name: format!("range-{}-{budget}", probe.format),
+                name: format!("range-{}-{label}", probe.format),
             },
             revision,
         )
@@ -183,10 +185,12 @@ fn expect_stereo_extent(report: &synvelis_player::driver::PlayReport, frames: us
     assert!(report.pcm.iter().all(|channel| channel.len() == frames));
 }
 
-fn assert_deferred_receipts(
+fn assert_group_receipts(
     staged: &synvelis_app::engine::ScheduledTransportApplicationReport,
     receipts: &[ruviform_media_core::AppliedReceipt],
     next: u64,
+    requested_offset: u64,
+    applied_offset: u64,
 ) {
     let correlated: Vec<_> = receipts
         .iter()
@@ -218,13 +222,18 @@ fn assert_deferred_receipts(
         assert_eq!(r.reason, None);
         assert_eq!(r.correlation, Some(command.correlation));
         assert_eq!(r.requested_frame.epoch(), staged.call_start.epoch());
-        assert_eq!(r.requested_frame.frame(), next + 100);
+        assert_eq!(r.requested_frame.frame(), next + requested_offset);
         let applied = r.applied_frame.unwrap();
         assert_eq!(applied.epoch(), staged.call_start.epoch());
-        assert_eq!(applied.frame(), next + 128);
-        assert!(
-            matches!(r.degradation,Some(ApplyDegradation::DeferredApply{requested,applied}) if requested.frame()==next+100&&applied.frame()==next+128)
-        );
+        assert_eq!(applied.frame(), next + applied_offset);
+        if requested_offset == applied_offset {
+            assert_eq!(r.degradation, None);
+        } else {
+            assert!(
+                matches!(r.degradation, Some(ApplyDegradation::DeferredApply { requested, applied })
+                    if requested == r.requested_frame && Some(applied) == r.applied_frame)
+            );
+        }
     }
 }
 
@@ -248,13 +257,84 @@ fn expect_unchanged_callbacks(
     );
 }
 
+// Consent governs moving the transport request, not the ability to use the
+// measured geometry. Use the same live processor before and after the refusal.
+fn exercise_without_consent(probe: &FixtureProbe, runner: &OsStr, range: CertifiedProcessRange) {
+    let (app, composition, processor, generation) = product(probe, runner, range, None);
+    let engine = composition.engine();
+    let project = app.workspace().session().project();
+    let before = drain(&app, &composition, processor, generation);
+    let &(at, len, _) = before
+        .last()
+        .expect("active callback before refused request");
+    let next = at + u64::from(len);
+    let delta = 288;
+    let position = 8 * i64::from(PROJECT_PPQN) - delta;
+    let request = |boundary| scheduled_request(position, boundary);
+    let refused = engine
+        .control_apply_transport_scheduled(project, processor, &request(100))
+        .expect_err("impermissible 100+156 must not be silently deferred");
+    assert!(matches!(
+        refused,
+        TransportApplicationError::Boundary(BoundaryStageError::Session(
+            BoundarySessionError::Evaluate(ProcessBoundaryError::ConsentRequired { .. })
+        ))
+    ));
+    let click = independent_click_frame(delta, BASE_BPM_MILLI, 512, 128);
+    let blocks = click / 256 + 2;
+    let unchanged = run_blocks(engine, blocks, 256);
+    expect_stereo_extent(&unchanged, blocks * 256);
+    assert_eq!(click_positions(&unchanged), [] as [usize; 0]);
+    let (receipts, groups) = collect_cycles(engine);
+    assert!(receipts.iter().all(|r| r.correlation.is_none()));
+    assert!(groups.is_empty(), "unexpected scheduled group: {groups:?}");
+    let physical = drain(&app, &composition, processor, generation);
+    expect_unchanged_callbacks(&physical, next, blocks);
+
+    let exact = engine
+        .control_apply_transport_scheduled(project, processor, &request(128))
+        .expect("legal 128+128 requires no degraded consent");
+    let recovery_head = next + u64::try_from(blocks * 256).unwrap();
+    assert_eq!(exact.call_start.frame(), recovery_head);
+    assert_eq!(exact.generation, generation);
+    assert_eq!(exact.plan.precision, TimingPrecision::FrameAccurateEvents);
+    assert_eq!(exact.plan.boundaries, [128]);
+    assert!(
+        exact.plan.degradations.is_empty(),
+        "exact request degraded: {:?}",
+        exact.plan.degradations
+    );
+    let recovered = run_blocks(engine, blocks, 256);
+    expect_stereo_extent(&recovered, blocks * 256);
+    assert_eq!(click_positions(&recovered), [click]);
+    let physical = drain(&app, &composition, processor, generation);
+    assert!(observed_window_matches(
+        physical
+            .into_iter()
+            .map(|(s, n, p)| (s, n, p == ProcessOutcomeProvenance::Observed)),
+        recovery_head,
+        256,
+        128,
+    ));
+    let (receipts, groups) = collect_cycles(engine);
+    assert!(matches!(
+        groups.as_slice(),
+        [synvelis_player::dispatch::ScheduledControlObservation::Accepted { .. }]
+    ));
+    assert_group_receipts(&exact, &receipts, recovery_head, 128, 128);
+    println!(
+        "SV127_NO_CONSENT format={} W=256 refused=100 unchanged=256 exact=128 physical=128+128 generation={generation}",
+        probe.format
+    );
+}
+
 fn exercise_budget(
     probe: &FixtureProbe,
     runner: &OsStr,
     range: CertifiedProcessRange,
     budget: u32,
 ) {
-    let (app, c, processor, generation) = product(probe, runner, range, budget);
+    let (app, c, processor, generation) = product(probe, runner, range, Some(budget));
     let e = c.engine();
     let project = app.workspace().session().project();
     let (at, len, _) = *drain(&app, &c, processor, generation)
@@ -325,7 +405,7 @@ fn exercise_budget(
                 ),
                 "expected one atomic accepted group: {groups:?}"
             );
-            assert_deferred_receipts(&staged, &receipts, next);
+            assert_group_receipts(&staged, &receipts, next, 100, 128);
             next
         }
         (b, other) => panic!("unexpected budget {b} outcome {other:?}"),
