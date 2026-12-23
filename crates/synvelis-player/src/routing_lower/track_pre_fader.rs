@@ -99,7 +99,7 @@ pub fn lower_track_pre_fader(
     }
     let strip = closed_strip(project, track, u32::from(engine.channels))?;
     let mut lower = Lower::new(project, engine, SemanticOutput::default());
-    if !lower.audible.contains(&strip.id) {
+    if !lower.audible.contains_strip(strip.id) {
         return Err(open("track is not audible"));
     }
 

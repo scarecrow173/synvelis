@@ -1,10 +1,12 @@
 //! Detached PCM handoff from one frozen post-fader bus. No destination,
 //! bundle capability, publication, registration or Project edit.
 
+pub mod onepole;
 mod placement;
 
 pub use placement::{
     BounceCopyError, BounceDestination, PreparedBounceCopy, prepare_bus_bounce_copy,
+    prepare_bus_bounce_copy_with_onepole,
 };
 
 use std::{io::Cursor, path::PathBuf, sync::Arc};
@@ -56,6 +58,7 @@ pub struct BounceRequest {
 pub struct SealedBounceAudio {
     bytes: Arc<[u8]>,
     evidence: BounceEvidence,
+    state_manifest: Option<String>,
 }
 
 /// Identity of the frozen inputs, processing recipe and PCM.
@@ -80,6 +83,12 @@ pub struct BounceEvidence {
 }
 
 impl SealedBounceAudio {
+    /// Immutable plugin-state manifest actually restored for this render, if any.
+    #[must_use]
+    pub fn onepole_manifest(&self) -> Option<&str> {
+        self.state_manifest.as_deref()
+    }
+
     /// Exact immutable bytes that passed independent decode.
     #[must_use]
     pub fn wav_bytes(&self) -> &[u8] {
@@ -101,6 +110,7 @@ pub(super) struct TargetTap {
     pub(super) strip: StripId,
     range: FrameInterval,
     wav_len: usize,
+    restored: Option<Box<crate::PersistedPluginStateProjection>>,
 }
 
 fn capability(detail: impl Into<String>) -> RunStop {
@@ -112,7 +122,11 @@ fn capability(detail: impl Into<String>) -> RunStop {
     )
 }
 
-fn check_snapshot(snapshot: &RenderSnapshot, request: BounceRequest) -> Result<(), RunStop> {
+fn check_snapshot(
+    snapshot: &RenderSnapshot,
+    request: BounceRequest,
+    restored: bool,
+) -> Result<(), RunStop> {
     let project = &snapshot.project;
     if request.project != project.project_id
         || request.revision != snapshot.ids.live_revision
@@ -125,7 +139,7 @@ fn check_snapshot(snapshot: &RenderSnapshot, request: BounceRequest) -> Result<(
     {
         return Err(capability("bounce request does not match the frozen input"));
     }
-    if !project.routing.processors.is_empty() {
+    if !project.routing.processors.is_empty() && !restored {
         return Err(capability("bounce has no exact hosted processor state"));
     }
     if !project.control.lanes.is_empty() || !project.control.assignments.is_empty() {
@@ -155,16 +169,7 @@ fn check_snapshot(snapshot: &RenderSnapshot, request: BounceRequest) -> Result<(
     Ok(())
 }
 
-fn validate(
-    snapshot: &RenderSnapshot,
-    request: BounceRequest,
-) -> Result<(ExportRequest, TargetTap), RunStop> {
-    check_snapshot(snapshot, request)?;
-    select_bus(snapshot, request)
-}
-
-// Maps only an explicit bus to its owned native post-fader port. The public seal
-// always calls check_snapshot first; no hosted processor becomes Exact here.
+// Resolves a unique graph boundary; it does not attest processor state.
 fn select_bus(
     snapshot: &RenderSnapshot,
     request: BounceRequest,
@@ -245,6 +250,7 @@ fn select_bus(
             strip: strip.id,
             range,
             wav_len,
+            restored: None,
         },
     ))
 }
@@ -262,11 +268,34 @@ pub fn seal_bus_bounce(
     request: BounceRequest,
     job: &ExportJob,
 ) -> Result<SealedBounceAudio, stems::StemError> {
+    seal(snapshot, request, job, None)
+}
+
+fn seal(
+    snapshot: &RenderSnapshot,
+    request: BounceRequest,
+    job: &ExportJob,
+    restored: Option<(onepole::Host, crate::PersistedPluginStateProjection)>,
+) -> Result<SealedBounceAudio, stems::StemError> {
     if job.cancel.is_cancelled() {
         return Err(stems::StemError::Cancelled("preflight"));
     }
-    let (export, tap) = validate(snapshot, request)?;
-    match dispatch(snapshot, &export, &[], None, Target::Bounce(tap), job, None)? {
+    check_snapshot(snapshot, request, restored.is_some())?;
+    let (export, mut tap) = select_bus(snapshot, request)?;
+    let mut host = restored.map(|(host, projection)| {
+        tap.restored = Some(Box::new(projection));
+        host
+    });
+    match dispatch(
+        snapshot,
+        &export,
+        &[],
+        None,
+        Target::Bounce(tap),
+        job,
+        host.as_mut()
+            .map(|h| h as &mut dyn synvelis_player::ProcessorHost),
+    )? {
         Completed::Bounce(result) => Ok(*result),
         _ => Err(graph_failure("unexpected non-bounce receipt").into()),
     }
@@ -350,7 +379,10 @@ fn resolve(
             }],
         },
         environment: &RecipeEnvironment {
-            plugin_states: &NoPluginStates,
+            plugin_states: tap
+                .restored
+                .as_deref()
+                .map_or(&NoPluginStates as &dyn crate::PluginStateProbe, |p| p),
             external_assets: &NoExternalAssets,
         },
         branch: None,
@@ -395,6 +427,11 @@ pub(super) fn seal_tap(
     let wav_sha256 = ContentDigest::sha256(&bytes);
     Ok(SealedBounceAudio {
         bytes,
+        state_manifest: tap
+            .restored
+            .as_deref()
+            .and_then(crate::PersistedPluginStateProjection::manifest_name)
+            .map(str::to_owned),
         evidence: BounceEvidence {
             project: snapshot.project.project_id,
             snapshot: snapshot.ids.clone(),

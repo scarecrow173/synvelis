@@ -3547,3 +3547,61 @@ fn cb_strip_559_adopt_unobservable_removal_rejected() {
     assert!(live.control.assignments.contains_key(&assignment));
     assert_eq!(live.variant_sets[&set].adopted, adopted);
 }
+
+#[test]
+fn cb_strip_283_automation_capability_matches_owned_targets_not_route_membership() {
+    use StripField::{Bus, Fader, Inserts, MainRoute, Sidechain};
+
+    for (fields, owned_target) in [
+        (&[MainRoute][..], false),
+        (&[Sidechain][..], false),
+        (&[Bus][..], false),
+        (&[MainRoute, Sidechain, Bus][..], false),
+        (&[MainRoute, Fader][..], true),
+        (&[Sidechain, Inserts][..], true),
+    ] {
+        let mut c = controller();
+        let ids = strip_fixture(&mut c);
+        let strip = if fields.contains(&Bus) {
+            ids.bus_strip
+        } else {
+            ids.strip
+        };
+        let target = if fields.contains(&Inserts) {
+            ids.param_fx1
+        } else {
+            strip_channel_param(c.live(), strip, ParameterRole::Fader)
+        };
+        let mut h = Strip::new(c);
+        let fields = mask(fields);
+        let caps = h.adapter.capabilities(&fields);
+        let forked = h.fork(VariantScope::StripFields { strip, fields });
+        let set = forked.variant_set;
+        let branch = forked.candidate;
+
+        let attempt = h.try_edit(set, branch, ProjectOp::AddAutomationLane { target });
+        if owned_target {
+            attempt.unwrap();
+        } else {
+            assert!(matches!(attempt, Err(VariantError::ScopeViolation { .. })));
+        }
+        assert_eq!(
+            caps.automation_edit == ProcessingCapability::Supported,
+            owned_target
+        );
+        // A strip-owned source remains editable, even if no parameter lane is.
+        assert_eq!(caps.modulation_edit, ProcessingCapability::Supported);
+        h.edit(
+            set,
+            branch,
+            ProjectOp::AddModulationSource {
+                owner: ControlOwner::Strip(strip),
+                kind: SourceKind::Lfo {
+                    rate: BeatPoint::new(1, 1).unwrap(),
+                    shape: LfoShape::Sine,
+                    bipolar: true,
+                },
+            },
+        );
+    }
+}

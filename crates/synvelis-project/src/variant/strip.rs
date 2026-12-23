@@ -110,14 +110,11 @@ pub struct StripFieldsCapabilities {
     /// chain plus processor-owned control ops across every chain
     /// processor.
     pub inserts: ProcessingCapability,
-    /// Automation lanes/regions on scope-owned targets — `Supported`
-    /// for every non-empty mask: at least one field family always
-    /// owns a target surface (target *existence* is project state,
-    /// not capability — `AddParameterTarget`/`InsertProcessor` are
-    /// the creation paths).
+    /// Automation lanes/regions require a mask that can own a parameter
+    /// target. Route-only and bus-only masks cannot own automation lanes.
     pub automation_edit: ProcessingCapability,
-    /// Modulation sources/assignments inside the scope closure —
-    /// same rule as `automation_edit`.
+    /// Strip-owned modulation sources are editable under every valid mask;
+    /// assignment targets still have to be in scope.
     pub modulation_edit: ProcessingCapability,
     /// Scope-entity removal — `Supported` for every non-empty mask
     /// (synvelis#550): send teardown, strip-sourced connection
@@ -225,7 +222,21 @@ impl StripFieldsAdapter {
             mute: field_cap(StripField::Mute),
             solo: field_cap(StripField::Solo),
             inserts: field_cap(StripField::Inserts),
-            automation_edit: ProcessingCapability::Supported,
+            automation_edit: if fields.0.iter().any(|field| {
+                matches!(
+                    field,
+                    StripField::Fader
+                        | StripField::Pan
+                        | StripField::Mute
+                        | StripField::Solo
+                        | StripField::Inserts
+                        | StripField::Sends
+                )
+            }) {
+                ProcessingCapability::Supported
+            } else {
+                ProcessingCapability::Unsupported
+            },
             modulation_edit: ProcessingCapability::Supported,
             entity_remove: ProcessingCapability::Supported,
             sends: field_cap(StripField::Sends),
