@@ -119,6 +119,15 @@ impl CuePlan {
                 return Err(CueError::Timing);
             }
             last = region.end;
+        }
+        // Count-in and performance can meet in the middle of a pulse. There
+        // is no mute transition at a touching tick boundary, so compile the
+        // union before stamping pulse ends. Keep every genuine gap.
+        let mut regions = audible.iter().cloned().peekable();
+        while let Some(mut region) = regions.next() {
+            while let Some(next) = regions.next_if(|next| next.start == region.end) {
+                region.end = next.end;
+            }
             let voice_end = media(region.end)?;
             let mut beat = -(-i128::from(region.start.value())).div_euclid(ppqn);
             while beat * ppqn < i128::from(region.end.value()) {
