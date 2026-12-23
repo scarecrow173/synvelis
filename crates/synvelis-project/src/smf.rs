@@ -1408,25 +1408,7 @@ pub fn export_smf(
         if let Some(file) = identity_export(doc, *options) {
             return Ok(file);
         }
-        for (ti, track) in doc.tracks.iter().enumerate() {
-            let start = items.len();
-            let mut pending = NotePairing::default();
-            for (si, event) in track.events.iter().enumerate() {
-                let zero_on = pending
-                    .observe(si, event)
-                    .filter(|on| on.tick == event.tick);
-                if let Some(on) = &zero_on {
-                    items[start + on.ordinal].zero_pair = true;
-                }
-                items.push(EmitItem {
-                    zero_pair: zero_on.is_some(),
-                    tick: event.tick.value(),
-                    kind: event.kind.clone(),
-                    track: u16::try_from(ti).unwrap_or(u16::MAX),
-                    seq: u32::try_from(si).unwrap_or(u32::MAX),
-                });
-            }
-        }
+        append_document_events(doc, &mut items);
         doc.division
     } else {
         if source.division.ticks_per_quarter() > 0x7FFF {
@@ -1502,6 +1484,30 @@ pub fn export_smf(
         doc.and_then(|d| d.provenance.as_ref()),
     )?;
     Ok(SmfFile { bytes, report })
+}
+
+// Annotate each track before division conversion so rounding cannot
+// misclassify a positive note as a source zero-duration pair.
+fn append_document_events(doc: &SmfDocument, items: &mut Vec<EmitItem>) {
+    for (ti, track) in doc.tracks.iter().enumerate() {
+        let start = items.len();
+        let mut pending = NotePairing::default();
+        for (si, event) in track.events.iter().enumerate() {
+            let zero_on = pending
+                .observe(si, event)
+                .filter(|on| on.tick == event.tick);
+            if let Some(on) = &zero_on {
+                items[start + on.ordinal].zero_pair = true;
+            }
+            items.push(EmitItem {
+                zero_pair: zero_on.is_some(),
+                tick: event.tick.value(),
+                kind: event.kind.clone(),
+                track: u16::try_from(ti).unwrap_or(u16::MAX),
+                seq: u32::try_from(si).unwrap_or(u32::MAX),
+            });
+        }
+    }
 }
 
 /// Issue #1007 byte-identity fast path: returns the captured source
