@@ -69,6 +69,33 @@ fn separate_component_and_loaded_binary_pins_are_required() {
 }
 
 #[test]
+fn preset_selection_requires_a_live_instance_witness_not_static_scan_metadata() {
+    let registered = registered();
+    let mut live = observed(&registered);
+    let identity = PluginInstanceIdentity {
+        token: "same bytes regardless of provenance".into(),
+    };
+    for other in [
+        ProvenanceField::scan_verified(identity.clone()),
+        ProvenanceField::plugin_reported(identity.clone()),
+        ProvenanceField::Value {
+            value: identity.clone(),
+            authority: ProvenanceAuthority::RegistrationDeclared,
+        },
+        ProvenanceField::Unknown,
+        ProvenanceField::Unsupported,
+    ] {
+        live.instance = other;
+        assert!(matches!(
+            exact_target(&registered, &live),
+            Err(Vst3PresetPreviewError::SelectionMismatch)
+        ));
+    }
+    live.instance = ProvenanceField::host_observed(identity.clone());
+    assert_eq!(exact_target(&registered, &live).unwrap().2, &identity);
+}
+
+#[test]
 fn raw_adapter_component_id_uses_platform_order_not_display_name() {
     let id = if cfg!(windows) {
         "0403020106050807090a0b0c0d0e0f10"
