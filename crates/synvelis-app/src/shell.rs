@@ -76,7 +76,7 @@ use ruviform_ui::view::{
     AttachEpoch, AttachEpochAllocator, CellValue, ComponentSpec, TAB_SELECT_ACTION,
     TABLE_SELECT_ACTION, ViewSpec,
 };
-use ruviform_ui::window::{CloseDecision, RoutedEvent, WindowId};
+use ruviform_ui::window::{CloseDecision, MonitorInfo, RoutedEvent, WindowId};
 use ruviform_ui::{DataRegistry, UiError, UiRuntime};
 
 use crate::app::SynvelisApp;
@@ -142,6 +142,7 @@ struct SagaDestination {
 /// The driver-neutral product shell — one instance per app process.
 pub struct NativeShell {
     rt: UiRuntime,
+    displays: Rc<RefCell<Vec<MonitorInfo>>>,
     /// Shared quit flag — `syn.app.quit` sets it from inside the
     /// sealed service; the shell drains it into `request_close`s.
     quit: Arc<AtomicBool>,
@@ -282,6 +283,7 @@ impl NativeShell {
         tick: Duration,
         data: DataRegistry,
     ) -> Result<Self, UiError> {
+        let displays = Rc::clone(&app.workspace().host.displays);
         let quit = app.quit_flag();
         let outbox = app.event_outbox();
         let clock = app.ui_clock();
@@ -297,6 +299,7 @@ impl NativeShell {
         rt.register_service(AppService::new(app))?;
         Ok(Self {
             rt,
+            displays,
             quit,
             outbox,
             clock,
@@ -916,12 +919,31 @@ impl NativeShell {
         }
     }
 
+    fn refresh_displays(&self, event: &WindowLifecycle, driver: &dyn WindowDriver) {
+        // Ready runs after the GPUI event loop starts (enumerating at
+        // composition time is too early). Refresh on desktop/placement
+        // activity and before actions, so a same-window recall can see
+        // a display unplugged since the last move. No per-Tick polling.
+        if matches!(
+            event,
+            WindowLifecycle::Created
+                | WindowLifecycle::Ready
+                | WindowLifecycle::Moved { .. }
+                | WindowLifecycle::ScaleFactorChanged { .. }
+                | WindowLifecycle::Focused(true)
+                | WindowLifecycle::Action(_)
+        ) {
+            *self.displays.borrow_mut() = driver.monitors();
+        }
+    }
+
     fn on_windowed(
         &mut self,
         window: WindowId,
         event: WindowLifecycle,
         driver: &mut dyn WindowDriver,
     ) {
+        self.refresh_displays(&event, driver);
         match event {
             WindowLifecycle::Created => {
                 self.windows.entry(window).or_insert(false);
