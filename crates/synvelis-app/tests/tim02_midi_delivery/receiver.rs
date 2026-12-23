@@ -15,6 +15,7 @@ pub(super) struct Snapshot {
 struct Channel {
     program: Option<u8>,
     pressure: Option<u8>,
+    key61_attack_program: Option<u8>,
     per_key: [Option<u8>; 128],
     pedal: bool,
     keys: u128,
@@ -26,6 +27,7 @@ impl Default for Channel {
         Self {
             program: None,
             pressure: None,
+            key61_attack_program: None,
             per_key: [None; 128],
             pedal: false,
             keys: 0,
@@ -38,6 +40,26 @@ impl Default for Channel {
 pub(super) struct Instrument([Channel; 16]);
 
 impl Instrument {
+    // A deterministic, independent fixture voice on MIDI channel 2, key 61.
+    // Left encodes the program sampled at attack. Right encodes current channel
+    // pressure plus per-key pressure while the physical key is down.
+    pub(super) fn pcm(&self) -> [f32; 2] {
+        let c = &self.0[2];
+        let bit = 1_u128 << 61;
+        if c.sounding & bit == 0 {
+            return [0.0; 2];
+        }
+        let poly = if c.keys & bit != 0 {
+            c.per_key[61].unwrap_or(0)
+        } else {
+            0
+        };
+        [
+            (64.0 + f32::from(c.key61_attack_program.unwrap_or(0))) / 256.0,
+            (32.0 + f32::from(c.pressure.unwrap_or(0))) / 256.0 + f32::from(poly) / 1024.0,
+        ]
+    }
+
     pub(super) fn receive(&mut self, event: MidiEvent) -> Snapshot {
         let c = &mut self.0[usize::from(event.channel.get())];
         let key = event.note_identity().map(|id| id.key.get());
@@ -46,6 +68,9 @@ impl Instrument {
             MidiKind::ChannelPressure { pressure } => c.pressure = Some(MidiValue::as_u7(pressure)),
             MidiKind::NoteOn { key, velocity } if velocity != 0 => {
                 let bit = 1_u128 << key.get();
+                if key.get() == 61 {
+                    c.key61_attack_program = c.program;
+                }
                 c.keys |= bit;
                 c.sounding |= bit;
                 c.per_key[usize::from(key.get())] = None;

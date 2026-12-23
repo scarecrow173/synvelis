@@ -2,6 +2,9 @@
 use super::*;
 use ruviform_media_core::MidiValue;
 
+#[path = "voice_state_pcm.rs"]
+mod pcm;
+
 fn opened(name: &str, bytes: &[u8]) -> (Fixture, ProcessorId) {
     let (mut f, root) = bundle_fixture(name);
     let (source, original) = register(&mut f, &root, bytes);

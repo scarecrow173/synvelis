@@ -166,7 +166,7 @@ impl PluginProcessor for InstrumentPlugin {
     fn process<I, O>(
         &mut self,
         _inputs: &[I],
-        _outputs: &mut [O],
+        outputs: &mut [O],
         events: EventList<'_>,
         transport: Option<TransportInfo>,
         _context: &mut ProcessContext,
@@ -177,8 +177,13 @@ impl PluginProcessor for InstrumentPlugin {
     {
         let pos = transport.map_or(0, |t| t.position().value());
         let mut log = self.delivered.lock().unwrap();
-        for ev in events.iter() {
-            if let EventKind::Midi(event) = ev.kind() {
+        let output = &mut outputs[0];
+        let mut it = events.iter().peekable();
+        for frame in 0..output.frames() {
+            while let Some(ev) = it.next_if(|ev| usize::try_from(ev.frame_offset()) == Ok(frame)) {
+                let EventKind::Midi(event) = ev.kind() else {
+                    continue;
+                };
                 let slot = &mut self.bends[usize::from(event.channel.get())];
                 let bend_at_attack = match event.kind {
                     MidiKind::PitchBend { value } => {
@@ -195,6 +200,9 @@ impl PluginProcessor for InstrumentPlugin {
                     receiver: self.receiver.receive(event),
                 });
             }
+            let [left, right] = self.receiver.pcm();
+            output.channel_mut(0).unwrap()[frame] = left;
+            output.channel_mut(1).unwrap()[frame] = right;
         }
         ProcessResult::CONTINUE
     }
