@@ -1182,12 +1182,6 @@ impl AssetProvider for WebDavProvider {
             if r.len == 0 {
                 return Ok(Self::empty_read(object_identity, cx));
             }
-            if r.offset > cx.limits.max_bytes {
-                return Err(ProviderError::new(
-                    ProviderErrorKind::BudgetExceeded,
-                    "preview offset exceeds byte budget",
-                ));
-            }
         }
         let mut headers = vec![("accept-encoding".to_owned(), "identity".to_owned())];
         if let Some(r) = range {
@@ -1237,22 +1231,31 @@ impl AssetProvider for WebDavProvider {
                 // back to a bounded client-side skip — honest bytes,
                 // no pretense that the server ranged.
                 let mut body = resp.body;
+                let mut remaining = cx.clone();
                 let cap = match range {
                     Some(r) => {
+                        // With no server-side range, the skipped prefix consumes
+                        // this stream's budget too. A 206 has no such cost.
+                        remaining.limits.max_bytes =
+                            cx.limits.max_bytes.checked_sub(r.offset).ok_or_else(|| {
+                                ProviderError::new(
+                                    ProviderErrorKind::BudgetExceeded,
+                                    "preview prefix exceeds byte budget",
+                                )
+                            })?;
                         discard(&mut *body, r.offset, cx)?;
                         r.len
                     }
                     None => u64::MAX,
                 };
-                let inner: Box<dyn Read + Send> =
-                    Box::new(body.take(cap.min(cx.limits.max_bytes.saturating_add(1))));
+                let limit = cap.min(remaining.limits.max_bytes.saturating_add(1));
                 Ok(Self::wrap_read(
-                    inner,
+                    Box::new(body.take(limit)),
                     None,
                     None,
                     VerificationPolicy::Unverified,
                     object_identity,
-                    cx,
+                    &remaining,
                 ))
             }
             416 => {
