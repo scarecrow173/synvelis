@@ -202,6 +202,7 @@ fn jobs_table(jobs: &[RenderJobView]) -> ComponentSpec {
             "Cancel",
             "Completeness",
             "Failure",
+            "Recent attempt receipts",
         ]
         .iter()
         .map(ToString::to_string)
@@ -241,6 +242,15 @@ fn jobs_table(jobs: &[RenderJobView]) -> ComponentSpec {
                         || "—".to_string(),
                         |f| format!("{}: {}", f.reason.code(), f.detail),
                     )),
+                    text_cell(if j.receipts.is_empty() {
+                        "no receipts for this attempt".to_string()
+                    } else {
+                        j.receipts
+                            .iter()
+                            .map(|r| format!("#{} {}", r.seq, r.kind))
+                            .collect::<Vec<_>>()
+                            .join("; ")
+                    }),
                 ]
                 .into_iter()
                 .map(Some)
@@ -429,7 +439,11 @@ pub fn render_status_screen_spec(state: &RenderStatusScreenState) -> ViewSpec {
             }
         }
     }
-    if state.selection.is_none() && state.nodes.is_empty() && state.policy.is_none() {
+    if state.selection.is_none()
+        && state.nodes.is_empty()
+        && state.policy.is_none()
+        && state.jobs.is_empty()
+    {
         children.push(label(
             "rcp.render.empty",
             "Render status empty",
