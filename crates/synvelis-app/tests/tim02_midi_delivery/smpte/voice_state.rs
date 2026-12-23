@@ -460,6 +460,6 @@ fn chase_budget_counts_distinct_channel_state_not_repeated_values() {
         );
         f.engine.run(2, PumpPolicy::Every(1)).unwrap();
         play_to(&f, proc, 2);
-        assert!(tape(&f).is_empty());
+        assert_eq!(tape(&f), Vec::<Rec>::new());
     }
 }
