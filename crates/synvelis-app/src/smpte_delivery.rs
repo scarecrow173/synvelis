@@ -319,8 +319,8 @@ fn compose_absolute_group(
 
 // The source compiler admits unbanked programs, channel pressure, pitch and
 // selected CCs independently. Repeated values of one kind/channel occupy
-// just one slot; a second channel is separate. Poly pressure is voice-local,
-// not a persistent controller, so it cannot be included in this lower bound.
+// just one slot; a second channel is separate. Key pressure is tracked by
+// sounding voice rather than by this persistent channel inventory.
 fn authored_channel_slot(kind: MidiKind, absolute: bool) -> Option<usize> {
     match kind {
         MidiKind::ControlChange { controller, .. } if absolute || controller.get() == 64 => {
@@ -330,6 +330,38 @@ fn authored_channel_slot(kind: MidiKind, absolute: bool) -> Option<usize> {
         MidiKind::ChannelPressure { .. } if absolute => Some(129),
         MidiKind::ProgramChange { .. } if absolute => Some(130),
         _ => None,
+    }
+}
+
+// Presence, not the pressure value, is all the non-RT size check needs.
+#[derive(Default)]
+struct AuthoredKeyPressure([u128; 16]);
+
+impl AuthoredKeyPressure {
+    fn observe(&mut self, midi: &MidiEvent, ledger: &NoteLedger, held: u128, pedal: bool) {
+        let seen = &mut self.0[usize::from(midi.channel.get())];
+        match midi.kind {
+            MidiKind::ControlChange { controller, value }
+                if controller.get() == 64 && MidiValue::as_u7(value) < 64 =>
+            {
+                *seen &= !held;
+            }
+            MidiKind::PolyPressure { key, .. } => {
+                let bit = 1_u128 << key.get();
+                if held & bit != 0 || midi.note_identity().is_some_and(|id| ledger.is_active(id)) {
+                    *seen |= bit;
+                }
+            }
+            MidiKind::NoteOn { key, velocity } if velocity != 0 => *seen &= !(1_u128 << key.get()),
+            MidiKind::NoteOff { key, .. } | MidiKind::NoteOn { key, .. } if !pedal => {
+                *seen &= !(1_u128 << key.get());
+            }
+            _ => {}
+        }
+    }
+
+    fn count(&self) -> usize {
+        self.0.iter().map(|bits| bits.count_ones() as usize).sum()
     }
 }
 
@@ -347,9 +379,12 @@ fn check_authored_note_capacity(
             .chain(absolute)
             .enumerate()
             .filter_map(|(sequence, (frame, midi))| {
-                let slot = authored_channel_slot(midi.kind, sequence >= metrical.len());
-                (midi.effective_note_state().is_some() || slot.is_some())
-                    .then_some((sequence, *frame, midi, slot))
+                let absolute = sequence >= metrical.len();
+                let slot = authored_channel_slot(midi.kind, absolute);
+                (midi.effective_note_state().is_some()
+                    || slot.is_some()
+                    || (absolute && matches!(midi.kind, MidiKind::PolyPressure { .. })))
+                .then_some((sequence, *frame, midi, slot))
             });
     let count = events.clone().count();
     if count <= NOTE_LEDGER_CAPACITY {
@@ -370,12 +405,16 @@ fn check_authored_note_capacity(
     let mut down = [false; 16];
     let mut channel_slots = [[0_u64; 3]; 16];
     let mut channel_events = 0_usize;
+    let mut key_pressure = AuthoredKeyPressure::default();
     let mut retained = [0_u128; 16];
     let mut pedal_count = 0_usize;
     let mut first_scratch_overflow = None;
     let mut ordered = ordered.into_iter().peekable();
-    while let Some((_, frame, midi, slot)) = ordered.next() {
+    while let Some((sequence, frame, midi, slot)) = ordered.next() {
         let ch = usize::from(midi.channel.get());
+        if sequence >= metrical.len() {
+            key_pressure.observe(midi, &ledger, retained[ch], down[ch]);
+        }
         if let Some(slot) = slot {
             let word = &mut channel_slots[ch][slot / 64];
             let bit = 1_u64 << (slot % 64);
@@ -425,8 +464,8 @@ fn check_authored_note_capacity(
                 },
             ));
         }
-        // Every known channel state and each pedal-only key-on/off pair
-        // must fit together, even before any per-note expression or live input.
+        // Channel state, voice-local expression and each pedal-only
+        // key-on/off pair must fit together, even before live input.
         // Check a reachable inter-event position, never a transient ordering
         // within a single frame. The node still owns live/history limits.
         if pedal_count != 0
@@ -435,7 +474,8 @@ fn check_authored_note_capacity(
                 .peek()
                 .is_some_and(|&(_, next, _, _)| next.saturating_sub(frame) > 1)
         {
-            let needed = channel_events + 2 * pedal_count + ledger.active_count();
+            let needed =
+                channel_events + 2 * pedal_count + ledger.active_count() + key_pressure.count();
             if needed > ruviform_plugin_core::ChaseStats::EVENT_CAPACITY {
                 first_scratch_overflow = Some((frame, needed));
             }
