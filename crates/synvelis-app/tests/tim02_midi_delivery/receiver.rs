@@ -42,18 +42,14 @@ pub(super) struct Instrument([Channel; 16]);
 impl Instrument {
     // A deterministic, independent fixture voice on MIDI channel 2, key 61.
     // Left encodes the program sampled at attack. Right encodes current channel
-    // pressure plus per-key pressure while the physical key is down.
+    // pressure plus per-key pressure for the sounding voice, including pedal hold.
     pub(super) fn pcm(&self) -> [f32; 2] {
         let c = &self.0[2];
         let bit = 1_u128 << 61;
         if c.sounding & bit == 0 {
             return [0.0; 2];
         }
-        let poly = if c.keys & bit != 0 {
-            c.per_key[61].unwrap_or(0)
-        } else {
-            0
-        };
+        let poly = c.per_key[61].unwrap_or(0);
         [
             (64.0 + f32::from(c.key61_attack_program.unwrap_or(0))) / 256.0,
             (32.0 + f32::from(c.pressure.unwrap_or(0))) / 256.0 + f32::from(poly) / 1024.0,

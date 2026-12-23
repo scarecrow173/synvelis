@@ -24,10 +24,10 @@ fn fixture_bytes() -> Vec<u8> {
 fn expected(position: usize) -> [f32; 2] {
     // Clip starts at frame 120; SMPTE 25 × 40 ticks/s yields 48 samples/tick.
     match position {
-        168..216 | 600..984 => [0.296_875, 0.156_25], // attack, later held by pedal alone
-        216..600 => [0.296_875, 0.171_875],           // key pressure 16
-        1128..1176 => [0.4375, 0.468_75],             // second program/pressure
-        1176..1416 => [0.4375, 0.475_585_94],         // key pressure 7
+        168..216 => [0.296_875, 0.156_25],    // original attack
+        216..984 => [0.296_875, 0.171_875],   // key pressure 16 survives key-up at 600
+        1128..1176 => [0.4375, 0.468_75],     // second program/pressure
+        1176..1416 => [0.4375, 0.475_585_94], // key pressure 7
         _ => [0.0; 2],
     }
 }

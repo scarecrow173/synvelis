@@ -350,7 +350,9 @@ fn check_authored_note_capacity(
     let mut down = [false; 16];
     let mut retained = [0_u128; 16];
     let mut pedal_count = 0_usize;
-    for (_, (frame, midi)) in ordered {
+    let mut first_scratch_overflow = None;
+    let mut ordered = ordered.into_iter().peekable();
+    while let Some((_, (frame, midi))) = ordered.next() {
         let ch = usize::from(midi.channel.get());
         match midi.kind {
             MidiKind::ControlChange { controller, value } if controller.get() == 64 => {
@@ -393,6 +395,30 @@ fn check_authored_note_capacity(
                 },
             ));
         }
+        // One pedal controller per retained channel and a key-on/off pair
+        // per pedal-only voice are indispensable, even with no expression.
+        // Check a reachable inter-event position, never a transient ordering
+        // within a single frame. The node still owns live/history limits.
+        if pedal_count != 0
+            && first_scratch_overflow.is_none()
+            && ordered
+                .peek()
+                .is_some_and(|(_, (next, _))| next.saturating_sub(*frame) > 1)
+        {
+            let pedal_channels = retained.iter().filter(|keys| **keys != 0).count();
+            let needed = pedal_channels + 2 * pedal_count + ledger.active_count();
+            if needed > ruviform_plugin_core::ChaseStats::EVENT_CAPACITY {
+                first_scratch_overflow = Some((*frame, needed));
+            }
+        }
+    }
+    // Preserve the more fundamental note-ledger refusal if the same
+    // authored stream also exceeded its voice limit.
+    if let Some((frame, needed)) = first_scratch_overflow {
+        return Err(SmpteClipDelivery::Invalid(format!(
+            "pedal chase after frame {frame} needs at least {needed} events; SDK capacity is {}",
+            ruviform_plugin_core::ChaseStats::EVENT_CAPACITY
+        )));
     }
     Ok(())
 }

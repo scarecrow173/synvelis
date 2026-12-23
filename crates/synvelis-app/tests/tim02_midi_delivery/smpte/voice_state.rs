@@ -349,3 +349,57 @@ fn caught_pedal_voices_count_toward_the_same_instrument_capacity() {
         }),
     );
 }
+
+fn held_chord(keys: u8) -> Vec<u8> {
+    let mut events = vec![ev(0, &[0xb2, 64, 127])];
+    for key in 0..keys {
+        events.extend([ev(1, &note_on(2, key, 80)), ev(1, &note_off(2, key, 0))]);
+    }
+    events.extend([ev(20, &[0xb2, 64, 0]), ev(0, &eot())]);
+    format_zero(&events)
+}
+
+#[test]
+fn seek_reconstructs_all_127_pedal_only_voices_without_dropping_a_pair() {
+    let (f, proc) = opened("pedal-chase-255-events", &held_chord(127));
+    play_to(&f, proc, 1);
+    let prior = tape(&f).len();
+    let seek = 120 + 2 * 127 * 48 + 8;
+    seek_frame(&f, proc, seek);
+    let rows = tape(&f);
+    let at: Vec<_> = rows[prior..]
+        .iter()
+        .filter(|r| r.abs_frame == i64::from(seek))
+        .collect();
+    let restored = at
+        .iter()
+        .filter(|r| matches!(r.event.kind, MidiKind::NoteOn { velocity, .. } if velocity != 0))
+        .count();
+    assert_eq!(restored, 127);
+    let state = &at.last().unwrap().receiver;
+    assert_eq!(state.keys, 0);
+    assert_eq!(state.sounding, u128::MAX >> 1);
+}
+
+#[test]
+fn rejects_128_pedal_only_voices_before_publishing_a_truncated_chase() {
+    let bytes = held_chord(128);
+    let (mut f, root) = bundle_fixture("pedal-chase-257-events");
+    let (source, _) = register(&mut f, &root, &bytes);
+    let (track, strip, lane) = add_track_strip(&mut f);
+    let proc = insert_instrument(&mut f, strip);
+    let clip = place(&mut f, track, lane, source, &bytes, 120);
+    bind_instrument_host(&mut f, proc);
+    attach_and_rebuild(&mut f);
+    expect(
+        &f,
+        clip,
+        SmpteClipDelivery::Invalid(
+            "pedal chase after frame 12408 needs at least 257 events; SDK capacity is 256"
+                .to_owned(),
+        ),
+    );
+    f.engine.run(2, PumpPolicy::Every(1)).unwrap();
+    play_to(&f, proc, 2);
+    assert!(tape(&f).is_empty());
+}
