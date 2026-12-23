@@ -144,7 +144,7 @@ jobs:
           mode: read-only
       - name: Build the actual uitest-capable native product and the external controller
         run: cargo test --locked -p synvelis-app --features uitest --test vcs_backend_wiring --no-run
-      - name: Saved Local and Git connections: exact persisted selection, real import and reopen
+      - name: Verify persisted selection, real import and reopen with saved Local and Git connections
         shell: bash
         run: |
           set -euo pipefail
