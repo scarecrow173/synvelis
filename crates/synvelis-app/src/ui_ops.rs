@@ -7348,6 +7348,8 @@ impl SynvelisApp {
                 state.selected_completion = None;
             }
             ScriptEditorCommand::Analyze => {
+                state.selected_diagnostic = None;
+                state.selected_completion = None;
                 document
                     .analyze(self.script_editor_authority.as_ref())
                     .map_err(|error| {
@@ -7364,8 +7366,6 @@ impl SynvelisApp {
                         }));
                         body
                     })?;
-                state.selected_diagnostic = None;
-                state.selected_completion = None;
             }
         }
         Ok(json!({

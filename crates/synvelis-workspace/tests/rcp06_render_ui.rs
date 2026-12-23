@@ -806,6 +806,71 @@ fn job_projection_carries_receipts_key_summary_and_entry() {
 }
 
 #[test]
+fn job_progress_is_scoped_to_the_projected_attempt_not_just_the_job_key() {
+    let mut record = job_record(RenderJobState::Rendering, None);
+    let receipt = |seq, kind| JobReceipt {
+        job: job_key(),
+        seq,
+        tick: seq,
+        kind,
+    };
+    let mut other = receipt(100, ReceiptKind::CrashObserved);
+    other.job.snapshot_digest = digest(0xFF);
+    let mut receipts = vec![
+        receipt(
+            0,
+            ReceiptKind::Submitted {
+                entry: EntrySurface::Gui,
+                triggers: Vec::new(),
+                target_locator: "saved|p|head".to_string(),
+                snapshot_digest: digest(0xD4),
+                saved_revision: None,
+            },
+        ),
+        receipt(
+            1,
+            ReceiptKind::BoundaryFailed {
+                demand: 17,
+                recipe_key: None,
+                failure: JobFailure {
+                    reason: JobFailureReason::WorkerFailure,
+                    detail: "first attempt".to_string(),
+                },
+            },
+        ),
+        receipt(2, ReceiptKind::Retrying { attempt: 2 }),
+        other,
+        receipt(3, ReceiptKind::PublishBlocked { gaps: 2 }),
+    ];
+    let seqs = |record: &JobRecord, receipts: &[JobReceipt]| {
+        project_render_job(record, receipts)
+            .receipts
+            .into_iter()
+            .map(|r| r.seq)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(seqs(&record, &receipts), [0, 1]);
+    record.attempt = 2;
+    let current = project_render_job(&record, &receipts).receipts;
+    assert_eq!(
+        current.iter().map(|r| r.kind.as_str()).collect::<Vec<_>>(),
+        ["retrying:2", "publish-blocked:2"]
+    );
+    assert!(
+        seqs(&record, &receipts[3..]).is_empty(),
+        "no opening marker: no inferred progress"
+    );
+    for seq in 4..14 {
+        receipts.push(receipt(seq, ReceiptKind::Resumed));
+    }
+    receipts.push(receipt(14, ReceiptKind::Retrying { attempt: 3 }));
+    receipts.push(receipt(15, ReceiptKind::CancelRequested));
+    assert_eq!(seqs(&record, &receipts), (6..14).collect::<Vec<_>>());
+    record.attempt = 3;
+    assert_eq!(seqs(&record, &receipts), [14, 15]);
+}
+
+#[test]
 fn job_control_command_is_idempotent_on_the_key() {
     let key = job_key();
     let (op, out_key) = render_job_command(JobControlOp::Retry, key.clone());
