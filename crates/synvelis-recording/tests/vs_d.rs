@@ -870,6 +870,12 @@ fn vs_d_save_reload_integrity() {
         serde_json::from_slice(&store.read_snapshot(&saved.head).unwrap()).unwrap();
     assert!(document["project"]["recording"].get("midi_takes").is_none());
     document["schema_version"] = serde_json::json!(21);
+    // Reconstruct the historical body, not one with a v25-only solo marker.
+    document["project"]["routing"]
+        .as_object_mut()
+        .unwrap()
+        .remove("solo_policy")
+        .unwrap();
     let mut legacy = InMemoryStore::new();
     legacy
         .save(
@@ -884,7 +890,10 @@ fn vs_d_save_reload_integrity() {
     );
     migrated.load(&legacy).unwrap();
     assert!(migrated.live().recording.midi_takes.is_empty());
-    assert_eq!(migrated.live(), c.live());
+    assert_eq!(
+        serde_json::to_value(migrated.live()).unwrap(),
+        document["project"]
+    );
 
     // session/source/take/clip/placement + registry が永続化。
     let p = c2.live();

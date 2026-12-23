@@ -102,7 +102,8 @@ pub mod raw_asset_roots;
 /// v22 adds bounded, stamp-preserving live MIDI Takes (#1133).
 /// v23 adds full-length SMPTE clips in the normal arrangement lane order.
 /// v24 adds authored Note On velocity overrides on individual clips (#280).
-pub const SCHEMA_VERSION: u32 = 24;
+/// v25 distinguishes path-based solo in new projects from the legacy strip policy.
+pub const SCHEMA_VERSION: u32 = 25;
 
 /// Versioned snapshot wrapper. Unknown fields are rejected on load so a
 /// newer format fails loudly instead of being silently degraded.

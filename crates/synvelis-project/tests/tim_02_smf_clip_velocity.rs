@@ -13,10 +13,10 @@ const RAW: &[u8] =
     b"MThd\0\0\0\x06\0\0\0\x01\x03\xc0MTrk\0\0\0\x0c\0\x93\x3c\x64\x30\x83\x3c\0\0\xff\x2f\0";
 
 fn controller() -> ProjectController {
-    ProjectController::new(
-        Project::new(ProjectId::new(9), "authored-smf-velocity"),
-        Box::new(CounterIdGenerator::new(1)),
-    )
+    // The v23 and v24 fixtures below must not contain the v25 solo policy.
+    let mut legacy = Project::new(ProjectId::new(9), "authored-smf-velocity");
+    legacy.routing.solo_policy = synvelis_project::routing::SoloRoutingPolicy::LegacyStripSet;
+    ProjectController::new(legacy, Box::new(CounterIdGenerator::new(1)))
 }
 
 fn apply(c: &mut ProjectController, op: ProjectOp) -> Result<ProjectRevision, Error> {
@@ -101,9 +101,9 @@ fn simulated_version(mut value: Value, revision: ProjectRevision, version: u32) 
 #[test]
 fn authored_smf_velocity_is_v24_only_and_ordinary_v23_remains_readable() {
     let (mut c, clip_id, target) = fixture();
-    let mut v24 = InMemoryStore::new();
-    let plain = save(&mut c, &mut v24);
-    assert_eq!(SCHEMA_VERSION, 24);
+    let mut current = InMemoryStore::new();
+    let plain = save(&mut c, &mut current);
+    assert_eq!(SCHEMA_VERSION, 25);
     assert!(plain["project"].get("smf_clip_note_velocities").is_none());
     let mut migrated = controller();
     migrated
@@ -120,8 +120,8 @@ fn authored_smf_velocity_is_v24_only_and_ordinary_v23_remains_readable() {
         },
     )
     .unwrap();
-    let authored = save(&mut c, &mut v24);
-    assert_eq!(authored["schema_version"], 24);
+    let authored = save(&mut c, &mut current);
+    assert_eq!(authored["schema_version"], SCHEMA_VERSION);
     assert_eq!(
         authored["project"]["smf_clip_note_velocities"][clip_id.to_tagged()]
             [target.note.to_tagged()]["velocity"],
@@ -139,7 +139,9 @@ fn authored_smf_velocity_is_v24_only_and_ordinary_v23_remains_readable() {
     assert_eq!(migrated.live_revision(), old_revision);
     assert!(old_owner.matches(&migrated));
 
-    migrated.load(&v24).unwrap();
+    migrated
+        .load(&simulated_version(authored, c.live_revision(), 24))
+        .unwrap();
     assert_eq!(migrated.live(), c.live());
     let overlay = migrated
         .live()
@@ -304,10 +306,14 @@ fn v23_candidate_reopens_without_rewriting_bytes_and_refuses_v24_payload_disguis
         .path();
     let candidate = decode_candidate(&reopened, &capture(hash, 23)).unwrap();
     assert_eq!(candidate, initial);
+    assert_eq!(
+        decode_candidate(&reopened, &capture(hash, 24)).unwrap(),
+        initial
+    );
     assert_eq!(scope_digest(&candidate, &scope).unwrap(), scope_at_fork);
     assert_eq!(reopened.get(&hash).unwrap(), Some(raw.clone()));
 
-    for version in [22, 25] {
+    for version in [22, SCHEMA_VERSION + 1] {
         assert!(matches!(
             decode_candidate(&reopened, &capture(hash, version)),
             Err(VariantError::CandidateUnavailable { .. })
