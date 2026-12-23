@@ -1478,6 +1478,10 @@ pub fn apply_variant_diff_action(
             if target.branch == authority.adopted {
                 return Err(VariantDiffReject::AlreadyAdopted);
             }
+            // A live pin can still belong to the pair this view just left.
+            if !view.branches.iter().any(|branch| branch.pin == *target) {
+                return Err(VariantDiffReject::StaleContext);
+            }
             let is_adopt = matches!(action, VariantDiffViewAction::Adopt { .. });
             if is_adopt && !view.capabilities.editability.is_available() {
                 return Err(VariantDiffReject::CapabilityUnavailable);
