@@ -272,6 +272,9 @@ struct ScheduledInstallEntry {
 /// not own this lifecycle.
 struct PlanInstallLedger {
     entries: VecDeque<ScheduledInstallEntry>,
+    // Preparing a group must not age out evidence of an earlier queued
+    // install. Keep the uncommitted tail separately until atomic enqueue.
+    prepared: VecDeque<ScheduledInstallEntry>,
     queued_groups: VecDeque<Vec<ScheduleCorrelationToken>>,
     capacity: usize,
     expired: u64,
@@ -281,39 +284,35 @@ impl PlanInstallLedger {
     fn new() -> Self {
         Self {
             entries: VecDeque::new(),
+            prepared: VecDeque::new(),
             queued_groups: VecDeque::new(),
             capacity: 64,
             expired: 0,
         }
     }
 
-    fn push(
+    fn prepare(
         &mut self,
         correlation: ScheduleCorrelationToken,
         kind: ScheduledPlanKind,
         minted: MintedPlan,
         previous: CompositionSnapshot,
         requested_frame: EngineFrame,
-        lifecycle: PlanInstallLifecycle,
     ) {
-        if self.entries.len() >= self.capacity
-            && let Some(mut evicted) = self.entries.pop_front()
-            && !matches!(
-                evicted.record.lifecycle,
-                PlanInstallLifecycle::Applied | PlanInstallLifecycle::Rejected
-            )
-        {
-            evicted.record.lifecycle = PlanInstallLifecycle::Expired;
-            self.expired = self.expired.saturating_add(1);
+        // A legal upstream group holds at most 64 items. An oversized
+        // group may still be rejected after minting; it must never evict
+        // a committed record, nor make preparation storage unbounded.
+        if self.prepared.len() == self.capacity {
+            self.prepared.pop_front();
         }
-        self.entries.push_back(ScheduledInstallEntry {
+        self.prepared.push_back(ScheduledInstallEntry {
             record: PlanInstallRecord {
                 correlation,
                 kind,
                 plan_generation: minted.plan.generation,
                 previous_plan_generation: previous.plan.as_ref().map(|plan| plan.generation),
                 capability_generation: minted.capability_generation,
-                lifecycle,
+                lifecycle: PlanInstallLifecycle::Prepared,
                 requested_frame,
                 applied_frame: None,
             },
@@ -322,9 +321,38 @@ impl PlanInstallLedger {
         });
     }
 
+    fn commit(&mut self, correlation: ScheduleCorrelationToken) {
+        let Some(index) = self
+            .prepared
+            .iter()
+            .position(|e| e.record.correlation == correlation)
+        else {
+            return;
+        };
+        let mut entry = self
+            .prepared
+            .remove(index)
+            .expect("prepared entry at index");
+        if self.entries.len() == self.capacity
+            && let Some(evicted) = self.entries.pop_front()
+            && !matches!(
+                evicted.record.lifecycle,
+                PlanInstallLifecycle::Applied | PlanInstallLifecycle::Rejected
+            )
+        {
+            self.expired = self.expired.saturating_add(1);
+        }
+        entry.record.lifecycle = PlanInstallLifecycle::Queued;
+        self.entries.push_back(entry);
+    }
+
     fn records(&self) -> Vec<PlanInstallRecord> {
+        // Keep the existing last-64 public view even during preparation.
+        let skip = (self.entries.len() + self.prepared.len()).saturating_sub(self.capacity);
         self.entries
             .iter()
+            .chain(&self.prepared)
+            .skip(skip)
             .map(|entry| entry.record.clone())
             .collect()
     }
@@ -1135,9 +1163,10 @@ impl ParamDispatch {
     fn refresh_scheduled_composition(&mut self) {
         self.scheduled_composition = self
             .install_ledger
-            .entries
+            .prepared
             .iter()
             .rev()
+            .chain(self.install_ledger.entries.iter().rev())
             .find(|entry| {
                 matches!(
                     entry.record.lifecycle,
@@ -1163,30 +1192,16 @@ impl ParamDispatch {
     ) {
         let previous = self.composition_snapshot();
         self.scheduled_composition = Some(Self::composition_after(&minted, &previous));
-        self.install_ledger.push(
-            correlation,
-            kind,
-            minted,
-            previous,
-            requested_frame,
-            PlanInstallLifecycle::Prepared,
-        );
+        self.install_ledger
+            .prepare(correlation, kind, minted, previous, requested_frame);
     }
 
     /// Marks one successfully enqueued atomic group. Correlations are
     /// the install items in caller order; transport-only entries simply
     /// do not appear in the install ledger. Non-RT.
     pub fn mark_scheduled_group_queued(&mut self, correlations: Vec<ScheduleCorrelationToken>) {
-        for correlation in &correlations {
-            if let Some(entry) = self
-                .install_ledger
-                .entries
-                .iter_mut()
-                .find(|entry| entry.record.correlation == *correlation)
-                && entry.record.lifecycle == PlanInstallLifecycle::Prepared
-            {
-                entry.record.lifecycle = PlanInstallLifecycle::Queued;
-            }
+        for &correlation in &correlations {
+            self.install_ledger.commit(correlation);
         }
         self.install_ledger.queued_groups.push_back(correlations);
     }
@@ -1197,21 +1212,9 @@ impl ParamDispatch {
     /// upstream-visible lifecycle evidence and are never rewritten here.
     /// Non-RT.
     pub fn rollback_prepared_installs(&mut self, correlations: &[ScheduleCorrelationToken]) {
-        for correlation in correlations.iter().rev() {
-            let Some(index) = self
-                .install_ledger
-                .entries
-                .iter()
-                .position(|entry| entry.record.correlation == *correlation)
-            else {
-                continue;
-            };
-            if self.install_ledger.entries[index].record.lifecycle != PlanInstallLifecycle::Prepared
-            {
-                continue;
-            }
-            self.install_ledger.entries.remove(index);
-        }
+        self.install_ledger
+            .prepared
+            .retain(|entry| !correlations.contains(&entry.record.correlation));
         self.refresh_scheduled_composition();
     }
 
