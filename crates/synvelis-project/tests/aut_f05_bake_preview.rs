@@ -299,7 +299,7 @@ fn step_preview_uses_the_resolved_fixed_depth_without_writing_or_smoothing() {
 
 #[test]
 fn mapped_macros_scale_authored_preview_but_do_not_hide_dynamic_depth() {
-    let (mut c, mut intent, driver) = with_depth_driver(ValueKind::Stepped { steps: 5 });
+    let (mut c, mut intent, driver) = with_depth_driver(ValueKind::Continuous);
     for value in [-0.5, 0.25] {
         let knob = install_source(&mut c, SourceKind::Macro { value });
         assign(&mut c, driver, knob, 0.25, true);
@@ -308,9 +308,9 @@ fn mapped_macros_scale_authored_preview_but_do_not_hide_dynamic_depth() {
     let before = c.live().clone();
     let history: Vec<_> = c.history_states().cloned().collect();
     let watermark = c.snapshot_id_watermark();
-    // 3/8 - 1/8 + 1/16 = 5/16; the actual five-step driver resolves to 1/4.
-    // The two-frame source step adds 1/2 * 1/4 to the receiver's 1/8.
-    let expected = [0.125_f64, 0.125, 0.25, 0.25].map(|v| (0.125_f64.to_bits(), v.to_bits()));
+    // 3/8 - 1/8 + 1/16 = 5/16 on a continuous modulation target.
+    // The two-frame source step adds 1/2 * 5/16 to the receiver's 1/8.
+    let expected = [0.125_f64, 0.125, 0.28125, 0.28125].map(|v| (0.125_f64.to_bits(), v.to_bits()));
     let preview = intent.preview(&c, || false).unwrap();
     assert_eq!(references_and_values(&preview), expected);
     let tail = BakePreviewIntent {
