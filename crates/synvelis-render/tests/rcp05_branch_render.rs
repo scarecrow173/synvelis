@@ -1265,6 +1265,50 @@ fn rcp05_empty_and_reversed_lookup_spans_are_not_audio_coverage() {
 }
 
 #[test]
+fn rcp05_branch_coverage_requires_an_identified_output_port() {
+    let (c, fx, _) = base();
+    let mut fixture = BranchFixture::new(c);
+    let fork = fixture.fork(audio_scope(fx.clip));
+    let (set, branch) = (fork.variant_set, fork.candidate);
+    let rf = render_fixture(fixture.controller.live());
+    let mut req = request(
+        &rf,
+        fixture.controller.live_revision(),
+        FrameInterval::new(0, CLIP_FRAMES).unwrap(),
+    );
+    let mut store = InMemoryArtifactStore::new();
+    let initial = view(&fixture, &store, set, branch, &req);
+    let (recipe, key) = resolved_parts(&initial);
+    let (id, _) = publish_for(&mut store, key, recipe, Some(branch_ref(set, branch)));
+    assert_read_only(&fixture, &store, || {
+        for intent in [IntendedUse::Exact, IntendedUse::Preview] {
+            req.intended_use = intent;
+            let ports = std::mem::take(&mut req.required_ports);
+            let missing = view(&fixture, &store, set, branch, &req);
+            let (lookup, coverage, _) = evaluated(&missing);
+            assert!(matches!(lookup.outcome, LookupOutcome::Unknown { .. }));
+            assert!(matches!(
+                coverage,
+                BranchRenderCoverage::NotCovered {
+                    artifact: Some(found),
+                    rejection: Some(FitRejection::PortContract)
+                } if *found == id
+            ));
+            req.required_ports = ports;
+            let named = view(&fixture, &store, set, branch, &req);
+            match intent {
+                IntendedUse::Exact => assert!(matches!(
+                    evaluated(&named).1, BranchRenderCoverage::Exact { artifact } if *artifact == id
+                )),
+                IntendedUse::Preview => assert!(matches!(
+                    evaluated(&named).1, BranchRenderCoverage::Preview { artifact, .. } if *artifact == id
+                )),
+            }
+        }
+    });
+}
+
+#[test]
 fn rcp05_negative_oracles_never_promote_to_exact() {
     let (c, fx, _) = base();
     let mut fixture = BranchFixture::new(c);
