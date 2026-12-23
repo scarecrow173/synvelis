@@ -351,10 +351,15 @@ fn caught_pedal_voices_count_toward_the_same_instrument_capacity() {
 }
 
 fn held_chord(keys: u8) -> Vec<u8> {
+    held_chord_with_state(keys, &[])
+}
+
+fn held_chord_with_state(keys: u8, after_chord: &[Vec<u8>]) -> Vec<u8> {
     let mut events = vec![ev(0, &[0xb2, 64, 127])];
     for key in 0..keys {
         events.extend([ev(1, &note_on(2, key, 80)), ev(1, &note_off(2, key, 0))]);
     }
+    events.extend_from_slice(after_chord);
     events.extend([ev(20, &[0xb2, 64, 0]), ev(0, &eot())]);
     format_zero(&events)
 }
@@ -402,4 +407,59 @@ fn rejects_128_pedal_only_voices_before_publishing_a_truncated_chase() {
     f.engine.run(2, PumpPolicy::Every(1)).unwrap();
     play_to(&f, proc, 2);
     assert_eq!(tape(&f), Vec::<Rec>::new());
+}
+
+#[test]
+fn chase_budget_counts_distinct_channel_state_not_repeated_values() {
+    // 127 held keys need 254 messages; damper + latest program fill the
+    // other two slots. Changing the same patch twice doesn't consume three.
+    let programs = [ev(1, &[0xc2, 7]), ev(0, &[0xc2, 9])];
+    let bytes = held_chord_with_state(127, &programs);
+    let (f, proc) = opened("pedal-plus-program-at-256", &bytes);
+    play_to(&f, proc, 1);
+    let prior = tape(&f).len();
+    let seek = 120 + 255 * 48 + 8;
+    seek_frame(&f, proc, seek);
+    let log = tape(&f);
+    let at: Vec<_> = log[prior..]
+        .iter()
+        .filter(|r| r.abs_frame == i64::from(seek))
+        .collect();
+    let state = &at.last().unwrap().receiver;
+    assert_eq!(state.sounding, u128::MAX >> 1);
+    assert_eq!(state.keys, 0);
+    assert_eq!(state.program, Some(9));
+    assert_eq!(
+        at.iter()
+            .filter(|r| matches!(r.event.kind, MidiKind::ProgramChange { .. }))
+            .count(),
+        1
+    );
+
+    for (name, one_more) in [
+        ("channel-pressure", [0xd2, 81]),
+        ("other-channel-program", [0xc3, 9]),
+    ] {
+        let mut extended = programs.to_vec();
+        extended.push(ev(0, &one_more));
+        let bytes = held_chord_with_state(127, &extended);
+        let (mut f, root) = bundle_fixture(name);
+        let (source, _) = register(&mut f, &root, &bytes);
+        let (track, strip, lane) = add_track_strip(&mut f);
+        let proc = insert_instrument(&mut f, strip);
+        let clip = place(&mut f, track, lane, source, &bytes, 120);
+        bind_instrument_host(&mut f, proc);
+        attach_and_rebuild(&mut f);
+        expect(
+            &f,
+            clip,
+            SmpteClipDelivery::Invalid(
+                "pedal chase after frame 12360 needs at least 257 events; SDK capacity is 256"
+                    .to_owned(),
+            ),
+        );
+        f.engine.run(2, PumpPolicy::Every(1)).unwrap();
+        play_to(&f, proc, 2);
+        assert_eq!(tape(&f), Vec::<Rec>::new());
+    }
 }
