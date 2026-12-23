@@ -196,15 +196,15 @@ fn assert_count_in_join_preserves_only_a_continuous_monitor_pulse() {
         for frame in 0..FRAMES {
             // First accented beat: 128 samples of linear decay, period 12.
             let amplitude = f32::from(u8::try_from(FRAMES - frame).unwrap()) / 1024.0;
-            let click = if frame >= audible_frames {
+            let expected_pulse = if frame >= audible_frames {
                 0.0
             } else if frame % 12 < 6 {
                 amplitude
             } else {
                 -amplitude
             };
-            assert_eq!(left[frame].to_bits(), (0.25 + click).to_bits());
-            assert_eq!(right[frame].to_bits(), (-0.125 + click).to_bits());
+            assert_eq!(left[frame].to_bits(), (0.25 + expected_pulse).to_bits());
+            assert_eq!(right[frame].to_bits(), (-0.125 + expected_pulse).to_bits());
         }
     }
 }
