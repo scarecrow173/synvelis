@@ -199,59 +199,58 @@ fn monitor_on_does_not_change_capture() {
 fn same_clock_domain_two_streams_capture_together() {
     let (p, lanes, epoch) = project_with_lanes(2);
     let plan = plan_for(&p, &lanes, &[1, 1], epoch, 200);
-    let dev_a = FakeInputDevice::new(1, ClockDomainId::MONOTONIC);
-    let dev_b = FakeInputDevice::new(1, ClockDomainId::MONOTONIC).with_seed(99);
-    let mk = |idx: u16| InputStreamSpec {
-        config: input_config(1),
-        clock_epoch: epoch,
-        max_block_frames: plan.max_block_frames,
-        callback_queue: 16,
+    let first = FakeInputDevice::new(1, ClockDomainId::MONOTONIC);
+    let second = FakeInputDevice::new(2, ClockDomainId::MONOTONIC).with_seed(99);
+    let first_spec = mono_spec(&plan, epoch, 16);
+    let (mut session, first_ends) = InputSession::open(&first, &first_spec).unwrap();
+    let mut second_spec = InputStreamSpec {
+        config: input_config(2),
         taps: vec![tap(
             &plan,
-            idx,
-            ChannelMap::mono(0),
+            1,
+            ChannelMap::mono(1),
             ArmState::On,
             MonitorState::Off,
         )],
+        ..first_spec
     };
-    let (mut session, ends_a) = InputSession::open(&dev_a, &mk(0)).expect("open first");
-    let ends_b = session.add(&dev_b, &mk(1)).expect("add second");
-    assert_eq!(ends_a.len() + ends_b.len(), 2);
-    let fault = session.fault().clone();
-    let mut writers_a: Vec<_> = ends_a
+    second_spec.config.format.sample_rate = SampleRate::new(44_100).unwrap();
+    assert_eq!(
+        session.add(&second, &second_spec).err(),
+        Some(InputBindError::FormatMismatch)
+    );
+    assert_eq!(session.adapters().len(), 1);
+    assert!(!session.fault().is_faulted());
+
+    // The denied track index is reusable; channel counts need not match.
+    second_spec.config.format.sample_rate = SampleRate::new(RATE).unwrap();
+    let retry = FakeInputDevice::new(2, ClockDomainId::MONOTONIC).with_seed(99);
+    let second_ends = session.add(&retry, &second_spec).unwrap();
+    assert_eq!(session.adapters().len(), 2);
+    let mut writers: Vec<_> = first_ends
         .into_iter()
-        .map(|w| (w.stream_index, InspectionWriter::new(w.ends, fault.clone())))
+        .chain(second_ends)
+        .map(|ends| InspectionWriter::new(ends.ends, session.fault().clone()))
         .collect();
-    let mut writers_b: Vec<_> = ends_b
-        .into_iter()
-        .map(|w| (w.stream_index, InspectionWriter::new(w.ends, fault.clone())))
-        .collect();
-    let stream_a = dev_a.stream(0);
-    let stream_b = dev_b.stream(0);
+    assert_eq!(writers.len(), 2);
     for _ in 0..10 {
-        stream_a.lock().expect("lock").deliver(500);
-        stream_b.lock().expect("lock").deliver(500);
+        first.stream(0).lock().unwrap().deliver(500);
+        retry.stream(0).lock().unwrap().deliver(500);
         session.pump_all(&plan.scheduler);
-        for (_, w) in writers_a.iter_mut().chain(writers_b.iter_mut()) {
-            w.pump();
+        for writer in &mut writers {
+            writer.pump();
         }
     }
-    assert!(!fault.is_faulted(), "fault bits: {:x}", fault.bits());
-    assert!(
-        writers_a[0]
-            .1
-            .log
-            .iter()
-            .all(|l| verify_tap_log(l, &[0], SEED))
-    );
-    // dev_b は別 seed: stream ごとの PCM が独立に検算できる。
-    assert!(
-        writers_b[0]
-            .1
-            .log
-            .iter()
-            .all(|l| verify_tap_log(l, &[0], 99))
-    );
+    assert!(!session.fault().is_faulted());
+    for (writer, (channel, seed)) in writers.iter().zip([(0, SEED), (1, 99)]) {
+        assert!(!writer.log.is_empty());
+        assert!(
+            writer
+                .log
+                .iter()
+                .all(|row| verify_tap_log(row, &[channel], seed))
+        );
+    }
 }
 
 #[test]
