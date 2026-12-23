@@ -333,6 +333,25 @@ fn authored_channel_slot(kind: MidiKind, absolute: bool) -> Option<usize> {
     }
 }
 
+#[derive(Default)]
+struct AuthoredChannelEvents {
+    slots: [[u64; 3]; 16],
+    count: usize,
+}
+
+impl AuthoredChannelEvents {
+    fn observe(&mut self, channel: usize, slot: Option<usize>) {
+        if let Some(slot) = slot {
+            let word = &mut self.slots[channel][slot / 64];
+            let bit = 1_u64 << (slot % 64);
+            if *word & bit == 0 {
+                *word |= bit;
+                self.count += 1;
+            }
+        }
+    }
+}
+
 // Presence, not the pressure value, is all the non-RT size check needs.
 #[derive(Default)]
 struct AuthoredKeyPressure([u128; 16]);
@@ -403,8 +422,7 @@ fn check_authored_note_capacity(
     // these beside pressed keys across the instrument; the MIDI input here
     // comes from the product's group-zero SMF lowering.
     let mut down = [false; 16];
-    let mut channel_slots = [[0_u64; 3]; 16];
-    let mut channel_events = 0_usize;
+    let mut channel_events = AuthoredChannelEvents::default();
     let mut key_pressure = AuthoredKeyPressure::default();
     let mut retained = [0_u128; 16];
     let mut pedal_count = 0_usize;
@@ -415,14 +433,7 @@ fn check_authored_note_capacity(
         if sequence >= metrical.len() {
             key_pressure.observe(midi, &ledger, retained[ch], down[ch]);
         }
-        if let Some(slot) = slot {
-            let word = &mut channel_slots[ch][slot / 64];
-            let bit = 1_u64 << (slot % 64);
-            if *word & bit == 0 {
-                *word |= bit;
-                channel_events += 1;
-            }
-        }
+        channel_events.observe(ch, slot);
         match midi.kind {
             MidiKind::ControlChange { controller, value } if controller.get() == 64 => {
                 down[ch] = MidiValue::as_u7(value) >= 64;
@@ -474,8 +485,10 @@ fn check_authored_note_capacity(
                 .peek()
                 .is_some_and(|&(_, next, _, _)| next.saturating_sub(frame) > 1)
         {
-            let needed =
-                channel_events + 2 * pedal_count + ledger.active_count() + key_pressure.count();
+            let needed = channel_events.count
+                + 2 * pedal_count
+                + ledger.active_count()
+                + key_pressure.count();
             if needed > ruviform_plugin_core::ChaseStats::EVENT_CAPACITY {
                 first_scratch_overflow = Some((frame, needed));
             }
