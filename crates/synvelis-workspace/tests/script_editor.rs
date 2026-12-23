@@ -125,7 +125,7 @@ fn failed_current_reanalysis_retires_findings_without_touching_source_or_newer_r
         .unwrap();
     let recovered = doc.view();
     assert_eq!(recovered.completions[0].label, "fresh");
-    assert!(!recovered.diagnostics.is_empty());
+    assert_eq!(recovered.diagnostics, before.diagnostics);
     assert_eq!(
         doc.finish_tracked(&late, Err(AnalyzerError::Unavailable)),
         Err(ScriptEditorError::StaleResult)
