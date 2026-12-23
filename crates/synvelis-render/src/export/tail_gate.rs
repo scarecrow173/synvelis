@@ -249,6 +249,27 @@ enum CaptureSource {
     Observed(ObservedTailCapture),
 }
 
+impl CaptureSource {
+    fn required_tail(
+        &self,
+        graph: &ValidatedGraph,
+        output: PortId,
+        local: &BTreeMap<NodeId, u64>,
+    ) -> Result<u64, L1TailExportError> {
+        let audible = output_tail_bound(graph, output, local)?;
+        match self {
+            // The explicit single-capture contract also covers its processor
+            // when disconnected; it is never a substitute for the output proof.
+            Self::Manual(_) => local
+                .values()
+                .next()
+                .map(|&frames| audible.max(frames))
+                .ok_or(L1TailExportError::MissingCapture),
+            Self::Observed(_) => Ok(audible),
+        }
+    }
+}
+
 pub(super) struct TailGate {
     capture: CaptureSource,
     host: Rc<RefCell<PluginHost>>,
@@ -313,14 +334,7 @@ impl TailGate {
             }
             owners.push(*captured);
         }
-        let bound = match self.capture {
-            CaptureSource::Manual(_) => local
-                .values()
-                .copied()
-                .next()
-                .ok_or(L1TailExportError::MissingCapture)?,
-            CaptureSource::Observed(_) => output_tail_bound(graph, output, &local)?,
-        };
+        let bound = self.capture.required_tail(graph, output, &local)?;
         if requested_tail < bound {
             return Err(L1TailExportError::InsufficientTail);
         }
@@ -569,6 +583,38 @@ mod tests {
                 Err(L1TailExportError::UnsupportedShape),
             );
         }
+    }
+
+    #[test]
+    fn manual_tail_keeps_its_single_capture_floor_but_cannot_bypass_output_delay() {
+        let mut builder = GraphBuilder::new();
+        let (source, signal) = processor(&mut builder);
+        let (direct, _) = processor(&mut builder);
+        let (delayed, _) = processor(&mut builder);
+        let (unrelated, _) = processor(&mut builder);
+        for (to, delay) in [(direct, EdgeDelay::Zero), (delayed, EdgeDelay::Declared)] {
+            builder.connect(&ConnDef {
+                from: signal,
+                to,
+                delay,
+                channel_map: None,
+            });
+        }
+        let mut project = GraphProject::new();
+        project.prepare(builder.build()).unwrap();
+        let graph = project.published().unwrap().graph();
+        let local = BTreeMap::from([(source.node, 5)]);
+        let manual = CaptureSource::Manual(L1TailExportCapture::default());
+        let observed = CaptureSource::Observed(ObservedTailCapture::default());
+        for intake in [&manual, &observed] {
+            assert_eq!(intake.required_tail(graph, direct.port, &local), Ok(5));
+            assert_eq!(
+                intake.required_tail(graph, delayed.port, &local),
+                Err(L1TailExportError::UnsupportedShape)
+            );
+        }
+        assert_eq!(manual.required_tail(graph, unrelated.port, &local), Ok(5));
+        assert_eq!(observed.required_tail(graph, unrelated.port, &local), Ok(0));
     }
 
     #[test]

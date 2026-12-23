@@ -3,16 +3,11 @@
 //! resolution at `PluginBindingSession::bind`, verified
 //! `AttachClockContext`, `eval_event` → `session.dispatch` staging —
 //! delivers staged `TimedParamEvent`s through the real `PluginNode`
-//! hot path with zero heap allocation once warm, measured with
-//! `stats_alloc` (same method as `pc_c6_oracle_pl_rt`).
-//!
-//! This file is a separate test binary on purpose: `stats_alloc`'s
-//! `Region` observes the process-global allocator, so the measured
-//! window must not share a process with other tests. Evidence is
-//! **headless fixture** only — real-plugin RT behaviour stays
-//! `NotRun`.
+//! hot path without allocating or releasing memory on the synchronous
+//! callback thread. Non-RT binding/staging and warm-up are excluded;
+//! actual delivery of all three events must fall inside the window.
+//! This is a headless fixture, not real-plugin RT evidence.
 
-use std::alloc::System;
 use std::sync::{Arc, Mutex};
 
 use ruviform_audio::typed::{Compiler, CompilerConfig, DEFAULT_ALIGNMENT, GraphRuntime, RtRuntime};
@@ -31,16 +26,12 @@ use ruviform_plugin_core::{
 };
 use ruviform_plugin_host::{EndpointBounds, HostCommand, HostReply, PluginHost};
 use ruviform_rt::RtContext;
-use stats_alloc::{INSTRUMENTED_SYSTEM, Region, StatsAlloc};
 use synvelis_player::{ParamDispatch, PluginBindingSession, StablePluginInstanceId};
 use synvelis_project::{
     AutomationTimeScope, BeatPoint, ControlGraph, ControlOwner, ParamMapping, ParameterRole,
     ParameterTarget, ParameterTargetId, PluginRef, Processor, ProcessorBinding, ProcessorId,
     Project, ProjectId, TargetCapability, ValueKind,
 };
-
-#[global_allocator]
-static ALLOC: &StatsAlloc<System> = &INSTRUMENTED_SYSTEM;
 
 const DESCRIPTOR: PluginDescriptor = PluginDescriptor {
     id: "org.synvelis.test.pc-c4-bind-rt",
@@ -259,7 +250,7 @@ fn project() -> (Project, ParameterTargetId) {
                 max_value: 1.0,
                 default_value: 0.0,
             }),
-            base: 0.0,
+            base: 0.375,
         },
     );
     project.routing.processors.insert(
@@ -417,13 +408,13 @@ fn rt_pc_c4_session_bound_dispatch_alloc_free() {
     let plan = &rig.plan;
 
     // Stage once (non-RT): three events off every 256-frame boundary,
-    // evaluated through the verified session path.
+    // evaluated through the verified session path, after 8 x 256 warm-up frames.
     let mut scratch = plan.scratch();
     let mut writes = Vec::new();
     for (beat, frame) in [
-        (BeatPoint::ZERO, 10_i64),
-        (BeatPoint::new(1, 1).unwrap(), 130),
-        (BeatPoint::new(2, 1).unwrap(), 300),
+        (BeatPoint::ZERO, 2058_i64),
+        (BeatPoint::new(1, 1).unwrap(), 2178),
+        (BeatPoint::new(2, 1).unwrap(), 2348),
     ] {
         let ev = rig
             .session
@@ -446,28 +437,23 @@ fn rt_pc_c4_session_bound_dispatch_alloc_free() {
     for _ in 0..8 {
         rig.drive.process(256);
     }
-    assert!(!rig.delivered.lock().unwrap().is_empty());
+    assert!(rig.delivered.lock().unwrap().is_empty());
 
-    {
-        let region = Region::new(ALLOC);
+    let stats = allocation_counter::measure(|| {
         for _ in 0..64 {
             rig.drive.process(256);
         }
-        let stats = region.change();
-        assert_eq!(stats.allocations, 0, "allocations: {stats:?}");
-        assert_eq!(stats.deallocations, 0, "deallocations: {stats:?}");
-    }
+    });
+    let allocations = i128::from(stats.count_total);
+    let releases = allocations - i128::from(stats.count_current);
+    assert_eq!((allocations, releases), (0, 0));
 
     // Every declared event landed at its exact absolute frame.
     let log = rig.delivered.lock().unwrap();
-    let mut got: Vec<(u64, u32, u64)> = log
+    let got: Vec<(u64, u32, u64)> = log
         .iter()
         .map(|d| (d.abs_frame, d.param_id, d.value.to_bits()))
         .collect();
-    got.sort_unstable();
-    assert_eq!(got.len(), 3, "delivered: {got:?}");
-    assert_eq!(got[0].0, 10);
-    assert_eq!(got[1].0, 130);
-    assert_eq!(got[2].0, 300);
-    assert!(got.iter().all(|(_, p, _)| *p == 7));
+    let gain = 0.375_f64.to_bits();
+    assert_eq!(got, [(2058, 7, gain), (2178, 7, gain), (2348, 7, gain)]);
 }

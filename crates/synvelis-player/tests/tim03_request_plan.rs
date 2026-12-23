@@ -1122,6 +1122,35 @@ fn tim03_refused_seek_does_not_stage_the_play_that_precedes_it() {
             actual: 21
         })
     ));
+    // The product policy is a maximum displacement, not a count of candidates.
+    let positive = session(
+        &control,
+        cap(
+            128,
+            512,
+            InBlockTransportSupport::Unknown,
+            TimingPrecision::FrameAccurateEvents,
+        ),
+        ExecutionMode::Realtime,
+        Some(DegradedConsent::grant(28)),
+        28,
+        current,
+    );
+    let plan = positive
+        .plan_window(
+            &current,
+            256,
+            vec![BoundaryPoint {
+                offset: 100,
+                kind: BoundaryKind::Seek,
+            }],
+        )
+        .unwrap();
+    assert_eq!(plan.boundaries, [128]);
+    assert_eq!(
+        (plan.degradations[0].requested, plan.degradations[0].applied),
+        (100, 128)
+    );
     // The earliest legal split at 128 needs 28 frames, not 27.
     assert!(matches!(
         boundary.stage_window(&mut control, &current, 256, vec![], &commands),
