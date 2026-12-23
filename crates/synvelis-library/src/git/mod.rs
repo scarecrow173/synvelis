@@ -94,6 +94,15 @@ pub struct GitRemoteConfig {
 }
 
 impl GitRemoteConfig {
+    /// Check a configured root revision using the provider's own locator grammar.
+    /// Does not contact Git or resolve the revision against a mirror.
+    ///
+    /// # Errors
+    /// Returns an invalid-request error for an unsupported revision expression.
+    pub fn validate_reference(reference: &str) -> Result<(), ProviderError> {
+        locator::validate_rev(reference)
+    }
+
     /// A config for `remote` mirrored under `mirror_dir`, defaulting
     /// to `HEAD`, no credentials, and [`UnsupportedFilterPolicy::Reject`].
     #[must_use]

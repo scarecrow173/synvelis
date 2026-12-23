@@ -23,21 +23,7 @@ fn reference(value: Option<&OsStr>) -> Result<&str, &'static str> {
         None => "HEAD",
         Some(raw) => raw.to_str().ok_or(BAD_REF)?,
     };
-    // Same bounded ref subset used for Git asset locators. In particular
-    // never pass rev expressions or option-like strings to the git worker.
-    if value.is_empty()
-        || value.len() > 256
-        || value.starts_with(['-', '/'])
-        || value.ends_with(['/', '.'])
-        || value.to_ascii_lowercase().ends_with(".lock")
-        || value.contains("..")
-        || value.contains("//")
-        || !value
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'/' | b'-'))
-    {
-        return Err(BAD_REF);
-    }
+    GitRemoteConfig::validate_reference(value).map_err(|_| BAD_REF)?;
     Ok(value)
 }
 
