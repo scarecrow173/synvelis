@@ -316,7 +316,7 @@ fn pedal_ambiguity_and_unclosed_release_reject_the_entire_clip_with_its_native_p
         ));
         f.engine.run(2, PumpPolicy::Every(1)).unwrap();
         play_to(&f, processor, 3);
-        assert!(tape(&f).is_empty());
+        assert_eq!(tape(&f), Vec::<Rec>::new());
     }
 }
 
@@ -401,5 +401,5 @@ fn rejects_128_pedal_only_voices_before_publishing_a_truncated_chase() {
     );
     f.engine.run(2, PumpPolicy::Every(1)).unwrap();
     play_to(&f, proc, 2);
-    assert!(tape(&f).is_empty());
+    assert_eq!(tape(&f), Vec::<Rec>::new());
 }
