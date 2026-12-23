@@ -7,7 +7,8 @@ use ruviform_dsp::{HoldCoordinate, HoldStream, UniformHoldV1};
 use ruviform_media_core::{MediaTime, TimeBase};
 
 use super::{
-    AutomationTimeScope, BeatPoint, ControlPosition, LfoShape, SourceKind, ValueKind, eval_inner,
+    AutomationTimeScope, BeatPoint, ControlOwner, ControlPosition, LfoShape, SourceKind, ValueKind,
+    eval_inner,
 };
 use crate::{
     Error, ModulationAssignmentId, ParameterTargetId, Project, ProjectController, ProjectId,
@@ -23,6 +24,8 @@ pub const MAX_BAKE_PREVIEW_POINTS: usize = 65_536;
 /// The scope is internal, continuous, project-musical targets. The named
 /// assignment must be the only enabled assignment on the target; its current
 /// Reference (base or automation) is read as-is, with no live gesture override.
+/// Authored previews may also use a project-owned, base-only depth driver;
+/// its ordinary normalized/quantized value scales the assignment.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BakePreviewIntent {
     /// The project to read.
@@ -140,7 +143,7 @@ pub enum BakePreviewError {
     Cancelled,
     /// The target is not a continuous project-musical internal parameter.
     UnsupportedTarget,
-    /// The named assignment is not the sole enabled assignment, or has a depth driver.
+    /// Not the sole enabled assignment, or its depth driver is unsupported.
     UnsupportedAssignment,
     /// This source kind is not yet supported.
     UnsupportedSource,
@@ -358,7 +361,9 @@ impl BakePreviewIntent {
             .next()
             .ok_or(BakePreviewError::UnsupportedAssignment)?;
         if assignment.id != self.assignment
-            || assignment.depth_source.is_some()
+            || assignment
+                .depth_source
+                .is_some_and(|id| audition || !fixed_project_depth(project, id))
             || active.next().is_some()
         {
             return Err(BakePreviewError::UnsupportedAssignment);
@@ -386,6 +391,27 @@ impl BakePreviewIntent {
         source.validate()?;
         Ok(source)
     }
+}
+
+// Decide eligibility once per pinned preview. eval_inner remains the only
+// evaluator: in particular a discrete driver's resolved value, not its raw
+// base, determines the effective depth. Never treat automation as constant
+// merely because this preview window does not intersect a written region.
+fn fixed_project_depth(project: &Project, id: ParameterTargetId) -> bool {
+    let control = &project.control;
+    control.targets.get(&id).is_some_and(|driver| {
+        driver.owner == ControlOwner::Project
+            && driver.time_scope == AutomationTimeScope::ProjectMusical
+            && driver.capability.is_none()
+            && !control
+                .assignments
+                .values()
+                .any(|a| a.target == id && a.enabled)
+            && !control
+                .lanes
+                .values()
+                .any(|lane| lane.target == id && !lane.regions.is_empty())
+    })
 }
 
 fn check_cancelled(cancelled: &mut impl FnMut() -> bool) -> Result<(), BakePreviewError> {

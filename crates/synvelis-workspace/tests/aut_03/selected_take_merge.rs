@@ -591,6 +591,22 @@ fn aut_f01_unrepresentable_end_and_held_tail_fail_closed() {
     }
 }
 
+fn touch_span(ws: &mut Ws, target: ParameterTargetId, first: i64, last: i64, x: f64, y: f64) {
+    let rev = ws.session().revision();
+    ws.session_mut()
+        .control_with(|c, p| c.gesture_begin(p, target, bp(first), rev))
+        .unwrap();
+    ws.session_mut()
+        .control_mut()
+        .gesture_update(target, bp(first), x)
+        .unwrap();
+    ws.session_mut()
+        .control_mut()
+        .gesture_update(target, bp(last), y)
+        .unwrap();
+    ws.session_mut().control_gesture_end(target).unwrap();
+}
+
 fn disjoint_comp_fixture() -> (Ws, ParameterTargetId, Vec<RecordingTransactionId>) {
     let mut ws = fresh_ws();
     let (_, target) = add_track_target(&mut ws, "comp", 0.4);
@@ -606,19 +622,7 @@ fn disjoint_comp_fixture() -> (Ws, ParameterTargetId, Vec<RecordingTransactionId
     let mut ids = vec![];
     for (first, last, x, y) in [(0, 1, 0.125, 0.25), (2, 3, 0.625, 0.875), (1, 2, 0.6, 0.7)] {
         let id = open_recording(&mut ws, target, lane, AutomationMode::Touch);
-        let rev = ws.session().revision();
-        ws.session_mut()
-            .control_with(|c, p| c.gesture_begin(p, target, bp(first), rev))
-            .unwrap();
-        ws.session_mut()
-            .control_mut()
-            .gesture_update(target, bp(first), x)
-            .unwrap();
-        ws.session_mut()
-            .control_mut()
-            .gesture_update(target, bp(last), y)
-            .unwrap();
-        ws.session_mut().control_gesture_end(target).unwrap();
+        touch_span(&mut ws, target, first, last, x, y);
         retain(&mut ws, id);
         ids.push(id);
     }
@@ -711,4 +715,93 @@ fn aut_f01_disjoint_comp_preserves_gap_and_originals_as_one_edit() {
     assert_eq!(ws.session().project(), &before);
     assert!(ws.session_mut().redo().unwrap());
     assert_eq!(ws.session().project(), &after);
+}
+
+#[test]
+fn aut_f01_one_pass_two_touch_gestures_leave_the_release_interval_unchanged() {
+    let mut ws = fresh_ws();
+    let (_, target) = add_track_target(&mut ws, "touch", 0.4);
+    let lane = add_automation_lane(&mut ws, target);
+    region(
+        &mut ws,
+        lane,
+        (0, 4),
+        Interpolation::Step,
+        &[(0, 0.5), (2, 0.375)],
+    );
+    begin(&mut ws);
+    let id = open_recording(&mut ws, target, lane, AutomationMode::Touch);
+    touch_span(&mut ws, target, 0, 1, 0.125, 0.25);
+    touch_span(&mut ws, target, 2, 3, 0.625, 0.875);
+    retain(&mut ws, id);
+    stop(&mut ws);
+    select(&mut ws, id);
+    let before = ws.session().project().clone();
+    let revision = ws.session().revision();
+    let builds = ws.session().engine().graph_builds();
+    let ticket = preview(&mut ws);
+    let plan = ticket.preview();
+    assert!(plan.companion.is_none());
+    assert_eq!(
+        plan.writes
+            .iter()
+            .map(|w| (w.take, w.range.start(), w.point_count))
+            .collect::<Vec<_>>(),
+        [(id, bp(0), 2), (id, bp(2), 2)]
+    );
+    assert_unchanged(&ws, &before, revision, builds);
+    let receipt = ws
+        .session_mut()
+        .control_confirm_selected_automation_merge(&ticket)
+        .unwrap();
+    assert_eq!(receipt.revision.0, revision.0 + 1);
+    let after = ws.session().project().clone();
+    for (at, expected) in [
+        (bp(0), 0.125_f64),
+        (bp(1), 0.25),
+        (BeatPoint::new(3, 2).unwrap(), 0.5),
+        (bp(2), 0.625),
+        (bp(3), 0.875),
+        (BeatPoint::new(7, 2).unwrap(), 0.375),
+    ] {
+        assert_eq!(
+            evaluate_control(&after, target, at, None)
+                .unwrap()
+                .reference
+                .to_bits(),
+            expected.to_bits(),
+            "at {at}"
+        );
+    }
+    assert_eq!(ws.session().engine().graph_builds(), builds + 1);
+    assert!(ws.session_mut().undo().unwrap());
+    assert_eq!(ws.session().project(), &before);
+    assert!(ws.session_mut().redo().unwrap());
+    assert_eq!(ws.session().project(), &after);
+}
+
+#[test]
+fn aut_f01_shared_or_overlapping_touch_deliveries_are_not_guessed() {
+    for second_start in [1, 2] {
+        let mut ws = fresh_ws();
+        let (_, target) = add_track_target(&mut ws, "ambiguous", 0.4);
+        let lane = add_automation_lane(&mut ws, target);
+        begin(&mut ws);
+        let id = open_recording(&mut ws, target, lane, AutomationMode::Touch);
+        touch_span(&mut ws, target, 0, 2, 0.125, 0.25);
+        touch_span(&mut ws, target, second_start, 3, 0.625, 0.875);
+        retain(&mut ws, id);
+        stop(&mut ws);
+        select(&mut ws, id);
+        let before = ws.session().project().clone();
+        let revision = ws.session().revision();
+        let builds = ws.session().engine().graph_builds();
+        assert_eq!(
+            ws.session_mut()
+                .control_prepare_selected_automation_merge()
+                .unwrap_err(),
+            Refusal::UnsupportedCoverage
+        );
+        assert_unchanged(&ws, &before, revision, builds);
+    }
 }
