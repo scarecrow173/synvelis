@@ -106,11 +106,8 @@ impl FreezeIntent {
         checkpoint(cancel)?;
         let snapshot = RenderSnapshot::freeze(controller, media_root);
         let project = &snapshot.project;
-        let (strip, main) = closed_route(project, track)?;
-        if engine.sample_rate == 0
-            || engine.block_frames == 0
-            || !matches!(engine.channels, 1 | 2)
-            || project.routing.port_channel_count() != Some(u32::from(engine.channels))
+        let (strip, main) = closed_route(project, track, u32::from(engine.channels))?;
+        if engine.sample_rate == 0 || engine.block_frames == 0 || !matches!(engine.channels, 1 | 2)
         {
             return Err(FreezeError::EngineFormat);
         }
@@ -229,6 +226,7 @@ fn checkpoint(cancel: &CancellationToken) -> Result<(), FreezeError> {
 fn closed_route(
     project: &Project,
     track: TrackId,
+    channels: u32,
 ) -> Result<(StripId, RoutingConnectionId), FreezeError> {
     let routing = &project.routing;
     let mut matches = routing
@@ -288,8 +286,17 @@ fn closed_route(
             return Err(FreezeError::OpenRouting);
         }
     }
-    main.map(|id| (strip.id, id))
-        .ok_or(FreezeError::OpenRouting)
+    let main = main.ok_or(FreezeError::OpenRouting)?;
+    // The renderer builds a private track-to-master cut, not the whole mixer.
+    // Ignore unrelated port layouts, but require the full declared geometry
+    // of both endpoints, including their unused input/output ports.
+    if routing.ports.values().any(|port| {
+        matches!(port.owner, PortOwner::Strip(id) if id == strip.id || id == master)
+            && port.channels != channels
+    }) {
+        return Err(FreezeError::EngineFormat);
+    }
+    Ok((strip.id, main))
 }
 
 fn clip_sources(

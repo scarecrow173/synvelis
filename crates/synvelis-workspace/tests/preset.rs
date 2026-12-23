@@ -209,6 +209,68 @@ fn legacy_snapshot_shape_migrates_to_preset() {
 }
 
 #[test]
+fn migrating_a_partial_tab_list_preserves_the_selected_surface_not_its_old_ordinal() {
+    use ruviform_ui::dock::{DockNode, DockTarget};
+    let mut ws = fresh_ws();
+    let win = ws.create_window("legacy", 900, 700).unwrap();
+    let kinds = [
+        ViewType::Arrangement,
+        ViewType::Mixer,
+        ViewType::Inspector,
+        ViewType::SignalFlow,
+    ];
+    let ids = kinds.map(|kind| {
+        ws.spawn_view(kind, "view", DockTarget::Window(win))
+            .unwrap()
+    });
+    let original = ws.capture().unwrap();
+    // Four tabs [A,B,C,D]. If A disappears, the old B ordinal would
+    // silently open C. Cover unrelated omissions and removal of the active
+    // tab (select the next surviving neighbor, or the last remaining one).
+    for (active, missing, expected) in [
+        (1, 0b0001_u8, Some(1)),
+        (2, 0b0011, Some(2)),
+        (1, 0b1000, Some(1)),
+        (1, 0b0011, Some(2)),
+        (3, 0b1001, Some(2)),
+        (1, 0, Some(1)),
+        (1, 0b1111, None),
+    ] {
+        let mut snapshot = original.clone();
+        snapshot.layout.windows[0].tree = Some(DockNode::tabs(ids.to_vec(), active).unwrap());
+        snapshot.views.retain(|view| {
+            let index = ids.iter().position(|id| id.get() == view.id).unwrap();
+            missing & (1 << index) == 0
+        });
+        let preset = WorkspacePreset::from_json(&snapshot.to_json().unwrap()).unwrap();
+        let direct = WorkspacePreset::from_snapshot(&snapshot, "direct".into(), "Direct".into());
+        assert_eq!(preset.windows, direct.windows);
+        let mut target = fresh_ws();
+        target.session_mut().set_playing(true);
+        let project = target.session().project().clone();
+        let revision = target.session().revision();
+        let builds = target.session().engine().graph_builds();
+        let report = target.apply_preset(&preset, &monitors(&target)).unwrap();
+        let restored = target
+            .active_view_in(report.windows[0])
+            .map(|id| target.descriptor(id).unwrap().kind);
+        assert_eq!(
+            restored,
+            expected.map(|i: usize| kinds[i]),
+            "active {active}, missing {missing:b}"
+        );
+        assert_eq!(
+            target.registry().ids().len(),
+            4 - missing.count_ones() as usize
+        );
+        assert_eq!(target.session().project(), &project);
+        assert_eq!(target.session().revision(), revision);
+        assert_eq!(target.session().engine().graph_builds(), builds);
+        assert!(target.session().transport().playing);
+    }
+}
+
+#[test]
 fn capture_to_preset_roundtrip() {
     let mut ws = fresh_ws();
     let win = ws.create_window("main", 1600, 900).unwrap();
