@@ -124,14 +124,14 @@ jobs:
       - name: Check out the immutable production PR revision
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: 23c6489d98b07bfa96175933858be22c56b1aee4
+          ref: 1f198cdfa7429bf5351e3a50f2abd186d3a20e23
           fetch-depth: 0
           persist-credentials: false
           lfs: false
       - name: Confirm checkout
         shell: bash
         run: |
-          test "$(git rev-parse HEAD)" = 23c6489d98b07bfa96175933858be22c56b1aee4
+          test "$(git rev-parse HEAD)" = 1f198cdfa7429bf5351e3a50f2abd186d3a20e23
           git merge-base HEAD origin/main
       - uses: scarecrow173/actions/actions/setup-ci-toolchain@d6d1f54d19dac43678409b2626738dc922953ee1
         with:
