@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::mem;
 use std::rc::Rc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use ruviform_audio_core::AudioFormat;
 use ruviform_audio_plugin_bridge::{OfflineAttestationStatus, OfflineRenderAttestation};
@@ -24,7 +24,9 @@ use synvelis_project::{
     ContentDigest, PluginRef, ProcessorBinding, ProcessorId, RuntimeInstanceId,
 };
 
-use crate::plugin_tail::{L1PluginTailError, L1PluginTailProof, PluginTailBinding, PluginTailKind};
+use crate::plugin_tail::{
+    L1PluginTailError, L1PluginTailProof, PluginTailBinding, PluginTailKind, require_current_at,
+};
 
 const MAX_PROOF_AGE: Duration = Duration::from_secs(60);
 
@@ -447,7 +449,7 @@ impl ArmedTail {
             .host
             .try_borrow_mut()
             .map_err(|_| L1TailExportError::OwnerBusy)?;
-        for captured in self.captured {
+        let verified = self.captured.into_iter().map(|captured| {
             let binding = &captured.binding;
             captured
                 .proof
@@ -463,9 +465,27 @@ impl ArmedTail {
             captured
                 .proof
                 .require_finite(&mut host, binding, MAX_PROOF_AGE)?;
-        }
-        Ok(())
+            Ok(captured.proof.observed_at())
+        });
+        verify_joint_freshness(verified, Instant::now)
     }
+}
+
+// Each item runs the owner's synchronous stop and control revalidation. All
+// observations use the same validity window; the oldest must still be fresh
+// after the last reply, not just at the end of its own check.
+fn verify_joint_freshness(
+    verified: impl Iterator<Item = Result<Instant, L1TailExportError>>,
+    now: impl FnOnce() -> Instant,
+) -> Result<(), L1TailExportError> {
+    let mut oldest = None;
+    for observed_at in verified {
+        let at = observed_at?;
+        oldest = Some(oldest.map_or(at, |previous: Instant| previous.min(at)));
+    }
+    let oldest = oldest.ok_or(L1TailExportError::MissingCapture)?;
+    require_current_at(oldest, now(), MAX_PROOF_AGE).map_err(L1PluginTailError::from)?;
+    Ok(())
 }
 
 #[cfg(test)]
@@ -477,6 +497,45 @@ mod tests {
     };
 
     use super::*;
+
+    #[test]
+    fn earlier_tail_evidence_must_still_be_fresh_after_the_last_owner_reply() {
+        use std::cell::Cell;
+
+        let start = Instant::now();
+        let deadline = start + MAX_PROOF_AGE;
+        let just_before = deadline - Duration::from_nanos(1);
+        let newer = start + Duration::from_secs(40);
+        for (last_reply, expected) in [
+            (just_before, Ok(())),
+            (
+                deadline,
+                Err(L1TailExportError::Evidence(L1PluginTailError::Tail(
+                    crate::plugin_tail::PluginTailError::Expired,
+                ))),
+            ),
+        ] {
+            for observations in [[start, newer, newer], [newer, start, newer]] {
+                let clock = Cell::new(start);
+                let [first, middle, last] = observations;
+                // All three individual checks pass before their own deadline.
+                // The oldest observation is not necessarily the first owner.
+                let checked = [
+                    (first, just_before),
+                    (middle, just_before),
+                    (last, last_reply),
+                ]
+                .into_iter()
+                .map(|(at, reply)| {
+                    clock.set(reply);
+                    assert_eq!(require_current_at(at, reply, MAX_PROOF_AGE), Ok(()));
+                    Ok(at)
+                });
+                assert_eq!(verify_joint_freshness(checked, || clock.get()), expected);
+                assert_eq!(clock.get(), last_reply);
+            }
+        }
+    }
 
     fn processor(builder: &mut GraphBuilder) -> (PortRef, PortRef) {
         let format = PortFormat::Audio(AudioFormat {
