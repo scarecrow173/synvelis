@@ -2,17 +2,12 @@
 //! the real `PluginNode` param-delivery hot path — staged
 //! `TimedParamEvent` plan → scheduler → `EventList` → plugin
 //! `process` — performs no heap allocation or deallocation once warm,
-//! measured with `stats_alloc` (same method as `tim02_midi_rt` and
-//! `tim03_process_boundary_rt`; setup and warm-up stay outside the
-//! window). Events sit at non-block-aligned frames so the measured
-//! window also exercises min-process-frame-offset delivery.
-//!
-//! This file is a separate test binary on purpose: `stats_alloc`'s
-//! `Region` observes the process-global allocator, so the measured
-//! window must not share a process with other tests. Evidence is
-//! **headless fixture** only — real-plugin RT behaviour stays `NotRun`.
+//! measured on the thread that calls `Drive::process`. Host workers
+//! may allocate elsewhere; allocations and releases on the callback
+//! thread must both remain zero. The three non-block-aligned events
+//! fall inside, not before, the measured window. Headless recorder
+//! fixture only; this is not real-plugin RT evidence.
 
-use std::alloc::System;
 use std::sync::{Arc, Mutex};
 
 use ruviform_audio::typed::{Compiler, CompilerConfig, DEFAULT_ALIGNMENT, GraphRuntime, RtRuntime};
@@ -33,12 +28,8 @@ use ruviform_plugin_core::{
 };
 use ruviform_plugin_host::{EndpointBounds, HostCommand, HostReply, PluginHost};
 use ruviform_rt::RtContext;
-use stats_alloc::{INSTRUMENTED_SYSTEM, Region, StatsAlloc};
 use synvelis_player::ParamDispatch;
 use synvelis_project::ParameterTargetId;
-
-#[global_allocator]
-static ALLOC: &StatsAlloc<System> = &INSTRUMENTED_SYSTEM;
 
 const DESCRIPTOR: PluginDescriptor = PluginDescriptor {
     id: "org.synvelis.test.pc-c6-pl-rt",
@@ -328,23 +319,68 @@ fn param_event(frame: i64, value: f64) -> TimedParamEvent {
     }
 }
 
+// The net count can be negative when a value allocated before entry is
+// released inside the callback. Never combine allocations and releases
+// into a single net-zero assertion.
+fn heap_activity(f: impl FnOnce()) -> (i128, i128) {
+    let stats = allocation_counter::measure(f);
+    let allocations = i128::from(stats.count_total);
+    (allocations, allocations - i128::from(stats.count_current))
+}
+
+#[test]
+fn rt_pl05_meter_attributes_only_callback_thread_activity() {
+    use std::hint::black_box;
+    use std::sync::atomic::{AtomicU8, Ordering};
+    use std::thread;
+
+    let phase = AtomicU8::new(0);
+    let background_only = thread::scope(|scope| {
+        scope.spawn(|| {
+            while phase.load(Ordering::Acquire) != 1 {
+                thread::yield_now();
+            }
+            drop(black_box(Box::new(73_u64)));
+            phase.store(2, Ordering::Release);
+        });
+        heap_activity(|| {
+            phase.store(1, Ordering::Release);
+            while phase.load(Ordering::Acquire) != 2 {
+                thread::yield_now();
+            }
+        })
+    });
+    assert_eq!(background_only, (0, 0));
+
+    let mut held = None;
+    assert_eq!(
+        heap_activity(|| held = Some(black_box(Box::new(91_u64)))),
+        (1, 0)
+    );
+    assert_eq!(heap_activity(|| drop(black_box(held))), (0, 1));
+}
+
 /// PL05 RT oracle: a staged param plan whose events sit at
-/// non-block-aligned frames (10, 130, 300 inside 256-frame callbacks)
+/// non-block-aligned frames (10, 130, 300 after the warm-up)
 /// delivers at exactly those absolute frames with zero allocations in
 /// the measured window — min-process-frame-offset + RT noalloc in one
 /// evidence row.
 #[test]
 fn rt_pl05_param_delivery_alloc_free() {
+    const BLOCK: usize = 256;
+    const WARM_BLOCKS: usize = 8;
+
     let (control, mut drive, delivered, proc, _srcs) = fixture();
     let mut dispatch = ParamDispatch::new(control, proc, frame_base()).unwrap();
     let target = ParameterTargetId::new(1);
     dispatch.bind(target, ParamId(7), &PARAMS).unwrap();
 
-    // Stage once (non-RT): three events off every block boundary.
+    // Stage once (non-RT) at absolute positions after the warm-up.
+    let start = i64::try_from(WARM_BLOCKS * BLOCK).unwrap();
     let events = [
-        param_event(10, 0.25),
-        param_event(130, 0.5),
-        param_event(300, 0.75),
+        param_event(start + 10, 0.25),
+        param_event(start + 130, 0.5),
+        param_event(start + 300, 0.75),
     ];
     let writes: Vec<(ParameterTargetId, TimedParamEvent)> =
         events.iter().map(|e| (target, *e)).collect();
@@ -352,20 +388,17 @@ fn rt_pl05_param_delivery_alloc_free() {
 
     // Warm-up: first-touch activation, slot configure, plan Arc
     // retire paths — outside the measured window.
-    for _ in 0..8 {
-        drive.process(256);
+    for _ in 0..WARM_BLOCKS {
+        drive.process(BLOCK);
     }
-    assert!(!delivered.lock().unwrap().is_empty());
+    assert!(delivered.lock().unwrap().is_empty());
 
-    {
-        let region = Region::new(ALLOC);
+    let activity = heap_activity(|| {
         for _ in 0..64 {
-            drive.process(256);
+            drive.process(BLOCK);
         }
-        let stats = region.change();
-        assert_eq!(stats.allocations, 0, "allocations: {stats:?}");
-        assert_eq!(stats.deallocations, 0, "deallocations: {stats:?}");
-    }
+    });
+    assert_eq!(activity, (0, 0), "(callback allocations, deallocations)");
 
     // Behavioural evidence: every declared event landed at its exact
     // absolute frame — min process frame offset preserved under
