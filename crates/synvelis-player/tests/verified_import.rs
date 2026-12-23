@@ -792,43 +792,45 @@ fn webdav_import_chain(replaced: bool) {
         drop(store);
         drop(c);
 
-        // Relocate only the saved project and its verified media; neither the
-        // original path nor an import journal should supply playback bytes.
-        let offline = root.join("offline");
-        fs::create_dir(&offline).unwrap();
-        for name in ["bundle", "media"] {
-            fs::rename(root.join(name), offline.join(name)).unwrap();
-        }
-        fs::remove_dir_all(root.join("staging")).unwrap();
-        let child = std::process::Command::new(std::env::current_exe().unwrap())
-            .args([
-                "--exact",
-                "webdav_https_conditional_read_to_verified_offline_pcm",
-            ])
-            .env(OFFLINE_REPLAY_ROOT, offline.canonicalize().unwrap())
-            .output()
-            .unwrap();
-        assert!(
-            child.status.success(),
-            "offline process failed: {}{}",
-            String::from_utf8_lossy(&child.stdout),
-            String::from_utf8_lossy(&child.stderr)
-        );
-        // A child that runs zero tests cannot pass: require its actual PCM.
-        let bytes = fs::read(offline.join("played.f32le")).unwrap();
-        assert_eq!(bytes.len(), 2 * 1536 * 4);
-        let pcm: Vec<Vec<f32>> = bytes
-            .chunks_exact(1536 * 4)
-            .map(|plane| {
-                plane
-                    .chunks_exact(4)
-                    .map(|sample| f32::from_le_bytes(sample.try_into().unwrap()))
-                    .collect()
-            })
-            .collect();
-        assert_window_pcm(&pcm);
+        assert_fresh_offline_playback(&root);
     }
     fs::remove_dir_all(root).unwrap();
+}
+
+fn assert_fresh_offline_playback(root: &Path) {
+    // Relocate only the saved project and its verified media; neither the
+    // original path nor an import journal should supply playback bytes.
+    let offline = root.join("offline");
+    fs::create_dir(&offline).unwrap();
+    for name in ["bundle", "media"] {
+        fs::rename(root.join(name), offline.join(name)).unwrap();
+    }
+    fs::remove_dir_all(root.join("staging")).unwrap();
+    let child = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "webdav_https_conditional_read_to_verified_offline_pcm",
+        ])
+        .env(OFFLINE_REPLAY_ROOT, offline.canonicalize().unwrap())
+        .output()
+        .unwrap();
+    assert!(
+        child.status.success(),
+        "offline process failed: {}{}",
+        String::from_utf8_lossy(&child.stdout),
+        String::from_utf8_lossy(&child.stderr)
+    );
+    // A child that runs zero tests cannot pass: require its actual PCM.
+    let bytes = fs::read(offline.join("played.f32le")).unwrap();
+    assert_eq!(bytes.len(), 2 * 1536 * 4);
+    let mut bytes = bytes.as_slice();
+    let mut pcm = [vec![0.0; 1536], vec![0.0; 1536]];
+    for sample in pcm.iter_mut().flatten() {
+        let (word, rest) = bytes.split_first_chunk::<4>().unwrap();
+        *sample = f32::from_le_bytes(*word);
+        bytes = rest;
+    }
+    assert_window_pcm(&pcm);
 }
 
 #[test]
