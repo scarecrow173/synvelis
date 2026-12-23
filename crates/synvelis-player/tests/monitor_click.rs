@@ -124,3 +124,38 @@ fn no_implicit_meter_output_tempo_or_work_beyond_budget() {
     assert_eq!(cursor.mix_monitor(&mut report), Err(CueError::Capacity));
     assert!(report.monitor[0].iter().all(|v| *v == 0.0));
 }
+
+#[test]
+fn empty_boundary_fragments_do_not_spend_the_sixteen_pulse_slots() {
+    let cursor = || {
+        CuePlan::prepare(
+            1,
+            &TempoMapData::default(),
+            48_000,
+            MusicalTick::new(-1)..MusicalTick::new(1),
+        )
+        .unwrap()
+        .start(24, true, 0, Some(48_000))
+        .unwrap()
+    };
+    // [-25, 25): after a seek to 24, no previous pulse tail may play.
+    // Sixteen complete laps plus two click-free edge fragments fit one packet.
+    let output = render(cursor(), 825, 825);
+    let split = render(cursor(), 825, 31);
+    assert_eq!(output, split);
+    for (frame, sample) in output.into_iter().enumerate() {
+        let active = (26..801).contains(&frame) && (frame - 26) % 50 < 25;
+        assert_eq!(sample != 0.0, active, "frame {frame}");
+    }
+    let mut too_many = MonitorRunReport {
+        frames: 827,
+        monitor: vec![vec![0.375; 827]],
+        playback: vec![],
+    };
+    assert_eq!(cursor().mix_monitor(&mut too_many), Err(CueError::Capacity));
+    assert!(
+        too_many.monitor[0]
+            .iter()
+            .all(|s| s.to_bits() == 0.375_f32.to_bits())
+    );
+}

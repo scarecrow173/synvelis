@@ -694,3 +694,57 @@ fn queued_cues_respect_device_epoch_and_only_touch_monitor() {
     f.process(FRAMES);
     assert_bit_eq(&f.monitor_pcm(FRAMES), &input);
 }
+
+#[test]
+fn beatless_monitor_loop_keeps_its_phase_and_does_not_retire_the_click() {
+    use synvelis_player::monitor_rt::cue::CuePlan;
+    use synvelis_project::{MusicalTick, TempoMapData};
+
+    let map = TempoMapData {
+        ppqn: 24_000,
+        ..TempoMapData::default()
+    };
+    // 120 BPM at 48 kHz: one tick = one frame. Loop [-12, -7) from -9.
+    // 127 samples end exactly at -7; one more wraps back to -11.
+    for (frames, resume) in [(127_u32, -7_i64), (128, -11)] {
+        let cue = |end, first| {
+            CuePlan::prepare(
+                1,
+                &map,
+                48_000,
+                MusicalTick::new(-12)..MusicalTick::new(end),
+            )
+            .unwrap()
+            .start(first, true, 0, Some(48_000))
+            .unwrap()
+        };
+        let mut f = Fixture::new(0, 8);
+        let playback = playback_pcm(FRAMES);
+        let input = input_pcm(FRAMES);
+        f.control.arm_click(cue(-7, -9)).unwrap();
+        let segments = [MonitorRtSegment::new(0, frames, MonitorRoute::Input)];
+        f.control.push_click_tile(0, frames, &segments).unwrap();
+        let count = usize::try_from(frames).unwrap();
+        write_inputs(&mut f, &playback, Some(&input), count);
+        f.process(count);
+        assert_bit_eq(&f.monitor_pcm(count), &input_pcm(count));
+        assert_bit_eq(&f.nonmonitor_pcm(count), &playback_pcm(count));
+        assert_bit_eq(&f.read_output(f.raw_sink, count), &input_pcm(count));
+
+        // No fresh epoch or re-arm: queue the audible continuation on the
+        // exact saved frame, then observe the downbeat in the real graph.
+        f.control.continue_click(cue(240, resume)).unwrap();
+        let segments = [MonitorRtSegment::new(0, 128, MonitorRoute::Input)];
+        f.control.push_click_tile(1, 128, &segments).unwrap();
+        write_inputs(&mut f, &playback, Some(&input), FRAMES);
+        f.process(FRAMES);
+        let onset = usize::try_from(-resume).unwrap();
+        let monitor = f.monitor_pcm(FRAMES);
+        for (out, raw) in monitor.iter().zip(&input) {
+            assert_eq!(out[..onset], raw[..onset]);
+            assert_eq!(out[onset].to_bits(), (raw[onset] + 0.125).to_bits());
+        }
+        assert_bit_eq(&f.nonmonitor_pcm(FRAMES), &playback);
+        assert_bit_eq(&f.read_output(f.raw_sink, FRAMES), &input);
+    }
+}
