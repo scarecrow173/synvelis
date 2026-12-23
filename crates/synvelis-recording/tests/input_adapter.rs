@@ -527,6 +527,62 @@ fn frame_position_wins_over_capture_stamp() {
 }
 
 #[test]
+fn stamped_recording_accounts_for_intervening_frame_position_blocks() {
+    for gap in [0_u64, 777] {
+        let (p, lanes, epoch) = project_with_lanes(1);
+        let plan = plan_for(&p, &lanes, &[1], epoch, 200);
+        let device = FakeInputDevice::new(1, ClockDomainId::SAMPLE_CLOCK);
+        device.set_now_value(1_000_000_000);
+        let fault = FaultLatch::new();
+        let spec = mono_spec(&plan, epoch, 16);
+        let opened = InputAdapter::open(&device, &spec, fault.clone()).unwrap();
+        let (mut adapter, mut writers) = into_writers(opened, &fault);
+        let stream = device.stream(0);
+        {
+            let mut s = stream.lock().unwrap();
+            s.set_report_position(false);
+            s.set_report_capture(true);
+            s.set_stamp_epoch_ticks(1_000_000_000);
+        }
+        drive(&stream, &mut adapter, &mut writers, &plan, 500, 500);
+        {
+            let mut s = stream.lock().unwrap();
+            s.set_report_position(true);
+            // An unrelated timestamp must not replace the trusted anchor.
+            s.set_stamp_fixed_ticks(Some(1));
+        }
+        drive(&stream, &mut adapter, &mut writers, &plan, 300, 300);
+        drive(&stream, &mut adapter, &mut writers, &plan, 700, 700);
+        assert!(!fault.is_faulted());
+        {
+            let mut s = stream.lock().unwrap();
+            s.set_report_position(false);
+            s.set_stamp_fixed_ticks(None);
+            s.jump_to(1500 + gap);
+        }
+        drive(&stream, &mut adapter, &mut writers, &plan, 500, 500);
+        let expected = if gap == 0 {
+            assert!(!fault.is_faulted(), "contiguous native frames were lost");
+            2000
+        } else {
+            assert_eq!(
+                fault.bits() & FAULT_INPUT_DISCONTINUITY,
+                FAULT_INPUT_DISCONTINUITY
+            );
+            1500
+        };
+        let log = &writers[0].1.log;
+        let mut frames = 0_u32;
+        for span in log.iter().flat_map(|entry| &entry.spans) {
+            assert_eq!(span.session_start.value(), i64::from(frames));
+            frames += span.frame_count;
+        }
+        assert_eq!(frames, expected);
+        assert!(log.iter().all(|entry| verify_tap_log(entry, &[0], SEED)));
+    }
+}
+
+#[test]
 fn foreign_capture_base_faults() {
     // capture stamp の timebase が DEVICE_CLOCK_TIMEBASE でない場合、
     // `capture_stamp()` は None を返す → 配置不能として fail-stop

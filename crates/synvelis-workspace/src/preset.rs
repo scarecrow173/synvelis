@@ -19,7 +19,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use ruviform_ui::dock::{
-    Axis, DockNode, LAYOUT_SCHEMA_VERSION, LayoutSnapshot, MonitorHint, ViewInstanceId,
+    Axis, DockNode, DockTree, LAYOUT_SCHEMA_VERSION, LayoutSnapshot, MonitorHint, ViewInstanceId,
     WindowCloseDisposition, WindowSnapshot,
 };
 use ruviform_ui::event::HostEvent;
@@ -537,6 +537,21 @@ impl PresetDock {
 }
 
 fn dock_to_slots(node: &DockNode, slot_of: &BTreeMap<u64, u32>) -> PresetDock {
+    // Only compact branches made empty by missing view records. Do not
+    // use a coincidental missing view to launder an already invalid tree.
+    let compact = node.views().any(|id| !slot_of.contains_key(&id.get()))
+        && DockTree::new(node.clone()).is_ok_and(|tree| tree.root() == node);
+    project_dock_slots(node, slot_of, compact).unwrap_or(PresetDock::Tabs {
+        views: vec![],
+        active: 0,
+    })
+}
+
+fn project_dock_slots(
+    node: &DockNode,
+    slot_of: &BTreeMap<u64, u32>,
+    compact: bool,
+) -> Option<PresetDock> {
     match node {
         DockNode::Tabs { views, active } => {
             // The persisted index addresses the original tab list, not the list
@@ -551,24 +566,33 @@ fn dock_to_slots(node: &DockNode, slot_of: &BTreeMap<u64, u32>) -> PresetDock {
                     slots.push(slot);
                 }
             }
-            PresetDock::Tabs {
+            (!compact || !slots.is_empty()).then(|| PresetDock::Tabs {
                 active: rank.min(slots.len().saturating_sub(1)),
                 views: slots,
-            }
+            })
         }
         DockNode::Split {
             axis,
             ratio,
             children,
-        } => PresetDock::Split {
-            axis: *axis,
-            ratio: *ratio,
-            children: children.iter().map(|c| dock_to_slots(c, slot_of)).collect(),
-        },
-        _ => PresetDock::Tabs {
+        } => {
+            let mut children: Vec<_> = children
+                .iter()
+                .filter_map(|c| project_dock_slots(c, slot_of, compact))
+                .collect();
+            if compact && children.len() < 2 {
+                return children.pop();
+            }
+            Some(PresetDock::Split {
+                axis: *axis,
+                ratio: *ratio,
+                children,
+            })
+        }
+        _ => Some(PresetDock::Tabs {
             views: vec![],
             active: 0,
-        },
+        }),
     }
 }
 

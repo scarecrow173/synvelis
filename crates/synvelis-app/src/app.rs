@@ -1882,7 +1882,7 @@ impl SynvelisApp {
         ppqn: Option<u32>,
     ) -> Result<Value, AppError> {
         let mut workspace = WorkspaceManager::new(
-            ShellWindowHost::new(),
+            self.workspace.host.fresh_for_project(),
             Self::fresh_session(name.unwrap_or("untitled")),
         );
         // The PPQN is applied before the bundle is created so an
@@ -2007,7 +2007,7 @@ impl SynvelisApp {
     ) -> Result<Value, AppError> {
         let (store, imports) = self.prepare_project_bundle(path)?;
         let session = Self::fresh_session("loading");
-        let mut workspace = WorkspaceManager::new(ShellWindowHost::new(), session);
+        let mut workspace = WorkspaceManager::new(self.workspace.host.fresh_for_project(), session);
         workspace
             .session_mut()
             .controller_mut()
