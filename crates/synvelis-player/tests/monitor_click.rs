@@ -159,3 +159,25 @@ fn empty_boundary_fragments_do_not_spend_the_sixteen_pulse_slots() {
             .all(|s| s.to_bits() == 0.375_f32.to_bits())
     );
 }
+
+#[test]
+fn contiguous_cue_regions_keep_the_original_pulse_across_each_join() {
+    let map = TempoMapData::default();
+    let tick = MusicalTick::new;
+    let prepare =
+        |ranges: &[_]| CuePlan::prepare_selected(1, &map, 48_000, tick(0)..tick(960), ranges);
+    let whole = render(stream(0, false), 160, 160);
+    let play = |plan: CuePlan| plan.start(0, false, 0, Some(48_000)).unwrap();
+    let contiguous = prepare(&[tick(0)..tick(1), tick(1)..tick(2), tick(2)..tick(960)]).unwrap();
+    assert_eq!(contiguous.events().len(), 1);
+    assert_eq!(render(play(contiguous), 160, 17), whole);
+
+    let gap = prepare(&[tick(0)..tick(1), tick(2)..tick(960)]).unwrap();
+    let gated = render(play(gap), 160, 11);
+    assert_eq!(gated[..25], whole[..25]);
+    assert!(gated[25..].iter().all(|sample| *sample == 0.0));
+    assert_eq!(
+        prepare(&[tick(0)..tick(2), tick(1)..tick(960)]).unwrap_err(),
+        CueError::Timing
+    );
+}
