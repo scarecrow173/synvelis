@@ -26,7 +26,7 @@ fn wait_for<T>(label: &str, mut probe: impl FnMut() -> Option<T>) -> T {
     }
 }
 
-fn mounted_id(logs: &Path) -> Option<String> {
+fn mounted_id(logs: &Path) -> Option<(u64, String)> {
     for file in fs::read_dir(logs).ok()?.flatten() {
         let text = fs::read_to_string(file.path()).ok()?;
         for line in text.lines() {
@@ -34,7 +34,9 @@ fn mounted_id(logs: &Path) -> Option<String> {
                 continue;
             };
             if entry["fields"]["message"] == "asset library window reserved" {
-                return entry["fields"]["view_id"].as_str().map(str::to_owned);
+                let fields = &entry["fields"];
+                let id = fields["window"].as_str()?.strip_prefix('w')?.parse().ok()?;
+                return Some((id, fields["view_id"].as_str()?.to_owned()));
             }
         }
     }
@@ -65,16 +67,19 @@ fn native_git_process_imports_pinned_bytes_and_saved_asset_reopens_offline() {
         .env_remove("SYNVELIS_LIBRARY_DIR")
         .env_remove("SYNVELIS_LIBRARY_CACHE_DIR");
     let mut driver = TestDriver::spawn_stdio(&mut cmd).expect("start native product");
-    let w = wait_for("native Asset Library ready", || {
+    // WindowedIo reports titles only for windows created by the *test*
+    // endpoint. This window is product-owned: use its actual reserved
+    // window/view pair, then independently require that exact window ready.
+    let (w, view) = wait_for("native product's Library window/view identity", || {
+        mounted_id(&logs)
+    });
+    wait_for("matching native Asset Library ready", || {
         driver
             .observe_windows()
             .unwrap()
-            .into_iter()
-            .find(|w| w.ready && w.title.as_deref() == Some("Synvelis — Asset Library"))
-            .map(|w| w.id)
-    });
-    let view = wait_for("native product's mounted Library view id", || {
-        mounted_id(&logs)
+            .iter()
+            .any(|window| window.ready && window.id == w)
+            .then_some(())
     });
     let entries = fs::read_dir(&mirror)
         .unwrap()
