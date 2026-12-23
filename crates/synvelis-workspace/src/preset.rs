@@ -538,13 +538,24 @@ impl PresetDock {
 
 fn dock_to_slots(node: &DockNode, slot_of: &BTreeMap<u64, u32>) -> PresetDock {
     match node {
-        DockNode::Tabs { views, active } => PresetDock::Tabs {
-            views: views
-                .iter()
-                .filter_map(|v| slot_of.get(&v.get()).copied())
-                .collect(),
-            active: *active,
-        },
+        DockNode::Tabs { views, active } => {
+            // The persisted index addresses the original tab list, not the list
+            // of surviving view records. When the active tab is missing, this
+            // rank selects its next surviving sibling (or the last remaining
+            // tab), as when removing tabs from a live dock.
+            let mut slots = Vec::with_capacity(views.len());
+            let mut rank = 0;
+            for (index, id) in views.iter().enumerate() {
+                if let Some(&slot) = slot_of.get(&id.get()) {
+                    rank += usize::from(index < *active);
+                    slots.push(slot);
+                }
+            }
+            PresetDock::Tabs {
+                active: rank.min(slots.len().saturating_sub(1)),
+                views: slots,
+            }
+        }
         DockNode::Split {
             axis,
             ratio,
