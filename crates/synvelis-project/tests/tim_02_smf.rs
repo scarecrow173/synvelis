@@ -2056,3 +2056,74 @@ fn smf_division_boundaries_parse_and_export() {
         }
     }
 }
+
+#[test]
+fn canonical_smf_keeps_zero_duration_pairs_between_release_and_retrigger() {
+    // At tick 48 the old note ends, two silent pairs occur, then a genuine
+    // new note starts. The original track has two overlapping onsets before
+    // its first release, so pairing must use the existing FIFO, not adjacency.
+    let bytes = smf_file(
+        1,
+        480,
+        &[
+            mtrk(&[ev(0, &eot())]),
+            mtrk(&[
+                ev(0, &note_on(2, 60, 10)),
+                ev(48, &note_on(2, 60, 20)),
+                ev(0, &note_off(2, 60, 11)),
+                ev(0, &cc(2, 7, 99)),
+                ev(0, &note_off(2, 60, 21)),
+                ev(0, &note_on(2, 60, 30)),
+                ev(0, &note_off(2, 60, 31)),
+                ev(0, &note_on(2, 60, 40)),
+                ev(48, &note_off(2, 60, 41)),
+                ev(0, &eot()),
+            ]),
+        ],
+    );
+    let mut c = controller();
+    let (_, sid) = import_doc(&mut c, &bytes);
+    let project = c.live();
+    assert_eq!(
+        export_smf(project, &sid, &options(SmfFormat::Format1, 480))
+            .unwrap()
+            .bytes,
+        bytes
+    );
+    for format in [SmfFormat::Format0, SmfFormat::Format1] {
+        // Force canonical serialization even for Format 1.
+        let encoded = export_smf(project, &sid, &options(format, 960)).unwrap();
+        let doc = parse_smf(&encoded.bytes).unwrap();
+        let projected: Vec<_> = doc
+            .paired_notes()
+            .unwrap()
+            .into_iter()
+            .map(|n| (n.start.value(), n.len.value(), n.velocity))
+            .collect();
+        assert_eq!(projected, [(0, 96, 10), (96, 96, 40)]);
+        let track = doc.tracks.last().unwrap();
+        let rows: Vec<_> = track
+            .events
+            .iter()
+            .filter(|e| e.tick == mt(96))
+            .map(|e| match e.kind {
+                SmfEventKind::NoteOn { velocity, .. } => (0x90, velocity),
+                SmfEventKind::NoteOff { velocity, .. } => (0x80, velocity),
+                SmfEventKind::Cc { value, .. } => (0xb0, value),
+                ref other => panic!("unexpected event {other:?}"),
+            })
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                (0x80, 11),
+                (0xb0, 99),
+                (0x90, 20),
+                (0x80, 21),
+                (0x90, 30),
+                (0x80, 31),
+                (0x90, 40)
+            ]
+        );
+    }
+}

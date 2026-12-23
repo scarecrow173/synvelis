@@ -474,3 +474,83 @@ fn invalid_preset_references_fail_before_mutating() {
     assert_eq!(ws.windows().len(), 1);
     assert_eq!(ws.windows()[0].id, win);
 }
+
+#[test]
+fn recalled_workspace_keeps_the_resolved_display_across_topology_changes() {
+    let mut first = fresh_ws();
+    let mut displays = monitors(&first);
+    displays.push(MonitorInfo {
+        name: Some("mix-display".into()),
+        width: 1920,
+        height: 1080,
+        x: 2560,
+        y: 0,
+        scale_factor: 1.5,
+    });
+    let mut preset = WorkspacePreset::from_json(&asset("synvelis.mixing.json")).unwrap();
+    preset.windows[1].geometry.as_mut().unwrap().x = 2700;
+
+    // The supplied inventory determines placement. The host independently
+    // enumerates only its primary, and must not overwrite the chosen hint.
+    first.apply_preset(&preset, &displays).unwrap();
+    let snapshot = first.capture().unwrap();
+    let hint = snapshot.layout.windows[1].monitor.as_ref().unwrap();
+    assert_eq!(hint.name.as_deref(), Some("mix-display"));
+    assert_eq!((hint.width, hint.height), (1920, 1080));
+    assert_eq!(hint.scale_factor.to_bits(), 1.5_f64.to_bits());
+
+    // Move the same secondary from right to left: stale virtual-desktop
+    // coordinates no longer intersect either monitor. Native snapshot
+    // recall must re-center on the original display, not the primary.
+    displays[1].x = -1920;
+    displays[1].y = 80;
+    let mut second = fresh_ws();
+    let decoded =
+        synvelis_workspace::WorkspaceSnapshot::from_json(&snapshot.to_json().unwrap()).unwrap();
+    second.restore(&decoded, &displays).unwrap();
+    let roundtrip = second.capture().unwrap();
+    let native = &roundtrip.layout.windows[1];
+    assert_eq!(
+        (native.x, native.y, native.width, native.height),
+        (-1600, 170, 1280, 900)
+    );
+    assert_eq!(
+        native.monitor.as_ref().unwrap().name.as_deref(),
+        Some("mix-display")
+    );
+
+    // Re-capture as a preset, move the display above the primary and
+    // reverse enumeration. Identity must survive both persistence paths.
+    let preset = WorkspacePreset::from_snapshot(&roundtrip, "screen.recall".into(), "Mix".into());
+    displays[1].x = 0;
+    displays[1].y = -1080;
+    displays.swap(0, 1);
+    let mut third = fresh_ws();
+    third.apply_preset(&preset, &displays).unwrap();
+    let last = third.capture().unwrap();
+    let geometry = &last.layout.windows[1];
+    assert_eq!(
+        (geometry.x, geometry.y, geometry.width, geometry.height),
+        (320, -990, 1280, 900)
+    );
+    assert_eq!(
+        geometry.monitor.as_ref().unwrap().name.as_deref(),
+        Some("mix-display")
+    );
+}
+
+#[test]
+fn restore_with_no_advertised_displays_does_not_invent_a_primary_hint() {
+    let preset = WorkspacePreset::from_json(&asset("synvelis.editing.json")).unwrap();
+    let mut ws = fresh_ws();
+    ws.apply_preset(&preset, &[]).unwrap();
+    let snapshot = ws.capture().unwrap();
+    assert!(snapshot.layout.windows[0].monitor.is_none());
+    let mut restored = fresh_ws();
+    restored.restore(&snapshot, &[]).unwrap();
+    assert!(
+        restored.capture().unwrap().layout.windows[0]
+            .monitor
+            .is_none()
+    );
+}

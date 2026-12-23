@@ -1189,8 +1189,8 @@ impl AssetProvider for WebDavProvider {
             headers.push(("range".to_owned(), format!("bytes={}-{end}", r.offset)));
         }
         let resp = self.request("GET", &path, &headers, None, cx)?;
-        match resp.status {
-            206 => {
+        match (resp.status, range) {
+            (206, Some(r)) => {
                 // Server honored Range — verify Content-Range names
                 // the requested start before trusting the body.
                 let cr = resp.header("content-range").ok_or_else(|| {
@@ -1202,9 +1202,7 @@ impl AssetProvider for WebDavProvider {
                         format!("malformed content-range {cr:?}"),
                     )
                 })?;
-                if let Some(r) = range
-                    && start != r.offset
-                {
+                if start != r.offset {
                     return Err(ProviderError::new(
                         ProviderErrorKind::SourceChanged,
                         format!("content-range start {start} != requested {}", r.offset),
@@ -1212,7 +1210,7 @@ impl AssetProvider for WebDavProvider {
                 }
                 // Deliver at most the requested length, never more
                 // than the content-range promises.
-                let deliver = range.map_or(len, |r| r.len.min(len));
+                let deliver = r.len.min(len);
                 let inner: Box<dyn Read + Send> = Box::new(
                     resp.body
                         .take(deliver.min(cx.limits.max_bytes.saturating_add(1))),
@@ -1226,7 +1224,11 @@ impl AssetProvider for WebDavProvider {
                     cx,
                 ))
             }
-            200 => {
+            (206, None) => Err(ProviderError::new(
+                ProviderErrorKind::Internal,
+                "partial preview response without a range request",
+            )),
+            (200, _) => {
                 // Server ignored Range (or none was requested): fall
                 // back to a bounded client-side skip — honest bytes,
                 // no pretense that the server ranged.
@@ -1258,11 +1260,11 @@ impl AssetProvider for WebDavProvider {
                     &remaining,
                 ))
             }
-            416 => {
+            (416, Some(_)) => {
                 // Range unsatisfiable — the honest preview is empty.
                 Ok(Self::empty_read(object_identity, cx))
             }
-            s => Err(status_error(s, "GET")),
+            (s, _) => Err(status_error(s, "GET")),
         }
     }
 }
@@ -1270,7 +1272,10 @@ impl AssetProvider for WebDavProvider {
 /// Parses `Content-Range: bytes S-E/T` (or `bytes S-E/*`) into
 /// `(start, length)`. `None` on any deviation.
 fn parse_content_range(value: &str) -> Option<(u64, u64)> {
-    let spec = value.trim().strip_prefix("bytes ")?;
+    let (unit, spec) = value.trim().split_once(' ')?;
+    if !unit.eq_ignore_ascii_case("bytes") {
+        return None;
+    }
     let (range, _total) = spec.split_once('/')?;
     let (start, end) = range.split_once('-')?;
     let start: u64 = start.trim().parse().ok()?;

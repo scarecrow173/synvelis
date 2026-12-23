@@ -4,6 +4,8 @@ use ruviform_media_core::MidiValue;
 
 #[path = "voice_state_pcm.rs"]
 mod pcm;
+#[path = "voice_pressure_budget.rs"]
+mod pressure_budget;
 
 fn opened(name: &str, bytes: &[u8]) -> (Fixture, ProcessorId) {
     let (mut f, root) = bundle_fixture(name);

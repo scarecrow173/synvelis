@@ -165,12 +165,7 @@ impl PluginTailProof {
         if live != &self.binding {
             return Err(PluginTailError::BindingChanged);
         }
-        let age = now
-            .checked_duration_since(self.observed_at)
-            .ok_or(PluginTailError::ClockOrder)?;
-        if age >= max_age {
-            return Err(PluginTailError::Expired);
-        }
+        require_current_at(self.observed_at, now, max_age)?;
         let snapshot = checked_snapshot(current, live.format.sample_rate)?;
         if snapshot != self.declaration {
             return Err(PluginTailError::DeclarationStale);
@@ -185,6 +180,20 @@ impl PluginTailProof {
             rate: live.format.sample_rate,
         })
     }
+}
+
+pub(crate) fn require_current_at(
+    observed_at: Instant,
+    now: Instant,
+    max_age: Duration,
+) -> Result<(), PluginTailError> {
+    let age = now
+        .checked_duration_since(observed_at)
+        .ok_or(PluginTailError::ClockOrder)?;
+    if age >= max_age {
+        return Err(PluginTailError::Expired);
+    }
+    Ok(())
 }
 
 fn checked_snapshot(

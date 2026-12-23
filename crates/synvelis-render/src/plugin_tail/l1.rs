@@ -113,6 +113,10 @@ impl L1PluginTailProof {
         self.require_fresh_finite(live, max_age)
     }
 
+    pub(crate) const fn observed_at(&self) -> Instant {
+        self.proof.observed_at
+    }
+
     pub(crate) fn observed_kind(&self) -> PluginTailKind {
         self.proof.observed_kind()
     }
