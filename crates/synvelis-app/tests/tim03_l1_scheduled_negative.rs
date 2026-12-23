@@ -1493,11 +1493,96 @@ fn schedule_late_row(
     row
 }
 
+// A failed request cannot evict a previous, still queued request from the
+// public correlation ledger. The failing group has exactly 64 legal slots:
+// 63 well-formed installs followed by automation on an unbound instrument.
+fn assert_rejected_preparation_preserves_queued(
+    probe: &FixtureProbe,
+    runner: &std::ffi::OsString,
+    block_frames: usize,
+) {
+    use synvelis_app::engine::{ScheduledAutomationApplication, ScheduledTransportApplicationItem};
+    use synvelis_player::dispatch::{DispatchError, PlanInstallLifecycle};
+
+    let setup = production_setup(probe, runner, block_frames, "bounded-rollback");
+    let project = setup.app.workspace().session().project();
+    let install =
+        |offset| ScheduledTransportApplicationItem::MusicalPlanInstall(WindowSchedule::new(offset));
+    let submit = |items| {
+        setup.engine.control_apply_transport_scheduled(
+            project,
+            setup.processor,
+            &ScheduledTransportApplicationRequest {
+                items,
+                ..Default::default()
+            },
+        )
+    };
+    let records = || {
+        setup
+            .engine
+            .control_scheduled_install_records(setup.processor)
+            .unwrap()
+    };
+    let earlier = submit(vec![install(0), install(50)]).expect("initial two installs");
+    let before = records();
+    assert_eq!(before.len(), 2);
+    for (row, staged) in before.iter().zip(&earlier.installs) {
+        assert_eq!(row.lifecycle, PlanInstallLifecycle::Queued);
+        assert_eq!(row.correlation, staged.correlation);
+        assert_eq!(row.plan_generation, staged.plan_generation);
+    }
+    let mut items: Vec<_> = (0..63).map(|_| install(0)).collect();
+    items.push(ScheduledTransportApplicationItem::Automation(
+        ScheduledAutomationApplication {
+            position: beat_ticks(0),
+            schedule: WindowSchedule::new(0),
+        },
+    ));
+    let error = submit(items).expect_err("no parameter bindings on the test instrument");
+    assert!(matches!(
+        error,
+        TransportApplicationError::Boundary(BoundaryStageError::Dispatch(DispatchError::Empty))
+    ));
+    let after = records();
+    assert_eq!(
+        after, before,
+        "a refused batch evicted earlier queued install evidence"
+    );
+
+    let _ = run_blocks(&setup.engine, 3, block_frames);
+    let (receipts, groups) = collect_cycles(&setup.engine);
+    assert!(matches!(
+        groups.as_slice(),
+        [ScheduledControlObservation::Accepted { .. }]
+    ));
+    let final_rows = records();
+    assert_eq!(final_rows.len(), 2);
+    let applied: Vec<_> = receipts
+        .iter()
+        .filter(|r| r.correlation.is_some() && r.status == ApplyStatus::Applied)
+        .collect();
+    assert_eq!(applied.len(), 2);
+    for ((staged, observed), row) in earlier.installs.iter().zip(applied).zip(final_rows) {
+        assert_eq!(observed.correlation, Some(staged.correlation));
+        assert_eq!(observed.applied_frame, Some(staged.absolute_apply));
+        assert_eq!(observed.reason, None);
+        assert_eq!(row.correlation, staged.correlation);
+        assert_eq!(row.lifecycle, PlanInstallLifecycle::Applied);
+        assert_eq!(row.applied_frame, observed.applied_frame);
+    }
+    println!(
+        "SV127_INSTALL_ROLLBACK format={} queued=2 rejected_batch=64 preserved=2 applied=2",
+        probe.format
+    );
+}
+
 fn exercise_geometry(
     probe: &FixtureProbe,
     runner: &std::ffi::OsString,
     block_frames: usize,
 ) -> Vec<Value> {
+    assert_rejected_preparation_preserves_queued(probe, runner, block_frames);
     let setup = production_setup(probe, runner, block_frames, "matrix");
     let mut rows = Vec::new();
     rows.extend(conversion_rejection_rows(&setup, probe, block_frames));
