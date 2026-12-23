@@ -23,6 +23,11 @@
 //! — the engine is a single-owner headless object; moving it across
 //! threads is out of this slice's contract.
 
+mod certified_range;
+pub use certified_range::{
+    CertifiedProcessRange, CertifiedRangeActivations, ProcessRangeObservation,
+};
+
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
@@ -711,6 +716,8 @@ pub struct PluginHostProcessors {
     /// live MIDI input を opt-in した processor の attach config。
     /// registration drift は `registration_epoch` で publish gate に見える。
     inputs: BTreeMap<ProcessorId, InputConfig>,
+    ranges: CertifiedRangeActivations,
+    qualified_runners: BTreeMap<String, std::path::PathBuf>,
     /// production composition が登録した L1 out-of-process route の descriptor id。
     /// これらの route だけが `l1.frame_indexed_pcm.v1` を明示要求する。
     frame_indexed_pcm_routes: BTreeSet<String>,
@@ -750,6 +757,8 @@ impl PluginHostProcessors {
             offline_attestation: None,
             boundaries: BTreeMap::new(),
             inputs: BTreeMap::new(),
+            ranges: CertifiedRangeActivations::default(),
+            qualified_runners: BTreeMap::new(),
             frame_indexed_pcm_routes: BTreeSet::new(),
             live_inputs: LiveMidiInputRegistry::new(),
             catalogs: BTreeMap::new(),
@@ -792,6 +801,25 @@ impl PluginHostProcessors {
     pub fn register_boundary(&mut self, processor: ProcessorId, declaration: BoundaryDeclaration) {
         self.boundaries.insert(processor, declaration);
         self.registration_epoch = self.registration_epoch.saturating_add(1);
+    }
+
+    /// Registers a measured L1 physical range, together with the processor's
+    /// independent timing/consent policy. Invalid or replaced evidence never
+    /// relaxes an already attached instance. Non-RT only.
+    pub fn register_certified_process_range(
+        &mut self,
+        processor: ProcessorId,
+        declaration: BoundaryDeclaration,
+        range: CertifiedProcessRange,
+    ) {
+        self.ranges.register(processor, range);
+        self.register_boundary(processor, declaration);
+    }
+
+    /// Live lease-scoped attestations used to restore the original geometry.
+    #[must_use]
+    pub fn certified_range_activations(&self) -> CertifiedRangeActivations {
+        self.ranges.clone()
     }
 
     /// Registers (or replaces) the live-MIDI input leg for `processor`。
@@ -943,12 +971,17 @@ impl PluginHostProcessors {
             host.register_factory(factory);
         }
         let mut frame_indexed_pcm_routes = BTreeSet::new();
+        let mut qualified_runners = BTreeMap::new();
         for spec in out_of_process {
+            if let Some(runner) = certified_range::qualified_runner(&spec) {
+                qualified_runners.insert(spec.descriptor.id.to_owned(), runner);
+            }
             frame_indexed_pcm_routes.insert(spec.descriptor.id.to_owned());
             host.register_out_of_process(spec)?;
         }
         let mut processors = Self::new(host);
         processors.frame_indexed_pcm_routes = frame_indexed_pcm_routes;
+        processors.qualified_runners = qualified_runners;
         Ok(processors)
     }
 
@@ -1154,12 +1187,7 @@ impl PluginHostProcessors {
         let ProcessorBinding::Resolved(plugin) = &request.processor.binding else {
             return Err(ProcessorConnectError::Unavailable);
         };
-        let max_frames = request.max_frames;
-        if max_frames == 0 {
-            return Err(ProcessorConnectError::Invalid);
-        }
-        let process_config = ProcessConfig::new(request.port_format.sample_rate, 1, max_frames)
-            .map_err(|_| ProcessorConnectError::Invalid)?;
+        let process_config = self.ranges.resolve(request)?;
         // TIM-03: the boundary declaration is evaluated before any
         // instance exists — a refused capability/precision fails the
         // connect with nothing to tear down.
@@ -1179,6 +1207,18 @@ impl PluginHostProcessors {
             .contains(plugin.descriptor.as_str());
         let mut host = self.host.borrow_mut();
         let handle = instantiate(&mut host, plugin)?;
+        let range_lease = match self.ranges.bind(
+            request,
+            &mut host,
+            handle,
+            self.qualified_runners.get(&plugin.descriptor),
+        ) {
+            Ok(lease) => lease,
+            Err(error) => {
+                teardown(&mut host, handle);
+                return Err(error);
+            }
+        };
         // From here on the instance exists — every failure path must
         // run the same best-effort teardown before returning.
         let result = connect_attached(
@@ -1223,6 +1263,7 @@ impl PluginHostProcessors {
                     // stale registry handle stops pumping even while the old
                     // plugin instance is still being torn down.
                     drop(input_lease);
+                    drop(range_lease);
                     // `try_borrow_mut`: a lease may drop while the host
                     // is mutably borrowed elsewhere only on a bug —
                     // teardown is best-effort and must never panic in
@@ -1299,11 +1340,7 @@ impl ProcessorHost for PluginHostProcessors {
     /// sample-rate/max-frames derivation); a config `connect` would
     /// reject yields `None` here and the connect fails on its own.
     fn boundary_attach(&self, request: &ProcessorConnectRequest) -> Option<BoundarySessionSpec> {
-        if request.max_frames == 0 {
-            return None;
-        }
-        let process_config =
-            ProcessConfig::new(request.port_format.sample_rate, 1, request.max_frames).ok()?;
+        let process_config = self.ranges.resolve(request).ok()?;
         self.boundary_spec(request, &process_config)
     }
 
@@ -1391,7 +1428,7 @@ fn connect_attached(
         exec(host, HostCommand::StartProcessing { handle }).map_err(lifecycle)?;
     }
     let bounds = EndpointBounds {
-        max_frames: request.max_frames,
+        max_frames: process_config.max_frames(),
         channels: request.port_format.layout.channels(),
     };
     let frame_base = TimeBase::sample_rate(request.port_format.sample_rate.get())
