@@ -997,7 +997,7 @@ fn notrun_static_rows(probe: &FixtureProbe, block_frames: usize) -> Vec<Value> {
                 verdict: "notrun",
                 reason: "injection path designed (illegal-partition oracle input through the production boundary declaration) but not implemented in this slice; no pass claimed",
                 attempted_entry: "none: row not executed in this slice. Designed injection path (not attempted at runtime): a boundary declaration whose legal partition cannot satisfy the ProcessBoundarySession oracle, staged through the production composition boundary list",
-                remaining_risk: "residual risk: the boundary refusal linearization point is verified only by upstream oracle unit tests, not by the production harness; illegal-partition detection gaps would not be caught here",
+                remaining_risk: "this W100 geometry has no matching case here; the separate certified-range W256/B100 and B128 production tests are not evidence for this W100 row",
             },
         ),
         static_row(
@@ -1007,9 +1007,9 @@ fn notrun_static_rows(probe: &FixtureProbe, block_frames: usize) -> Vec<Value> {
                 name: "binding-rejected",
                 rejection: "BindingRejected",
                 verdict: "notrun",
-                reason: "injection path designed (param install toward an unbound target) but not implemented in this slice; no pass claimed",
-                attempted_entry: "none: row not executed in this slice. Designed injection path (not attempted at runtime): a param install item targeting a processor/parameter pair with no binding on the attached surface",
-                remaining_risk: "residual risk: binding validation rejection is verified at the seam type level only; misattributed binding errors in production delivery would not be caught here",
+                reason: "public automation schedules address product-enumerated, bound targets; no independently addressed unbound-target row is expressible through this request",
+                attempted_entry: "no direct target selector: the native no-binding experiment rejects as Dispatch(Empty), not Binding(TargetNotBound)",
+                remaining_risk: "no typed Binding rejection for an otherwise active, verified target has been measured by this row",
             },
         ),
         static_row(
@@ -1021,7 +1021,7 @@ fn notrun_static_rows(probe: &FixtureProbe, block_frames: usize) -> Vec<Value> {
                 verdict: "notrun",
                 reason: "injection path designed (deferral budget without a legal boundary) but not implemented in this slice; no pass claimed",
                 attempted_entry: "none: row not executed in this slice. Designed injection path (not attempted at runtime): a boundary declaration with a deferral budget inside which no legal boundary exists for the requested schedule",
-                remaining_risk: "residual risk: deferral budget exhaustion behavior is upstream-oracle-verified only; production-level degraded scheduling under budget pressure is unverified",
+                remaining_risk: "the separate certified-range W256 27/28 budget tests cover that geometry only; they are not a W100 measurement",
             },
         ),
         static_row(
@@ -1031,9 +1031,9 @@ fn notrun_static_rows(probe: &FixtureProbe, block_frames: usize) -> Vec<Value> {
                 name: "correlation-expired",
                 rejection: "CorrelationExpired",
                 verdict: "notrun",
-                reason: "injection path designed (more nonterminal prepared installs than the bounded correlation window before draining) but not implemented in this slice; no pass claimed",
-                attempted_entry: "none: row not executed in this slice. Designed injection path (not attempted at runtime): prepare more nonterminal installs than the bounded correlation window before draining, expiring the oldest entry",
-                remaining_risk: "residual risk: correlation expiry attribution is ledger-design-verified only; expiry misattributed as success/failure in production would not be caught here",
+                reason: "the public ledger retains only the most recent 64 admitted records; omission alone does not identify an individual token as expired",
+                attempted_entry: "the live rollback pair proves rejected preparation preserves old records, and successful enqueue can legitimately age history; neither exposes a per-token expiry verdict",
+                remaining_risk: "an evicted token cannot be classified as Expired, Applied, or Rejected from absence; explicit per-token diagnostic evidence would be needed",
             },
         ),
     ]
@@ -1602,7 +1602,9 @@ fn identify_vault_rejections(
     assert_eq!(rejects.len(), 64);
     let rejected_group = match &rejects[0] {
         ScheduledControlObservation::Rejected { group, .. } => *group,
-        other => panic!("expected a rejected group, got {other:?}"),
+        ScheduledControlObservation::Accepted { group } => {
+            panic!("unexpected accepted group {group}")
+        }
     };
     assert_ne!(rejected_group, *earlier_group);
     let roots: Vec<_> = rejects
@@ -1681,7 +1683,7 @@ fn assert_vault_items(
 
 /// Occupy the bounded RT plan vault with two separately tokened plans, then
 /// send one 64-plan group before rendering. Both groups fit the control queue,
-/// so VaultExceeded must come from the node, not an enqueue or ledger error.
+/// so `VaultExceeded` must come from the node, not an enqueue or ledger error.
 fn vault_exceeded_row(
     probe: &FixtureProbe,
     runner: &std::ffi::OsString,
@@ -1760,6 +1762,17 @@ fn vault_exceeded_row(
         json!(groups.iter().map(observation_json).collect::<Vec<_>>());
     row["earlier_receipts"] = json!(applied.iter().map(|r| receipt_json(r)).collect::<Vec<_>>());
     row["failed_item"] = json!(failed);
+    row["correlation"] = json!(
+        pressured
+            .installs
+            .iter()
+            .map(|install| install.correlation.get())
+            .collect::<Vec<_>>()
+    );
+    row["receipt_applied_frames"] = json!([]);
+    row["oracle_source"] = json!(
+        "64 node reports matched against independent control results; two prior scheduler receipts checked separately"
+    );
     row["partial_application_count"] = json!(0);
     row["production_output_hash"] = json!(format!("play-report-crc:{:016x}", rendered.crc));
     println!(
