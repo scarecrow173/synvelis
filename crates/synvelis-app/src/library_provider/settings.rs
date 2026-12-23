@@ -129,12 +129,14 @@ fn valid_remote(text: &str) -> bool {
     if text.trim() != text || text.chars().any(char::is_control) || text.len() > 4096 {
         return false;
     }
+    // Match the native startup contract, including Windows' verbatim prefix.
+    let checked = text.strip_prefix(r"\\?\").unwrap_or(text);
+    if checked.contains(['?', '#']) {
+        return false;
+    }
     let path = Path::new(text);
     if path.is_absolute() {
         return absolute(path);
-    }
-    if text.contains(['?', '#']) {
-        return false;
     }
     let Some((host_or_scheme, tail)) = text.split_once(':') else {
         return false;

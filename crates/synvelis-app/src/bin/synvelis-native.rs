@@ -38,9 +38,11 @@
 //! unset keeps no VCS window),
 //! `SYNVELIS_LIBRARY_DIR` (ALIB-05, synvelis#89 — an existing folder
 //! binds the real `LocalFolderProvider` backend so `syn.library.*`
-//! ops project live provider state; unset or unusable keeps the
-//! backend unbound and the ops answer their typed `unavailable`
-//! fault), `SYNVELIS_LIBRARY_CACHE_DIR` (ALIB-CACHE-UX-1 — an
+//! ops project live provider state), `SYNVELIS_LIBRARY_GIT_REMOTE` and
+//! `SYNVELIS_LIBRARY_GIT_MIRROR_ROOT` (optional Git connection, together;
+//! the existing absolute mirror root must be outside the project and library;
+//! optional `SYNVELIS_LIBRARY_GIT_REF` defaults to `HEAD`; incomplete or
+//! invalid Git settings stop startup without echoing their values), `SYNVELIS_LIBRARY_CACHE_DIR` (ALIB-CACHE-UX-1 — an
 //! existing-or-creatable folder binds the ALIB-03 `LibraryCache`
 //! over browse/search; unset keeps direct provider calls, unusable
 //! falls back to direct with a diagnostic), and
@@ -76,6 +78,8 @@ use ruviform_ui_gpui::{GpuiDriver, ViewMount, ViewMountPin};
 use serde_json::json;
 #[path = "synvelis-native/appearance.rs"]
 mod appearance;
+#[path = "synvelis-native/library_git.rs"]
+mod library_git;
 use appearance::LiveAppearance;
 
 use synvelis_app::composition::{
@@ -365,33 +369,11 @@ fn asset_library_enabled() -> bool {
     env_flag("SYNVELIS_ASSET_LIBRARY")
 }
 
-/// ALIB-05 (synvelis#89): binds the product's real library provider
-/// backend when `SYNVELIS_LIBRARY_DIR` names an existing folder — a
-/// `ProviderRegistry` carrying one [`LocalFolderProvider`] rooted
-/// there, bound through [`SynvelisApp::set_library_backend`]. An
-/// unset variable keeps the backend unbound so `syn.library.*` ops
-/// answer their typed `unavailable` fault; a set-but-unusable root
-/// logs the provider error and also stays unbound — a bad env path
-/// must not kill the session, the fault surface is the honest
-/// degrade. Existence/canonicalization are checked inside
-/// `LocalFolderProvider::new` at this process boundary — no
-/// `std::env` crosses into the library. `project.new`/`open`/`reload`
-/// rebind is the app's retained-binding mechanism's job, not
-/// repeated here.
-///
-/// ALIB-CACHE-UX-1 (synvelis#89): the provider id is derived from the
-/// canonical root (`provider_id_for_root`) so distinct library roots
-/// never share a catalog-cache key — the previous fixed
-/// `ProviderId::new(1)` would have collided every root onto one
-/// cache entry. `SYNVELIS_LIBRARY_CACHE_DIR` opts into the ALIB-03
-/// [`LibraryCache`]: unset keeps the exact direct provider path;
-/// set-but-unusable logs a diagnostic and falls back to direct mode —
-/// a bad cache path must not take browse down with it.
-fn compose_library_backend(app: &mut SynvelisApp) {
-    let Some(dir) = std::env::var_os("SYNVELIS_LIBRARY_DIR") else {
-        return;
-    };
-    let root = PathBuf::from(&dir);
+/// Local-folder errors keep their previous non-fatal behavior.
+fn register_local_folder(
+    registry: &mut synvelis_library::ProviderRegistry,
+    root: &std::path::Path,
+) -> bool {
     // Canonicalize once: the provider id hashes this spelling and
     // `LocalFolderProvider` re-canonicalizes idempotently, so env
     // aliases of one folder share one cache identity.
@@ -402,8 +384,8 @@ fn compose_library_backend(app: &mut SynvelisApp) {
                 "synvelis-native: SYNVELIS_LIBRARY_DIR {} is not a usable local folder: {e}",
                 root.display()
             );
-            tracing::error!(root = %root.display(), error = %e, "library provider root unusable — backend unbound");
-            return;
+            tracing::error!(root = %root.display(), error = %e, "library provider root unusable — local provider not registered");
+            return false;
         }
     };
     let id = synvelis_app::provider_id_for_root(&canonical);
@@ -414,11 +396,10 @@ fn compose_library_backend(app: &mut SynvelisApp) {
                 "synvelis-native: SYNVELIS_LIBRARY_DIR {} is not a usable local folder: {e}",
                 root.display()
             );
-            tracing::error!(root = %root.display(), error = %e, "library provider root unusable — backend unbound");
-            return;
+            tracing::error!(root = %root.display(), error = %e, "library provider root unusable — local provider not registered");
+            return false;
         }
     };
-    let mut registry = synvelis_library::ProviderRegistry::new();
     if let Err(e) = registry.register(
         synvelis_library::ProviderDescriptor {
             id,
@@ -429,8 +410,35 @@ fn compose_library_backend(app: &mut SynvelisApp) {
     ) {
         // A fresh registry cannot refuse a fresh provider — a
         // rejection here is a code defect, logged rather than hidden.
-        tracing::error!(error = %e, "library provider registration failed — backend unbound");
-        return;
+        tracing::error!(error = %e, "library provider registration failed — local provider not registered");
+        return false;
+    }
+    true
+}
+
+/// Bind both providers in the same registry. Git is optional, but explicit
+/// Git configuration must not silently turn into a Local-only session.
+fn compose_library_backend(app: &mut SynvelisApp) -> Result<(), &'static str> {
+    let mut registry = synvelis_library::ProviderRegistry::new();
+    let local = std::env::var_os("SYNVELIS_LIBRARY_DIR").map(PathBuf::from);
+    let has_local = local
+        .as_deref()
+        .is_some_and(|p| register_local_folder(&mut registry, p));
+    let project = std::env::var_os("SYNVELIS_PROJECT_DIR").map(PathBuf::from);
+    let protected = project
+        .as_deref()
+        .into_iter()
+        .chain(local.as_deref().filter(|_| has_local))
+        .collect::<Vec<_>>();
+    let git = library_git::register(
+        &mut registry,
+        std::env::var_os("SYNVELIS_LIBRARY_GIT_REMOTE").as_deref(),
+        std::env::var_os("SYNVELIS_LIBRARY_GIT_MIRROR_ROOT").as_deref(),
+        std::env::var_os("SYNVELIS_LIBRARY_GIT_REF").as_deref(),
+        &protected,
+    )?;
+    if !has_local && git.is_none() {
+        return Ok(());
     }
     let cache = std::env::var_os("SYNVELIS_LIBRARY_CACHE_DIR").and_then(|cache_dir| {
         let cache_dir = PathBuf::from(cache_dir);
@@ -455,7 +463,13 @@ fn compose_library_backend(app: &mut SynvelisApp) {
         principal: synvelis_library::PrincipalId::new("user").expect("static principal id"),
         cache,
     });
-    tracing::info!(root = %root.display(), cached, "library provider backend bound");
+    tracing::info!(
+        local = has_local,
+        git = git.is_some(),
+        cached,
+        "library provider backend bound"
+    );
+    Ok(())
 }
 
 /// Mounts the product view hosts while the app is still
@@ -1011,7 +1025,11 @@ fn compose_app(
     })?;
     app.set_plugin_scan_runners(plugin_scan_runners);
     app.set_credential_resolver(Arc::new(AssetCredentialResolver::system()));
-    compose_library_backend(&mut app);
+    compose_library_backend(&mut app).map_err(|error| {
+        eprintln!("synvelis-native: library startup rejected: {error}");
+        tracing::error!(error, "library startup rejected");
+        ExitCode::from(3)
+    })?;
     let script_editor_authority = compose_script_editor_authority().map_err(|e| {
         eprintln!("synvelis-native: failed to compose script editor analyzer: {e}");
         tracing::error!(error = %e, "script editor analyzer composition failed");

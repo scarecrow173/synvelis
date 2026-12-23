@@ -298,9 +298,67 @@ fn step_preview_uses_the_resolved_fixed_depth_without_writing_or_smoothing() {
 }
 
 #[test]
-fn depth_with_authored_automation_or_enabled_modulation_is_not_a_fixed_value() {
+fn mapped_macros_scale_authored_preview_but_do_not_hide_dynamic_depth() {
     let (mut c, mut intent, driver) = with_depth_driver(ValueKind::Continuous);
-    let incoming = install_source(&mut c, SourceKind::Macro { value: 1.0 });
+    for value in [-0.5, 0.25] {
+        let knob = install_source(&mut c, SourceKind::Macro { value });
+        assign(&mut c, driver, knob, 0.25, true);
+    }
+    intent.revision = c.live_revision();
+    let before = c.live().clone();
+    let history: Vec<_> = c.history_states().cloned().collect();
+    let watermark = c.snapshot_id_watermark();
+    // 3/8 - 1/8 + 1/16 = 5/16 on a continuous modulation target.
+    // The two-frame source step adds 1/2 * 5/16 to the receiver's 1/8.
+    let expected = [0.125_f64, 0.125, 0.28125, 0.28125].map(|v| (0.125_f64.to_bits(), v.to_bits()));
+    let preview = intent.preview(&c, || false).unwrap();
+    assert_eq!(references_and_values(&preview), expected);
+    let tail = BakePreviewIntent {
+        frames: span(2, 4),
+        ..intent
+    };
+    assert_eq!(
+        tail.preview(&c, || false).unwrap().samples(),
+        &preview.samples()[2..]
+    );
+    assert_eq!(
+        intent.audition_uniform_hold_v1(&c, hold_preset(7), || false),
+        Err(BakePreviewError::UnsupportedAssignment)
+    );
+    assert_eq!(c.live(), &before);
+    assert_eq!(c.history_states().cloned().collect::<Vec<_>>(), history);
+    assert_eq!(c.snapshot_id_watermark(), watermark);
+
+    // A third, time-varying link is not made constant by either earlier Macro.
+    let clocked = install_source(
+        &mut c,
+        SourceKind::StepSeq {
+            values: vec![0.0, 1.0],
+            step: bp(1, 1),
+        },
+    );
+    assign(&mut c, driver, clocked, 0.25, true);
+    assert!(matches!(
+        intent.preview(&c, || false),
+        Err(BakePreviewError::Project(Error::StaleRevision { .. }))
+    ));
+    intent.revision = c.live_revision();
+    assert_eq!(
+        intent.preview(&c, || false),
+        Err(BakePreviewError::UnsupportedAssignment)
+    );
+}
+
+#[test]
+fn depth_with_authored_automation_or_time_varying_modulation_is_not_a_fixed_value() {
+    let (mut c, mut intent, driver) = with_depth_driver(ValueKind::Continuous);
+    let incoming = install_source(
+        &mut c,
+        SourceKind::StepSeq {
+            values: vec![0.0, 1.0],
+            step: bp(1, 1),
+        },
+    );
     let link = assign(&mut c, driver, incoming, 0.5, false);
     apply(&mut c, ProjectOp::AddAutomationLane { target: driver });
     let lane = *c.live().control.lanes.keys().next_back().unwrap();

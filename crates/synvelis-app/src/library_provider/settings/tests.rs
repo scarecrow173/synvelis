@@ -117,6 +117,7 @@ fn connection_settings_preserve_unknown_or_corrupt_files_and_redact_errors() {
     for bad in [
         "https://user:PRIVATE_SENTINEL@example.invalid/repo",
         "https://example.invalid/r?token=PRIVATE_SENTINEL",
+        "/offline/local?token=PRIVATE_SENTINEL",
         "ssh://git@example.invalid/r#PRIVATE_SENTINEL",
         "https://example.invalid/r\nPRIVATE_SENTINEL",
     ] {
