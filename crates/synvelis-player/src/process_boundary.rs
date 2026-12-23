@@ -840,7 +840,8 @@ impl ProcessCapability {
         })
     }
 
-    /// Scans `cand` in `[b, min(b + max_deferral, next_bound))` for a
+    /// Scans through the maximum allowed displacement (inclusive), but never
+    /// consumes the next boundary (the right segment must stay nonempty). Finds a
     /// frame where `[prev, cand)` and `[cand, next_bound)` are both
     /// legally partitionable — the same rule the scheduler's
     /// `find_legal_boundary` applies (bounded integer math on the
@@ -852,17 +853,13 @@ impl ProcessCapability {
         next_bound: u32,
         max_deferral: u32,
     ) -> Option<u32> {
-        let limit = b.saturating_add(max_deferral).min(next_bound);
-        let mut cand = b;
-        while cand < limit {
-            let left = cand - prev;
-            let right = next_bound - cand;
-            if self.contract.legal_span_len(left) && self.contract.legal_span_len(right) {
-                return Some(cand);
-            }
-            cand += 1;
-        }
-        None
+        let last = b
+            .saturating_add(max_deferral)
+            .min(next_bound.checked_sub(1)?);
+        (b..=last).find(|&cand| {
+            self.contract.legal_span_len(cand - prev)
+                && self.contract.legal_span_len(next_bound - cand)
+        })
     }
 
     /// Projects the consumer delivery policy onto the attach-time
