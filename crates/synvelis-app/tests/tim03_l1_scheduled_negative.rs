@@ -1004,18 +1004,6 @@ fn notrun_static_rows(probe: &FixtureProbe, block_frames: usize) -> Vec<Value> {
             probe,
             block_frames,
             StaticRowSpec {
-                name: "vault-exceeded",
-                rejection: "VaultExceeded",
-                verdict: "notrun",
-                reason: "injection path designed (fill the pinned upstream plan vault of capacity 64 with retained installs before the atomic group) but not implemented in this slice; no pass claimed",
-                attempted_entry: "none: row not executed in this slice. Designed injection path (not attempted at runtime): fill the pinned upstream plan vault (capacity 64) with retained nonterminal installs before the atomic group enqueue",
-                remaining_risk: "residual risk: vault atomic rejection is upstream-contract-verified only; a regression in whole-group atomicity under vault pressure would not be caught by this harness",
-            },
-        ),
-        static_row(
-            probe,
-            block_frames,
-            StaticRowSpec {
                 name: "binding-rejected",
                 rejection: "BindingRejected",
                 verdict: "notrun",
@@ -1600,6 +1588,187 @@ fn assert_rejected_preparation_preserves_queued(
     );
 }
 
+fn identify_vault_rejections(
+    groups: &[ScheduledControlObservation],
+) -> (u64, usize, &[ScheduledControlObservation]) {
+    use ruviform_audio_plugin_bridge::ScheduledControlRejectionKind;
+    let (first, rejects) = groups.split_first().expect("non-vacuous node observation");
+    let ScheduledControlObservation::Accepted {
+        group: earlier_group,
+    } = first
+    else {
+        panic!("first group was not admitted by the node: {first:?}")
+    };
+    assert_eq!(rejects.len(), 64);
+    let rejected_group = match &rejects[0] {
+        ScheduledControlObservation::Rejected { group, .. } => *group,
+        other => panic!("expected a rejected group, got {other:?}"),
+    };
+    assert_ne!(rejected_group, *earlier_group);
+    let roots: Vec<_> = rejects
+        .iter()
+        .enumerate()
+        .filter_map(|(index, observation)| {
+            matches!(
+                observation,
+                ScheduledControlObservation::Rejected {
+                    kind: ScheduledControlRejectionKind::VaultExceeded,
+                    ..
+                }
+            )
+            .then_some(index)
+        })
+        .collect();
+    assert_eq!(
+        roots.len(),
+        1,
+        "expected a single typed vault rejection: {rejects:?}"
+    );
+    let failed = roots[0];
+    (rejected_group, failed, rejects)
+}
+
+fn assert_vault_items(
+    (rejected_group, failed, rejects): (u64, usize, &[ScheduledControlObservation]),
+    installs: &[synvelis_player::routing_control::ScheduledPlanInstallEvidence],
+    records: &[synvelis_player::dispatch::PlanInstallRecord],
+    receipts: &[ruviform_media_core::AppliedReceipt],
+) {
+    use ruviform_audio_plugin_bridge::ScheduledControlRejectionKind;
+    use synvelis_player::dispatch::PlanInstallLifecycle;
+    assert_eq!(records.len(), 64);
+    for (i, ((observation, install), record)) in
+        rejects.iter().zip(installs).zip(records).enumerate()
+    {
+        let ScheduledControlObservation::Rejected {
+            group,
+            item,
+            kind,
+            correlation,
+            apply_at,
+        } = observation
+        else {
+            panic!("unexpected accepted item {i}")
+        };
+        let expected = if i == failed {
+            ScheduledControlRejectionKind::VaultExceeded
+        } else {
+            ScheduledControlRejectionKind::GroupAborted {
+                failed_item: failed,
+            }
+        };
+        assert_eq!(
+            (*group, *item, *kind, *correlation, *apply_at),
+            (
+                rejected_group,
+                i,
+                expected,
+                install.correlation,
+                install.absolute_apply
+            )
+        );
+        assert_eq!(record.correlation, install.correlation);
+        assert_eq!(record.lifecycle, PlanInstallLifecycle::Rejected);
+        assert!(record.applied_frame.is_none());
+        assert!(
+            !receipts
+                .iter()
+                .any(|r| r.correlation == Some(install.correlation)),
+            "rejected group reached the scheduler"
+        );
+    }
+}
+
+/// Occupy the bounded RT plan vault with two separately tokened plans, then
+/// send one 64-plan group before rendering. Both groups fit the control queue,
+/// so VaultExceeded must come from the node, not an enqueue or ledger error.
+fn vault_exceeded_row(
+    probe: &FixtureProbe,
+    runner: &std::ffi::OsString,
+    block_frames: usize,
+) -> Value {
+    use synvelis_app::engine::ScheduledTransportApplicationItem;
+
+    let setup = production_setup(probe, runner, block_frames, "vault");
+    let project = setup.app.workspace().session().project();
+    let install_request = |offsets: &[u32]| ScheduledTransportApplicationRequest {
+        items: offsets
+            .iter()
+            .map(|&offset| {
+                ScheduledTransportApplicationItem::MusicalPlanInstall(WindowSchedule::new(offset))
+            })
+            .collect(),
+        ..Default::default()
+    };
+    let earlier = setup
+        .engine
+        .control_apply_transport_scheduled(project, setup.processor, &install_request(&[0, 50]))
+        .expect("admit two distinct installs to the control queue");
+    let pressured = setup
+        .engine
+        .control_apply_transport_scheduled(project, setup.processor, &install_request(&[50; 64]))
+        .expect("bounded control queue must admit the separate 64-item group");
+    assert_eq!(earlier.installs.len(), 2);
+    assert_eq!(pressured.installs.len(), 64);
+    let rendered = run_blocks(&setup.engine, 3, block_frames);
+    let (receipts, groups) = collect_cycles(&setup.engine);
+    let (rejected_group, failed, rejects) = identify_vault_rejections(&groups);
+    let records = setup
+        .engine
+        .control_scheduled_install_records(setup.processor)
+        .unwrap();
+    assert_vault_items(
+        (rejected_group, failed, rejects),
+        &pressured.installs,
+        &records,
+        &receipts,
+    );
+    let applied: Vec<_> = receipts
+        .iter()
+        .filter(|r| r.status == ApplyStatus::Applied && r.correlation.is_some())
+        .collect();
+    assert_eq!(applied.len(), 2);
+    for (receipt, install) in applied.iter().zip(&earlier.installs) {
+        assert_eq!(
+            (receipt.correlation, receipt.applied_frame),
+            (Some(install.correlation), Some(install.absolute_apply))
+        );
+    }
+    let mut row = base_row(
+        probe,
+        &format!("vault-exceeded-W{block_frames}"),
+        "vault-exceeded",
+        block_frames,
+        50,
+    );
+    annotate_row(
+        &mut row,
+        "VaultExceeded",
+        "native plugin node drain, before atomic group commit",
+        "two independent installs followed by a separate group of 64 new plans before the same callback; observe both groups and every token",
+        json!(
+            pressured
+                .installs
+                .iter()
+                .map(|i| i.absolute_apply.frame())
+                .collect::<Vec<_>>()
+        ),
+    );
+    row["verdict"] = json!("pass");
+    row["atomic_group_identity"] = json!(rejected_group);
+    row["scheduled_control_observations"] =
+        json!(groups.iter().map(observation_json).collect::<Vec<_>>());
+    row["earlier_receipts"] = json!(applied.iter().map(|r| receipt_json(r)).collect::<Vec<_>>());
+    row["failed_item"] = json!(failed);
+    row["partial_application_count"] = json!(0);
+    row["production_output_hash"] = json!(format!("play-report-crc:{:016x}", rendered.crc));
+    println!(
+        "SV127_VAULT format={} W={block_frames} root={failed} aborted=63 earlier_applied=2 rejected_applied=0",
+        probe.format
+    );
+    row
+}
+
 fn exercise_geometry(
     probe: &FixtureProbe,
     runner: &std::ffi::OsString,
@@ -1614,6 +1783,7 @@ fn exercise_geometry(
     rows.push(inactive_generation_row(&setup, probe, block_frames));
     rows.push(queue_full_row(&setup, probe, block_frames));
     rows.push(schedule_late_row(probe, runner, block_frames));
+    rows.push(vault_exceeded_row(probe, runner, block_frames));
     rows.extend(pre_surface_rows(probe, runner, block_frames));
     rows.extend(injection_limited_rows(probe, block_frames));
     rows
