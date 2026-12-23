@@ -919,18 +919,13 @@ impl NativeShell {
         }
     }
 
-    fn on_windowed(
-        &mut self,
-        window: WindowId,
-        event: WindowLifecycle,
-        driver: &mut dyn WindowDriver,
-    ) {
+    fn refresh_displays(&self, event: &WindowLifecycle, driver: &dyn WindowDriver) {
         // Ready runs after the GPUI event loop starts (enumerating at
         // composition time is too early). Refresh on desktop/placement
         // activity and before actions, so a same-window recall can see
         // a display unplugged since the last move. No per-Tick polling.
         if matches!(
-            &event,
+            event,
             WindowLifecycle::Created
                 | WindowLifecycle::Ready
                 | WindowLifecycle::Moved { .. }
@@ -940,6 +935,15 @@ impl NativeShell {
         ) {
             *self.displays.borrow_mut() = driver.monitors();
         }
+    }
+
+    fn on_windowed(
+        &mut self,
+        window: WindowId,
+        event: WindowLifecycle,
+        driver: &mut dyn WindowDriver,
+    ) {
+        self.refresh_displays(&event, driver);
         match event {
             WindowLifecycle::Created => {
                 self.windows.entry(window).or_insert(false);
