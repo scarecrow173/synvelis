@@ -1626,6 +1626,49 @@ fn smf_malformed_inputs_are_typed() {
 }
 
 #[test]
+fn smf_channel_data_must_be_seven_bit_before_pitch_bend_is_combined() {
+    for format in [0, 1] {
+        for (body, expected_offset) in [
+            (vec![0x00, 0xE2, 0x80, 0x40], 2),
+            (vec![0x00, 0xE2, 0x00, 0xFF], 3),
+            // The same rule applies to a one-byte program change.
+            (vec![0x00, 0xC2, 0x90], 2),
+            // Second bend uses running status and an invalid high data byte.
+            (vec![0x00, 0xE2, 0x00, 0x40, 0x01, 0x00, 0x80], 6),
+        ] {
+            let file = smf_file(format, 480, &[raw_mtrk(&body)]);
+            assert!(matches!(
+                parse_smf(&file),
+                Err(SmfError::Malformed { offset, .. }) if offset == expected_offset
+            ));
+        }
+        // No masking or clamping: minimum, center and maximum. Running
+        // status is legal here, and the high bit on a delta VLQ is not data.
+        let track = raw_mtrk(&[
+            0, 0xE2, 0, 0, 0x81, 0, 0, 0x40, 1, 0x7F, 0x7F, 0, 0xFF, 0x2F, 0,
+        ]);
+        let file = smf_file(format, 480, &[track]);
+        let doc = parse_smf(&file).unwrap();
+        let bends: Vec<_> = doc.tracks[0]
+            .events
+            .iter()
+            .filter_map(|event| match event.kind {
+                SmfEventKind::PitchBend { channel, value } => {
+                    Some((event.tick.value(), channel, value))
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(bends, [(0, 2, 0), (128, 2, 8_192), (129, 2, 16_383)]);
+        let options = SmfExportOptions {
+            format: doc.format,
+            division: 480,
+        };
+        assert_eq!(doc.identity_bytes(&options), Some(file.as_slice()));
+    }
+}
+
+#[test]
 fn smf_unsupported_inputs_are_typed_never_success() {
     // Format 2.
     let bytes = smf_file(2, 480, &[mtrk(&[ev(0, &eot())])]);
