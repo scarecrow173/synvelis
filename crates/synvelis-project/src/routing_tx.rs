@@ -619,16 +619,20 @@ struct Staging {
 
 impl Staging {
     fn bus(&self, reference: BusRef) -> Result<BusId, RoutingEditError> {
-        match reference {
-            BusRef::Existing(id) if self.project.routing.buses.contains_key(&id) => Ok(id),
-            BusRef::Existing(id) => Err(RoutingEditError::DanglingReference {
-                detail: format!("bus {id} does not exist"),
-            }),
+        let id = match reference {
+            BusRef::Existing(id) => id,
             BusRef::Temp(temp) => self.buses.get(&temp).copied().ok_or_else(|| {
                 RoutingEditError::UnresolvedReference {
                     detail: format!("temporary bus {temp:?} not declared by a prior edit"),
                 }
-            }),
+            })?,
+        };
+        if self.project.routing.buses.contains_key(&id) {
+            Ok(id)
+        } else {
+            Err(RoutingEditError::DanglingReference {
+                detail: format!("bus {id} does not exist"),
+            })
         }
     }
 
@@ -646,16 +650,20 @@ impl Staging {
     }
 
     fn send(&self, reference: SendRef) -> Result<SendId, RoutingEditError> {
-        match reference {
-            SendRef::Existing(id) if self.project.routing.sends.contains_key(&id) => Ok(id),
-            SendRef::Existing(id) => Err(RoutingEditError::DanglingReference {
-                detail: format!("send {id} does not exist"),
-            }),
+        let id = match reference {
+            SendRef::Existing(id) => id,
             SendRef::Temp(temp) => self.sends.get(&temp).copied().ok_or_else(|| {
                 RoutingEditError::UnresolvedReference {
                     detail: format!("temporary send {temp:?} not declared by a prior edit"),
                 }
-            }),
+            })?,
+        };
+        if self.project.routing.sends.contains_key(&id) {
+            Ok(id)
+        } else {
+            Err(RoutingEditError::DanglingReference {
+                detail: format!("send {id} does not exist"),
+            })
         }
     }
 
@@ -663,18 +671,20 @@ impl Staging {
         &self,
         reference: ConnectionRef,
     ) -> Result<RoutingConnectionId, RoutingEditError> {
-        match reference {
-            ConnectionRef::Existing(id) if self.project.routing.connections.contains_key(&id) => {
-                Ok(id)
-            }
-            ConnectionRef::Existing(id) => Err(RoutingEditError::DanglingReference {
-                detail: format!("connection {id} does not exist"),
-            }),
+        let id = match reference {
+            ConnectionRef::Existing(id) => id,
             ConnectionRef::Temp(temp) => self.connections.get(&temp).copied().ok_or_else(|| {
                 RoutingEditError::UnresolvedReference {
                     detail: format!("temporary connection {temp:?} not declared by a prior edit"),
                 }
-            }),
+            })?,
+        };
+        if self.project.routing.connections.contains_key(&id) {
+            Ok(id)
+        } else {
+            Err(RoutingEditError::DanglingReference {
+                detail: format!("connection {id} does not exist"),
+            })
         }
     }
 

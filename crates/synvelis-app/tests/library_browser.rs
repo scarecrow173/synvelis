@@ -1293,6 +1293,78 @@ fn switching_selection_revokes_only_the_preview_projection() {
 }
 
 #[test]
+fn whole_only_preview_uses_no_range_and_checks_consent_and_budget_before_open() {
+    use synvelis_workspace::{LibraryAction, LibraryBackend, LibraryViewModel};
+
+    const PREFIX: usize = 1024 * 1024;
+    for (size, consent, outcome) in [
+        (17, false, "ready"),
+        (PREFIX + 1, false, "consent-required"),
+        (PREFIX + 1, true, "ready"),
+        (64 * PREFIX + 1, true, "over-budget"),
+    ] {
+        let length = u64::try_from(size).unwrap();
+        let bytes = if outcome == "ready" {
+            vec![7; size]
+        } else {
+            vec![]
+        };
+        let provider = Arc::new(
+            FakeProvider::new(1, true, true, true).with_whole_preview("loc-a", length, bytes),
+        );
+        let registry = registry_with_arc(Arc::clone(&provider));
+        let principal = synvelis_library::PrincipalId::new("test").unwrap();
+        let mut model = LibraryViewModel::new(Arc::clone(&registry), principal.clone());
+        model.apply(
+            &LibraryAction::ProviderSelect {
+                provider: PROVIDER_TAG.into(),
+            },
+            None,
+            None,
+        );
+        model.apply(
+            &LibraryAction::PreviewFetch {
+                locator: "loc-a".into(),
+                allow_full_object: consent,
+            },
+            None,
+            None,
+        );
+        let sync = serde_json::to_value(&model.state().preview).unwrap();
+
+        let mut app = SynvelisApp::new(BackendReport::available("gpui", "test".to_owned()));
+        app.set_library_backend(LibraryBackend {
+            registry,
+            principal,
+            cache: None,
+        });
+        let view = open_view(&mut app);
+        let revision = app.workspace().session().revision();
+        select_and_browse(&mut app, &view);
+        action_json(
+            &mut app,
+            &view,
+            json!({"action": "preview.fetch", "locator": "loc-a", "allow_full_object": consent}),
+        );
+        let job = wait_job(&mut app, &preview_key(&view));
+        let projected = proj(&mut app, &view);
+        assert_eq!(projected["state"]["preview"], sync);
+        if outcome == "ready" {
+            assert_eq!(sync["state"], "ready");
+            assert_eq!(sync["byte_len"], length);
+            assert_eq!(job["terminal"]["byte_len"], length);
+            assert_eq!(provider.preview_calls(), 2);
+        } else {
+            assert_eq!(sync["plan"], outcome);
+            assert_eq!(job["terminal"]["plan"], outcome);
+            assert_eq!(provider.preview_calls(), 0);
+        }
+        assert_eq!(projected["state"]["import"]["state"], "idle");
+        assert_eq!(app.workspace().session().revision(), revision);
+    }
+}
+
+#[test]
 fn preview_fetch_job_cancels_cooperatively() {
     // `preview.cancel` raises the job's token — the gated reader
     // observes it mid-stream and the terminal lands as a typed

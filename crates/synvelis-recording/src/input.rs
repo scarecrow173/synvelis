@@ -682,8 +682,8 @@ struct StampState {
     next_first_frame: u64,
     /// 直前 callback の stamp tick（逆行検出用）。
     prev_stamp_ticks: u64,
-    /// 直前 callback の frame 数（stamp 進行量の期待値）。
-    prev_frames: u64,
+    /// Last trusted stamp to next block start, including frame-position blocks.
+    frames_since_stamp: u64,
 }
 
 /// stamp 経路で block 先頭の device input frame を解決する。
@@ -706,6 +706,15 @@ fn resolve_first_frame(
     state: &mut StampState,
 ) -> Result<u64, u32> {
     if let Some(position) = info.frame_position {
+        if state.seeded {
+            // Position wins; its accompanying timestamp is not needed or trusted.
+            // Keep the elapsed native frames for the next stamp-only callback.
+            state.frames_since_stamp = state
+                .frames_since_stamp
+                .checked_add(frames)
+                .ok_or(FAULT_ARITHMETIC)?;
+            state.next_first_frame = position.checked_add(frames).ok_or(FAULT_ARITHMETIC)?;
+        }
         return Ok(position);
     }
     let Some(placement) = placement else {
@@ -730,7 +739,7 @@ fn resolve_first_frame(
         state.seeded = true;
         state.next_first_frame = mapped_frame.checked_add(frames).ok_or(FAULT_ARITHMETIC)?;
         state.prev_stamp_ticks = stamp.ticks;
-        state.prev_frames = frames;
+        state.frames_since_stamp = frames;
         return Ok(mapped_frame);
     }
 
@@ -743,8 +752,8 @@ fn resolve_first_frame(
         .convert(placement.frame_base, Rounding::NearestEven)
         .map_err(|_| FAULT_ARITHMETIC)?
         .value();
-    let prev_frames = i64::try_from(state.prev_frames).map_err(|_| FAULT_ARITHMETIC)?;
-    if delta_frames.abs_diff(prev_frames) > STAMP_DELTA_TOLERANCE_FRAMES {
+    let elapsed = i64::try_from(state.frames_since_stamp).map_err(|_| FAULT_ARITHMETIC)?;
+    if delta_frames.abs_diff(elapsed) > STAMP_DELTA_TOLERANCE_FRAMES {
         return Err(FAULT_INPUT_DISCONTINUITY);
     }
     // 累積乖離（anchor からの絶対ドリフト）。配置は累積 count の
@@ -756,7 +765,7 @@ fn resolve_first_frame(
     let first = state.next_first_frame;
     state.next_first_frame = first.checked_add(frames).ok_or(FAULT_ARITHMETIC)?;
     state.prev_stamp_ticks = stamp.ticks;
-    state.prev_frames = frames;
+    state.frames_since_stamp = frames;
     Ok(first)
 }
 

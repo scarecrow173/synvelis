@@ -69,16 +69,25 @@ impl AuthoredTargets {
             .filter(|lane| !lane.regions.is_empty())
             .map(|lane| lane.target)
             .collect();
-        // A frozen project-owned internal parameter with only its base value
-        // cannot introduce sample transitions. Let the ordinary control graph
-        // apply its normalization/quantization when resolving assignment depth.
-        let assigned: BTreeSet<_> = enabled().map(|link| link.target).collect();
+        // A frozen project macro has no clock or events. A depth driven solely by
+        // such direct mappings is constant, just like its base. The ordinary graph
+        // still evaluates all transforms, gains, normalization and quantization.
+        let unproven_depths: BTreeSet<_> = enabled()
+            .filter(|link| {
+                link.depth_source.is_some()
+                    || !control.sources.get(&link.source).is_some_and(|source| {
+                        source.owner == ControlOwner::Project
+                            && matches!(source.kind, SourceKind::Macro { .. })
+                    })
+            })
+            .map(|link| link.target)
+            .collect();
         let frozen_depth = |id: ParameterTargetId| {
             control.targets.get(&id).is_some_and(|driver| {
                 driver.owner == ControlOwner::Project
                     && driver.time_scope == AutomationTimeScope::ProjectMusical
                     && driver.capability.is_none()
-                    && !assigned.contains(&id)
+                    && !unproven_depths.contains(&id)
                     && !animated.contains(&id)
             })
         };
