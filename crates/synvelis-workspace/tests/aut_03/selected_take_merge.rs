@@ -805,3 +805,84 @@ fn aut_f01_shared_or_overlapping_touch_deliveries_are_not_guessed() {
         assert_unchanged(&ws, &before, revision, builds);
     }
 }
+
+#[test]
+fn aut_f01_repeated_touch_applies_only_certified_intervals_as_one_edit() {
+    // Both runs share the first three complete gestures. A final gesture
+    // sharing an endpoint must invalidate the entire preview, not just itself.
+    for final_start in [5, 6] {
+        let mut ws = fresh_ws();
+        let (_, target) = add_track_target(&mut ws, "touch", 0.4);
+        let lane = add_automation_lane(&mut ws, target);
+        region(&mut ws, lane, (0, 8), Interpolation::Step, &[(0, 0.5)]);
+        ws.session_mut()
+            .control_with(|c, p| c.set_loop(p, Some((bp(0), bp(8)))))
+            .unwrap();
+        ws.session_mut()
+            .control_with(ControlSession::transport_play);
+        ws.session_mut()
+            .control_begin_automation_takes(AutomationTakeLimits::new(4, 1024).unwrap())
+            .unwrap();
+        let id = open_recording(&mut ws, target, lane, AutomationMode::Touch);
+        let touches = [
+            (0, 1, 0.0, 0.125),
+            (2, 3, 0.25, 0.375),
+            (4, 5, 0.625, 0.75),
+            (final_start, 7, 0.875, 1.0),
+        ];
+        for (start, end, x, y) in touches {
+            touch_span(&mut ws, target, start, end, x, y);
+        }
+        assert!(advance(&mut ws, 8).wrapped);
+        ws.session_mut().control_retain_automation_take(id).unwrap();
+        stop(&mut ws);
+        select(&mut ws, id);
+        let before = ws.session().project().clone();
+        let revision = ws.session().revision();
+        let builds = ws.session().engine().graph_builds();
+
+        let result = ws.session_mut().control_prepare_selected_automation_merge();
+        assert_unchanged(&ws, &before, revision, builds);
+        if final_start == 5 {
+            assert_eq!(result.unwrap_err(), Refusal::UnsupportedCoverage);
+            continue;
+        }
+        let ticket = result.unwrap();
+        assert_eq!(
+            ticket
+                .preview()
+                .writes
+                .iter()
+                .map(|w| (w.take, w.range.start(), w.point_count))
+                .collect::<Vec<_>>(),
+            [0, 2, 4, 6].map(|start| (id, bp(start), 2))
+        );
+        let receipt = ws
+            .session_mut()
+            .control_confirm_selected_automation_merge(&ticket)
+            .unwrap();
+        assert_eq!(receipt.revision.0, revision.0 + 1);
+        let after = ws.session().project().clone();
+        for (start, end, x, y) in touches {
+            for (at, expected) in [
+                (bp(start), x),
+                (bp(end), y),
+                (BeatPoint::new(2 * end + 1, 2).unwrap(), 0.5),
+            ] {
+                assert_eq!(
+                    evaluate_control(&after, target, at, None)
+                        .unwrap()
+                        .reference
+                        .to_bits(),
+                    expected.to_bits(),
+                    "at {at}"
+                );
+            }
+        }
+        assert_eq!(ws.session().engine().graph_builds(), builds + 1);
+        assert!(ws.session_mut().undo().unwrap());
+        assert_eq!(ws.session().project(), &before);
+        assert!(ws.session_mut().redo().unwrap());
+        assert_eq!(ws.session().project(), &after);
+    }
+}
