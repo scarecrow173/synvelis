@@ -1270,15 +1270,21 @@ const HOLD_CELL_1: u64 = 0x3fd3_56f9_4c0a_ce30;
 enum HoldDepth {
     Direct,
     Frozen,
+    FrozenMacro,
     Modulated,
+    Mixed,
 }
 
 impl HoldDepth {
     fn expected_cells(self) -> [u64; 2] {
         match self {
             Self::Direct => [HOLD_CELL_0, HOLD_CELL_1],
+            // Base 0.5 plus the frozen bipolar macro -0.25: exact quarter gain.
+            Self::FrozenMacro => [0x3fb4_50b3_9b93_839e, 0x3fb3_56f9_4c0a_ce30],
             // The base-only driver's normalized value is exactly one half.
-            Self::Frozen | Self::Modulated => [0x3fc4_50b3_9b93_839e, 0x3fc3_56f9_4c0a_ce30],
+            Self::Frozen | Self::Modulated | Self::Mixed => {
+                [0x3fc4_50b3_9b93_839e, 0x3fc3_56f9_4c0a_ce30]
+            }
         }
     }
 
@@ -1314,15 +1320,22 @@ impl HoldDepth {
             .find(|target| target.owner == ControlOwner::Project && target.name == "Hold depth")
             .unwrap()
             .id;
-        if matches!(self, Self::Modulated) {
+        let mut kinds = Vec::new();
+        if matches!(self, Self::Modulated | Self::Mixed) {
+            kinds.push(SourceKind::StepSeq {
+                values: vec![0.0, 0.25],
+                step: BeatPoint::new(1, 48_000).unwrap(),
+            });
+        }
+        if matches!(self, Self::FrozenMacro | Self::Mixed) {
+            kinds.push(SourceKind::Macro { value: -0.25 });
+        }
+        for kind in kinds {
             apply(
                 controller,
                 ProjectOp::AddModulationSource {
                     owner: ControlOwner::Project,
-                    kind: SourceKind::StepSeq {
-                        values: vec![0.0, 0.25],
-                        step: BeatPoint::new(1, 48_000).unwrap(),
-                    },
+                    kind,
                 },
             );
             let source = *controller
@@ -1520,6 +1533,11 @@ fn standard_export_uses_frozen_project_depth_without_changing_hold_boundaries() 
     verify_authored_hold("authored-hold-frozen-depth", HoldDepth::Frozen);
 }
 
+#[test]
+fn standard_export_renders_frozen_macro_depth_at_the_unchanged_hold_boundaries() {
+    verify_authored_hold("authored-hold-macro-depth", HoldDepth::FrozenMacro);
+}
+
 fn verify_authored_hold(case: &str, depth: HoldDepth) {
     let root = Scratch::new(case);
     let (snapshot, request, probe, mut host) = setup_authored_hold(&root.0, false, depth);
@@ -1616,9 +1634,14 @@ fn standard_export_refuses_stale_attestation_and_missing_parameter_snapshot_with
 
 #[test]
 fn standard_export_rejects_moving_hold_depth_before_processing_or_publication() {
-    let root = Scratch::new("authored-hold-moving-depth");
-    let (snapshot, mut request, probe, mut host) =
-        setup_authored_hold(&root.0, false, HoldDepth::Modulated);
+    reject_changing_hold_depth("authored-hold-moving-depth", HoldDepth::Modulated);
+    // A later constant mapping cannot mask another moving input to the same depth.
+    reject_changing_hold_depth("authored-hold-mixed-depth", HoldDepth::Mixed);
+}
+
+fn reject_changing_hold_depth(case: &str, depth: HoldDepth) {
+    let root = Scratch::new(case);
+    let (snapshot, mut request, probe, mut host) = setup_authored_hold(&root.0, false, depth);
     request.replace_existing = true;
     fs::write(&request.destination, b"previous destination").unwrap();
     let outcome = export_with_host(
