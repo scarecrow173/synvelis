@@ -284,6 +284,52 @@ pub struct SmfDocument {
     pub provenance: Option<SmfSourceProvenance>,
 }
 
+// A channel/key FIFO belongs to exactly one source track. Use the same
+// pair identity for playable-note projection and wire ordering.
+#[derive(Default)]
+struct NotePairing(BTreeMap<(u8, u8), VecDeque<Onset>>);
+
+struct Onset {
+    ordinal: usize,
+    tick: MidiTick,
+    channel: u8,
+    key: u8,
+    velocity: u8,
+}
+
+impl NotePairing {
+    fn observe(&mut self, ordinal: usize, event: &SmfEvent) -> Option<Onset> {
+        match event.kind {
+            SmfEventKind::NoteOn {
+                channel,
+                key,
+                velocity,
+            } => {
+                self.0.entry((channel, key)).or_default().push_back(Onset {
+                    ordinal,
+                    tick: event.tick,
+                    channel,
+                    key,
+                    velocity,
+                });
+                None
+            }
+            SmfEventKind::NoteOff { channel, key, .. } => self
+                .0
+                .get_mut(&(channel, key))
+                .and_then(VecDeque::pop_front),
+            _ => None,
+        }
+    }
+
+    fn unclosed(&self) -> Option<(u8, u8)> {
+        self.0
+            .iter()
+            .find(|(_, queue)| !queue.is_empty())
+            .map(|(&key, _)| key)
+    }
+}
+
 impl SmfDocument {
     /// Enforces the document's structural contract: division in the
     /// SMF PPQN range, per-track non-decreasing ticks, and every
@@ -378,53 +424,34 @@ impl SmfDocument {
         mut visit: impl FnMut(SmfNoteSpec, SmfNoteOccurrence, usize),
     ) -> Result<(), Error> {
         for (track_idx, track) in self.tracks.iter().enumerate() {
-            // (channel, key) → FIFO of (tick, velocity, original ordinal).
-            type PendingOnset = (MidiTick, u8, usize);
-            let mut pending: BTreeMap<(u8, u8), VecDeque<PendingOnset>> = BTreeMap::new();
+            let mut pending = NotePairing::default();
             for (ordinal, event) in track.events.iter().enumerate() {
-                match event.kind {
-                    SmfEventKind::NoteOn {
-                        channel,
-                        key,
-                        velocity,
-                    } => {
-                        pending
-                            .entry((channel, key))
-                            .or_default()
-                            .push_back((event.tick, velocity, ordinal));
-                    }
-                    SmfEventKind::NoteOff { channel, key, .. } => {
-                        if let Some(on) = pending
-                            .get_mut(&(channel, key))
-                            .and_then(VecDeque::pop_front)
-                        {
-                            let len = event.tick.value() - on.0.value();
-                            if len > 0 {
-                                visit(
-                                    SmfNoteSpec {
-                                        channel,
-                                        key,
-                                        velocity: on.1,
-                                        start: on.0,
-                                        len: midi_tick(len).map_err(|e| {
-                                            Error::Validation(format!(
-                                                "smf note length {len} unrepresentable: {e}"
-                                            ))
-                                        })?,
-                                    },
-                                    SmfNoteOccurrence {
-                                        track: track_idx,
-                                        ordinal: on.2,
-                                    },
-                                    ordinal,
-                                );
-                            }
-                        }
-                    }
-                    _ => {}
+                let Some(on) = pending.observe(ordinal, event) else {
+                    continue;
+                };
+                let len = event.tick.value() - on.tick.value();
+                if len > 0 {
+                    visit(
+                        SmfNoteSpec {
+                            channel: on.channel,
+                            key: on.key,
+                            velocity: on.velocity,
+                            start: on.tick,
+                            len: midi_tick(len).map_err(|e| {
+                                Error::Validation(format!(
+                                    "smf note length {len} unrepresentable: {e}"
+                                ))
+                            })?,
+                        },
+                        SmfNoteOccurrence {
+                            track: track_idx,
+                            ordinal: on.ordinal,
+                        },
+                        ordinal,
+                    );
                 }
             }
-            if let Some(((channel, key), _)) = pending.iter().find(|(_, q)| !q.is_empty()) {
+            if let Some((channel, key)) = pending.unclosed() {
                 return Err(Error::Validation(format!(
                     "smf track ends with unclosed note on channel {channel} key {key}"
                 )));
@@ -1197,6 +1224,18 @@ struct EmitItem {
     track: u16,
     /// Origin sequence within the track (stable tiebreak).
     seq: u32,
+    /// Both members of an originally zero-duration FIFO pair retain wire order.
+    zero_pair: bool,
+}
+
+impl EmitItem {
+    fn rank(&self) -> u8 {
+        if self.zero_pair {
+            5
+        } else {
+            emit_rank(&self.kind)
+        }
+    }
 }
 
 /// Deterministic same-tick ordering: meta/sysex establish context,
@@ -1214,8 +1253,9 @@ fn emit_rank(kind: &SmfEventKind) -> u8 {
         | SmfEventKind::ProgramChange { .. }
         | SmfEventKind::ChannelAftertouch { .. }
         | SmfEventKind::PitchBend { .. } => 4,
-        SmfEventKind::NoteOn { .. } => 5,
-        SmfEventKind::EndOfTrack => 6,
+        // Rank 5 is reserved for complete zero-duration pairs, before retriggers.
+        SmfEventKind::NoteOn { .. } => 6,
+        SmfEventKind::EndOfTrack => 7,
     }
 }
 
@@ -1368,16 +1408,7 @@ pub fn export_smf(
         if let Some(file) = identity_export(doc, *options) {
             return Ok(file);
         }
-        for (ti, track) in doc.tracks.iter().enumerate() {
-            for (si, event) in track.events.iter().enumerate() {
-                items.push(EmitItem {
-                    tick: event.tick.value(),
-                    kind: event.kind.clone(),
-                    track: u16::try_from(ti).unwrap_or(u16::MAX),
-                    seq: u32::try_from(si).unwrap_or(u32::MAX),
-                });
-            }
-        }
+        append_document_events(doc, &mut items);
         doc.division
     } else {
         if source.division.ticks_per_quarter() > 0x7FFF {
@@ -1415,6 +1446,7 @@ pub fn export_smf(
                 },
                 track: 0,
                 seq: 0,
+                zero_pair: false,
             });
             items.push(EmitItem {
                 tick: end.value(),
@@ -1425,6 +1457,7 @@ pub fn export_smf(
                 },
                 track: 0,
                 seq: 1,
+                zero_pair: false,
             });
         }
         source.division.ticks_per_quarter()
@@ -1451,6 +1484,30 @@ pub fn export_smf(
         doc.and_then(|d| d.provenance.as_ref()),
     )?;
     Ok(SmfFile { bytes, report })
+}
+
+// Annotate each track before division conversion so rounding cannot
+// misclassify a positive note as a source zero-duration pair.
+fn append_document_events(doc: &SmfDocument, items: &mut Vec<EmitItem>) {
+    for (ti, track) in doc.tracks.iter().enumerate() {
+        let start = items.len();
+        let mut pending = NotePairing::default();
+        for (si, event) in track.events.iter().enumerate() {
+            let zero_on = pending
+                .observe(si, event)
+                .filter(|on| on.tick == event.tick);
+            if let Some(on) = &zero_on {
+                items[start + on.ordinal].zero_pair = true;
+            }
+            items.push(EmitItem {
+                zero_pair: zero_on.is_some(),
+                tick: event.tick.value(),
+                kind: event.kind.clone(),
+                track: u16::try_from(ti).unwrap_or(u16::MAX),
+                seq: u32::try_from(si).unwrap_or(u32::MAX),
+            });
+        }
+    }
 }
 
 /// Issue #1007 byte-identity fast path: returns the captured source
@@ -1494,12 +1551,7 @@ fn shape_tracks(
                 .filter(|c| !matches!(c.kind, SmfEventKind::EndOfTrack))
                 .collect();
             merged.sort_by(|a, b| {
-                (a.tick, emit_rank(&a.kind), a.track, a.seq).cmp(&(
-                    b.tick,
-                    emit_rank(&b.kind),
-                    b.track,
-                    b.seq,
-                ))
+                (a.tick, a.rank(), a.track, a.seq).cmp(&(b.tick, b.rank(), b.track, b.seq))
             });
             let mut track: Vec<(i64, SmfEventKind)> =
                 merged.into_iter().map(|c| (c.tick, c.kind)).collect();
@@ -1514,12 +1566,7 @@ fn shape_tracks(
                 // deterministically.
                 let mut items = converted;
                 items.sort_by(|a, b| {
-                    (a.track, a.tick, emit_rank(&a.kind), a.seq).cmp(&(
-                        b.track,
-                        b.tick,
-                        emit_rank(&b.kind),
-                        b.seq,
-                    ))
+                    (a.track, a.tick, a.rank(), a.seq).cmp(&(b.track, b.tick, b.rank(), b.seq))
                 });
                 let mut iter = items.into_iter().peekable();
                 for ti in 0..n {
