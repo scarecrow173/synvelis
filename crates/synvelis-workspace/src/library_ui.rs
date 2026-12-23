@@ -1509,7 +1509,7 @@ impl LibraryViewModel {
             }
             _ => {}
         }
-        let range = preview_range(size);
+        let range = preview_range(size, caps.range_read.is_supported());
         match provider.open_preview(&asset, range, &cx) {
             Ok(pinned) => self.read_preview(pinned, size, allow_full_object),
             Err(e) => {
@@ -2378,8 +2378,13 @@ const FULL_OBJECT_CONSENT_BYTES: u64 = 64 * 1024 * 1024;
 /// `FullDownload` behind the consent gate; beyond the hard budget is
 /// `OverBudget`.
 fn classify_preview(size: Option<u64>, range_read: bool) -> PreviewPlan {
+    let budget = if range_read {
+        PREVIEW_HARD_BUDGET
+    } else {
+        FULL_OBJECT_CONSENT_BYTES
+    };
     match size {
-        Some(n) if n > PREVIEW_HARD_BUDGET => PreviewPlan::OverBudget { bytes: n },
+        Some(n) if n > budget => PreviewPlan::OverBudget { bytes: n },
         Some(n) if range_read || n <= PREVIEW_CAP => PreviewPlan::Bounded { bytes: n },
         Some(_) => PreviewPlan::FullDownload { bytes: size },
         None => PreviewPlan::FullDownload { bytes: None },
@@ -2403,7 +2408,10 @@ fn plan_bytes(plan: &PreviewPlan) -> Option<u64> {
     }
 }
 
-fn preview_range(size: Option<u64>) -> Option<synvelis_library::ByteRange> {
+fn preview_range(size: Option<u64>, range_read: bool) -> Option<synvelis_library::ByteRange> {
+    if !range_read {
+        return None;
+    }
     size.map(|n| synvelis_library::ByteRange {
         offset: 0,
         len: n.min(PREVIEW_CAP),
@@ -4310,7 +4318,7 @@ fn run_preview_job(
         }
         _ => {}
     }
-    let range = preview_range(size);
+    let range = preview_range(size, caps.range_read.is_supported());
     let mut pinned = match provider.open_preview(&asset, range, cx) {
         Ok(p) => p,
         Err(e) => {

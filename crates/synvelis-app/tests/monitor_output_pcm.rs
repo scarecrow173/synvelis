@@ -91,21 +91,7 @@ fn app_count_in_and_playback_use_only_the_negotiated_monitor_pcm() {
     ));
     app.op_monitoring_session(&json!({"action":"stop"}))
         .unwrap();
-    let mut output = app
-        .install_monitor_output(
-            clock,
-            MonitorRtNodeConfig {
-                format: AudioFormat {
-                    sample_rate: SampleRate::new(48_000).unwrap(),
-                    layout: ChannelLayout::Stereo,
-                    sample_format: SampleFormat::F32,
-                },
-                max_block_frames: FRAMES,
-                ramp_frames: 0,
-                control_capacity: 4,
-            },
-        )
-        .unwrap();
+    let mut output = install_click_output(&mut app, clock);
     let revision = app.workspace().session().revision();
     start(&mut app);
 
@@ -161,6 +147,66 @@ fn app_count_in_and_playback_use_only_the_negotiated_monitor_pcm() {
     assert_eq!(app.workspace().session().revision(), revision);
     assert_retired_callback_silences_pending_tile(&mut app, clock, &mut output, &master, &capture);
     assert_active_metronome_does_not_change_real_master_wav();
+    assert_count_in_join_preserves_only_a_continuous_monitor_pulse();
+}
+
+fn install_click_output(app: &mut SynvelisApp, clock: ClockEpochId) -> MonitorOutputCallback {
+    app.install_monitor_output(
+        clock,
+        MonitorRtNodeConfig {
+            format: AudioFormat {
+                sample_rate: SampleRate::new(48_000).unwrap(),
+                layout: ChannelLayout::Stereo,
+                sample_format: SampleFormat::F32,
+            },
+            max_block_frames: FRAMES,
+            ramp_frames: 0,
+            control_capacity: 4,
+        },
+    )
+    .unwrap()
+}
+
+fn assert_count_in_join_preserves_only_a_continuous_monitor_pulse() {
+    for (play_from, audible_frames) in [(1, FRAMES), (2, 25)] {
+        let (mut app, clock) = fixture();
+        let mut output = install_click_output(&mut app, clock);
+        app.op_monitoring_session(&json!({
+            "action":"start", "transport_start":play_from, "stop":960, "sample_rate":48000,
+            "count_in_start":0, "count_in_end":1, "metronome":true,
+        }))
+        .unwrap();
+        app.op_monitoring_transport(&json!({"action":"play"}))
+            .unwrap();
+        assert!(
+            app.queue_monitor_output(clock, 0, route(0))
+                .unwrap()
+                .cue_queued
+        );
+        let master = [[0.25; FRAMES], [-0.125; FRAMES]];
+        let input = [[0.75; FRAMES], [-0.5; FRAMES]];
+        let (mut left, mut right) = ([0.0; FRAMES], [0.0; FRAMES]);
+        output
+            .process(
+                &[&master[0], &master[1]],
+                &[&input[0], &input[1]],
+                &mut [&mut left, &mut right],
+            )
+            .unwrap();
+        for frame in 0..FRAMES {
+            // First accented beat: 128 samples of linear decay, period 12.
+            let amplitude = f32::from(u8::try_from(FRAMES - frame).unwrap()) / 1024.0;
+            let expected_pulse = if frame >= audible_frames {
+                0.0
+            } else if frame % 12 < 6 {
+                amplitude
+            } else {
+                -amplitude
+            };
+            assert_eq!(left[frame].to_bits(), (0.25 + expected_pulse).to_bits());
+            assert_eq!(right[frame].to_bits(), (-0.125 + expected_pulse).to_bits());
+        }
+    }
 }
 
 fn assert_on_beat_pause_retracts_only_click(
