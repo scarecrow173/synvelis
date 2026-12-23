@@ -492,13 +492,20 @@ fn preview_range_honored_206() {
             .body(b"wor".to_vec())
     }));
     let p = provider(&server);
+    let mut bounded = cx();
+    bounded.limits.max_bytes = 3;
     let mut pr = p
         .open_preview(
             &aref(provider_id(), "/a.wav"),
             Some(ByteRange { offset: 6, len: 3 }),
-            &cx(),
+            &bounded,
         )
         .expect("preview");
+    assert_eq!(pr.claims.expected_size, Some(3));
+    assert!(matches!(
+        pr.claims.verification,
+        VerificationPolicy::Unverified
+    ));
     let mut body = Vec::new();
     pr.reader.read_to_end(&mut body).expect("read");
     assert_eq!(body, b"wor");
@@ -529,6 +536,39 @@ fn preview_range_ignored_falls_back_to_client_skip() {
 }
 
 #[test]
+fn preview_without_server_ranges_counts_discarded_and_delivered_bytes_together() {
+    let server = MockServer::start(Arc::new(|req| {
+        if req.method == "PROPFIND" {
+            return propfind_response("/a.wav", &[("/a.wav", &file_props(11, None))]);
+        }
+        assert_eq!(req.header("range"), Some("bytes=6-8"));
+        MockResponse::new(200)
+            .header("content-length", "11")
+            .body(b"hello world".to_vec())
+    }));
+    let p = provider(&server);
+    let asset = aref(provider_id(), "/a.wav");
+    let open = |budget| {
+        let mut bounded = cx();
+        bounded.limits.max_bytes = budget;
+        p.open_preview(&asset, Some(ByteRange { offset: 6, len: 3 }), &bounded)
+    };
+    let mut exact = open(9).unwrap();
+    let mut body = Vec::new();
+    exact.reader.read_to_end(&mut body).unwrap();
+    assert_eq!(body, b"wor");
+    assert_eq!(
+        open(3).expect_err("cannot discard six bytes").kind(),
+        ProviderErrorKind::BudgetExceeded
+    );
+
+    let mut short = open(8).unwrap();
+    assert!(short.reader.read_to_end(&mut Vec::new()).is_err());
+    let error = short.completion.take().unwrap().unwrap_err();
+    assert_eq!(error.kind(), ProviderErrorKind::BudgetExceeded);
+}
+
+#[test]
 fn preview_416_yields_empty_read() {
     let server = MockServer::start(Arc::new(|req| {
         if req.method == "PROPFIND" {
@@ -537,6 +577,8 @@ fn preview_416_yields_empty_read() {
         416.into()
     }));
     let p = provider(&server);
+    let mut bounded = cx();
+    bounded.limits.max_bytes = 3;
     let mut pr = p
         .open_preview(
             &aref(provider_id(), "/a.wav"),
@@ -544,7 +586,7 @@ fn preview_416_yields_empty_read() {
                 offset: 100,
                 len: 5,
             }),
-            &cx(),
+            &bounded,
         )
         .expect("preview");
     let mut body = Vec::new();
