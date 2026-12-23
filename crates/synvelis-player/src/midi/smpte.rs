@@ -6,18 +6,20 @@ use std::{collections::BTreeMap, fmt, num::NonZeroU32};
 
 use ruviform_media_core::{MidiEvent, MidiKind, MidiValue};
 use synvelis_project::{
-    ClipId, MidiControllerKind, Project,
+    ClipId, Project,
     smf::{
         native_import::{SmpteSmfClip, SmpteSmfSourceError},
         native_preview::{EventKind, NativeSmfError},
     },
 };
 
-use super::{MidiCompileError, chase_kind, note_key, voice_event};
+use super::{MidiCompileError, note_key, voice_event};
+mod control;
+
 use crate::{DispatchError, ParamDispatch};
 
-/// The only authored MIDI 1.0 controllers in the finite absolute transport:
-/// channel volume (7) and pan (10). Neither changes the note ledger.
+/// The continuous controllers that do not change note lifetime: volume and pan.
+/// Sustain (CC64) is checked separately because it can outlive a key release.
 pub const SMPTE_TRANSPORT_CONTROL_CHANGES: [u8; 2] = [7, 10];
 
 /// A source record the selected finite transport cannot faithfully execute.
@@ -25,11 +27,11 @@ pub const SMPTE_TRANSPORT_CONTROL_CHANGES: [u8; 2] = [7, 10];
 pub enum NoteRefusal {
     /// Disallowed channel messages, routing meta, `SysEx` or unknown records.
     UnsupportedMessage,
-    /// A second onset of the same channel/key precedes its release.
+    /// A second onset precedes key release or the end of a pedal-held voice.
     OverlappingOn,
     /// No matching active channel/key.
     UnmatchedOff,
-    /// The selected note has no release before EOT.
+    /// The selected note or sustain pedal has no release before EOT.
     Unreleased,
     /// The selected output grid erases the entire note.
     CollapsedDuration,
@@ -96,15 +98,13 @@ pub fn compile_smpte_note_clip(
     compile_smpte_clip(project, id, read_back, rate, EventScope::Notes)
 }
 
-/// Compile one authenticated absolute clip's notes, CC7/CC10 and 14-bit pitch bends.
-/// Authored controller order is native order, just like note order. The
-/// existing node chases the most recent authored controller value before a
-/// discontinuity; values exactly on its new frame belong to normal playback.
-/// Pitch-bend re-entry is ordered by the transport node before its generated
-/// attacks. Only an authored value establishes the channel's starting pitch;
-/// without one the prior instrument state is unknown, not implicitly centered.
-/// This does not seed values before the first authored CC, reset controllers
-/// on Stop or provide sustain/channel-mode/other MIDI state emulation.
+/// Compile an authenticated absolute clip's ordered MIDI 1.0 channel voice events.
+/// Notes, volume/pan, sustain (64), bend, channel/key pressure and standalone
+/// Program Change use the existing instrument transport. Bank Select and other
+/// unsupported controls reject the entire clip, without rewriting its source.
+/// A same-key attack during pedal-held release cannot identify a unique voice;
+/// an unclosed pedal cannot establish a safe clip boundary. Both are refused.
+/// No history implies no manufactured program, pressure, controller, or pitch.
 /// A complete, correctly paired note is still required.
 ///
 /// # Errors
@@ -157,6 +157,7 @@ fn compile_smpte_clip(
     let frames = plan.frame_events(rate).map_err(E::Frame)?;
     let mut sounding = BTreeMap::new();
     let mut events = Vec::new();
+    let mut pedals = control::Pedals::default();
     let mut has_note = false;
     for event in frames {
         let record = event.native;
@@ -171,30 +172,15 @@ fn compile_smpte_clip(
                 status: s @ 0x80..=0x9f,
                 data: [key, velocity],
             } => (s, *key, *velocity),
-            EventKind::Channel {
-                status: s @ 0xb0..=0xbf,
-                data: [number, value],
-            } if matches!(scope, EventScope::Transport)
-                && SMPTE_TRANSPORT_CONTROL_CHANGES.contains(number) =>
-            {
-                let kind = chase_kind(MidiControllerKind::Cc(*number), i32::from(*value))
-                    .map_err(E::Wire)?;
+            EventKind::Channel { status, data } if matches!(scope, EventScope::Transport) => {
+                let channel = status & 15;
+                let kind = control::lower(status, data)
+                    .map_err(E::Wire)?
+                    .ok_or_else(|| refuse(NoteRefusal::UnsupportedMessage))?;
+                pedals.controller(channel, kind, (record.track, record.ordinal));
                 events.push((
                     event.position.frame,
-                    voice_event(s & 15, kind).map_err(E::Wire)?,
-                ));
-                continue;
-            }
-            EventKind::Channel {
-                status: s @ 0xe0..=0xef,
-                data: [lsb, msb],
-            } if matches!(scope, EventScope::Transport) => {
-                // SMF preserves both data bytes and their little-endian MIDI order.
-                let raw = i32::from(*lsb) | (i32::from(*msb) << 7);
-                let kind = chase_kind(MidiControllerKind::PitchBend, raw).map_err(E::Wire)?;
-                events.push((
-                    event.position.frame,
-                    voice_event(s & 15, kind).map_err(E::Wire)?,
+                    voice_event(channel, kind).map_err(E::Wire)?,
                 ));
                 continue;
             }
@@ -206,6 +192,9 @@ fn compile_smpte_clip(
         let frame = event.position.frame;
         let kind = if status >= 0x90 && velocity != 0 {
             has_note = true;
+            if pedals.retains(channel, key) {
+                return Err(refuse(NoteRefusal::OverlappingOn));
+            }
             if sounding
                 .insert((channel, key), (frame, record.track, record.ordinal))
                 .is_some()
@@ -220,6 +209,7 @@ fn compile_smpte_clip(
             let (start, _, _) = sounding
                 .remove(&(channel, key))
                 .ok_or_else(|| refuse(NoteRefusal::UnmatchedOff))?;
+            pedals.key_up(channel, key);
             if start == frame {
                 return Err(refuse(NoteRefusal::CollapsedDuration));
             }
@@ -231,6 +221,13 @@ fn compile_smpte_clip(
         events.push((frame, voice_event(channel, kind).map_err(E::Wire)?));
     }
     if let Some((_, track, ordinal)) = sounding.values().next().copied() {
+        return Err(E::Record {
+            track,
+            ordinal,
+            reason: NoteRefusal::Unreleased,
+        });
+    }
+    if let Some((track, ordinal)) = pedals.unclosed() {
         return Err(E::Record {
             track,
             ordinal,

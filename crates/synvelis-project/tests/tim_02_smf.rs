@@ -1055,6 +1055,58 @@ fn options(format: SmfFormat, division: u32) -> SmfExportOptions {
 }
 
 #[test]
+fn canonical_format1_writes_one_terminal_marker_at_each_tracks_own_end() {
+    // The lossless reader retains all source events, even if an EOT
+    // precedes authored notes. A strict recipient stops on the FIRST EOT.
+    let input = smf_file(
+        1,
+        480,
+        &[
+            mtrk(&[
+                ev(3, &eot()),
+                ev(2, &note_on(0, 60, 64)),
+                ev(2, &note_off(0, 60, 32)),
+                ev(4, &eot()),
+                ev(0, &eot()),
+            ]),
+            mtrk(&[ev(4, &eot()), ev(3, &eot())]),
+            mtrk(&[ev(1, &eot()), ev(2, &cc(2, 7, 48))]),
+            mtrk(&[]),
+        ],
+    );
+    let mut c = controller();
+    let (_, source) = import_doc(&mut c, &input);
+    let identity = export_smf(c.live(), &source, &options(SmfFormat::Format1, 480)).unwrap();
+    assert_eq!(
+        identity.bytes, input,
+        "same settings must preserve original bytes"
+    );
+
+    // Deliberately require canonical conversion rather than identity replay.
+    // Compare entire wire chunks with hand-calculated bytes (no reparse with
+    // Synvelis's own reader). At 960 PPQN the four track ends are 22,14,6,0.
+    let converted = export_smf(c.live(), &source, &options(SmfFormat::Format1, 960)).unwrap();
+    assert_eq!(
+        converted.bytes,
+        smf_file(
+            1,
+            960,
+            &[
+                raw_mtrk(&[10, 0x90, 60, 64, 4, 0x80, 60, 32, 8, 0xff, 0x2f, 0]),
+                raw_mtrk(&[14, 0xff, 0x2f, 0]),
+                raw_mtrk(&[6, 0xb2, 7, 48, 0, 0xff, 0x2f, 0]),
+                raw_mtrk(&[0, 0xff, 0x2f, 0]),
+            ]
+        )
+    );
+    // Report conversion of source events, not the count of regenerated EOTs.
+    assert_eq!(
+        (converted.report.event_count, converted.report.exact_count),
+        (9, 9)
+    );
+}
+
+#[test]
 fn smf_canonical_export_limits_each_delta_not_the_absolute_track_time() {
     // Two legal deltas reach an absolute time above the wire limit. Change
     // the format to force serialization rather than the raw identity path.
