@@ -1520,6 +1520,11 @@ pub fn apply_variant_diff_view_local(
 }
 
 fn select_pair(state: &mut VariantDiffViewState, target: &VariantDiffTarget) {
+    // Rows are indices into one ordered comparison, not object identities.
+    // Do not carry an old field selection onto a different pair or revision.
+    if state.target.as_ref().is_some_and(|old| old != target) {
+        state.selected_row = None;
+    }
     let changing_set = state
         .target
         .as_ref()

@@ -111,6 +111,10 @@ const STEPS: &[MigrationStep] = &[
         from: 23,
         migrate: migrate_v23_smf_clip_velocities,
     },
+    MigrationStep {
+        from: 24,
+        migrate: migrate_v24_solo_policy,
+    },
 ];
 
 /// Runs the ordered ladder from `version` to [`SCHEMA_VERSION`].
@@ -645,5 +649,13 @@ fn migrate_v23_smf_clip_velocities(project: Project) -> Result<Project, Error> {
             "SMF clip note velocity edits require schema v24".into(),
         ));
     }
+    Ok(project)
+}
+
+// New projects opt in at construction; loading an earlier snapshot never
+// changes the audible result of the user's saved mix.
+#[allow(clippy::unnecessary_wraps)] // uniform migration registry signature
+fn migrate_v24_solo_policy(mut project: Project) -> Result<Project, Error> {
+    project.routing.solo_policy = crate::routing::SoloRoutingPolicy::LegacyStripSet;
     Ok(project)
 }

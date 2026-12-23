@@ -760,6 +760,8 @@ pub struct LibraryViewModel {
     /// The Inspector pin is evidence for an explicit locator, not for
     /// whichever entry happens to be selected. Provider changes clear it.
     pin_locator: Option<String>,
+    /// Complete fetch evidence behind the displayed pin, never reconstructed from UI text.
+    displayed_pin: Option<PinnedAssetRef>,
     /// Cooperative cancel for an in-flight preview fetch.
     preview_cancel: synvelis_library::CancellationToken,
     /// The pinned ref + intent of the last import attempt, kept so
@@ -789,6 +791,7 @@ impl LibraryViewModel {
             preview_asset: None,
             preview_epoch: None,
             pin_locator: None,
+            displayed_pin: None,
             preview_cancel: synvelis_library::CancellationToken::new(),
             pending_import: None,
             credentials: None,
@@ -1079,6 +1082,7 @@ impl LibraryViewModel {
                 self.state.selected_locator = None;
                 self.state.stat = None;
                 self.pin_locator = None;
+                self.displayed_pin = None;
                 self.state.pin = PinUiState::Idle;
                 self.reset_preview();
                 self.state.drag = DragUiState::Idle;
@@ -1311,6 +1315,7 @@ impl LibraryViewModel {
         if self.asset_for(locator).is_ok() {
             if self.pin_locator.as_deref() != Some(locator) {
                 self.pin_locator = None;
+                self.displayed_pin = None;
                 self.state.pin = PinUiState::Idle;
             }
             if self.preview_asset.as_ref().map(|a| a.locator.as_str()) != Some(locator) {
@@ -1355,6 +1360,7 @@ impl LibraryViewModel {
             return;
         };
         self.pin_locator = Some(locator.to_string());
+        self.displayed_pin = None;
         let caps = provider.capabilities(Some(&asset));
         if !caps.pin.is_supported() {
             self.state.pin = PinUiState::Unsupported {
@@ -1371,6 +1377,7 @@ impl LibraryViewModel {
                     proof_revision: pin_proof_revision(&pin),
                     expected_size: pin.expected_size,
                 };
+                self.displayed_pin = Some(pin);
             }
             Err(e) => {
                 if e.kind() == ProviderErrorKind::UnsupportedCapability {
@@ -1385,6 +1392,24 @@ impl LibraryViewModel {
                 }
             }
         }
+    }
+
+    // An explicit pin names the version the operator saw. Without one,
+    // an explicit submit still pins its own target exactly once.
+    fn pin_for_submit(
+        &self,
+        provider: &dyn AssetProvider,
+        asset: &RemoteAssetRef,
+        cx: &ProviderContext,
+    ) -> Result<PinnedAssetRef, ProviderError> {
+        if let Some(pin) = self
+            .displayed_pin
+            .as_ref()
+            .filter(|pin| pin.asset == *asset)
+        {
+            return Ok(pin.clone());
+        }
+        provider.pin(asset, cx)
     }
 
     fn preview_plan(&mut self, locator: &str, allow_full_object: bool) {
@@ -1636,7 +1661,7 @@ impl LibraryViewModel {
             return;
         };
         let cx = self.context();
-        let pin = match provider.pin(&asset, &cx) {
+        let pin = match self.pin_for_submit(provider.as_ref(), &asset, &cx) {
             Ok(p) => p,
             Err(e) => {
                 self.state.import = ImportUiState::Failed {
@@ -2101,13 +2126,15 @@ impl LibraryViewModel {
         let asset = self.asset_for(locator)?;
         let provider = self.provider()?;
         let cx = self.context();
-        let pin = provider.pin(&asset, &cx).map_err(|e| {
-            self.state.import = ImportUiState::Failed {
-                reason: kind_tag(e.kind()),
-                detail: e.detail().to_string(),
-            };
-            self.fail_provider(&e);
-        })?;
+        let pin = self
+            .pin_for_submit(provider.as_ref(), &asset, &cx)
+            .map_err(|e| {
+                self.state.import = ImportUiState::Failed {
+                    reason: kind_tag(e.kind()),
+                    detail: e.detail().to_string(),
+                };
+                self.fail_provider(&e);
+            })?;
         if !allow_full_object
             && pin
                 .expected_size
