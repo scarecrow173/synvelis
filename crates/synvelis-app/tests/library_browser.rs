@@ -998,6 +998,68 @@ fn import_submit_dedups_in_flight() {
 }
 
 #[test]
+fn overlapping_imports_keep_the_latest_intents_card_and_both_job_receipts() {
+    for (tag, cancelled, committed) in [("old-cancel", 41, 42), ("new-cancel", 42, 41)] {
+        let gate = Gate::new();
+        let (mut app, dir) = app_with_import_gate(
+            tag,
+            gate.clone(),
+            vec![FakeProvider::new(1, true, true, true)],
+        );
+        let view = open_view(&mut app);
+        select_and_browse(&mut app, &view);
+        let before = app.workspace().session().revision();
+        for id in [41, 42] {
+            let ack = action_json(
+                &mut app,
+                &view,
+                json!({"action":"import.submit", "import_id":id, "locator":"loc-a",
+                    "allow_full_object":true}),
+            );
+            assert_eq!(ack["queued"], true);
+            wait_stage(&mut app, &import_key(id), "materializing");
+        }
+        let key = import_key(42);
+        assert_eq!(proj(&mut app, &view)["state"]["import"]["job_key"], key);
+
+        let ack = action_json(
+            &mut app,
+            &view,
+            json!({"action":"import.cancel", "import_id":cancelled}),
+        );
+        assert_eq!(ack["status"], "cancel-requested");
+        let stopped = wait_job(&mut app, &import_key(cancelled));
+        assert_eq!(stopped["terminal"]["kind"], "cancelled");
+        assert_eq!(app.workspace().session().revision(), before);
+        let middle = proj(&mut app, &view);
+        gate.open();
+        let card = &middle["state"]["import"];
+        if cancelled == 41 {
+            assert_eq!(card["state"], "in-flight");
+            assert_eq!(card["job_key"], key);
+        } else {
+            assert_eq!(card["state"], "cancelled");
+        }
+
+        let done = wait_job(&mut app, &import_key(committed));
+        assert_eq!(done["terminal"]["kind"], "committed-live");
+        assert_eq!(app.workspace().session().revision().0, before.0 + 1);
+        let card = &proj(&mut app, &view)["state"]["import"];
+        if committed == 42 {
+            assert_eq!(card["state"], "committed-live");
+            assert_eq!(card["import_id"], done["import_id"]);
+        } else {
+            assert_eq!(card["state"], "cancelled");
+        }
+        assert_eq!(
+            job(&mut app, &import_key(cancelled)).unwrap()["terminal"],
+            stopped["terminal"]
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+#[test]
 fn import_cancel_mid_flight_then_retry_recovers() {
     // The gate parks the job inside `publish` — `import.cancel` raises
     // the job's cooperative token, the publisher's `check_interrupts`
