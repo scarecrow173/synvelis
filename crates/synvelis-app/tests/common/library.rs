@@ -72,6 +72,7 @@ pub struct FakeProvider {
     search_calls: AtomicU64,
     pin_calls: AtomicU64,
     open_pinned_calls: AtomicU64,
+    preview_calls: AtomicU64,
     browse_error: Mutex<Option<ProviderErrorKind>>,
     search_error: Mutex<Option<ProviderErrorKind>>,
 }
@@ -129,6 +130,7 @@ impl FakeProvider {
             search_calls: AtomicU64::new(0),
             pin_calls: AtomicU64::new(0),
             open_pinned_calls: AtomicU64::new(0),
+            preview_calls: AtomicU64::new(0),
             browse_error: Mutex::new(None),
             search_error: Mutex::new(None),
         }
@@ -140,6 +142,32 @@ impl FakeProvider {
     pub fn with_asset_bytes(mut self, bytes: &[u8]) -> Self {
         self.asset_bytes = bytes.to_vec();
         self
+    }
+
+    pub fn with_whole_preview(mut self, locator: &str, size: u64, bytes: Vec<u8>) -> Self {
+        self.caps.range_read = Capability::Unsupported {
+            reason: synvelis_library::UnsupportedReason::NotSupportedByBackend,
+        };
+        self.preview_bytes = bytes;
+        let mut facts = EntryFacts::all_unknown();
+        facts.byte_len = AssetObservation::observed(size, ObservationOrigin::Provider);
+        self.stats.get_mut().unwrap().push((
+            locator.to_string(),
+            AssetStat {
+                asset: RemoteAssetRef {
+                    provider: self.id,
+                    locator: OpaqueLocator::new(locator).unwrap(),
+                },
+                availability: Availability::Available,
+                facts,
+                provenance: vec![],
+            },
+        ));
+        self
+    }
+
+    pub fn preview_calls(&self) -> u64 {
+        self.preview_calls.load(Ordering::SeqCst)
     }
 
     pub fn with_preview_for(mut self, locator: &str, bytes: &[u8]) -> Self {
@@ -356,9 +384,16 @@ impl AssetProvider for FakeProvider {
     fn open_preview(
         &self,
         asset: &RemoteAssetRef,
-        _range: Option<synvelis_library::ByteRange>,
+        range: Option<synvelis_library::ByteRange>,
         cx: &ProviderContext,
     ) -> Result<PinnedRead, ProviderError> {
+        self.preview_calls.fetch_add(1, Ordering::SeqCst);
+        if range.is_some() && !self.caps.range_read.is_supported() {
+            return Err(ProviderError::unsupported(
+                "byte range",
+                "whole-object provider",
+            ));
+        }
         if !self.preview_supported {
             return Err(ProviderError::unsupported("open_preview", "fake"));
         }
@@ -384,11 +419,8 @@ impl AssetProvider for FakeProvider {
                 completion: FetchCompletion::new(slot),
             });
         }
-        let (tx, rx) = std::sync::mpsc::channel();
-        tx.send(bytes).unwrap();
-        drop(tx);
         Ok(PinnedRead {
-            reader: Box::new(ChanReader(rx)),
+            reader: Box::new(std::io::Cursor::new(bytes)),
             claims: FetchClaims {
                 object_identity: ObjectIdentity::new("prev:test").unwrap(),
                 expected_size: None,

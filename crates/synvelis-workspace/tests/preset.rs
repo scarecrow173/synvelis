@@ -554,3 +554,91 @@ fn restore_with_no_advertised_displays_does_not_invent_a_primary_hint() {
             .is_none()
     );
 }
+
+#[test]
+fn legacy_split_recall_prunes_only_panes_without_any_surviving_view() {
+    use ruviform_ui::dock::{Axis, DockNode, DockTarget};
+    use synvelis_workspace::PresetDock;
+
+    let mut source = fresh_ws();
+    let win = source.create_window("legacy", 1100, 700).unwrap();
+    let ids = [ViewType::Arrangement, ViewType::Mixer, ViewType::Inspector].map(|kind| {
+        source
+            .spawn_view(kind, "saved", DockTarget::Window(win))
+            .unwrap()
+    });
+    let mut original = source.capture().unwrap();
+    let tabs = |i: usize| DockNode::tabs(vec![ids[i]], 0).unwrap();
+    // H(A, V(B,C)). Check loss of either child, both nested children,
+    // the outer first child, and the entire tree. Fresh slot ids follow
+    // surviving ViewRecords, not the old stable ids.
+    original.layout.windows[0].tree = Some(
+        DockNode::split(
+            Axis::Horizontal,
+            0.7,
+            vec![
+                tabs(0),
+                DockNode::split(Axis::Vertical, 0.3, vec![tabs(1), tabs(2)]).unwrap(),
+            ],
+        )
+        .unwrap(),
+    );
+    let slot = |id| PresetDock::Tabs {
+        views: vec![id],
+        active: 0,
+    };
+    let pair = |axis, ratio| PresetDock::Split {
+        axis,
+        ratio,
+        children: vec![slot(1), slot(2)],
+    };
+    for (missing, expected) in [
+        (0b100_u8, pair(Axis::Horizontal, 0.7)),
+        (0b010, pair(Axis::Horizontal, 0.7)),
+        (0b001, pair(Axis::Vertical, 0.3)),
+        (0b110, slot(1)),
+        (
+            0b111,
+            PresetDock::Tabs {
+                views: vec![],
+                active: 0,
+            },
+        ),
+    ] {
+        let mut snap = original.clone();
+        snap.views.retain(|v| {
+            let i = ids.iter().position(|id| id.get() == v.id).unwrap();
+            missing & (1 << i) == 0
+        });
+        let preset = WorkspacePreset::from_json(&snap.to_json().unwrap()).unwrap();
+        assert_eq!(preset.windows[0].dock, expected);
+        let mut restored = fresh_ws();
+        let report = restored
+            .apply_preset(&preset, &monitors(&restored))
+            .unwrap();
+        assert_eq!(report.windows.len(), 1);
+        let after = restored.capture().unwrap();
+        let roundtrip = WorkspacePreset::from_snapshot(&after, "r".into(), "r".into());
+        assert_eq!(roundtrip.windows[0].dock, expected);
+        assert_eq!(
+            after.views.iter().map(|v| v.kind).collect::<Vec<_>>(),
+            snap.views.iter().map(|v| v.kind).collect::<Vec<_>>(),
+        );
+    }
+
+    // Damaged split metadata must not be hidden when a child is missing.
+    let mut corrupt = original;
+    corrupt.views.retain(|v| v.id != ids[0].get());
+    let Some(DockNode::Split { ratio, .. }) = &mut corrupt.layout.windows[0].tree else {
+        panic!("expected split");
+    };
+    *ratio = 1.5;
+    let preset = WorkspacePreset::from_json(&corrupt.to_json().unwrap()).unwrap();
+    let mut target = fresh_ws();
+    let before = target.capture().unwrap().to_json().unwrap();
+    assert!(matches!(
+        target.apply_preset(&preset, &monitors(&target)),
+        Err(WorkspaceError::Preset(_))
+    ));
+    assert_eq!(target.capture().unwrap().to_json().unwrap(), before);
+}
