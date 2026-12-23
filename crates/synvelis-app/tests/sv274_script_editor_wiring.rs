@@ -127,8 +127,12 @@ impl Fixture {
     }
 
     fn open(&mut self) -> (String, WindowId) {
+        self.open_source(SOURCE, 4)
+    }
+
+    fn open_source(&mut self, source: &str, cursor: usize) -> (String, WindowId) {
         let open = self.op(VISUAL_OP, json!({
-            "action": "open", "name": "fixture", "language": "luau", "text": SOURCE, "cursor": 4,
+            "action": "open", "name": "fixture", "language": "luau", "text": source, "cursor": cursor,
         })).unwrap();
         let view = open["view_id"].as_str().unwrap().to_owned();
         let (window, instance) = {
@@ -427,6 +431,65 @@ fn absent_authority_is_visible_and_analyze_does_not_succeed() {
         .unwrap_err();
     assert_eq!(error.code, codes::UNAVAILABLE);
     assert_eq!(error.details.unwrap()["status"], "unavailable");
+}
+
+#[test]
+fn failed_reanalysis_removes_the_mounted_selection_and_rejects_the_old_row() {
+    use synvelis_automation::analyzer::{AnalyzerRegistry, LuauPortAnalyzer};
+
+    let mut registry = AnalyzerRegistry::new();
+    registry
+        .register(Box::new(LuauPortAnalyzer::new()))
+        .unwrap();
+    let attempts = Cell::new(0);
+    let authority = authority(move |request| {
+        let attempt = attempts.get() + 1;
+        attempts.set(attempt);
+        if attempt == 2 {
+            Err(AnalyzerError::Unavailable)
+        } else {
+            registry.analyze_described(request)
+        }
+    });
+    let mut fixture = Fixture::new(Some(authority));
+    let source = "synvelisPlay";
+    let (view, window) = fixture.open_source(source, source.len());
+    fixture.press(window, "svscript.editor.analyze").unwrap();
+    let key = ComponentKey("svscript.completions.table".to_owned());
+    fixture
+        .command(window, |host| {
+            host.select_row(host.generation(), &key, 0).unwrap();
+        })
+        .unwrap();
+    let detail = "svscript.editor.completion-detail";
+    assert!(fixture.label(window, detail).contains(source));
+
+    let failure = fixture
+        .press(window, "svscript.editor.analyze")
+        .unwrap_err();
+    assert_eq!(failure.code, codes::UNAVAILABLE);
+    assert_eq!(fixture.label(window, detail), "no selection");
+    assert!(matches!(
+        fixture.component(window, &key.0),
+        Some(ComponentSpec::Table(table)) if table.rows.is_empty()
+    ));
+    let rejected = fixture
+        .op(
+            ACTION_OP,
+            json!({
+                "view_id": view, "target": "svscript.completions",
+                "action": "select", "params": { "row": 0 },
+            }),
+        )
+        .unwrap_err();
+    assert_eq!(rejected.code, codes::INVALID_PARAMS);
+
+    fixture.press(window, "svscript.editor.analyze").unwrap();
+    assert_eq!(fixture.label(window, detail), "no selection");
+    assert!(matches!(
+        fixture.component(window, &key.0),
+        Some(ComponentSpec::Table(table)) if !table.rows.is_empty()
+    ));
 }
 
 #[test]

@@ -16,7 +16,11 @@ pub(super) fn exercise(probe: &FixtureProbe, runner: &OsStr) {
     exercise_environment(probe, runner, range.clone());
     exercise_without_consent(probe, runner, range.clone());
     for budget in [27, 28] {
-        exercise_budget(probe, runner, range.clone(), budget);
+        exercise_budget::<256, 512, 100, 128>(probe, runner, range.clone(), budget);
+    }
+    let short = certified_range_probe::qualify_w100(probe, runner);
+    for budget in [9, 10] {
+        exercise_budget::<100, 100, 40, 50>(probe, runner, short.clone(), budget);
     }
 }
 
@@ -101,7 +105,7 @@ fn exercise_environment(probe: &FixtureProbe, runner: &OsStr, range: CertifiedPr
     );
 }
 
-fn product(
+fn product<const W: usize>(
     probe: &FixtureProbe,
     runner: &OsStr,
     range: CertifiedProcessRange,
@@ -109,7 +113,7 @@ fn product(
 ) -> (SynvelisApp, StatefulRoutingComposition, ProcessorId, u64) {
     let instrument = descriptor_named(probe, TEST_INSTRUMENT);
     let label = budget.map_or_else(|| "no-consent".to_owned(), |n| format!("budget-{n}"));
-    let root = scratch(&format!("{}-qualified-range-{label}", probe.format));
+    let root = scratch(&format!("{}-qualified-range-W{W}-{label}", probe.format));
     fs::create_dir_all(root.join("media")).unwrap();
     let mut app = SynvelisApp::new(BackendReport::available(
         "gpui",
@@ -120,7 +124,7 @@ fn product(
     declaration.consent = budget.map(DegradedConsent::grant);
     let composition = compose_routing_engine_with_certified_process_ranges(
         &mut app,
-        session_config_with_block_frames(root.join("media"), 256),
+        session_config_with_block_frames(root.join("media"), W),
         Vec::new(),
         vec![ProductOutOfProcessPlugin {
             spec: OutOfProcessSpec::new(instrument, runner.to_owned()),
@@ -141,8 +145,8 @@ fn product(
         .unwrap();
     let (generation, _) =
         activate_generation_paced(composition.engine(), "qualified process range activation");
-    // L1's latency uses the activation maximum (2 x 512), not the callback size.
-    run_blocks(composition.engine(), 6, 256);
+    // Six whole callbacks cover the two-block activation-maximum lookahead of both measured geometries.
+    run_blocks(composition.engine(), 6, W);
     let _ = composition.engine().control_drain_observations();
     (app, composition, processor, generation)
 }
@@ -237,7 +241,7 @@ fn assert_group_receipts(
     }
 }
 
-fn expect_unchanged_callbacks(
+fn expect_unchanged_callbacks<const W: usize>(
     physical: &[(u64, u32, ProcessOutcomeProvenance)],
     next: u64,
     blocks: usize,
@@ -245,8 +249,8 @@ fn expect_unchanged_callbacks(
     let expected: Vec<_> = (0..blocks)
         .map(|index| {
             (
-                next + u64::try_from(index * 256).unwrap(),
-                256,
+                next + u64::try_from(index * W).unwrap(),
+                u32::try_from(W).unwrap(),
                 ProcessOutcomeProvenance::Observed,
             )
         })
@@ -260,7 +264,7 @@ fn expect_unchanged_callbacks(
 // Consent governs moving the transport request, not the ability to use the
 // measured geometry. Use the same live processor before and after the refusal.
 fn exercise_without_consent(probe: &FixtureProbe, runner: &OsStr, range: CertifiedProcessRange) {
-    let (app, composition, processor, generation) = product(probe, runner, range, None);
+    let (app, composition, processor, generation) = product::<256>(probe, runner, range, None);
     let engine = composition.engine();
     let project = app.workspace().session().project();
     let before = drain(&app, &composition, processor, generation);
@@ -289,7 +293,7 @@ fn exercise_without_consent(probe: &FixtureProbe, runner: &OsStr, range: Certifi
     assert!(receipts.iter().all(|r| r.correlation.is_none()));
     assert!(groups.is_empty(), "unexpected scheduled group: {groups:?}");
     let physical = drain(&app, &composition, processor, generation);
-    expect_unchanged_callbacks(&physical, next, blocks);
+    expect_unchanged_callbacks::<256>(&physical, next, blocks);
 
     let exact = engine
         .control_apply_transport_scheduled(project, processor, &request(128))
@@ -328,13 +332,13 @@ fn exercise_without_consent(probe: &FixtureProbe, runner: &OsStr, range: Certifi
     );
 }
 
-fn exercise_budget(
+fn exercise_budget<const W: usize, const MAX: usize, const B: u32, const SPLIT: u32>(
     probe: &FixtureProbe,
     runner: &OsStr,
     range: CertifiedProcessRange,
     budget: u32,
 ) {
-    let (app, c, processor, generation) = product(probe, runner, range, Some(budget));
+    let (app, c, processor, generation) = product::<W>(probe, runner, range, Some(budget));
     let e = c.engine();
     let project = app.workspace().session().project();
     let (at, len, _) = *drain(&app, &c, processor, generation)
@@ -342,21 +346,21 @@ fn exercise_budget(
         .expect("report for the preceding callback");
     let next = at + u64::from(len);
     let delta = 288;
-    let request = scheduled_request(8 * i64::from(PROJECT_PPQN) - delta, 100);
+    let request = scheduled_request(8 * i64::from(PROJECT_PPQN) - delta, B);
     let result = e.control_apply_transport_scheduled(project, processor, &request);
-    let click = independent_click_frame(delta, BASE_BPM_MILLI, 512, 128);
-    let blocks = click / 256 + 2;
+    let click = independent_click_frame(delta, BASE_BPM_MILLI, MAX, SPLIT);
+    let blocks = click / W + 2;
+    let shift = SPLIT.checked_sub(B).unwrap();
+    assert_eq!(2 * usize::try_from(SPLIT).unwrap(), W);
     let start = match (budget, result) {
         (
-            27,
+            n,
             Err(TransportApplicationError::Boundary(BoundaryStageError::Session(
-                BoundarySessionError::Evaluate(ProcessBoundaryError::DeferralExceeded {
-                    boundary: 100,
-                }),
+                BoundarySessionError::Evaluate(ProcessBoundaryError::DeferralExceeded { boundary }),
             ))),
-        ) => {
-            let report = run_blocks(e, blocks, 256);
-            expect_stereo_extent(&report, blocks * 256);
+        ) if n + 1 == shift && boundary == B => {
+            let report = run_blocks(e, blocks, W);
+            expect_stereo_extent(&report, blocks * W);
             assert_eq!(click_positions(&report), [] as [usize; 0]);
             let (receipts, scheduled) = collect_cycles(e);
             assert!(
@@ -368,22 +372,24 @@ fn exercise_budget(
                 "partial scheduled work: {scheduled:?}"
             );
             let physical = drain(&app, &c, processor, generation);
-            expect_unchanged_callbacks(&physical, next, blocks);
+            expect_unchanged_callbacks::<W>(&physical, next, blocks);
             next
         }
-        (28, Ok(staged)) => {
+        (n, Ok(staged)) if n == shift => {
             assert_eq!(staged.generation, generation);
             assert_eq!(staged.call_start.frame(), next);
             assert_eq!(staged.plan.precision, TimingPrecision::DegradedWithConsent);
-            assert_eq!(staged.plan.boundaries, [128]);
+            assert_eq!(staged.plan.boundaries, [SPLIT]);
             assert!(
-                matches!(staged.plan.degradations.as_slice(),[d] if d.requested==100&&d.applied==128)
+                matches!(staged.plan.degradations.as_slice(),[d] if d.requested==B&&d.applied==SPLIT)
             );
-            let report = run_blocks(e, blocks, 256);
-            expect_stereo_extent(&report, blocks * 256);
+            let report = run_blocks(e, blocks, W);
+            expect_stereo_extent(&report, blocks * W);
             let physical: Vec<_> = drain(&app, &c, processor, generation)
                 .into_iter()
-                .filter(|&(s, n, _)| s < next + 256 && s + u64::from(n) > next)
+                .filter(|&(s, n, _)| {
+                    s < next + u64::try_from(W).unwrap() && s + u64::from(n) > next
+                })
                 .collect();
             let (receipts, groups) = collect_cycles(e);
             assert_eq!(
@@ -394,8 +400,12 @@ fn exercise_budget(
             assert_eq!(
                 physical,
                 [
-                    (next, 128, ProcessOutcomeProvenance::Observed),
-                    (next + 128, 128, ProcessOutcomeProvenance::Observed)
+                    (next, SPLIT, ProcessOutcomeProvenance::Observed),
+                    (
+                        next + u64::from(SPLIT),
+                        SPLIT,
+                        ProcessOutcomeProvenance::Observed
+                    )
                 ]
             );
             assert!(
@@ -405,22 +415,26 @@ fn exercise_budget(
                 ),
                 "expected one atomic accepted group: {groups:?}"
             );
-            assert_group_receipts(&staged, &receipts, next, 100, 128);
+            assert_group_receipts(&staged, &receipts, next, u64::from(B), u64::from(SPLIT));
             next
         }
         (b, other) => panic!("unexpected budget {b} outcome {other:?}"),
     };
     reject_stale(&app, &c, processor, generation);
     println!(
-        "SV127_CERTIFIED_RANGE format={} budget={budget} start={start} W=256 B=100 physical={} outcome={} pcm_frames_per_channel={} generation={generation} stale_rejected=true",
+        "SV127_CERTIFIED_RANGE format={} budget={budget} start={start} W={W} B={B} physical={} outcome={} pcm_frames_per_channel={} generation={generation} stale_rejected=true",
         probe.format,
-        if budget == 27 { "256" } else { "128+128" },
-        if budget == 27 {
-            "refused"
+        if budget < shift {
+            W.to_string()
         } else {
-            "degraded_at_128"
+            format!("{SPLIT}+{SPLIT}")
         },
-        blocks * 256
+        if budget < shift {
+            "refused".to_owned()
+        } else {
+            format!("degraded_at_{SPLIT}")
+        },
+        blocks * W
     );
 }
 
