@@ -159,11 +159,11 @@ fn native_findings_disappear_on_port_loss_and_return_on_reattach() {
             .any(|row| row.label.starts_with("synvelis"))
     );
     assert_eq!(doc.analyze(None), Err(AnalyzerError::Unavailable));
-    let unavailable = doc.view();
-    assert_eq!(unavailable.status, ScriptAnalyzerStatus::Unavailable);
-    assert!(unavailable.completions.is_empty());
-    assert_eq!(unavailable.api, before.api);
-    assert_eq!(unavailable.definitions, before.definitions);
+    let mut unavailable = before.clone();
+    unavailable.status = ScriptAnalyzerStatus::Unavailable;
+    unavailable.completions.clear();
+    unavailable.diagnostics.clear();
+    assert_eq!(doc.view(), unavailable);
     doc.analyze(Some(&authority)).unwrap();
     assert_eq!(doc.view(), before);
 }
