@@ -243,7 +243,7 @@ fn same_clock_domain_two_streams_capture_together() {
     }
     assert!(!session.fault().is_faulted());
     for (writer, (channel, seed)) in writers.iter().zip([(0, SEED), (1, 99)]) {
-        assert!(!writer.log.is_empty());
+        assert_ne!(writer.log.as_slice(), []);
         assert!(
             writer
                 .log
