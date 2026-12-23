@@ -989,7 +989,12 @@ fn apply(gain: f32, sample: f32) -> f32 {
 /// `-0.0 + 0.0` が `+0.0` になる IEEE 加算を避け、passthrough の
 /// bit 一致を保つ。crossfade 区間だけ加算する。
 #[inline]
-fn mix(playback_gain: f32, playback_sample: f32, input_gain: f32, input_sample: f32) -> f32 {
+pub(super) fn mix(
+    playback_gain: f32,
+    playback_sample: f32,
+    input_gain: f32,
+    input_sample: f32,
+) -> f32 {
     if gain_is_one(playback_gain) && gain_is_zero(input_gain) {
         playback_sample
     } else if gain_is_one(input_gain) && gain_is_zero(playback_gain) {
