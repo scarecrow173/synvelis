@@ -318,7 +318,15 @@ fn exact_target<'a>(
     {
         return Err(E::SelectionMismatch);
     }
-    let instance = verified(&live.instance).ok_or(E::SelectionMismatch)?;
+    // A scan can identify a class or binary shared by many simultaneously
+    // loaded copies, but it cannot identify this active host handle.
+    let ProvenanceField::Value {
+        value: instance,
+        authority: ProvenanceAuthority::HostObserved,
+    } = &live.instance
+    else {
+        return Err(E::SelectionMismatch);
+    };
     let component = component_class(registered.descriptor.id).ok_or(E::InvalidSelection)?;
     Ok((expected, component, instance))
 }
