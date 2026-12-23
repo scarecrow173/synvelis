@@ -226,7 +226,7 @@ pub enum InputBindError {
     UnsupportedSampleFormat,
     /// PCM/work queue 容量の算術オーバーフロー。
     CapacityOverflow,
-    /// open 後の `stream.format()` が要求 config と不一致。
+    /// open 後の format が要求 config と異なる、または session の録音 rate が不一致。
     FormatMismatch,
     /// clock domain が `UNKNOWN`（`same_clock_domain` が常に false）。
     ClockDomainUnknown,
@@ -254,9 +254,7 @@ impl core::fmt::Display for InputBindError {
                 f.write_str("input adapter requires SampleFormat::F32")
             }
             Self::CapacityOverflow => f.write_str("input adapter capacity overflow"),
-            Self::FormatMismatch => {
-                f.write_str("opened stream format does not match the requested config")
-            }
+            Self::FormatMismatch => f.write_str("input format does not match the recording pass"),
             Self::ClockDomainUnknown => f.write_str("input stream clock domain is UNKNOWN"),
             Self::ClockDomainMismatch => {
                 f.write_str("input stream clock domain differs from the session's first stream")
@@ -990,7 +988,7 @@ fn feed_tap(
 /// 同一 clock domain を強制する複数入力 stream の集合。
 ///
 /// 先頭 stream の `clock_domain()` を基準とし、`add` で追加する stream は
-/// `same_clock_domain` が真の場合のみ受理する（不一致・UNKNOWN は
+/// 同じ sample rate かつ `same_clock_domain` が真の場合のみ受理する（domain 不一致・UNKNOWN は
 /// `ClockDomainMismatch` で拒否。受理判定は open 済みの生値に対して
 /// `same_clock_domain` を呼ぶ）。
 pub struct InputSession {
@@ -1027,7 +1025,7 @@ impl InputSession {
     /// drop（未 start のため副作用なし）して `ClockDomainMismatch` を返す。
     ///
     /// # Errors
-    /// `InputAdapter::open` の失敗、または clock domain 不一致。
+    /// `InputAdapter::open` の失敗、clock domain 不一致、または session rate 不一致。
     pub fn add(
         &mut self,
         device: &dyn Device,
@@ -1060,6 +1058,11 @@ impl InputSession {
             // open 済み stream は drop で停止（未 start）。engine/writer
             // endpoint は WriterEnds 未返却のまま drop される。
             return Err(InputBindError::ClockDomainMismatch);
+        }
+        // The capture plan, gate and staging writer share a frame axis.
+        // A clock domain identifies the time source, not the frames per second.
+        if opened.adapter.opened_format.sample_rate != first.opened_format.sample_rate {
+            return Err(InputBindError::FormatMismatch);
         }
         let writer_ends = opened.writer_ends;
         self.adapters.push(opened.adapter);

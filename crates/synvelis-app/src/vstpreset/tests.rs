@@ -163,18 +163,7 @@ fn explicit_linux_export_checks_both_layouts_and_never_replaces() {
         CaptureObservation, PluginStateExternalDependencyEvidence, StateCaptureQuality,
     };
 
-    struct Scratch(PathBuf);
-    impl Drop for Scratch {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
-
-    let scratch = Scratch(
-        synvelis_test_support::test_tmp_dir()
-            .join(format!("sv1065-preset-export-{}", std::process::id())),
-    );
-    std::fs::create_dir(&scratch.0).unwrap();
+    let scratch = Scratch::new("preset-export");
     let parent = PublishParent::open_selected(&scratch.0).unwrap();
     let class = PresetClassId([3; 16]);
     for (layout, control, name) in [
@@ -227,5 +216,136 @@ fn explicit_linux_export_checks_both_layouts_and_never_replaces() {
             Err(Vst3PresetExportError::Publish(_))
         ));
         assert_eq!(std::fs::read(&path).unwrap(), bytes);
+    }
+}
+
+#[cfg(target_os = "linux")]
+struct Scratch(PathBuf);
+
+#[cfg(target_os = "linux")]
+impl Scratch {
+    fn new(case: &str) -> Self {
+        let path = synvelis_test_support::test_tmp_dir()
+            .join(format!("sv1065-{case}-{}", std::process::id()));
+        std::fs::create_dir(&path).unwrap();
+        Self(path)
+    }
+}
+
+#[cfg(target_os = "linux")]
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+const EXPECTED_PRODUCT_LIMIT: usize = 16 * 1024 * 1024;
+
+// Independently construct canonical on-disk bytes as well as the expected RF
+// length-framed state. Do not use either conversion under test for the oracle.
+fn boundary_fixture(layout: PresetLayout, total: usize) -> (Vec<u8>, Vec<u8>) {
+    let controller: &[u8] = match layout {
+        PresetLayout::Single => b"",
+        PresetLayout::Distributed => b"separate-controller",
+        _ => panic!("unhandled fixture topology"),
+    };
+    let entries = if controller.is_empty() { 1_i32 } else { 2 };
+    let directory = total - 8 - usize::try_from(entries).unwrap() * 20;
+    let component_len = directory - 48 - controller.len();
+    let mut bytes = Vec::with_capacity(total);
+    bytes.extend_from_slice(b"VST3");
+    bytes.extend_from_slice(&1_i32.to_le_bytes());
+    bytes.extend_from_slice(b"37373737373737373737373737373737");
+    bytes.extend_from_slice(&i64::try_from(directory).unwrap().to_le_bytes());
+    bytes.resize(48 + component_len, 0x5b);
+    bytes[48] = 0x31;
+    bytes[47 + component_len] = 0xc7;
+    bytes.extend_from_slice(controller);
+    assert_eq!(bytes.len(), directory);
+    bytes.extend_from_slice(b"List");
+    bytes.extend_from_slice(&entries.to_le_bytes());
+    bytes.extend_from_slice(b"Comp");
+    bytes.extend_from_slice(&48_i64.to_le_bytes());
+    bytes.extend_from_slice(&i64::try_from(component_len).unwrap().to_le_bytes());
+    if !controller.is_empty() {
+        bytes.extend_from_slice(b"Cont");
+        bytes.extend_from_slice(&i64::try_from(48 + component_len).unwrap().to_le_bytes());
+        bytes.extend_from_slice(&i64::try_from(controller.len()).unwrap().to_le_bytes());
+    }
+    assert_eq!(bytes.len(), total);
+    let mut state = Vec::with_capacity(component_len + controller.len() + 8);
+    state.extend_from_slice(&u32::try_from(component_len).unwrap().to_le_bytes());
+    state.extend_from_slice(&bytes[48..48 + component_len]);
+    state.extend_from_slice(&u32::try_from(controller.len()).unwrap().to_le_bytes());
+    state.extend_from_slice(controller);
+    (bytes, state)
+}
+
+#[test]
+fn valid_preset_preview_enforces_the_inclusive_file_limit_not_the_state_size() {
+    let class = PresetClassId([0x37; 16]);
+    for layout in [PresetLayout::Single, PresetLayout::Distributed] {
+        for extra in [0, 1] {
+            let (file, state) = boundary_fixture(layout, EXPECTED_PRODUCT_LIMIT + extra);
+            // A genuinely valid SDK file on BOTH sides of the *product* limit,
+            // not random invalid input which would be refused anyway.
+            assert!(decode_v1(&file, class, layout).unwrap() == state);
+            assert!(state.len() < EXPECTED_PRODUCT_LIMIT);
+            let inspected = inspect_input(file.as_slice(), class, layout);
+            if extra == 0 {
+                assert_eq!(inspected.unwrap(), (sha256_hex(&file), sha256_hex(&state)));
+            } else {
+                assert!(matches!(inspected, Err(Vst3PresetPreviewError::TooLarge)));
+            }
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn explicit_preset_export_at_file_limit_and_one_over_preserves_the_destination() {
+    use synvelis_project::{
+        CaptureObservation, PluginStateExternalDependencyEvidence, StateCaptureQuality,
+    };
+    let dir = Scratch::new("preset-boundary");
+    let parent = PublishParent::open_selected(&dir.0).unwrap();
+    let class = PresetClassId([0x37; 16]);
+    for (layout, name) in [
+        (PresetLayout::Single, "single"),
+        (PresetLayout::Distributed, "distributed"),
+    ] {
+        let leaf = OsStr::new(name);
+        let make_capture = |blob| PluginStateCapture {
+            blob,
+            achieved: StateCaptureQuality::Quiescent,
+            observation: CaptureObservation {
+                stable_boundary: true,
+                processing: false,
+            },
+            external_dependencies: PluginStateExternalDependencyEvidence::Unknown,
+            detail: None,
+        };
+        let (expected, state) = boundary_fixture(layout, EXPECTED_PRODUCT_LIMIT);
+        let (_, digest) =
+            publish_captured_preset(&parent, leaf, &make_capture(state), class, layout, || true)
+                .unwrap();
+        assert_eq!(digest, sha256_hex(&expected));
+        assert!(std::fs::read(dir.0.join(name)).unwrap() == expected);
+        let (too_large, state) = boundary_fixture(layout, EXPECTED_PRODUCT_LIMIT + 1);
+        assert!(decode_v1(&too_large, class, layout).unwrap() == state);
+        drop(too_large);
+        let capture = make_capture(state);
+        let before = std::fs::read_dir(&dir.0).unwrap().count();
+        for destination in [leaf, OsStr::new("never-created")] {
+            assert!(matches!(
+                publish_captured_preset(&parent, destination, &capture, class, layout, || panic!(
+                    "oversized output reached publication"
+                )),
+                Err(Vst3PresetExportError::TooLarge)
+            ));
+        }
+        assert_eq!(std::fs::read_dir(&dir.0).unwrap().count(), before);
+        assert!(!dir.0.join("never-created").exists());
+        assert!(std::fs::read(dir.0.join(name)).unwrap() == expected);
     }
 }
