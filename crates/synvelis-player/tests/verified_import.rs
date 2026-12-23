@@ -704,6 +704,8 @@ fn crc32_fold_source_still_resolves() {
 #[path = "../../synvelis-library/tests/common/webdav_fixture.rs"]
 mod webdav_fixture;
 
+const OFFLINE_REPLAY_ROOT: &str = "SYNVELIS_VERIFIED_IMPORT_TEST_REPLAY_ROOT";
+
 fn webdav_import_chain(replaced: bool) {
     use sha2::{Digest, Sha256};
     use std::sync::Arc;
@@ -781,17 +783,49 @@ fn webdav_import_chain(replaced: bool) {
     } else {
         let result = result.unwrap();
         assert_eq!(result.media.digest, format!("sha256:{expected:x}"));
-        let source_id = result.import.commit.source_id;
-        let mut store = DirectoryBundleStore::create(root.join("bundle")).unwrap();
-        c.save(&mut store).unwrap();
-        let mut reloaded = controller();
-        reloaded.load(&store).unwrap();
         assert_eq!(
-            reloaded.live().sources[&source_id].state,
+            c.live().sources[&result.import.commit.source_id].state,
             SourceState::Verified
         );
-        let pcm = play(reloaded.live(), &root.join("media"), source_id);
-        assert!(pcm.iter().all(|p| p.len() == 1536));
+        let mut store = DirectoryBundleStore::create(root.join("bundle")).unwrap();
+        c.save(&mut store).unwrap();
+        drop(store);
+        drop(c);
+
+        // Relocate only the saved project and its verified media; neither the
+        // original path nor an import journal should supply playback bytes.
+        let offline = root.join("offline");
+        fs::create_dir(&offline).unwrap();
+        for name in ["bundle", "media"] {
+            fs::rename(root.join(name), offline.join(name)).unwrap();
+        }
+        fs::remove_dir_all(root.join("staging")).unwrap();
+        let child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "webdav_https_conditional_read_to_verified_offline_pcm",
+            ])
+            .env(OFFLINE_REPLAY_ROOT, offline.canonicalize().unwrap())
+            .output()
+            .unwrap();
+        assert!(
+            child.status.success(),
+            "offline process failed: {}{}",
+            String::from_utf8_lossy(&child.stdout),
+            String::from_utf8_lossy(&child.stderr)
+        );
+        // A child that runs zero tests cannot pass: require its actual PCM.
+        let bytes = fs::read(offline.join("played.f32le")).unwrap();
+        assert_eq!(bytes.len(), 2 * 1536 * 4);
+        let pcm: Vec<Vec<f32>> = bytes
+            .chunks_exact(1536 * 4)
+            .map(|plane| {
+                plane
+                    .chunks_exact(4)
+                    .map(|sample| f32::from_le_bytes(sample.try_into().unwrap()))
+                    .collect()
+            })
+            .collect();
         assert_window_pcm(&pcm);
     }
     fs::remove_dir_all(root).unwrap();
@@ -799,7 +833,23 @@ fn webdav_import_chain(replaced: bool) {
 
 #[test]
 fn webdav_https_conditional_read_to_verified_offline_pcm() {
-    webdav_import_chain(false);
+    let Some(root) = std::env::var_os(OFFLINE_REPLAY_ROOT) else {
+        webdav_import_chain(false);
+        return;
+    };
+    let root = PathBuf::from(root);
+    let mut reloaded = controller();
+    let store = DirectoryBundleStore::create(root.join("bundle")).unwrap();
+    reloaded.load(&store).unwrap();
+    let sources = &reloaded.live().sources;
+    assert_eq!(sources.len(), 1);
+    let (&source_id, source) = sources.first_key_value().unwrap();
+    assert_eq!(source.state, SourceState::Verified);
+    let pcm = play(reloaded.live(), &root.join("media"), source_id);
+    assert_eq!(pcm.len(), 2);
+    assert!(pcm.iter().all(|plane| plane.len() == 1536));
+    let bytes: Vec<_> = pcm.iter().flatten().flat_map(|s| s.to_le_bytes()).collect();
+    fs::write(root.join("played.f32le"), bytes).unwrap();
 }
 
 #[test]
