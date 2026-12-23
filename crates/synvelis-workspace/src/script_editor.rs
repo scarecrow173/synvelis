@@ -673,7 +673,7 @@ impl ScriptEditorDocument {
             || (!pending.wanted.completion && result.completions.is_some())
             || (pending.wanted.diagnostics.is_none() && !result.diagnostics.is_empty())
         {
-            self.status = ScriptAnalyzerStatus::Stale;
+            self.publish_error(&AnalyzerError::StaleResult);
             return Err(ScriptEditorError::StaleResult);
         }
         self.diagnostics = result.diagnostics.iter().map(diagnostic_row).collect();
@@ -691,6 +691,10 @@ impl ScriptEditorDocument {
     }
 
     fn publish_error(&mut self, error: &AnalyzerError) {
+        // Only the current ticket reaches this point. These rows are live findings,
+        // not an analysis history; keep the independent API catalogue and source.
+        self.diagnostics.clear();
+        self.completions.clear();
         self.status = match error {
             AnalyzerError::Unavailable => ScriptAnalyzerStatus::Unavailable,
             AnalyzerError::Unsupported { capability } => ScriptAnalyzerStatus::Unsupported {

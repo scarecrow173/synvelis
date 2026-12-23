@@ -284,16 +284,24 @@ impl CuePlayback {
             ..CueBlock::default()
         };
         let (mut start, mut first, mut offset) = (self.next, self.first, 0_u32);
-        for _ in 0..=VOICES {
-            if offset == frames {
-                break;
-            }
+        // Only audible pulse slices spend packet slots. With events in the
+        // plan each whole lap appends at least one slice, so append bounds the
+        // loop; an empty partial lap before or after it costs no voice.
+        while offset < frames {
             if start == self.plan.window.end {
                 if !self.repeat {
                     break;
                 }
                 start = self.plan.window.start;
                 first = start;
+                if self.plan.events.is_empty() {
+                    // Skip complete silent laps in O(1). At an exact boundary,
+                    // retain window.end for adjacent-plan continuation.
+                    let width = self.plan.window.end.abs_diff(start);
+                    let last = (u64::from(frames - offset) - 1) % width + 1;
+                    start = start.checked_add_unsigned(last).ok_or(CueError::Timing)?;
+                    break;
+                }
             }
             let end = start
                 .saturating_add(i64::from(frames - offset))
@@ -308,9 +316,6 @@ impl CuePlayback {
             )?;
             offset += u32::try_from(end - start).map_err(|_| CueError::Timing)?;
             start = end;
-        }
-        if offset < frames && self.repeat {
-            return Err(CueError::Capacity);
         }
         (self.next, self.first) = (start, first);
         Ok(block)

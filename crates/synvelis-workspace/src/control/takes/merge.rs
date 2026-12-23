@@ -32,7 +32,7 @@ pub enum AutomationMergeError {
     },
     /// The project, loop, clock epoch, target or lane no longer matches the take.
     ContextChanged,
-    /// The selected points are not backed by one complete representable span per written lane.
+    /// The selected points are not backed by supported complete spans on each written lane.
     UnsupportedCoverage,
     /// Disjoint comp requires two different retained passes, each supplying
     /// one whole interval on the same lane, with no overlap.
@@ -318,28 +318,29 @@ fn build_writes(
         if !by_target.insert(target) {
             return Err(AutomationMergeError::ContextChanged);
         }
-        let range = covered_range(tx, lane, points, loop_range)?;
-        let impacts = preview_impacts(project, target, &range, remaining_impacts)?;
-        let op = ProjectOp::WriteAutomationRegion {
-            lane,
-            region: AutomationRegion {
+        for (range, points) in covered_spans(tx, lane, points, loop_range)? {
+            let impacts = preview_impacts(project, target, &range, remaining_impacts)?;
+            let op = ProjectOp::WriteAutomationRegion {
+                lane,
+                region: AutomationRegion {
+                    range,
+                    interpolation: Interpolation::Linear,
+                    points: points.to_vec(),
+                },
+                policy: ConflictPolicy::Replace,
+            };
+            op.validate(project)
+                .map_err(AutomationMergeError::Rejected)?;
+            ops.push(op);
+            writes.push(AutomationMergeWrite {
+                take: tx.id,
+                target,
+                lane,
                 range,
-                interpolation: Interpolation::Linear,
-                points: points.clone(),
-            },
-            policy: ConflictPolicy::Replace,
-        };
-        op.validate(project)
-            .map_err(AutomationMergeError::Rejected)?;
-        ops.push(op);
-        writes.push(AutomationMergeWrite {
-            take: tx.id,
-            target,
-            lane,
-            range,
-            point_count: points.len(),
-            impacts,
-        });
+                point_count: points.len(),
+                impacts,
+            });
+        }
     }
     if ops.is_empty() {
         return Err(AutomationMergeError::UnsupportedCoverage);
@@ -383,33 +384,57 @@ fn fixed_target(
     Ok(target)
 }
 
-fn covered_range(
+// Keep delivery boundaries rather than interpolating through a release and
+// re-touch. The finite companion-take comp remains one write per pass.
+fn covered_spans<'a>(
     tx: &RecordingTransaction,
     lane: AutomationLaneId,
-    points: &[AutomationPoint],
+    mut points: &'a [AutomationPoint],
     (loop_start, loop_end): (BeatPoint, BeatPoint),
-) -> Result<BeatRange, AutomationMergeError> {
+) -> Result<Vec<(BeatRange, &'a [AutomationPoint])>, AutomationMergeError> {
     let refused = AutomationMergeError::UnsupportedCoverage;
-    let (first, last) = points
-        .first()
-        .zip(points.last())
+    let deliveries = tx
+        .deliveries
+        .get(&lane)
         .ok_or(AutomationMergeError::UnsupportedCoverage)?;
-    // A delivered batch owns its interval. Several batches do not certify the
-    // gaps between them; coverage_end alone cannot identify a tail's writer.
-    if tx.deliveries.get(&lane).map(Vec::as_slice) != Some(&[(first.pos, last.pos)])
-        || tx.coverage_end.contains_key(&lane)
-        || first.pos < loop_start
-        || last.pos >= loop_end
-    {
+    if !(1..=2).contains(&deliveries.len()) || tx.coverage_end.contains_key(&lane) {
         return Err(refused);
     }
-    let end = BeatPoint::new(1, u32::MAX)
-        .and_then(|epsilon| last.pos.checked_add(epsilon))
-        .map_err(|_| AutomationMergeError::UnsupportedCoverage)?;
-    if end > loop_end {
+    let mut spans = Vec::with_capacity(deliveries.len());
+    let mut previous_end = None;
+    for &(first, last) in deliveries {
+        // A pair of point-only deliveries does not certify a gesture. Touching,
+        // overlapping or out-of-order deliveries share ambiguous point ownership.
+        if first < loop_start
+            || last >= loop_end
+            || first > last
+            || (deliveries.len() > 1 && first == last)
+            || previous_end.is_some_and(|end| first < end)
+        {
+            return Err(refused);
+        }
+        let end = BeatPoint::new(1, u32::MAX)
+            .and_then(|epsilon| last.checked_add(epsilon))
+            .map_err(|_| AutomationMergeError::UnsupportedCoverage)?;
+        if end > loop_end {
+            return Err(refused);
+        }
+        let (rows, rest) = points.split_at(points.partition_point(|point| point.pos <= last));
+        if rows.first().map(|point| point.pos) != Some(first)
+            || rows.last().map(|point| point.pos) != Some(last)
+        {
+            return Err(refused);
+        }
+        let range = BeatRange::try_new(first, end)
+            .map_err(|_| AutomationMergeError::UnsupportedCoverage)?;
+        spans.push((range, rows));
+        previous_end = Some(end);
+        points = rest;
+    }
+    if !points.is_empty() {
         return Err(refused);
     }
-    BeatRange::try_new(first.pos, end).map_err(|_| refused)
+    Ok(spans)
 }
 
 fn preview_impacts(

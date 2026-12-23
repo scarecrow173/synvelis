@@ -313,6 +313,100 @@ fn empty_states_render_empty_labels_without_panicking() {
 }
 
 #[test]
+fn jobs_only_render_status_shows_each_rows_own_progress_without_an_empty_verdict() {
+    use synvelis_workspace::{JobReceiptView, RenderJobView};
+    let job = |name: &str, n, receipt: Option<(u64, &str)>| {
+        let mut pin = job_params("cancel")["pin"].clone();
+        pin["attempt"] = json!(n);
+        pin["key"]["snapshot_locator"] = json!(name);
+        RenderJobView {
+            state: serde_json::from_value(pin["state"].clone()).unwrap(),
+            pin: serde_json::from_value(pin).unwrap(),
+            key_summary: name.to_string(),
+            state_label: "rendering",
+            attempt: n,
+            pending_reason: None,
+            cancel_requested: false,
+            crashed: false,
+            failure: None,
+            completeness: None,
+            artifacts: vec![],
+            triggers: vec![],
+            entry: "gui",
+            receipts: receipt
+                .into_iter()
+                .map(|(seq, kind)| JobReceiptView {
+                    seq,
+                    kind: kind.to_string(),
+                })
+                .collect(),
+            actions: vec![],
+        }
+    };
+    let mut state = RenderStatusScreenState {
+        jobs: vec![
+            job("first", 2, Some((7, "artifact-ready:demand1:reused=false"))),
+            job("second", 1, None),
+        ],
+        ..Default::default()
+    };
+    let alloc = epochs();
+    for turn in 0..2 {
+        let _host =
+            mount_render_status_view(&alloc, instance(95), &state).expect("jobs-only mount");
+        let spec = render_status_screen_spec(&state);
+        assert!(!spec_text(&spec).contains("no render data"));
+        let ComponentSpec::Panel(panel) = spec.root else {
+            panic!("status root")
+        };
+        let table = panel
+            .children
+            .iter()
+            .find_map(|child| match child {
+                ComponentSpec::Table(t)
+                    if t.columns.iter().any(|c| c == "Recent attempt receipts") =>
+                {
+                    Some(t)
+                }
+                _ => None,
+            })
+            .expect("jobs table");
+        let progress = table
+            .columns
+            .iter()
+            .position(|c| c == "Recent attempt receipts")
+            .unwrap();
+        for (row, job) in table.rows.iter().zip(&state.jobs) {
+            use ruviform_ui::view::CellValue;
+            let cell = |column: usize| match &row[column] {
+                Some(CellValue::Text(s)) => s.as_str(),
+                _ => panic!("text cell"),
+            };
+            assert!(cell(0).ends_with(&job.key_summary));
+            assert_eq!(cell(2), job.attempt.to_string());
+            assert_eq!(
+                cell(progress),
+                if job.key_summary == "first" {
+                    "#7 artifact-ready:demand1:reused=false"
+                } else {
+                    "no receipts for this attempt"
+                }
+            );
+        }
+        assert_eq!(table.rows.len(), 2);
+        if turn == 0 {
+            state.jobs.reverse();
+        }
+    }
+    assert!(
+        spec_text(&render_status_screen_spec(
+            &RenderStatusScreenState::default()
+        ))
+        .contains("no render data")
+    );
+}
+
+#[test]
 fn mount_helpers_produce_valid_view_hosts() {
     let alloc = epochs();
     let _status: ViewHost =

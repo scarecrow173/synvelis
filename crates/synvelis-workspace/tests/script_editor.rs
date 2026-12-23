@@ -100,6 +100,49 @@ fn reanalysis_uses_the_current_authority_without_reopening_or_editing() {
     assert_eq!(doc.view(), after);
 }
 
+#[test]
+fn failed_current_reanalysis_retires_findings_without_touching_source_or_newer_results() {
+    let mut doc = analyzed_document();
+    let before = doc.view();
+    assert!(!before.diagnostics.is_empty() && !before.completions.is_empty());
+    let (late, _) = doc.begin_tracked(wanted()).unwrap();
+    let (current, _) = doc.begin_tracked(wanted()).unwrap();
+    assert_eq!(
+        doc.finish_tracked(&current, Err(AnalyzerError::Unavailable)),
+        Err(ScriptEditorError::Analyzer(AnalyzerError::Unavailable))
+    );
+    let failed = doc.view();
+    assert_eq!(failed.status, ScriptAnalyzerStatus::Unavailable);
+    assert!(failed.diagnostics.is_empty() && failed.completions.is_empty());
+    assert_eq!(failed.text, before.text);
+    assert_eq!(failed.cursor, before.cursor);
+    assert_eq!(failed.revision, before.revision);
+    assert_eq!(failed.api, before.api);
+    assert_eq!(failed.definitions, before.definitions);
+
+    let (retry, _) = doc.begin_tracked(wanted()).unwrap();
+    doc.finish_tracked(&retry, Ok((response("fresh"), descriptor())))
+        .unwrap();
+    let recovered = doc.view();
+    assert_eq!(recovered.completions[0].label, "fresh");
+    assert_eq!(recovered.diagnostics, before.diagnostics);
+    assert_eq!(
+        doc.finish_tracked(&late, Err(AnalyzerError::Unavailable)),
+        Err(ScriptEditorError::StaleResult)
+    );
+    assert_eq!(doc.view(), recovered);
+
+    let (current, _) = doc.begin_tracked(wanted()).unwrap();
+    let mut malformed = response("wrong revision");
+    malformed.source_revision = SourceRevision(99);
+    assert_eq!(
+        doc.finish_tracked(&current, Ok((malformed, descriptor()))),
+        Err(ScriptEditorError::StaleResult)
+    );
+    assert_eq!(doc.status(), &ScriptAnalyzerStatus::Stale);
+    assert!(doc.diagnostics().is_empty() && doc.completions().is_empty());
+}
+
 fn vid(text: &str) -> CapabilityId {
     CapabilityId::new(text).expect("fixture capability id")
 }
