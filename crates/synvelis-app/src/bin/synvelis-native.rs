@@ -978,6 +978,28 @@ struct Composed {
     autx_screens: Rc<RefCell<BTreeMap<ViewInstanceId, AutomationScreenPublish>>>,
 }
 
+/// Installs the native auxiliary-window hosts after startup reservations have
+/// recorded their specs on the app and before the event loop starts.
+fn compose_window_shell(
+    app: SynvelisApp,
+    driver: &GpuiDriver,
+    appearance: Option<&LiveAppearance>,
+) -> Result<NativeShell, ExitCode> {
+    let mut shell = NativeShell::new(app, TICK).map_err(|e| {
+        eprintln!("synvelis-native: failed to compose shell: {e}");
+        tracing::error!(error = %e, "service registration failed");
+        ExitCode::from(3)
+    })?;
+    if let Some(appearance) = appearance {
+        shell.install_appearance_host(appearance.host(driver.clone()));
+    }
+    shell.install_script_editor_host(GpuiScriptEditorHost {
+        driver: driver.clone(),
+        appearance: appearance.cloned(),
+    });
+    Ok(shell)
+}
+
 /// The full product composition — shared verbatim by the normal
 /// entry path and the `rvf.uitest.v1` seam so the externally-driven
 /// lane boots the identical app (env-gated secondary/VCS/automation
@@ -1068,18 +1090,7 @@ fn compose_app(
         autx_hosts,
         library_host,
     )?;
-    let mut shell = NativeShell::new(app, TICK).map_err(|e| {
-        eprintln!("synvelis-native: failed to compose shell: {e}");
-        tracing::error!(error = %e, "service registration failed");
-        ExitCode::from(3)
-    })?;
-    if let Some(appearance) = &appearance {
-        shell.install_appearance_host(appearance.host(driver.clone()));
-    }
-    shell.install_script_editor_host(GpuiScriptEditorHost {
-        driver: driver.clone(),
-        appearance: appearance.clone(),
-    });
+    let mut shell = compose_window_shell(app, driver, appearance.as_ref())?;
     if let Some(main) = mounts.first() {
         shell.install_picture_mount(
             driver.clone(),
