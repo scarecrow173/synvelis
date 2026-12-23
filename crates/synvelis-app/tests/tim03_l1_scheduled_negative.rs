@@ -1508,15 +1508,9 @@ fn assert_rejected_preparation_preserves_queued(
     let project = setup.app.workspace().session().project();
     let install =
         |offset| ScheduledTransportApplicationItem::MusicalPlanInstall(WindowSchedule::new(offset));
-    let submit = |items| {
-        setup.engine.control_apply_transport_scheduled(
-            project,
-            setup.processor,
-            &ScheduledTransportApplicationRequest {
-                items,
-                ..Default::default()
-            },
-        )
+    let request = |items| ScheduledTransportApplicationRequest {
+        items,
+        ..Default::default()
     };
     let records = || {
         setup
@@ -1524,7 +1518,14 @@ fn assert_rejected_preparation_preserves_queued(
             .control_scheduled_install_records(setup.processor)
             .unwrap()
     };
-    let earlier = submit(vec![install(0), install(50)]).expect("initial two installs");
+    let earlier = setup
+        .engine
+        .control_apply_transport_scheduled(
+            project,
+            setup.processor,
+            &request(vec![install(0), install(50)]),
+        )
+        .expect("initial two installs");
     let before = records();
     assert_eq!(before.len(), 2);
     for (row, staged) in before.iter().zip(&earlier.installs) {
@@ -1539,7 +1540,10 @@ fn assert_rejected_preparation_preserves_queued(
             schedule: WindowSchedule::new(0),
         },
     ));
-    let error = submit(items).expect_err("no parameter bindings on the test instrument");
+    let error = setup
+        .engine
+        .control_apply_transport_scheduled(project, setup.processor, &request(items))
+        .expect_err("no parameter bindings on the test instrument");
     assert!(matches!(
         error,
         TransportApplicationError::Boundary(BoundaryStageError::Dispatch(DispatchError::Empty))
@@ -1570,6 +1574,25 @@ fn assert_rejected_preparation_preserves_queued(
         assert_eq!(row.correlation, staged.correlation);
         assert_eq!(row.lifecycle, PlanInstallLifecycle::Applied);
         assert_eq!(row.applied_frame, observed.applied_frame);
+    }
+    // Successful admission legitimately advances the bounded history. The
+    // rejected preparation above must not have consumed this capacity.
+    let admitted = setup
+        .engine
+        .control_apply_transport_scheduled(
+            project,
+            setup.processor,
+            &request((0..63).map(|_| install(0)).collect()),
+        )
+        .expect("63 fresh musical plan installs fit one atomic group");
+    let bounded = records();
+    assert_eq!(admitted.installs.len(), 63);
+    assert_eq!(bounded.len(), 64);
+    assert_eq!(bounded[0].correlation, earlier.installs[1].correlation);
+    assert_eq!(bounded[0].lifecycle, PlanInstallLifecycle::Applied);
+    for (row, staged) in bounded[1..].iter().zip(&admitted.installs) {
+        assert_eq!(row.correlation, staged.correlation);
+        assert_eq!(row.lifecycle, PlanInstallLifecycle::Queued);
     }
     println!(
         "SV127_INSTALL_ROLLBACK format={} queued=2 rejected_batch=64 preserved=2 applied=2",

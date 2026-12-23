@@ -270,14 +270,10 @@ fn exercise_without_consent(probe: &FixtureProbe, runner: &OsStr, range: Certifi
     let next = at + u64::from(len);
     let delta = 288;
     let position = 8 * i64::from(PROJECT_PPQN) - delta;
-    let submit = |boundary| {
-        engine.control_apply_transport_scheduled(
-            project,
-            processor,
-            &scheduled_request(position, boundary),
-        )
-    };
-    let refused = submit(100).expect_err("impermissible 100+156 must not be silently deferred");
+    let request = |boundary| scheduled_request(position, boundary);
+    let refused = engine
+        .control_apply_transport_scheduled(project, processor, &request(100))
+        .expect_err("impermissible 100+156 must not be silently deferred");
     assert!(matches!(
         refused,
         TransportApplicationError::Boundary(BoundaryStageError::Session(
@@ -288,20 +284,26 @@ fn exercise_without_consent(probe: &FixtureProbe, runner: &OsStr, range: Certifi
     let blocks = click / 256 + 2;
     let unchanged = run_blocks(engine, blocks, 256);
     expect_stereo_extent(&unchanged, blocks * 256);
-    assert!(click_positions(&unchanged).is_empty());
+    assert_eq!(click_positions(&unchanged), [] as [usize; 0]);
     let (receipts, groups) = collect_cycles(engine);
     assert!(receipts.iter().all(|r| r.correlation.is_none()));
-    assert!(groups.is_empty());
+    assert!(groups.is_empty(), "unexpected scheduled group: {groups:?}");
     let physical = drain(&app, &composition, processor, generation);
     expect_unchanged_callbacks(&physical, next, blocks);
 
-    let exact = submit(128).expect("legal 128+128 requires no degraded consent");
+    let exact = engine
+        .control_apply_transport_scheduled(project, processor, &request(128))
+        .expect("legal 128+128 requires no degraded consent");
     let recovery_head = next + u64::try_from(blocks * 256).unwrap();
     assert_eq!(exact.call_start.frame(), recovery_head);
     assert_eq!(exact.generation, generation);
     assert_eq!(exact.plan.precision, TimingPrecision::FrameAccurateEvents);
     assert_eq!(exact.plan.boundaries, [128]);
-    assert!(exact.plan.degradations.is_empty());
+    assert!(
+        exact.plan.degradations.is_empty(),
+        "exact request degraded: {:?}",
+        exact.plan.degradations
+    );
     let recovered = run_blocks(engine, blocks, 256);
     expect_stereo_extent(&recovered, blocks * 256);
     assert_eq!(click_positions(&recovered), [click]);
