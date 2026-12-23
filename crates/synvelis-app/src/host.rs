@@ -2,11 +2,16 @@
 //! notifications are owned by the GPUI driver. These hosts are
 //! ready synchronously, so typed events are recorded only for live windows.
 
+use std::cell::RefCell;
 use std::collections::BTreeSet;
+use std::rc::Rc;
 
 use ruviform_ui::UiError;
 use ruviform_ui::ipc::Event;
 use ruviform_ui::window::{CloseDecision, MonitorInfo, WindowConfig, WindowHandle, WindowId};
+
+#[cfg(test)]
+mod monitor_tests;
 
 /// The one [`WindowId`] the shell claims.
 const SHELL_WINDOW: u64 = 1;
@@ -15,6 +20,8 @@ const SHELL_WINDOW: u64 = 1;
 #[derive(Debug)]
 pub struct ShellWindowHost {
     window: WindowId,
+    // Driver-owned desktop facts outlive an individual project/workspace.
+    pub(crate) displays: Rc<RefCell<Vec<MonitorInfo>>>,
     events: Vec<Event>,
     close_requested: bool,
     destroyed: bool,
@@ -32,10 +39,19 @@ impl ShellWindowHost {
         Self {
             // SHELL_WINDOW is a nonzero literal — infallible.
             window: WindowId::new(SHELL_WINDOW).expect("SHELL_WINDOW must be nonzero"),
+            displays: Rc::default(),
             events: Vec::new(),
             close_requested: false,
             destroyed: false,
             exited: false,
+        }
+    }
+
+    // A project switch resets logical window state, not the physical desktop.
+    pub(crate) fn fresh_for_project(&self) -> Self {
+        Self {
+            displays: Rc::clone(&self.displays),
+            ..Self::new()
         }
     }
 
@@ -121,9 +137,7 @@ impl WindowHandle for ShellWindowHost {
     }
 
     fn monitors(&self) -> Vec<MonitorInfo> {
-        // The host window owns monitor awareness; this port only
-        // exposes what the workspace needs to name (none in SV-GUI-01).
-        Vec::new()
+        self.displays.borrow().clone()
     }
 
     fn exit(&mut self) {

@@ -9,6 +9,11 @@
 //! VCS-03 fixtures): [`Repo::new`] returns `None` when git is
 //! unavailable and the tests skip honestly instead of failing.
 
+#[path = "vcs_backend_wiring/git_asset_library.rs"]
+mod git_asset_library;
+#[path = "common/library.rs"]
+mod library_support;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;

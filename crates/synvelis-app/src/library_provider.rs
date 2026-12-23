@@ -10,6 +10,8 @@
 //! directory canonicalize to one path and share one identity;
 //! distinct roots get distinct ids by construction.
 
+pub mod settings;
+
 use std::path::Path;
 
 use sha2::{Digest, Sha256};

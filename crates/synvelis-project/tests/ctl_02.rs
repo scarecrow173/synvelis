@@ -392,6 +392,113 @@ fn failed_send_create_leaves_project_and_undo_untouched() {
     assert!(c.live().routing.sends.is_empty());
 }
 
+fn assert_removed_temp_rejected(c: &mut ProjectController, edits: Vec<RoutingEdit>, kind: &str) {
+    let before = c.live().clone();
+    let revision = c.live_revision();
+    let history = c.history_states().count();
+    let watermark = c.snapshot_id_watermark();
+    let batch = intent(c, edits);
+    let mut ids = CounterIdGenerator::new(watermark);
+    let Err(RoutingEditError::DanglingReference { detail }) =
+        routing_preflight(c.live(), &batch, &mut ids)
+    else {
+        panic!("expected a removed {kind} in the staged candidate");
+    };
+    assert!(detail.starts_with(kind), "{detail}");
+    let error = apply_intent(c, batch).unwrap_err();
+    assert!(error.to_string().contains("routing-dangling"), "{error}");
+    assert_eq!(c.live(), &before, "no partial routing or control targets");
+    assert_eq!(c.live_revision(), revision);
+    assert_eq!(c.history_states().count(), history);
+    assert_eq!(c.snapshot_id_watermark(), watermark);
+}
+
+#[test]
+fn removed_send_and_its_owned_connection_are_not_live_temp_references() {
+    let mut c = controller();
+    let track = add_track(&mut c, "vox");
+    let strip = add_track_strip(&mut c, track);
+    let ret = add_bus(&mut c, BusKind::Return, "verb");
+    let ret_strip = c.live().routing.buses[&ret].strip;
+    let send = TempSendId(1);
+    let edge = TempConnectionId(2);
+    for (kind, trailing) in [
+        (
+            "send",
+            RoutingEdit::SetSendTap {
+                send: SendRef::Temp(send),
+                tap: SendTap::PreFader,
+            },
+        ),
+        (
+            "connection",
+            RoutingEdit::ChangeChannelMap {
+                connection: ConnectionRef::Temp(edge),
+                channel_map: None,
+            },
+        ),
+    ] {
+        assert_removed_temp_rejected(
+            &mut c,
+            vec![
+                RoutingEdit::CreateSend {
+                    temp_id: send,
+                    temp_connection: edge,
+                    source: strip_main(strip, PortDirection::Output),
+                    destination: strip_main(ret_strip, PortDirection::Input),
+                    tap: SendTap::PostFader,
+                    level: SendGainSpec::Create {
+                        name: "to verb".into(),
+                        initial: 0.75,
+                    },
+                    channel_map: None,
+                },
+                RoutingEdit::RemoveSend {
+                    send: SendRef::Temp(send),
+                },
+                trailing,
+            ],
+            kind,
+        );
+    }
+    let before = c.live().clone();
+    let send = create_send_to_return(&mut c, strip, ret_strip);
+    assert!(send_level_target_id(c.live(), send).is_some());
+    c.undo().unwrap();
+    assert_eq!(c.live(), &before);
+}
+
+#[test]
+fn removed_return_bus_cannot_supply_a_structural_strip_port() {
+    let mut c = controller();
+    let master = master_strip(c.live());
+    let ret = TempBusId(1);
+    assert_removed_temp_rejected(
+        &mut c,
+        vec![
+            RoutingEdit::CreateBus {
+                temp_id: ret,
+                kind: BusKind::Return,
+                name: "verb".into(),
+            },
+            RoutingEdit::RemoveBus {
+                bus: BusRef::Temp(ret),
+            },
+            RoutingEdit::CreateConnection {
+                temp_id: TempConnectionId(1),
+                source: PortRef::StripMain {
+                    strip: StripRef::OfBus(BusRef::Temp(ret)),
+                    direction: PortDirection::Output,
+                },
+                destination: strip_main(master, PortDirection::Input),
+                kind: ConnectionKind::Main,
+                channel_map: None,
+            },
+        ],
+        "bus",
+    );
+}
+
 #[test]
 fn failed_multi_edit_send_create_leaves_no_orphan_target() {
     let mut c = controller();
