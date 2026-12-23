@@ -25,8 +25,8 @@ use synvelis_project::range::SourceRange;
 use synvelis_project::snapshot::{SnapshotCancel, SnapshotResolver};
 use synvelis_project::time::{MusicalDuration, MusicalTick, SourceFrame};
 use synvelis_project::variant::{
-    AudioClipAdapter, BranchEditIntent, DirectoryBranchContentStore, VariantScope, edit_branch,
-    fork_variant_set,
+    AudioClipAdapter, BranchEditIntent, DirectoryBranchContentStore, VariantScope, add_branch,
+    edit_branch, fork_variant_set,
 };
 use synvelis_project::{BranchId, VariantSetId};
 use synvelis_workspace::variant_diff::{BranchPin, VariantDiffTarget};
@@ -491,6 +491,55 @@ fn cb09_app_adopt_preview_never_commits() {
     assert_eq!(f.app.workspace().session().revision(), revision_before);
     let set = &f.app.workspace().session().project().variant_sets[&f.variant_set];
     assert_eq!(set.adopted, f.adopted);
+}
+
+#[test]
+fn cb09_app_adopt_uses_only_the_pair_still_displayed() {
+    let mut f = fixture();
+    let third = add_branch(
+        f.app.workspace_mut().session_mut().controller_mut(),
+        &AudioClipAdapter::new(),
+        &mut DirectoryBranchContentStore::new(f.bundle.join("branch-content")),
+        &SnapshotResolver::new(),
+        f.variant_set,
+        f.adopted,
+        &SnapshotCancel::new(),
+    )
+    .expect("third branch from the live original")
+    .branch;
+    let original = f.pin(f.adopted);
+    let old = f.pin(f.candidate);
+    let current = f.pin(third);
+    let set_id = f.variant_set;
+    let pair = |right: &BranchPin| json!({ "action": "set-target", "variant_set": set_id, "left": original, "right": right });
+    let preview = json!({
+        "action": "adopt-preview", "branch": old.branch, "revision": old.revision.0,
+    });
+    let adopt = json!({
+        "action": "adopt", "approval": "user-confirmed-cb09",
+        "branch": old.branch, "revision": old.revision.0,
+    });
+    let view_id = f.open_view();
+    f.action(&view_id, pair(&old)).expect("show A/B");
+    assert!(f.action(&view_id, preview.clone()).unwrap()["preview"].is_object());
+
+    f.action(&view_id, pair(&current)).expect("show A/C");
+    let before = f.view(&view_id).unwrap();
+    let revision = f.app.workspace().session().revision();
+    for queued in [preview, adopt.clone()] {
+        let err = f.action(&view_id, queued).expect_err("B is not displayed");
+        assert_eq!(err.code, codes::INVALID_PARAMS);
+        assert_eq!(err.details.unwrap()["reason"], "stale-context");
+    }
+    assert_eq!(f.app.workspace().session().revision(), revision);
+    let set = &f.app.workspace().session().project().variant_sets[&set_id];
+    assert_eq!(set.adopted, f.adopted);
+    assert_eq!(f.view(&view_id).unwrap(), before);
+
+    f.action(&view_id, pair(&old)).expect("show A/B again");
+    assert!(f.action(&view_id, adopt).unwrap()["receipt"].is_object());
+    let set = &f.app.workspace().session().project().variant_sets[&set_id];
+    assert_eq!(set.adopted, old.branch);
 }
 
 #[test]

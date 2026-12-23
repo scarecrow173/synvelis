@@ -317,6 +317,22 @@ fn compose_absolute_group(
     Ok(())
 }
 
+// The source compiler admits unbanked programs, channel pressure, pitch and
+// selected CCs independently. Repeated values of one kind/channel occupy
+// just one slot; a second channel is separate. Poly pressure is voice-local,
+// not a persistent controller, so it cannot be included in this lower bound.
+fn authored_channel_slot(kind: MidiKind, absolute: bool) -> Option<usize> {
+    match kind {
+        MidiKind::ControlChange { controller, .. } if absolute || controller.get() == 64 => {
+            Some(usize::from(controller.get()))
+        }
+        MidiKind::PitchBend { .. } if absolute => Some(128),
+        MidiKind::ChannelPressure { .. } if absolute => Some(129),
+        MidiKind::ProgramChange { .. } if absolute => Some(130),
+        _ => None,
+    }
+}
+
 // Only the authored-plan contribution is checked here. The node still owns
 // live input and transport chase limits. Use the same ledger as the real
 // node to catch capacity-driven early releases before publishing any part
@@ -325,13 +341,17 @@ fn check_authored_note_capacity(
     metrical: &[(i64, MidiEvent)],
     absolute: &[(i64, MidiEvent)],
 ) -> Result<(), SmpteClipDelivery> {
-    let notes = metrical
-        .iter()
-        .chain(absolute)
-        .enumerate()
-        .filter(|(_, (_, midi))| midi.effective_note_state().is_some()
-            || matches!(midi.kind, MidiKind::ControlChange { controller, .. } if controller.get() == 64));
-    let count = notes.clone().count();
+    let events =
+        metrical
+            .iter()
+            .chain(absolute)
+            .enumerate()
+            .filter_map(|(sequence, (frame, midi))| {
+                let slot = authored_channel_slot(midi.kind, sequence >= metrical.len());
+                (midi.effective_note_state().is_some() || slot.is_some())
+                    .then_some((sequence, *frame, midi, slot))
+            });
+    let count = events.clone().count();
     if count <= NOTE_LEDGER_CAPACITY {
         return Ok(());
     }
@@ -339,21 +359,31 @@ fn check_authored_note_capacity(
     ordered.try_reserve_exact(count).map_err(|_| {
         SmpteClipDelivery::Invalid("unable to allocate authored note capacity check".into())
     })?;
-    ordered.extend(notes);
+    ordered.extend(events);
     // Same frame/insertion order as the wholesale node install, without
     // changing the published stream or inventing note-off precedence.
-    ordered.sort_unstable_by_key(|&(sequence, (frame, _))| (*frame, sequence));
+    ordered.sort_unstable_by_key(|&(sequence, frame, _, _)| (frame, sequence));
     let mut ledger = NoteLedger::new();
     // Key-up can leave an audible voice in a sustained absolute clip. Count
     // these beside pressed keys across the instrument; the MIDI input here
     // comes from the product's group-zero SMF lowering.
     let mut down = [false; 16];
+    let mut channel_slots = [[0_u64; 3]; 16];
+    let mut channel_events = 0_usize;
     let mut retained = [0_u128; 16];
     let mut pedal_count = 0_usize;
     let mut first_scratch_overflow = None;
     let mut ordered = ordered.into_iter().peekable();
-    while let Some((_, (frame, midi))) = ordered.next() {
+    while let Some((_, frame, midi, slot)) = ordered.next() {
         let ch = usize::from(midi.channel.get());
+        if let Some(slot) = slot {
+            let word = &mut channel_slots[ch][slot / 64];
+            let bit = 1_u64 << (slot % 64);
+            if *word & bit == 0 {
+                *word |= bit;
+                channel_events += 1;
+            }
+        }
         match midi.kind {
             MidiKind::ControlChange { controller, value } if controller.get() == 64 => {
                 down[ch] = MidiValue::as_u7(value) >= 64;
@@ -390,25 +420,24 @@ fn check_authored_note_capacity(
         {
             return Err(SmpteClipDelivery::Unsupported(
                 SmpteUnsupported::NoteLedgerCapacity {
-                    frame: *frame,
+                    frame,
                     limit: NOTE_LEDGER_CAPACITY,
                 },
             ));
         }
-        // One pedal controller per retained channel and a key-on/off pair
-        // per pedal-only voice are indispensable, even with no expression.
+        // Every known channel state and each pedal-only key-on/off pair
+        // must fit together, even before any per-note expression or live input.
         // Check a reachable inter-event position, never a transient ordering
         // within a single frame. The node still owns live/history limits.
         if pedal_count != 0
             && first_scratch_overflow.is_none()
             && ordered
                 .peek()
-                .is_some_and(|(_, (next, _))| next.saturating_sub(*frame) > 1)
+                .is_some_and(|&(_, next, _, _)| next.saturating_sub(frame) > 1)
         {
-            let pedal_channels = retained.iter().filter(|keys| **keys != 0).count();
-            let needed = pedal_channels + 2 * pedal_count + ledger.active_count();
+            let needed = channel_events + 2 * pedal_count + ledger.active_count();
             if needed > ruviform_plugin_core::ChaseStats::EVENT_CAPACITY {
-                first_scratch_overflow = Some((*frame, needed));
+                first_scratch_overflow = Some((frame, needed));
             }
         }
     }
