@@ -22,11 +22,7 @@ use ruviform_plugin_host::{
 use serde_json::json;
 use synvelis_player::host::{CertifiedProcessRange, ProcessRangeObservation};
 
-const MIN: u32 = 128;
-const MAX: u32 = 512;
-const CALLBACK: u32 = 256;
 const LOOKAHEAD: u32 = 2;
-const LATENCY: u64 = (LOOKAHEAD * MAX) as u64;
 const REVISION: u64 = 0;
 const CLICK: f32 = 0.5;
 
@@ -89,7 +85,7 @@ fn wait_for_child(host: &PluginHost, handle: PluginHandle, calls: u64) {
     }
 }
 
-fn drive(
+fn drive<const MAX: u32>(
     endpoint: &mut PluginEndpoint,
     frames: u32,
     transport: Option<TransportInfo>,
@@ -97,6 +93,7 @@ fn drive(
     oracle: &[f32],
     signal: Signal,
 ) -> (FrameRingCallObservation, u64) {
+    let latency = u64::from(LOOKAHEAD * MAX);
     let n = usize::try_from(frames).unwrap();
     let mut left_in = vec![0.0; n];
     let mut right_in = vec![0.0; n];
@@ -128,9 +125,9 @@ fn drive(
         (cursor, frames)
     );
     assert_eq!(ring.stream_cursor_after, cursor + u64::from(frames));
-    assert_eq!(ring.fixed_latency_frames, LATENCY);
+    assert_eq!(ring.fixed_latency_frames, latency);
     assert_eq!((ring.submit_drops_total, ring.invalidations_total), (0, 0));
-    if cursor < LATENCY {
+    if cursor < latency {
         assert_eq!(
             outcome.provenance,
             ProcessOutcomeProvenance::Substituted(ProcessOutcomeSubstitution::LatencyWarmup)
@@ -139,7 +136,7 @@ fn drive(
         assert!(left.iter().chain(&right).all(|s| s.to_bits() == 0));
         return (ring, 0);
     }
-    let start = cursor - LATENCY;
+    let start = cursor - latency;
     assert_eq!(
         outcome.provenance,
         ProcessOutcomeProvenance::Observed,
@@ -176,14 +173,19 @@ fn drive(
 /// Accepts only lengths observed on this exact instance, at this rate,
 /// artifact and host placement. Never qualifies by declared max alone.
 pub fn qualify(probe: &FixtureProbe, runner: &OsStr) -> CertifiedProcessRange {
-    qualify_fixture(probe, runner, TEST_INSTRUMENT, Signal::Instrument)
+    qualify_fixture::<128, 512, 256>(probe, runner, TEST_INSTRUMENT, Signal::Instrument)
+}
+
+/// All 51 physical lengths on the W100 processor, independently of the W256 certificate.
+pub(super) fn qualify_w100(probe: &FixtureProbe, runner: &OsStr) -> CertifiedProcessRange {
+    qualify_fixture::<50, 100, 100>(probe, runner, TEST_INSTRUMENT, Signal::Instrument)
 }
 
 pub(super) fn qualify_stateful(probe: &FixtureProbe, runner: &OsStr) -> CertifiedProcessRange {
-    qualify_fixture(probe, runner, "test_stateful", Signal::StereoIdentity)
+    qualify_fixture::<128, 512, 256>(probe, runner, "test_stateful", Signal::StereoIdentity)
 }
 
-fn qualify_fixture(
+fn qualify_fixture<const MIN: u32, const MAX: u32, const CALLBACK: u32>(
     probe: &FixtureProbe,
     runner: &OsStr,
     fixture: &str,
@@ -205,7 +207,11 @@ fn qualify_fixture(
         config,
         CALLBACK,
         REVISION,
-        |ep, host, handle, identity| Ok(measure(&trial, ep, host, handle, identity)),
+        |ep, host, handle, identity| {
+            Ok(measure::<MIN, MAX, CALLBACK>(
+                &trial, ep, host, handle, identity,
+            ))
+        },
     )
     .expect("the real processor must qualify on the entire measured range")
 }
@@ -217,7 +223,7 @@ struct Trial<'a> {
     signal: Signal,
 }
 
-fn measure(
+fn measure<const MIN: u32, const MAX: u32, const CALLBACK: u32>(
     fixture: &Trial<'_>,
     endpoint: &mut PluginEndpoint,
     host: &PluginHost,
@@ -245,7 +251,8 @@ fn measure(
             .unwrap()
             .matches(&fixture.descriptor)
     );
-    assert_eq!(u64::from(endpoint.latency_frames()), LATENCY);
+    let latency = u64::from(LOOKAHEAD * MAX);
+    assert_eq!(u64::from(endpoint.latency_frames()), latency);
     let schedule = [None, None]
         .into_iter()
         .chain((MIN..=MAX).map(Some))
@@ -266,7 +273,7 @@ fn measure(
                 *oracle.last_mut().unwrap() = CLICK;
             }
         }
-        let (ring, seen) = drive(
+        let (ring, seen) = drive::<MAX>(
             endpoint,
             frames,
             measured
@@ -287,7 +294,7 @@ fn measure(
         if measured.is_some() {
             lengths.push(ring.production_input_frames);
         }
-        if cursor >= LATENCY {
+        if cursor >= latency {
             assert_eq!(ring.output_source_start, next_output);
             next_output += u64::from(ring.output_source_frames);
             clicks += seen;
@@ -296,7 +303,7 @@ fn measure(
     }
     assert_eq!(
         next_output,
-        LATENCY + (MIN..=MAX).map(u64::from).sum::<u64>()
+        latency + (MIN..=MAX).map(u64::from).sum::<u64>()
     );
     if matches!(fixture.signal, Signal::Instrument) {
         assert_eq!(clicks, u64::from(MAX - MIN + 1));
@@ -308,7 +315,7 @@ fn measure(
             "descriptor": provenance.descriptor.value().unwrap().id, "adapter": provenance.adapter_revision.value(),
             "os": std::env::consts::OS, "arch": std::env::consts::ARCH, "sdk": ruviform_revision(),
             "rate": SAMPLE_RATE, "callback": CALLBACK, "config": [MIN,MAX], "capability_revision": REVISION,
-            "endpoint": "L1/bundled/frame-indexed-pcm-v1", "latency_frames": LATENCY,
+            "endpoint": "L1/bundled/frame-indexed-pcm-v1", "latency_frames": latency,
             "generation": generation, "physical_lengths_observed": lengths,
             "matched_stereo_last_sample_markers": matches!(fixture.signal,Signal::Instrument).then_some(clicks),
             "matched_stereo_identity_frames": matches!(fixture.signal,Signal::StereoIdentity).then_some(next_output), "verified_source_frames_including_warmup": next_output,
