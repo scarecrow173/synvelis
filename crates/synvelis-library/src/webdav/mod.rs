@@ -1236,11 +1236,8 @@ impl AssetProvider for WebDavProvider {
                     Some(r) => {
                         // With no server-side range, the skipped prefix consumes
                         // this stream's budget too. A 206 has no such cost.
-                        remaining.limits.max_bytes = cx
-                            .limits
-                            .max_bytes
-                            .checked_sub(r.offset)
-                            .ok_or_else(|| {
+                        remaining.limits.max_bytes =
+                            cx.limits.max_bytes.checked_sub(r.offset).ok_or_else(|| {
                                 ProviderError::new(
                                     ProviderErrorKind::BudgetExceeded,
                                     "preview prefix exceeds byte budget",
