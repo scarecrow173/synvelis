@@ -715,13 +715,7 @@ impl<H: WindowHandle> WorkspaceManager<H> {
                 .windows
                 .get(i)
                 .map_or_else(|| format!("window {}", i + 1), |w| w.title.clone());
-            let wid = self.create_window_at(
-                &title,
-                placement.x,
-                placement.y,
-                placement.width,
-                placement.height,
-            )?;
+            let wid = self.create_restored_window(&title, placement, monitors)?;
             report.windows.push(wid);
             if let Some(tree) = &placement.tree {
                 self.dock.apply_restored_tree(wid, tree.clone())?;

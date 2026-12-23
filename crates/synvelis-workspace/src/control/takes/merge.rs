@@ -397,13 +397,15 @@ fn covered_spans<'a>(
         .deliveries
         .get(&lane)
         .ok_or(AutomationMergeError::UnsupportedCoverage)?;
-    if !(1..=2).contains(&deliveries.len()) || tx.coverage_end.contains_key(&lane) {
+    // Capture bounds the delivery ledger; a dropped delivery rejects the whole
+    // transaction in build_writes. Its count is not a proxy for ambiguity.
+    if deliveries.is_empty() || tx.coverage_end.contains_key(&lane) {
         return Err(refused);
     }
     let mut spans = Vec::with_capacity(deliveries.len());
     let mut previous_end = None;
     for &(first, last) in deliveries {
-        // A pair of point-only deliveries does not certify a gesture. Touching,
+        // Point-only batches among multiple deliveries do not certify gestures. Touching,
         // overlapping or out-of-order deliveries share ambiguous point ownership.
         if first < loop_start
             || last >= loop_end
