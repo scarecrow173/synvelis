@@ -206,6 +206,72 @@ fn punch_in_at_frame_113_of_257_block() {
     );
 }
 
+#[test]
+fn subframe_gates_refuse_empty_ranges_without_starving_a_representable_punch() {
+    let (mut p, lane, epoch) = default_project();
+    p.ppqn.0 = 24_000;
+    p.tempo_map.ppqn = 24_000;
+    p.tempo_map.tempo_events[0].bpm_milli = 600_000;
+    p.tempo_map.tempo_events.push(TempoEventDto {
+        tick: 12,
+        bpm_milli: 300_000,
+    });
+    let tick = MusicalTick::new;
+    // 48kHz: 1/5 frame per tick up to tick 12, then 2/5. Ticks 11 and 12
+    // both round to frame 2, while tick 21 is exactly frame 6.
+    for (gate, stop) in [
+        (GateSpec::Normal { open: tick(11) }, 12),
+        (
+            GateSpec::Punch {
+                punch_in: tick(11),
+                punch_out: tick(12),
+            },
+            21,
+        ),
+        (
+            GateSpec::Loop {
+                loop_start: tick(11),
+                loop_end: tick(12),
+            },
+            21,
+        ),
+        (
+            GateSpec::PunchInLoop {
+                loop_start: tick(0),
+                loop_end: tick(21),
+                punch_in: tick(11),
+                punch_out: tick(12),
+            },
+            21,
+        ),
+    ] {
+        assert!(matches!(
+            preflight(&p, request(lane, epoch, gate, stop), RATE),
+            Err(Error::Validation(reason)) if reason == "recording gate contains no sample frames"
+        ));
+    }
+
+    let punch = GateSpec::Punch {
+        punch_in: tick(11),
+        punch_out: tick(21),
+    };
+    let mut req = request(lane, epoch, punch, 26);
+    req.budget.lookahead_spans = 1;
+    let mut sc = scenario(&p, req);
+    sc.run_to_end(&mut MockInput::new(epoch, 0), 8);
+    assert!(!sc.fault.is_faulted());
+    let log = &sc.rigs[0].writer.log;
+    let spans = all_spans(log);
+    assert_eq!(spans.len(), 1);
+    let span = spans[0];
+    assert_eq!(span.session_start.value(), 2);
+    assert_eq!(span.frame_count, 4);
+    assert_eq!(span.source_start.value(), 0);
+    assert_eq!((span.project_in, span.project_out), (tick(12), tick(21)));
+    assert_eq!(sc.rigs[0].engine.source_cursor().value(), 4);
+    assert!(log.iter().all(|entry| verify_log(entry, 0, 2)));
+}
+
 // ---------- Loop ----------
 
 #[test]
