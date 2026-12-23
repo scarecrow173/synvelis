@@ -504,7 +504,7 @@ mod tests {
 
         let start = Instant::now();
         let deadline = start + MAX_PROOF_AGE;
-        let just_before = deadline - Duration::from_nanos(1);
+        let just_before = deadline.checked_sub(Duration::from_nanos(1)).unwrap();
         let newer = start + Duration::from_secs(40);
         for (last_reply, expected) in [
             (just_before, Ok(())),
