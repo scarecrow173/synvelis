@@ -79,7 +79,7 @@ fn invalid(detail: &str) -> ProviderError {
 /// Revision grammar — a safe subset of git ref names plus raw
 /// object ids. Rejects option-looking (`-`), traversal (`..`),
 /// and reflog (`@{`) forms.
-fn validate_rev(rev: &str) -> Result<(), ProviderError> {
+pub(super) fn validate_rev(rev: &str) -> Result<(), ProviderError> {
     if rev.is_empty() || rev.len() > MAX_REV_LEN {
         return Err(invalid("locator revision is empty or over-long"));
     }
