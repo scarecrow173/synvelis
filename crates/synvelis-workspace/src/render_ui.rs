@@ -1969,7 +1969,7 @@ pub struct RenderJobView {
     pub triggers: Vec<String>,
     /// Entry surface label.
     pub entry: &'static str,
-    /// Receipt tail (newest last, bounded).
+    /// Receipt tail for this attempt (newest last, bounded).
     pub receipts: Vec<JobReceiptView>,
     /// Action candidates with executable gating.
     pub actions: Vec<RenderActionCandidate>,
@@ -2054,24 +2054,48 @@ fn completeness_view(report: &CompletenessReport) -> CompletenessView {
     }
 }
 
-/// Projects one [`JobRecord`] for display — read-only; cancel/retry/
-/// attach candidates carry the job key so duplicate intents coalesce
-/// on the same [`RenderJobKey`] (idempotent by contract).
-#[must_use]
-pub fn project_render_job(record: &JobRecord, receipts: &[JobReceipt]) -> RenderJobView {
-    let job_receipts: Vec<&JobReceipt> = receipts.iter().filter(|r| r.job == record.key).collect();
-    let receipt_views = job_receipts
+// The job owner keeps the complete, ordered journal across retries. Its
+// per-job sequence starts at Submitted, and Retrying starts the new attempt.
+// Without that attempt's opening marker we cannot attribute a partial log.
+fn attempt_receipt_tail(record: &JobRecord, receipts: &[JobReceipt]) -> Vec<JobReceiptView> {
+    let mut start = None;
+    let mut end = None;
+    for receipt in receipts.iter().filter(|r| r.job == record.key) {
+        let attempt = match receipt.kind {
+            ReceiptKind::Submitted { .. } => 1,
+            ReceiptKind::Retrying { attempt } => attempt,
+            _ => continue,
+        };
+        if attempt == record.attempt {
+            start = Some(receipt.seq);
+        } else if attempt > record.attempt {
+            end = Some(receipt.seq);
+            break;
+        }
+    }
+    let Some(start) = start else {
+        return Vec::new();
+    };
+    let mut tail: Vec<_> = receipts
         .iter()
         .rev()
+        .filter(|r| r.job == record.key && r.seq >= start && end.is_none_or(|end| r.seq < end))
         .take(8)
         .map(|r| JobReceiptView {
             seq: r.seq,
             kind: receipt_kind_label(&r.kind),
         })
-        .collect::<Vec<_>>()
-        .into_iter()
-        .rev()
         .collect();
+    tail.reverse();
+    tail
+}
+
+/// Projects one [`JobRecord`] for display — read-only; cancel/retry/
+/// attach candidates carry the job key so duplicate intents coalesce
+/// on the same [`RenderJobKey`] (idempotent by contract).
+#[must_use]
+pub fn project_render_job(record: &JobRecord, receipts: &[JobReceipt]) -> RenderJobView {
+    let receipt_views = attempt_receipt_tail(record, receipts);
     RenderJobView {
         pin: RenderJobPin::of(record),
         key_summary: format!(

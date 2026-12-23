@@ -997,19 +997,7 @@ fn notrun_static_rows(probe: &FixtureProbe, block_frames: usize) -> Vec<Value> {
                 verdict: "notrun",
                 reason: "injection path designed (illegal-partition oracle input through the production boundary declaration) but not implemented in this slice; no pass claimed",
                 attempted_entry: "none: row not executed in this slice. Designed injection path (not attempted at runtime): a boundary declaration whose legal partition cannot satisfy the ProcessBoundarySession oracle, staged through the production composition boundary list",
-                remaining_risk: "residual risk: the boundary refusal linearization point is verified only by upstream oracle unit tests, not by the production harness; illegal-partition detection gaps would not be caught here",
-            },
-        ),
-        static_row(
-            probe,
-            block_frames,
-            StaticRowSpec {
-                name: "vault-exceeded",
-                rejection: "VaultExceeded",
-                verdict: "notrun",
-                reason: "injection path designed (fill the pinned upstream plan vault of capacity 64 with retained installs before the atomic group) but not implemented in this slice; no pass claimed",
-                attempted_entry: "none: row not executed in this slice. Designed injection path (not attempted at runtime): fill the pinned upstream plan vault (capacity 64) with retained nonterminal installs before the atomic group enqueue",
-                remaining_risk: "residual risk: vault atomic rejection is upstream-contract-verified only; a regression in whole-group atomicity under vault pressure would not be caught by this harness",
+                remaining_risk: "this W100 geometry has no matching case here; the separate certified-range W256/B100 and B128 production tests are not evidence for this W100 row",
             },
         ),
         static_row(
@@ -1019,9 +1007,9 @@ fn notrun_static_rows(probe: &FixtureProbe, block_frames: usize) -> Vec<Value> {
                 name: "binding-rejected",
                 rejection: "BindingRejected",
                 verdict: "notrun",
-                reason: "injection path designed (param install toward an unbound target) but not implemented in this slice; no pass claimed",
-                attempted_entry: "none: row not executed in this slice. Designed injection path (not attempted at runtime): a param install item targeting a processor/parameter pair with no binding on the attached surface",
-                remaining_risk: "residual risk: binding validation rejection is verified at the seam type level only; misattributed binding errors in production delivery would not be caught here",
+                reason: "public automation schedules address product-enumerated, bound targets; no independently addressed unbound-target row is expressible through this request",
+                attempted_entry: "no direct target selector: the native no-binding experiment rejects as Dispatch(Empty), not Binding(TargetNotBound)",
+                remaining_risk: "no typed Binding rejection for an otherwise active, verified target has been measured by this row",
             },
         ),
         static_row(
@@ -1033,7 +1021,7 @@ fn notrun_static_rows(probe: &FixtureProbe, block_frames: usize) -> Vec<Value> {
                 verdict: "notrun",
                 reason: "injection path designed (deferral budget without a legal boundary) but not implemented in this slice; no pass claimed",
                 attempted_entry: "none: row not executed in this slice. Designed injection path (not attempted at runtime): a boundary declaration with a deferral budget inside which no legal boundary exists for the requested schedule",
-                remaining_risk: "residual risk: deferral budget exhaustion behavior is upstream-oracle-verified only; production-level degraded scheduling under budget pressure is unverified",
+                remaining_risk: "the separate certified-range W256 27/28 budget tests cover that geometry only; they are not a W100 measurement",
             },
         ),
         static_row(
@@ -1043,9 +1031,9 @@ fn notrun_static_rows(probe: &FixtureProbe, block_frames: usize) -> Vec<Value> {
                 name: "correlation-expired",
                 rejection: "CorrelationExpired",
                 verdict: "notrun",
-                reason: "injection path designed (more nonterminal prepared installs than the bounded correlation window before draining) but not implemented in this slice; no pass claimed",
-                attempted_entry: "none: row not executed in this slice. Designed injection path (not attempted at runtime): prepare more nonterminal installs than the bounded correlation window before draining, expiring the oldest entry",
-                remaining_risk: "residual risk: correlation expiry attribution is ledger-design-verified only; expiry misattributed as success/failure in production would not be caught here",
+                reason: "the public ledger retains only the most recent 64 admitted records; omission alone does not identify an individual token as expired",
+                attempted_entry: "the live rollback pair proves rejected preparation preserves old records, and successful enqueue can legitimately age history; neither exposes a per-token expiry verdict",
+                remaining_risk: "an evicted token cannot be classified as Expired, Applied, or Rejected from absence; explicit per-token diagnostic evidence would be needed",
             },
         ),
     ]
@@ -1493,11 +1481,313 @@ fn schedule_late_row(
     row
 }
 
+// A failed request cannot evict a previous, still queued request from the
+// public correlation ledger. The failing group has exactly 64 legal slots:
+// 63 well-formed installs followed by automation on an unbound instrument.
+fn assert_rejected_preparation_preserves_queued(
+    probe: &FixtureProbe,
+    runner: &std::ffi::OsString,
+    block_frames: usize,
+) {
+    use synvelis_app::engine::{ScheduledAutomationApplication, ScheduledTransportApplicationItem};
+    use synvelis_player::dispatch::{DispatchError, PlanInstallLifecycle};
+
+    let setup = production_setup(probe, runner, block_frames, "bounded-rollback");
+    let project = setup.app.workspace().session().project();
+    let install =
+        |offset| ScheduledTransportApplicationItem::MusicalPlanInstall(WindowSchedule::new(offset));
+    let request = |items| ScheduledTransportApplicationRequest {
+        items,
+        ..Default::default()
+    };
+    let records = || {
+        setup
+            .engine
+            .control_scheduled_install_records(setup.processor)
+            .unwrap()
+    };
+    let earlier = setup
+        .engine
+        .control_apply_transport_scheduled(
+            project,
+            setup.processor,
+            &request(vec![install(0), install(50)]),
+        )
+        .expect("initial two installs");
+    let before = records();
+    assert_eq!(before.len(), 2);
+    for (row, staged) in before.iter().zip(&earlier.installs) {
+        assert_eq!(row.lifecycle, PlanInstallLifecycle::Queued);
+        assert_eq!(row.correlation, staged.correlation);
+        assert_eq!(row.plan_generation, staged.plan_generation);
+    }
+    let mut items: Vec<_> = (0..63).map(|_| install(0)).collect();
+    items.push(ScheduledTransportApplicationItem::Automation(
+        ScheduledAutomationApplication {
+            position: beat_ticks(0),
+            schedule: WindowSchedule::new(0),
+        },
+    ));
+    let error = setup
+        .engine
+        .control_apply_transport_scheduled(project, setup.processor, &request(items))
+        .expect_err("no parameter bindings on the test instrument");
+    assert!(matches!(
+        error,
+        TransportApplicationError::Boundary(BoundaryStageError::Dispatch(DispatchError::Empty))
+    ));
+    let after = records();
+    assert_eq!(
+        after, before,
+        "a refused batch evicted earlier queued install evidence"
+    );
+
+    let _ = run_blocks(&setup.engine, 3, block_frames);
+    let (receipts, groups) = collect_cycles(&setup.engine);
+    assert!(matches!(
+        groups.as_slice(),
+        [ScheduledControlObservation::Accepted { .. }]
+    ));
+    let final_rows = records();
+    assert_eq!(final_rows.len(), 2);
+    let applied: Vec<_> = receipts
+        .iter()
+        .filter(|r| r.correlation.is_some() && r.status == ApplyStatus::Applied)
+        .collect();
+    assert_eq!(applied.len(), 2);
+    for ((staged, observed), row) in earlier.installs.iter().zip(applied).zip(final_rows) {
+        assert_eq!(observed.correlation, Some(staged.correlation));
+        assert_eq!(observed.applied_frame, Some(staged.absolute_apply));
+        assert_eq!(observed.reason, None);
+        assert_eq!(row.correlation, staged.correlation);
+        assert_eq!(row.lifecycle, PlanInstallLifecycle::Applied);
+        assert_eq!(row.applied_frame, observed.applied_frame);
+    }
+    // Successful admission legitimately advances the bounded history. The
+    // rejected preparation above must not have consumed this capacity.
+    let admitted = setup
+        .engine
+        .control_apply_transport_scheduled(
+            project,
+            setup.processor,
+            &request((0..63).map(|_| install(0)).collect()),
+        )
+        .expect("63 fresh musical plan installs fit one atomic group");
+    let bounded = records();
+    assert_eq!(admitted.installs.len(), 63);
+    assert_eq!(bounded.len(), 64);
+    assert_eq!(bounded[0].correlation, earlier.installs[1].correlation);
+    assert_eq!(bounded[0].lifecycle, PlanInstallLifecycle::Applied);
+    for (row, staged) in bounded[1..].iter().zip(&admitted.installs) {
+        assert_eq!(row.correlation, staged.correlation);
+        assert_eq!(row.lifecycle, PlanInstallLifecycle::Queued);
+    }
+    println!(
+        "SV127_INSTALL_ROLLBACK format={} queued=2 rejected_batch=64 preserved=2 applied=2",
+        probe.format
+    );
+}
+
+fn identify_vault_rejections(
+    groups: &[ScheduledControlObservation],
+) -> (u64, usize, &[ScheduledControlObservation]) {
+    use ruviform_audio_plugin_bridge::ScheduledControlRejectionKind;
+    let (first, rejects) = groups.split_first().expect("non-vacuous node observation");
+    let ScheduledControlObservation::Accepted {
+        group: earlier_group,
+    } = first
+    else {
+        panic!("first group was not admitted by the node: {first:?}")
+    };
+    assert_eq!(rejects.len(), 64);
+    let rejected_group = match &rejects[0] {
+        ScheduledControlObservation::Rejected { group, .. } => *group,
+        ScheduledControlObservation::Accepted { group } => {
+            panic!("unexpected accepted group {group}")
+        }
+    };
+    assert_ne!(rejected_group, *earlier_group);
+    let roots: Vec<_> = rejects
+        .iter()
+        .enumerate()
+        .filter_map(|(index, observation)| {
+            matches!(
+                observation,
+                ScheduledControlObservation::Rejected {
+                    kind: ScheduledControlRejectionKind::VaultExceeded,
+                    ..
+                }
+            )
+            .then_some(index)
+        })
+        .collect();
+    assert_eq!(
+        roots.len(),
+        1,
+        "expected a single typed vault rejection: {rejects:?}"
+    );
+    let failed = roots[0];
+    (rejected_group, failed, rejects)
+}
+
+fn assert_vault_items(
+    (rejected_group, failed, rejects): (u64, usize, &[ScheduledControlObservation]),
+    installs: &[synvelis_player::routing_control::ScheduledPlanInstallEvidence],
+    records: &[synvelis_player::dispatch::PlanInstallRecord],
+    receipts: &[ruviform_media_core::AppliedReceipt],
+) {
+    use ruviform_audio_plugin_bridge::ScheduledControlRejectionKind;
+    use synvelis_player::dispatch::PlanInstallLifecycle;
+    assert_eq!(records.len(), 64);
+    for (i, ((observation, install), record)) in
+        rejects.iter().zip(installs).zip(records).enumerate()
+    {
+        let ScheduledControlObservation::Rejected {
+            group,
+            item,
+            kind,
+            correlation,
+            apply_at,
+        } = observation
+        else {
+            panic!("unexpected accepted item {i}")
+        };
+        let expected = if i == failed {
+            ScheduledControlRejectionKind::VaultExceeded
+        } else {
+            ScheduledControlRejectionKind::GroupAborted {
+                failed_item: failed,
+            }
+        };
+        assert_eq!(
+            (*group, *item, *kind, *correlation, *apply_at),
+            (
+                rejected_group,
+                i,
+                expected,
+                install.correlation,
+                install.absolute_apply
+            )
+        );
+        assert_eq!(record.correlation, install.correlation);
+        assert_eq!(record.lifecycle, PlanInstallLifecycle::Rejected);
+        assert!(record.applied_frame.is_none());
+        assert!(
+            !receipts
+                .iter()
+                .any(|r| r.correlation == Some(install.correlation)),
+            "rejected group reached the scheduler"
+        );
+    }
+}
+
+/// Occupy the bounded RT plan vault with two separately tokened plans, then
+/// send one 64-plan group before rendering. Both groups fit the control queue,
+/// so `VaultExceeded` must come from the node, not an enqueue or ledger error.
+fn vault_exceeded_row(
+    probe: &FixtureProbe,
+    runner: &std::ffi::OsString,
+    block_frames: usize,
+) -> Value {
+    use synvelis_app::engine::ScheduledTransportApplicationItem;
+
+    let setup = production_setup(probe, runner, block_frames, "vault");
+    let project = setup.app.workspace().session().project();
+    let install_request = |offsets: &[u32]| ScheduledTransportApplicationRequest {
+        items: offsets
+            .iter()
+            .map(|&offset| {
+                ScheduledTransportApplicationItem::MusicalPlanInstall(WindowSchedule::new(offset))
+            })
+            .collect(),
+        ..Default::default()
+    };
+    let earlier = setup
+        .engine
+        .control_apply_transport_scheduled(project, setup.processor, &install_request(&[0, 50]))
+        .expect("admit two distinct installs to the control queue");
+    let pressured = setup
+        .engine
+        .control_apply_transport_scheduled(project, setup.processor, &install_request(&[50; 64]))
+        .expect("bounded control queue must admit the separate 64-item group");
+    assert_eq!(earlier.installs.len(), 2);
+    assert_eq!(pressured.installs.len(), 64);
+    let rendered = run_blocks(&setup.engine, 3, block_frames);
+    let (receipts, groups) = collect_cycles(&setup.engine);
+    let (rejected_group, failed, rejects) = identify_vault_rejections(&groups);
+    let records = setup
+        .engine
+        .control_scheduled_install_records(setup.processor)
+        .unwrap();
+    assert_vault_items(
+        (rejected_group, failed, rejects),
+        &pressured.installs,
+        &records,
+        &receipts,
+    );
+    let applied: Vec<_> = receipts
+        .iter()
+        .filter(|r| r.status == ApplyStatus::Applied && r.correlation.is_some())
+        .collect();
+    assert_eq!(applied.len(), 2);
+    for (receipt, install) in applied.iter().zip(&earlier.installs) {
+        assert_eq!(
+            (receipt.correlation, receipt.applied_frame),
+            (Some(install.correlation), Some(install.absolute_apply))
+        );
+    }
+    let mut row = base_row(
+        probe,
+        &format!("vault-exceeded-W{block_frames}"),
+        "vault-exceeded",
+        block_frames,
+        50,
+    );
+    annotate_row(
+        &mut row,
+        "VaultExceeded",
+        "native plugin node drain, before atomic group commit",
+        "two independent installs followed by a separate group of 64 new plans before the same callback; observe both groups and every token",
+        json!(
+            pressured
+                .installs
+                .iter()
+                .map(|i| i.absolute_apply.frame())
+                .collect::<Vec<_>>()
+        ),
+    );
+    row["verdict"] = json!("pass");
+    row["atomic_group_identity"] = json!(rejected_group);
+    row["scheduled_control_observations"] =
+        json!(groups.iter().map(observation_json).collect::<Vec<_>>());
+    row["earlier_receipts"] = json!(applied.iter().map(|r| receipt_json(r)).collect::<Vec<_>>());
+    row["failed_item"] = json!(failed);
+    row["correlation"] = json!(
+        pressured
+            .installs
+            .iter()
+            .map(|install| install.correlation.get())
+            .collect::<Vec<_>>()
+    );
+    row["receipt_applied_frames"] = json!([]);
+    row["oracle_source"] = json!(
+        "64 node reports matched against independent control results; two prior scheduler receipts checked separately"
+    );
+    row["partial_application_count"] = json!(0);
+    row["production_output_hash"] = json!(format!("play-report-crc:{:016x}", rendered.crc));
+    println!(
+        "SV127_VAULT format={} W={block_frames} root={failed} aborted=63 earlier_applied=2 rejected_applied=0",
+        probe.format
+    );
+    row
+}
+
 fn exercise_geometry(
     probe: &FixtureProbe,
     runner: &std::ffi::OsString,
     block_frames: usize,
 ) -> Vec<Value> {
+    assert_rejected_preparation_preserves_queued(probe, runner, block_frames);
     let setup = production_setup(probe, runner, block_frames, "matrix");
     let mut rows = Vec::new();
     rows.extend(conversion_rejection_rows(&setup, probe, block_frames));
@@ -1506,6 +1796,7 @@ fn exercise_geometry(
     rows.push(inactive_generation_row(&setup, probe, block_frames));
     rows.push(queue_full_row(&setup, probe, block_frames));
     rows.push(schedule_late_row(probe, runner, block_frames));
+    rows.push(vault_exceeded_row(probe, runner, block_frames));
     rows.extend(pre_surface_rows(probe, runner, block_frames));
     rows.extend(injection_limited_rows(probe, block_frames));
     rows

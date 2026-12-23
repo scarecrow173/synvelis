@@ -144,3 +144,26 @@ fn production_composition_reports_unregistered_language_without_stopping_runtime
         ScriptAnalyzerStatus::Unavailable
     ));
 }
+
+#[test]
+fn native_findings_disappear_on_port_loss_and_return_on_reattach() {
+    let authority = compose_script_editor_authority().unwrap();
+    let source = "local f = synvelis";
+    let mut doc = production_document(source, Some(source.len()), &authority);
+    doc.analyze(Some(&authority)).unwrap();
+    let before = doc.view();
+    assert!(
+        before
+            .completions
+            .iter()
+            .any(|row| row.label.starts_with("synvelis"))
+    );
+    assert_eq!(doc.analyze(None), Err(AnalyzerError::Unavailable));
+    let mut unavailable = before.clone();
+    unavailable.status = ScriptAnalyzerStatus::Unavailable;
+    unavailable.completions.clear();
+    unavailable.diagnostics.clear();
+    assert_eq!(doc.view(), unavailable);
+    doc.analyze(Some(&authority)).unwrap();
+    assert_eq!(doc.view(), before);
+}
