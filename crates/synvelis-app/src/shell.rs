@@ -1914,6 +1914,27 @@ impl NativeShell {
                 return;
             }
         };
+        // A queued click comes from a particular visible provider and locator.
+        // Re-read the live spec: two libraries may both list "HEAD:take.wav".
+        // Strip this UI-only provenance before forwarding the existing typed op.
+        if params.get("render_provider").is_some() {
+            let current = self.library_view_spec(view, driver);
+            if !current
+                .as_ref()
+                .is_some_and(|s| contains_library_button(s, target, &action, &params))
+            {
+                Self::reject_view_command(
+                    driver,
+                    window,
+                    cmd.command_id.clone(),
+                    "stale-library-connection".into(),
+                );
+                return;
+            }
+            if let Some(fields) = params.as_object_mut() {
+                fields.remove("render_provider");
+            }
+        }
         let action = if action == TABLE_SELECT_ACTION {
             let Some(locator) = self.library_row_locator(view, target, params.get("row"), driver)
             else {
@@ -2391,4 +2412,25 @@ impl NativeShell {
             self.post_unrouted(event, driver);
         }
     }
+}
+
+// Match the actual button on this view, not its position or display label.
+// No copying of the view model's selection/pin state into the shell.
+fn contains_library_button(spec: &ViewSpec, target: &str, action: &str, params: &Value) -> bool {
+    let mut pending = vec![&spec.root];
+    while let Some(node) = pending.pop() {
+        match node {
+            ComponentSpec::Panel(p) => pending.extend(p.children.iter()),
+            ComponentSpec::Tabs(t) => pending.extend(t.tabs.iter().map(|tab| tab.child.as_ref())),
+            ComponentSpec::Button(b)
+                if b.target == target
+                    && b.action == action
+                    && b.params.as_ref() == Some(params) =>
+            {
+                return true;
+            }
+            _ => (),
+        }
+    }
+    false
 }

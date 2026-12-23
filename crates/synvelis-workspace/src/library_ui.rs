@@ -2721,6 +2721,14 @@ fn providers_panel(model: &LibraryViewModel) -> ComponentSpec {
         visual: ComponentVisualState::default(),
         a11y: a11y(A11yRole::Table, "providers"),
     })];
+    let selected = providers
+        .iter()
+        .find(|p| Some(&p.id) == model.state().provider.as_ref());
+    let status = selected.map_or_else(
+        || "Selected connection: none".to_string(),
+        |p| format!("Selected connection: {} ({})", p.display_name, p.kind),
+    );
+    children.insert(0, label("library.providers.current", &status));
     for p in &providers {
         children.push(button(
             &format!("library.provider.{}", p.id),
@@ -2813,13 +2821,13 @@ fn detail_panel(state: &LibraryViewState) -> ComponentSpec {
             "library.detail.pin.button",
             "pin",
             "entry.pin",
-            serde_json::json!({ "locator": state.selected_locator }),
+            serde_json::json!({ "locator": state.selected_locator, "render_provider": state.provider }),
         ));
         children.push(button(
             "library.detail.stat.button",
             "stat",
             "entry.stat",
-            serde_json::json!({ "locator": state.selected_locator }),
+            serde_json::json!({ "locator": state.selected_locator, "render_provider": state.provider }),
         ));
     }
     panel("library.detail", "Inspector", children)
@@ -2861,7 +2869,7 @@ fn preview_panel(state: &LibraryViewState) -> ComponentSpec {
                 "library.preview.plan",
                 "plan",
                 "preview.plan",
-                serde_json::json!({ "locator": locator }),
+                serde_json::json!({ "locator": locator, "render_provider": state.provider }),
             ),
         );
         children.insert(
@@ -2870,7 +2878,7 @@ fn preview_panel(state: &LibraryViewState) -> ComponentSpec {
                 "library.preview.fetch",
                 "fetch",
                 "preview.fetch",
-                serde_json::json!({ "locator": locator }),
+                serde_json::json!({ "locator": locator, "render_provider": state.provider }),
             ),
         );
     }
@@ -2951,6 +2959,7 @@ fn import_panel(state: &LibraryViewState) -> ComponentSpec {
                 "import.submit",
                 serde_json::json!({
                     "import_id": import_template_id(state.provider.as_deref(), locator),
+                    "render_provider": state.provider,
                     "locator": locator,
                 }),
             ),
@@ -3102,7 +3111,7 @@ fn drag_panel(state: &LibraryViewState) -> ComponentSpec {
                 "library.drag.begin",
                 "drag",
                 "drag.begin",
-                serde_json::json!({ "locator": locator }),
+                serde_json::json!({ "locator": locator, "render_provider": state.provider }),
             ),
         );
     }
@@ -3140,6 +3149,8 @@ pub struct LibraryBackend {
 /// library model only materializes when a `syn.library.*` op (or test)
 /// actually asks for one, so non-library views never carry one.
 pub struct LibraryViews {
+    initial_provider: Option<ProviderId>,
+    startup_warning: Option<&'static str>,
     last_model_epoch: u64,
     models: std::collections::BTreeMap<ruviform_ui::dock::ViewInstanceId, LibraryViewModel>,
     backend: Option<LibraryBackend>,
@@ -3181,6 +3192,8 @@ impl LibraryViews {
     #[must_use]
     pub fn new() -> Self {
         Self {
+            initial_provider: None,
+            startup_warning: None,
             last_model_epoch: 0,
             models: std::collections::BTreeMap::new(),
             backend: None,
@@ -3213,6 +3226,17 @@ impl LibraryViews {
         self.backend = Some(backend);
     }
 
+    /// Set the optional default for future views only; other views keep their
+    /// selected connection, pending pins, and jobs.
+    pub fn set_startup_preferences(
+        &mut self,
+        provider: Option<ProviderId>,
+        warning: Option<&'static str>,
+    ) {
+        self.startup_warning = warning;
+        self.initial_provider = provider;
+    }
+
     /// The bound backend, when present.
     #[must_use]
     pub fn backend(&self) -> Option<&LibraryBackend> {
@@ -3242,6 +3266,18 @@ impl LibraryViews {
                 model.model_epoch = next;
             } else {
                 model.listing_revision = None;
+            }
+            if let Some(id) = self
+                .initial_provider
+                .filter(|id| backend.registry.descriptor(id).is_some())
+            {
+                model.provider_select(&id.to_tagged());
+            }
+            if let Some(reason) = self.startup_warning {
+                let detail = format!(
+                    "Saved library connections were not activated: {reason}. Check your connection settings and reopen."
+                );
+                model.set_fault(LibraryFault::new(LibraryReason::Malformed, None, detail));
             }
             model.set_credentials(self.credentials.clone());
             model.set_cache(backend.cache.clone());

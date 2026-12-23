@@ -24,6 +24,8 @@ mod common;
 #[cfg(all(feature = "gpui-test", feature = "uitest"))]
 #[path = "library_native_mount/gpui_delivery.rs"]
 mod gpui_delivery;
+#[path = "library_native_mount/provider_origin.rs"]
+mod provider_origin;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};

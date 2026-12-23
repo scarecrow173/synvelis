@@ -4,6 +4,11 @@
 
 #[path = "../../src/bin/synvelis-native/library_git.rs"]
 mod native_git;
+use native_git as library_git;
+#[path = "../../src/bin/synvelis-native/library_connections.rs"]
+mod saved_connections;
+#[path = "saved_connections_integration.rs"]
+mod saved_connections_integration;
 
 use super::{Repo, TempTree, bundle_str, library_support as ui};
 use ruviform_ui::BackendReport;
