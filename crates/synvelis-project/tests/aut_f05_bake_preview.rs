@@ -208,6 +208,157 @@ fn bake_step_has_half_open_edges_without_smoothing() {
     );
 }
 
+fn with_depth_driver(kind: ValueKind) -> (ProjectController, BakePreviewIntent, ParameterTargetId) {
+    let (mut c, mut intent) = fixture(
+        project(),
+        SourceKind::StepSeq {
+            values: vec![0.0, 1.0],
+            step: bp(1, 12_000),
+        },
+        0.125,
+        0.5,
+    );
+    let source = c.live().control.assignments[&intent.assignment].source;
+    apply(
+        &mut c,
+        ProjectOp::RemoveModulationAssignment {
+            id: intent.assignment,
+        },
+    );
+    apply(
+        &mut c,
+        ProjectOp::AddParameterTarget {
+            name: "depth".into(),
+            owner: ControlOwner::Project,
+            role: ParameterRole::Generic,
+            time_scope: AutomationTimeScope::ProjectMusical,
+            kind,
+            mapping: ParamMapping::Linear,
+            capability: None,
+            base: 0.375,
+        },
+    );
+    let driver = c
+        .live()
+        .control
+        .targets
+        .values()
+        .find(|t| t.name == "depth")
+        .unwrap()
+        .id;
+    apply(
+        &mut c,
+        ProjectOp::AddModulationAssignment {
+            source,
+            target: intent.target,
+            depth: 0.5,
+            depth_source: Some(driver),
+            polarity: Polarity::Bipolar,
+            transform: Transform::Identity,
+            enabled: true,
+        },
+    );
+    intent.assignment = *c.live().control.assignments.keys().next_back().unwrap();
+    intent.revision = c.live_revision();
+    (c, intent, driver)
+}
+
+#[test]
+fn step_preview_uses_the_resolved_fixed_depth_without_writing_or_smoothing() {
+    // Three legal levels: the driver's 0.375 base resolves to 0.5, not 0.375.
+    let (c, intent, _) = with_depth_driver(ValueKind::Stepped { steps: 3 });
+    let live = c.live().clone();
+    let history: Vec<_> = c.history_states().cloned().collect();
+    let ids = c.snapshot_id_watermark();
+    let samples = |span_| {
+        BakePreviewIntent {
+            frames: span_,
+            ..intent
+        }
+        .preview(&c, || false)
+        .unwrap()
+        .samples()
+        .iter()
+        .map(|s| (s.reference.to_bits(), s.host_normalized.to_bits()))
+        .collect::<Vec<_>>()
+    };
+    let expected = [0.125_f64, 0.125, 0.375, 0.375].map(|v| (0.125_f64.to_bits(), v.to_bits()));
+    assert_eq!(samples(span(0, 4)), expected);
+    assert_eq!(
+        [samples(span(0, 1)), samples(span(1, 4))].concat(),
+        expected
+    );
+    assert_eq!(
+        intent.audition_uniform_hold_v1(&c, hold_preset(7), || false),
+        Err(BakePreviewError::UnsupportedAssignment)
+    );
+    assert_eq!(c.live(), &live);
+    assert_eq!(c.history_states().cloned().collect::<Vec<_>>(), history);
+    assert_eq!(c.snapshot_id_watermark(), ids);
+}
+
+#[test]
+fn depth_with_authored_automation_or_enabled_modulation_is_not_a_fixed_value() {
+    let (mut c, mut intent, driver) = with_depth_driver(ValueKind::Continuous);
+    let incoming = install_source(&mut c, SourceKind::Macro { value: 1.0 });
+    let link = assign(&mut c, driver, incoming, 0.5, false);
+    apply(&mut c, ProjectOp::AddAutomationLane { target: driver });
+    let lane = *c.live().control.lanes.keys().next_back().unwrap();
+    intent.revision = c.live_revision();
+    let preview = intent.preview(&c, || false).unwrap(); // disabled link, empty lane
+    assert_eq!(
+        preview.samples()[2].host_normalized.to_bits(),
+        0.3125_f64.to_bits()
+    );
+    apply(
+        &mut c,
+        ProjectOp::SetModulationAssignment {
+            id: link,
+            depth: None,
+            enabled: Some(true),
+        },
+    );
+    assert!(matches!(
+        intent.preview(&c, || false),
+        Err(BakePreviewError::Project(Error::StaleRevision { .. }))
+    ));
+    intent.revision = c.live_revision();
+    assert_eq!(
+        intent.preview(&c, || false),
+        Err(BakePreviewError::UnsupportedAssignment)
+    );
+    apply(
+        &mut c,
+        ProjectOp::SetModulationAssignment {
+            id: link,
+            depth: None,
+            enabled: Some(false),
+        },
+    );
+    apply(
+        &mut c,
+        ProjectOp::WriteAutomationRegion {
+            lane,
+            region: AutomationRegion {
+                range: Range::try_new(bp(2, 1), bp(3, 1)).unwrap(),
+                interpolation: Interpolation::Step,
+                points: vec![AutomationPoint {
+                    pos: bp(2, 1),
+                    value: 0.75,
+                }],
+            },
+            policy: ConflictPolicy::Reject,
+        },
+    );
+    intent.revision = c.live_revision();
+    let live = c.live().clone();
+    assert_eq!(
+        intent.preview(&c, || false),
+        Err(BakePreviewError::UnsupportedAssignment)
+    );
+    assert_eq!(c.live(), &live);
+}
+
 #[test]
 fn bake_step_declines_a_canonical_float_boundary_mismatch() {
     let kind = SourceKind::StepSeq {

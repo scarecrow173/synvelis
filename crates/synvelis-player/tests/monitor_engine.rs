@@ -553,6 +553,45 @@ fn monitor_state_matrix_routes_on_engine() {
     }
 }
 
+#[test]
+fn recording_plan_end_returns_to_disk_without_bypassing_track_mute_or_solo() {
+    let fx = fx("post-session-audibility", 8_192, None);
+    let plan = plan_for(&fx, punch_gate(), 40);
+    let end = usize::try_from(plan.session_end.value()).unwrap();
+    assert_eq!(end, 1_000); // ends inside the 4th callback; 5th is wholly post-session
+    for (muted, any_solo, soloed, post_route) in [
+        (true, false, false, MonitorRoute::Muted),
+        (false, true, false, MonitorRoute::Muted),
+        (false, true, true, MonitorRoute::Playback),
+        (false, false, false, MonitorRoute::Playback),
+    ] {
+        let ctx = TrackMonitorContext {
+            muted,
+            any_solo,
+            soloed,
+            ..ctx(MonitorState::On, ArmState::On, true)
+        };
+        let mut me = make_engine(&fx, &plan, ctx, engine_cfg(RATE));
+        let report = run(&mut me, 5, true);
+        let log = me.session().segment_log();
+        assert!(me.session().finished());
+        assert!(!me.session().faulted());
+        assert!(log.iter().any(|r| r.session.start() == plan.session_end));
+        for rec in log {
+            if rec.session.start() >= plan.session_end {
+                assert!(!rec.gate_open);
+                assert_eq!(rec.effective_route, post_route);
+            } else {
+                assert_eq!(rec.effective_route, MonitorRoute::Input);
+            }
+        }
+        for ch in &report.playback {
+            assert!(ch[end..].iter().any(|&sample| sample != 0.0));
+        }
+        assert_segments_tiled_and_routed(&report, log, 5 * BLOCK);
+    }
+}
+
 // ---------- AC: Loop/PunchInLoop gate on engine ----------
 
 /// `PunchInLoop` loop`[0,40)` punch`[10,30)` → `pass_len=1000f`、open 区間

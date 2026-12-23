@@ -42,8 +42,8 @@ use std::fmt;
 use ruviform_audio::typed::ProcessError;
 use synvelis_project::{SessionFrame, SessionRange};
 use synvelis_recording::{
-    BoundedVec, MonitorNotices, MonitorProbe, MonitorRoute, MonitorSegment, PreparedRecordingPlan,
-    TrackMonitorContext, TransportPhase,
+    BoundedVec, MonitorDecision, MonitorNotices, MonitorProbe, MonitorRoute, MonitorSegment,
+    MonitorState, PreparedRecordingPlan, TrackMonitorContext, TransportPhase, decide,
 };
 
 use crate::driver::{HeadlessDriver, PlayReport, PumpPolicy};
@@ -189,12 +189,13 @@ fn silence(channels: usize, frames: usize) -> Vec<Vec<f32>> {
 ///
 /// block ごとに [`Self::on_block`] が (1) probe で gate segment
 /// を session-frame 精度で取得、(2) session 終端を越える分を
-/// `Playback` で補完、(3) segment を隙間・重複なく tile する
+/// track の Mute/Solo を反映した playback route で補完、(3) segment を隙間・重複なく tile する
 /// ことを検証、(4) segment ごとに `decide` route で adapter を
 /// 駆動し monitor PCM を連結する。契約違反は fail-closed
 /// （無音出力 + `faulted`）。
 pub struct MonitorSession<'a> {
     probe: MonitorProbe<'a>,
+    post_session_playback: MonitorDecision,
     adapter: MonitorAdapter,
     channels: usize,
     phase: TransportPhase,
@@ -237,8 +238,19 @@ impl<'a> MonitorSession<'a> {
         // `2 * pieces + 1` になり得るため余裕を持たせる。溢れた場合は
         // probe.faulted() → fail-closed（無音）となる。
         let segment_capacity = lookahead.saturating_mul(2).saturating_add(4);
+        // Once the recording plan ends, return to disk, not software input.
+        // Disk playback still obeys this track's mute/solo policy.
+        let post_session_playback = decide(
+            &TrackMonitorContext {
+                monitor: MonitorState::Off,
+                ..ctx.clone()
+            },
+            TransportPhase::PostRoll,
+            false,
+        );
         Ok(Self {
             probe: MonitorProbe::new(plan, ctx),
+            post_session_playback,
             adapter: MonitorAdapter::new(channels, block_frames, ramp_frames),
             channels,
             phase: TransportPhase::Playing,
@@ -394,8 +406,8 @@ impl<'a> MonitorSession<'a> {
             self.block_segments.push(MonitorSegment {
                 session: range,
                 gate_open: false,
-                route: MonitorRoute::Playback,
-                notices: MonitorNotices::default(),
+                route: self.post_session_playback.route,
+                notices: self.post_session_playback.notices,
             });
         }
         // segment が block を隙間・重複・空区間なく tile することを
