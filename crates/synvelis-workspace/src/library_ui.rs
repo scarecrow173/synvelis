@@ -2780,6 +2780,18 @@ fn detail_panel(state: &LibraryViewState) -> ComponentSpec {
             "library.detail.pin",
             &match &state.pin {
                 PinUiState::Idle => "pin: idle".to_string(),
+                PinUiState::Pinned {
+                    proof,
+                    object,
+                    proof_revision,
+                    ..
+                } if proof == "immutable-object"
+                    && proof_revision.strip_prefix("commit:").is_some_and(|oid| {
+                        matches!(oid.len(), 40 | 64) && oid.bytes().all(|b| b.is_ascii_hexdigit())
+                    }) =>
+                {
+                    format!("pin: {proof} {object} · {proof_revision}")
+                }
                 PinUiState::Pinned { proof, object, .. } => format!("pin: {proof} {object}"),
                 PinUiState::Unsupported { reason } => format!("pin: unsupported ({reason})"),
                 PinUiState::Failed { reason, detail } => {

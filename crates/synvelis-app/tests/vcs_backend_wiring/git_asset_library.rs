@@ -144,6 +144,12 @@ fn verify_import(
         pinned["state"]["pin"]["proof_revision"],
         format!("commit:{fixed}")
     );
+    assert!(
+        serde_json::to_string(&pinned["spec"])
+            .unwrap()
+            .contains(&format!("commit:{fixed}")),
+        "the committed pin must be on the product view, not only in the internal model"
+    );
     assert_eq!(app.workspace().session().revision().0, rev);
     ui::action(
         &mut app,
@@ -246,3 +252,7 @@ fn native_git_config_is_opt_in_non_secret_and_never_owns_the_supplied_directory(
     assert!(register(None).is_err());
     assert_eq!(fs::read(owned.join("unrelated")).unwrap(), b"keep");
 }
+
+#[cfg(all(feature = "uitest", target_os = "linux"))]
+#[path = "native_git_process.rs"]
+mod native_git_process;
