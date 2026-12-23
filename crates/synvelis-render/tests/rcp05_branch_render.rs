@@ -1217,6 +1217,54 @@ fn rcp05_active_and_pending_roots_keep_gc_and_release_collects_by_contract() {
 }
 
 #[test]
+fn rcp05_empty_and_reversed_lookup_spans_are_not_audio_coverage() {
+    let (c, fx, _) = base();
+    let mut fixture = BranchFixture::new(c);
+    let fork = fixture.fork(audio_scope(fx.clip));
+    let set = fork.variant_set;
+    let branch = fork.candidate;
+    let rf = render_fixture(fixture.controller.live());
+    let mut req = request(
+        &rf,
+        fixture.controller.live_revision(),
+        FrameInterval::new(0, CLIP_FRAMES).unwrap(),
+    );
+    let mut store = InMemoryArtifactStore::new();
+    let initial = view(&fixture, &store, set, branch, &req);
+    let (recipe, key) = resolved_parts(&initial);
+    let (id, _) = publish_for(&mut store, key, recipe, Some(branch_ref(set, branch)));
+
+    assert_read_only(&fixture, &store, || {
+        for intent in [IntendedUse::Exact, IntendedUse::Preview] {
+            req.intended_use = intent;
+            for (start, end) in [(0, 0), (CLIP_FRAMES, CLIP_FRAMES), (23, 22), (u64::MAX, 0)] {
+                // The public fields can be populated without calling the checked constructor.
+                req.requested_span = FrameInterval { start, end };
+                let projection = view(&fixture, &store, set, branch, &req);
+                let (lookup, coverage, _) = evaluated(&projection);
+                assert!(matches!(lookup.outcome, LookupOutcome::Unknown { .. }));
+                assert!(matches!(coverage,BranchRenderCoverage::NotCovered{
+                    artifact:Some(found),rejection:Some(FitRejection::InsufficientSpan)
+                } if *found == id));
+            }
+            // The final single sample is covered, including for Preview;
+            // rejecting malformed windows must not require a full-asset range.
+            req.requested_span = FrameInterval::new(CLIP_FRAMES - 1, CLIP_FRAMES).unwrap();
+            let projection = view(&fixture, &store, set, branch, &req);
+            let (lookup, _, _) = evaluated(&projection);
+            match intent {
+                IntendedUse::Exact => assert!(
+                    matches!(lookup.outcome,LookupOutcome::EligibleExact{artifact} if artifact==id)
+                ),
+                IntendedUse::Preview => assert!(
+                    matches!(lookup.outcome,LookupOutcome::EligiblePreview{artifact} if artifact==id)
+                ),
+            }
+        }
+    });
+}
+
+#[test]
 fn rcp05_negative_oracles_never_promote_to_exact() {
     let (c, fx, _) = base();
     let mut fixture = BranchFixture::new(c);
