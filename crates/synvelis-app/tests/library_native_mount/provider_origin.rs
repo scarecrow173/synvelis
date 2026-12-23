@@ -67,7 +67,10 @@ fn stale_import_button_cannot_repin_an_identical_locator_on_another_connection()
         _ => false,
     });
     assert!(rejected, "the queued button must report its stale origin");
-    assert!(jobs_on(&mut shell, &mut driver, w1, "no-stale-job").is_empty());
+    assert_eq!(
+        jobs_on(&mut shell, &mut driver, w1, "no-stale-job"),
+        [] as [Value; 0]
+    );
     send_intent(&mut shell, &mut driver, w2, click("current-wet", &new));
     assert!(result_ok(&driver, w2, "current-wet"));
     let job_key = import_key(new["import_id"].as_u64().unwrap());

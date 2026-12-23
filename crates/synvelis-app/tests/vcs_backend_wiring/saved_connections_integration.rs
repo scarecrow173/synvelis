@@ -143,8 +143,9 @@ fn select_and_import(app: &mut SynvelisApp, aid: ProviderId, bid: ProviderId, ar
     for view in [&left, &right] {
         let p = ui::proj(app, view);
         assert_eq!(p["state"]["provider"], aid.to_tagged());
-        assert!(
-            p["state"]["entries"].as_array().unwrap().is_empty(),
+        assert_eq!(
+            p["state"]["entries"],
+            json!([]),
             "restoring selection must not browse"
         );
         assert!(
@@ -239,7 +240,7 @@ fn saved_library_rejects_rebound_ids_and_cross_connection_mirrors_without_fetch(
             .to_string()
             .contains("Selected connection: none")
     );
-    assert!(current["state"]["entries"].as_array().unwrap().is_empty());
+    assert_eq!(current["state"]["entries"], json!([]));
 }
 
 #[test]
@@ -278,7 +279,7 @@ fn invalid_saved_settings_leave_source_and_project_untouched_and_show_repair_sta
             .contains(reason)
     );
     assert!(projection["spec"].to_string().contains("reopen"));
-    assert!(app.workspace().session().project().assets.is_empty());
+    assert_eq!(app.workspace().session().project().assets.len(), 0);
     assert_eq!(fs::read(&settings).unwrap(), unsupported);
     assert_eq!(fs::read(&appearance).unwrap(), b"untouched appearance");
 }
