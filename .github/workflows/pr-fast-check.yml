@@ -136,7 +136,7 @@ jobs:
           verify_lockfile: 'true'
       - uses: scarecrow173/actions/actions/setup-gpui-linux-deps@d6d1f54d19dac43678409b2626738dc922953ee1
         with:
-          profile: runtime
+          profile: headless
       - run: sudo apt-get install --yes --no-install-recommends libasound2-dev dbus-x11
       - uses: scarecrow173/actions/actions/compiler-cache@d6d1f54d19dac43678409b2626738dc922953ee1
         with:
