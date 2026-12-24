@@ -1362,6 +1362,17 @@ impl NativeShell {
             // address `synvelis.library` — app-level surface commands
             // routed to `syn.library.action` like `autx.*` routes to
             // `syn.autx.action`, never through `syn.control.dispatch`.
+            if target == crate::library_connection_form::TARGET {
+                self.dispatch_surface_action(
+                    window,
+                    &view,
+                    crate::library_connection_editor::OP,
+                    &cmd,
+                    driver,
+                );
+                self.library_dirty = true;
+                return;
+            }
             if target == LIBRARY_TARGET || listing_target(target) {
                 self.dispatch_library_action(window, &view, &cmd, driver);
                 return;

@@ -21,6 +21,8 @@
 //! (synvelis#114); nothing here asserts it.
 
 mod common;
+#[path = "library_native_mount/connections.rs"]
+mod connections;
 #[cfg(all(feature = "gpui-test", feature = "uitest"))]
 #[path = "library_native_mount/gpui_delivery.rs"]
 mod gpui_delivery;

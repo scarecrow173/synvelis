@@ -1093,6 +1093,7 @@ pub fn decode_view_command(params: &Value) -> Result<ViewCommand, WireTranslateE
                 && w.target != VIEW_STATE_TARGET
                 && w.target != LIBRARY_TARGET
                 && w.target != crate::bundle_form::TARGET
+                && w.target != crate::library_connection_form::TARGET
                 && !crate::automation::is_autx_target(&w.target)
                 && !crate::script_editor::is_script_editor_target(&w.target)
             {

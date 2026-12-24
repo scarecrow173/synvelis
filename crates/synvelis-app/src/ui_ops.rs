@@ -4365,6 +4365,9 @@ impl SynvelisApp {
         }
         if self.workspace.registry().contains(inst) {
             self.workspace.remove_view(inst).map_err(|e| dock_err(&e))?;
+            if let Some(editor) = &mut self.library_connection_editor {
+                editor.forget(inst);
+            }
         }
         Ok(())
     }
@@ -6476,6 +6479,9 @@ impl SynvelisApp {
         // view can hold subscriber leases like any logical view.
         self.release_view_probe_leases(inst)?;
         self.workspace.remove_view(inst).map_err(|e| dock_err(&e))?;
+        if let Some(editor) = &mut self.library_connection_editor {
+            editor.forget(inst);
+        }
         // View-scoped compare evidence dies with the view — an
         // orphaned session must never attach to a later view that
         // reuses the id space (e.g. after a project switch).
@@ -6604,7 +6610,10 @@ impl SynvelisApp {
     /// ops, restricted to [`ViewType::AssetLibrary`] views — a
     /// mistyped or wrong-kind id fails loudly instead of lazily
     /// minting a model on an unrelated surface.
-    fn library_view_instance(&self, params: &Value) -> Result<(String, ViewInstanceId), ErrorBody> {
+    pub(crate) fn library_view_instance(
+        &self,
+        params: &Value,
+    ) -> Result<(String, ViewInstanceId), ErrorBody> {
         let view = str_param(params, "view_id")?;
         let inst = parse_view_instance(view)
             .ok_or_else(|| invalid(format!("params.view_id must be \"view-{{n}}\", got {view}")))?;
@@ -6699,6 +6708,10 @@ impl SynvelisApp {
     /// view, or an unbound library backend.
     pub fn op_library_view(&mut self, params: &Value) -> Result<Value, ErrorBody> {
         let (view_name, inst) = self.library_view_instance(params)?;
+        let connection_panel = self
+            .library_connection_editor
+            .as_ref()
+            .map(|e| e.panel(inst));
         let import = self.library_import.services();
         self.workspace
             .with_library(|views, session| -> Result<Value, ErrorBody> {
@@ -6719,11 +6732,17 @@ impl SynvelisApp {
                 let model = views
                     .model_mut(inst)
                     .ok_or_else(Self::library_unavailable)?;
+                let mut spec = synvelis_workspace::library_spec(model, &jobs);
+                if let Some(panel) = connection_panel
+                    && let ruviform_ui::view::ComponentSpec::Panel(root) = &mut spec.root
+                {
+                    root.children.insert(0, panel);
+                }
                 Ok(json!({
                     "view_id": view_name,
                     "providers": model.providers(),
                     "state": model.state(),
-                    "spec": synvelis_workspace::library_spec(model, &jobs),
+                    "spec": spec,
                 }))
             })
     }
