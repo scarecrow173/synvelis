@@ -75,8 +75,8 @@ fn tempo(us: u32) -> Vec<u8> {
     meta(0x51, &us.to_be_bytes()[1..])
 }
 
-fn timesig(numerator: u8, denominator_log2: u8, thirtyseconds: u8, clocks: u8) -> Vec<u8> {
-    meta(0x58, &[numerator, denominator_log2, thirtyseconds, clocks])
+fn timesig(numerator: u8, denominator_log2: u8, clocks: u8, thirtyseconds: u8) -> Vec<u8> {
+    meta(0x58, &[numerator, denominator_log2, clocks, thirtyseconds])
 }
 
 fn trackname(name: &str) -> Vec<u8> {

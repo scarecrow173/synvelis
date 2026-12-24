@@ -592,17 +592,28 @@ fn aut_f01_unrepresentable_end_and_held_tail_fail_closed() {
 }
 
 fn touch_span(ws: &mut Ws, target: ParameterTargetId, first: i64, last: i64, x: f64, y: f64) {
+    touch_beats(ws, target, bp(first), bp(last), x, y);
+}
+
+fn touch_beats(
+    ws: &mut Ws,
+    target: ParameterTargetId,
+    first: BeatPoint,
+    last: BeatPoint,
+    x: f64,
+    y: f64,
+) {
     let rev = ws.session().revision();
     ws.session_mut()
-        .control_with(|c, p| c.gesture_begin(p, target, bp(first), rev))
+        .control_with(|c, p| c.gesture_begin(p, target, first, rev))
         .unwrap();
     ws.session_mut()
         .control_mut()
-        .gesture_update(target, bp(first), x)
+        .gesture_update(target, first, x)
         .unwrap();
     ws.session_mut()
         .control_mut()
-        .gesture_update(target, bp(last), y)
+        .gesture_update(target, last, y)
         .unwrap();
     ws.session_mut().control_gesture_end(target).unwrap();
 }
@@ -715,6 +726,330 @@ fn aut_f01_disjoint_comp_preserves_gap_and_originals_as_one_edit() {
     assert_eq!(ws.session().project(), &before);
     assert!(ws.session_mut().redo().unwrap());
     assert_eq!(ws.session().project(), &after);
+}
+
+fn multi_span_comp_fixture() -> (
+    Ws,
+    ParameterTargetId,
+    AutomationLaneId,
+    [RecordingTransactionId; 5],
+) {
+    let mut ws = fresh_ws();
+    let (_, target) = add_track_target(&mut ws, "comp", 0.4);
+    let lane = add_automation_lane(&mut ws, target);
+    region(&mut ws, lane, (0, 8), Interpolation::Step, &[(0, 0.5)]);
+    let (_, other) = add_track_target(&mut ws, "other", 0.3);
+    let other_lane = add_automation_lane(&mut ws, other);
+    apply(
+        &mut ws,
+        ProjectOp::RegisterAsset {
+            digest: "unrelated-original".into(),
+        },
+    );
+    let asset_id = *ws.session().project().assets.keys().next().unwrap();
+    apply(
+        &mut ws,
+        ProjectOp::RegisterSource {
+            asset_id,
+            content_digest: "unrelated-original".into(),
+        },
+    );
+    ws.session_mut()
+        .control_with(|c, p| c.set_loop(p, Some((bp(0), bp(8)))))
+        .unwrap();
+    ws.session_mut()
+        .control_with(ControlSession::transport_play);
+    ws.session_mut()
+        .control_begin_automation_takes(AutomationTakeLimits::new(6, 4096).unwrap())
+        .unwrap();
+    // Every pass captures the same fixed lanes, even if it only writes one.
+    ws.session_mut()
+        .control_with(|c, p| c.bind_write_lane(p, other, other_lane))
+        .unwrap();
+    ws.session_mut()
+        .control_with(|c, p| c.set_mode(p, other, AutomationMode::Touch))
+        .unwrap();
+    ws.session_mut()
+        .control_with(|c, p| c.set_arm(p, other, WriteArm::Armed))
+        .unwrap();
+
+    let mut ids = [RecordingTransactionId(0); 5];
+    for (id, (written, spans)) in ids[..4].iter_mut().zip([
+        (target, [(0, 1, 0.0, 0.125), (4, 5, 0.625, 0.75)]),
+        (target, [(2, 3, 0.25, 0.375), (6, 7, 0.875, 1.0)]),
+        // Valid first span, but the second shares a recorded endpoint with pass 1.
+        (target, [(2, 3, 0.2, 0.3), (5, 6, 0.4, 0.6)]),
+        (other, [(2, 3, 0.2, 0.3), (6, 7, 0.4, 0.6)]),
+    ]) {
+        *id = open_recording(&mut ws, target, lane, AutomationMode::Touch);
+        for (first, last, x, y) in spans {
+            touch_span(&mut ws, written, first, last, x, y);
+        }
+        assert!(advance(&mut ws, 8).wrapped);
+        ws.session_mut()
+            .control_retain_automation_take(*id)
+            .unwrap();
+    }
+    // Two point-only deliveries cannot establish complete gesture intervals.
+    ids[4] = open_recording(&mut ws, target, lane, AutomationMode::Touch);
+    write(&mut ws, target, 2, 0.2);
+    write(&mut ws, target, 3, 0.4);
+    assert!(advance(&mut ws, 8).wrapped);
+    ws.session_mut()
+        .control_retain_automation_take(ids[4])
+        .unwrap();
+    stop(&mut ws);
+    (ws, target, lane, ids)
+}
+
+fn assert_rejected_multi_span_candidates(ws: &mut Ws, ids: [RecordingTransactionId; 5]) {
+    let before = ws.session().project().clone();
+    let revision = ws.session().revision();
+    let builds = ws.session().engine().graph_builds();
+    let originals = ws
+        .session()
+        .control()
+        .retained_automation_takes()
+        .unwrap()
+        .passes()
+        .clone();
+
+    select(ws, ids[0]);
+    for (bad, expected) in [
+        (ids[0], Refusal::InvalidComp),
+        (ids[2], Refusal::InvalidComp),
+        (ids[3], Refusal::InvalidComp),
+        (ids[4], Refusal::UnsupportedCoverage),
+        (RecordingTransactionId(999), Refusal::InvalidComp),
+    ] {
+        assert_eq!(
+            ws.session_mut()
+                .control_prepare_disjoint_automation_comp(bad)
+                .unwrap_err(),
+            expected
+        );
+        assert_unchanged(ws, &before, revision, builds);
+        assert_eq!(
+            ws.session()
+                .control()
+                .retained_automation_takes()
+                .unwrap()
+                .passes(),
+            &originals
+        );
+    }
+}
+
+#[test]
+fn aut_f01_disjoint_comp_interleaves_all_certified_spans_without_touching_gaps() {
+    let (mut ws, target, lane, ids) = multi_span_comp_fixture();
+    assert_rejected_multi_span_candidates(&mut ws, ids);
+    let before = ws.session().project().clone();
+    let revision = ws.session().revision();
+    let builds = ws.session().engine().graph_builds();
+    let originals = ws
+        .session()
+        .control()
+        .retained_automation_takes()
+        .unwrap()
+        .passes()
+        .clone();
+
+    // Begin with the later pass; the actual operation must alternate both
+    // pass IDs in temporal order instead of concatenating each pass's writes.
+    select(&mut ws, ids[1]);
+    let ticket = ws
+        .session_mut()
+        .control_prepare_disjoint_automation_comp(ids[0])
+        .unwrap();
+    let plan = ticket.preview();
+    assert_eq!(plan.companion, Some((ids[0], LoopPassId(1))));
+    let spans = [(ids[0], 0), (ids[1], 2), (ids[0], 4), (ids[1], 6)];
+    assert_eq!(
+        plan.writes
+            .iter()
+            .map(|w| (
+                w.take,
+                w.target,
+                w.lane,
+                w.range.start(),
+                w.range.end(),
+                w.point_count
+            ))
+            .collect::<Vec<_>>(),
+        spans.map(|(id, start)| (
+            id,
+            target,
+            lane,
+            bp(start),
+            bp(start + 1)
+                .checked_add(BeatPoint::new(1, u32::MAX).unwrap())
+                .unwrap(),
+            2
+        ))
+    );
+    assert_unchanged(&ws, &before, revision, builds);
+    let receipt = ws
+        .session_mut()
+        .control_confirm_selected_automation_merge(&ticket)
+        .unwrap();
+    assert_eq!(receipt.revision.0, revision.0 + 1);
+    assert_eq!(
+        (receipt.take, receipt.companion),
+        (ids[1], Some((ids[0], LoopPassId(1))))
+    );
+    assert_eq!(ws.session().engine().graph_builds(), builds + 1);
+    let after = ws.session().project().clone();
+    for (start, x, y) in [
+        (0, 0.0_f64, 0.125),
+        (2, 0.25, 0.375),
+        (4, 0.625, 0.75),
+        (6, 0.875, 1.0),
+    ] {
+        for (at, expected) in [
+            (bp(start), x),
+            (bp(start + 1), y),
+            (BeatPoint::new(2 * start + 3, 2).unwrap(), 0.5),
+        ] {
+            assert_eq!(
+                evaluate_control(&after, target, at, None)
+                    .unwrap()
+                    .reference
+                    .to_bits(),
+                expected.to_bits(),
+                "at {at}"
+            );
+        }
+    }
+    assert_eq!(after.assets, before.assets);
+    assert_eq!(after.sources, before.sources);
+    assert_eq!(
+        ws.session()
+            .control()
+            .retained_automation_takes()
+            .unwrap()
+            .passes(),
+        &originals
+    );
+    assert_retired(&mut ws, &ticket);
+    assert!(ws.session_mut().undo().unwrap());
+    assert_eq!(ws.session().project(), &before);
+    assert!(ws.session_mut().redo().unwrap());
+    assert_eq!(ws.session().project(), &after);
+}
+
+#[test]
+fn aut_f01_disjoint_comp_accepts_adjacent_half_open_ranges_but_not_shared_points() {
+    for share in [false, true] {
+        let mut ws = fresh_ws();
+        let (_, target) = add_track_target(&mut ws, "adjacent", 0.4);
+        let lane = add_automation_lane(&mut ws, target);
+        region(&mut ws, lane, (0, 4), Interpolation::Step, &[(0, 0.5)]);
+        begin(&mut ws);
+        let a = open_recording(&mut ws, target, lane, AutomationMode::Touch);
+        touch_span(&mut ws, target, 0, 1, 0.125, 0.25);
+        retain(&mut ws, a);
+        let b = open_recording(&mut ws, target, lane, AutomationMode::Touch);
+        let end = bp(1)
+            .checked_add(BeatPoint::new(1, u32::MAX).unwrap())
+            .unwrap();
+        let start = if share { bp(1) } else { end };
+        touch_beats(&mut ws, target, start, bp(2), 0.625, 0.875);
+        retain(&mut ws, b);
+        stop(&mut ws);
+        select(&mut ws, b);
+        let before = ws.session().project().clone();
+        let revision = ws.session().revision();
+        let builds = ws.session().engine().graph_builds();
+        let result = ws.session_mut().control_prepare_disjoint_automation_comp(a);
+        assert_unchanged(&ws, &before, revision, builds);
+        if share {
+            assert_eq!(result.unwrap_err(), Refusal::InvalidComp);
+            continue;
+        }
+        let ticket = result.unwrap();
+        assert_eq!(ticket.preview().writes[0].range.end(), start);
+        assert_eq!(ticket.preview().writes[1].range.start(), start);
+        ws.session_mut()
+            .control_confirm_selected_automation_merge(&ticket)
+            .unwrap();
+        for (at, expected) in [
+            (bp(1), 0.25_f64),
+            (start, 0.625),
+            (bp(2), 0.875),
+            (bp(3), 0.5),
+        ] {
+            assert_eq!(
+                evaluate_control(ws.session().project(), target, at, None)
+                    .unwrap()
+                    .reference
+                    .to_bits(),
+                expected.to_bits(),
+                "at {at}"
+            );
+        }
+        assert_eq!(ws.session().revision().0, revision.0 + 1);
+        assert_eq!(ws.session().engine().graph_builds(), builds + 1);
+        assert!(ws.session_mut().undo().unwrap());
+        assert_eq!(ws.session().project(), &before);
+    }
+}
+
+#[test]
+fn aut_f01_incomplete_comp_pass_cannot_be_retained_or_previewed() {
+    use synvelis_workspace::control::takes::AutomationTakeError;
+    let mut ws = fresh_ws();
+    let (_, target) = add_track_target(&mut ws, "dropped", 0.4);
+    let lane = add_automation_lane(&mut ws, target);
+    begin(&mut ws);
+    let a = open_recording(&mut ws, target, lane, AutomationMode::Touch);
+    touch_span(&mut ws, target, 0, 1, 0.125, 0.25);
+    retain(&mut ws, a);
+    let b = open_recording(&mut ws, target, lane, AutomationMode::Touch);
+    touch_span(&mut ws, target, 2, 3, 0.625, 0.875);
+    // A real queued event is not drained before loop wrap. It must not
+    // be silently treated as a complete retained candidate.
+    ws.session_mut()
+        .control_mut()
+        .record_event_rt(target, bp(3), 0.7)
+        .unwrap();
+    assert!(advance(&mut ws, 4).wrapped);
+    assert_eq!(
+        ws.session_mut().control_retain_automation_take(b),
+        Err(AutomationTakeError::PendingDelivery)
+    );
+    let report = ws
+        .session_mut()
+        .control_with(ControlSession::drain_record_events);
+    assert_eq!((report.popped, report.accepted), (1, 0));
+    assert!(ws.session().control().recording().unwrap().record_dropped > 0);
+    assert_eq!(
+        ws.session_mut().control_retain_automation_take(b),
+        Err(AutomationTakeError::Incomplete)
+    );
+    stop(&mut ws);
+    select(&mut ws, a);
+    let before = ws.session().project().clone();
+    let revision = ws.session().revision();
+    let builds = ws.session().engine().graph_builds();
+    assert_eq!(
+        ws.session()
+            .control()
+            .retained_automation_takes()
+            .unwrap()
+            .passes()
+            .keys()
+            .copied()
+            .collect::<Vec<_>>(),
+        [a]
+    );
+    assert_eq!(
+        ws.session_mut()
+            .control_prepare_disjoint_automation_comp(b)
+            .unwrap_err(),
+        Refusal::Busy
+    );
+    assert_unchanged(&ws, &before, revision, builds);
 }
 
 #[test]

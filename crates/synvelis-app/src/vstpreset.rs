@@ -1,5 +1,6 @@
 //! Control-plane inspection and explicit `CreateNew` export for a selected VST3.
-//! Neither operation loads a plugin, applies a state, or edits the project.
+//! Preview and export never load a plugin, apply a state, or edit the project.
+//! Explicit candidate qualification uses a separate registered L1 child, never the live instance.
 
 use std::ffi::OsStr;
 use std::io::{self, Read, Write};
@@ -29,6 +30,9 @@ use crate::revision::sha256_hex;
 
 /// Product input limit, including the preset file header and chunk directory.
 pub const MAX_VSTPRESET_BYTES: usize = 16 * 1024 * 1024;
+
+mod candidate;
+pub use candidate::{Vst3PresetCandidateError, Vst3PresetCandidateReport};
 
 /// Product-side refusal before any live state is changed.
 #[derive(Debug)]
@@ -129,6 +133,7 @@ struct VerifiedPresetTarget {
     artifact_digest: String,
     component_class_id: PresetClassId,
     binding: PluginStateBinding,
+    handle: ruviform_plugin_core::PluginHandle,
     host_instance: PluginInstanceIdentity,
     base_revision: ProjectRevision,
 }
@@ -271,6 +276,7 @@ impl SynvelisApp {
                 artifact_digest: digest.to_owned(),
                 component_class_id: class,
                 binding,
+                handle: endpoint.handle,
                 host_instance: live_instance.clone(),
                 base_revision: controller.live_revision(),
             },
