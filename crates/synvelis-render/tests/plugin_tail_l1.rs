@@ -53,7 +53,7 @@ fn build_receipt(variable: &str, basename: &str) -> (PathBuf, ArtifactSha256) {
 }
 
 fn activated_fixture() -> (PluginHost, PluginTailBinding, Vec<u8>) {
-    assert_eq!(wire::WIRE_VERSION, 20);
+    assert_eq!(wire::WIRE_VERSION, 21);
     let (runner, _) = build_receipt("SV1048_VST3_RUNNER", "ruviform-plugin-vst3-artifact-runner");
     let (artifact, sha) = build_receipt("SV1048_VST3_ARTIFACT", "libruviform_plugin_test_vst3.so");
     let launch =
