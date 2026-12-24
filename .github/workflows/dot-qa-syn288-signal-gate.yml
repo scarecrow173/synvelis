@@ -17,7 +17,7 @@ jobs:
       MISE_ENV: ci
       CARGO_INCREMENTAL: "0"
       CARGO_BUILD_JOBS: "2"
-      PRODUCT_SHA: 5d78ac10fb4542e2bfcf597f7163a29dff1ad2db
+      PRODUCT_SHA: 5177d7ec485eaecc27e7da7563edd9fec0d461bd
       EXPECT_RED: "0"
     steps:
       - name: Checkout exact product or regression baseline
