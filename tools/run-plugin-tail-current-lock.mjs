@@ -14,6 +14,7 @@ const testCases = Object.freeze({
   plugin_tail_l1: [
     "stateful_vst3_revalidates_zero_only_for_the_same_live_unchanged_binding",
     "equal_numeric_bindings_in_different_hosts_do_not_share_evidence",
+    "reused_slot_after_vst3_reconnect_rejects_the_retired_tail_proof",
   ],
   tim04_offline_export_l1: [
     "tail_gate::live_tail_gate_publishes_same_state_and_bit_exact_pcm",
