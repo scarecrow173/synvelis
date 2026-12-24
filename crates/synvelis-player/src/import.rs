@@ -478,10 +478,9 @@ pub fn import_local(
 fn open_pcm_reader(file: &File) -> Result<SourceReader<'static>, ImportError> {
     let mut input = file.try_clone().map_err(stream::io_error)?;
     input.rewind().map_err(stream::io_error)?;
-    let demuxer =
-        ruviform_io_symphonia::open_demuxer(input).map_err(|e| ImportError::Corrupt {
-            detail: e.to_string(),
-        })?;
+    let demuxer = ruviform_io_symphonia::open_demuxer(input).map_err(|e| ImportError::Corrupt {
+        detail: e.to_string(),
+    })?;
     let stream = demuxer
         .streams()
         .iter()

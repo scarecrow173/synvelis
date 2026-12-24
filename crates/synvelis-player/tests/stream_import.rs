@@ -12,6 +12,9 @@ use synvelis_project::{
     Command, CounterIdGenerator, ImportId, Project, ProjectController, ProjectId, ProjectOp,
 };
 
+#[path = "../../synvelis-test-support/fixtures/native_cut_mkv.rs"]
+mod native_cut_mkv;
+
 struct Temp(PathBuf);
 
 impl Temp {
@@ -162,6 +165,51 @@ fn fresh_pcm_and_blob_only_replay_preserve_media_facts() {
     assert_eq!(c.live_revision(), revision);
     assert_eq!(fs::read(&first.blob.path).unwrap(), bytes);
     assert_eq!(c.live().sources.len(), 1);
+
+    let manifest = tmp.staged().with_file_name("import-manifest.json");
+    let mut saved: serde_json::Value =
+        serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
+    saved["channels"] = serde_json::json!(1);
+    fs::write(&manifest, serde_json::to_vec(&saved).unwrap()).unwrap();
+    assert!(matches!(
+        import_local(&mut c, &request),
+        Err(ImportError::Corrupt { .. })
+    ));
+    assert_eq!(c.live_revision(), revision);
+    assert_eq!(fs::read(&first.blob.path).unwrap(), bytes);
+}
+
+#[test]
+fn pcm_matroska_replay_preserves_unknown_duration_and_actual_container() {
+    // Existing synthetic fixture: 1 mono PCM frame and 2 video tracks.
+    // The container has no duration declaration; do not invent one or
+    // relabel it WAV on replay.
+    let tmp = Temp::new("mkv-metadata");
+    let mut request = tmp.request();
+    request.path = tmp.0.join("source.mkv");
+    let bytes = native_cut_mkv::mixed_native_mkv();
+    fs::write(&request.path, &bytes).unwrap();
+    let mut c = controller();
+    let first = import_local(&mut c, &request).unwrap();
+    let revision = c.live_revision();
+    fs::remove_file(&request.path).unwrap();
+    fs::remove_file(tmp.staged()).unwrap();
+    request.resume = Some(first.commit.import_id);
+    let replay = import_local(&mut c, &request).unwrap();
+    assert!(replay.reused);
+    for media in [&first.media, &replay.media] {
+        assert_eq!(media.frames, 1);
+        assert_eq!(media.declared_frames, None);
+        assert_eq!(media.container, "matroska");
+        assert_eq!(media.channels, 1);
+        assert_eq!(media.sample_rate, 48_000);
+        assert_eq!(media.codec, "pcm");
+        assert_eq!(media.byte_len, bytes.len() as u64);
+        assert_eq!(media.digest, content_digest(&bytes));
+    }
+    assert_eq!(replay.commit.source_id, first.commit.source_id);
+    assert_eq!(fs::read(&first.blob.path).unwrap(), bytes);
+    assert_eq!(c.live_revision(), revision);
 }
 
 #[test]
