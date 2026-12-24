@@ -3605,3 +3605,117 @@ fn cb_strip_283_automation_capability_matches_owned_targets_not_route_membership
         );
     }
 }
+
+// CB-STRIP-02/03: a send cascade must not delete effect assignments
+// which a direct candidate edit cannot touch. The larger, closed mask
+// can make the same candidate-local deletion (adopt still has its own
+// observability and port gates).
+fn cross_mask_send_fixture(c: &mut ProjectController, ids: &StripIds) -> ParameterTargetId {
+    let (source, level, _) = send_modulated_closure(c, ids);
+    apply_op(
+        c,
+        ProjectOp::SetSendGainTarget {
+            send_id: ids.send,
+            gain_target: Some(level),
+        },
+    );
+    live_assignment(c, source, ids.param_fader);
+    let strip_source = live_lfo_source(c, ControlOwner::Strip(ids.strip));
+    live_assignment_depth(c, strip_source, ids.param_fader, Some(level));
+    level
+}
+
+fn assert_send_cascade_mask(
+    c: ProjectController,
+    ids: &StripIds,
+    level: ParameterTargetId,
+    op: ProjectOp,
+    owns_fader: bool,
+) {
+    let assignments = serde_json::to_value(&c.live().control.assignments).unwrap();
+    let fields = if owns_fader {
+        vec![StripField::Sends, StripField::Fader]
+    } else {
+        vec![StripField::Sends]
+    };
+    let mut h = Strip::new(c);
+    let forked = h.fork(scope_of(ids, &fields));
+    let (set, branch) = (forked.variant_set, forked.candidate);
+    let live_before = serde_json::to_value(h.controller.live()).unwrap();
+    let candidate_before = serde_json::to_value(h.candidate(set, branch)).unwrap();
+    let revision = h.controller.live_revision();
+    let removes_send = matches!(
+        &op,
+        ProjectOp::RemoveSend { .. } | ProjectOp::RemoveConnection { .. }
+    );
+    let result = h.try_edit(set, branch, op);
+    if owns_fader {
+        result.expect("closed send/fader mask permits its candidate-local cascade");
+        let candidate = h.candidate(set, branch);
+        assert!(!candidate.control.targets.contains_key(&level));
+        assert!(!candidate.control.assignments.values().any(|a| {
+            a.depth_source == Some(level) || a.target == level
+        }));
+        assert_eq!(
+            candidate.routing.sends.contains_key(&ids.send),
+            !removes_send
+        );
+        assert_eq!(
+            candidate.control.assignments.len(),
+            usize::from(!removes_send)
+        );
+        assert_eq!(
+            serde_json::to_value(&h.controller.live().control.assignments).unwrap(),
+            assignments
+        );
+        assert!(h.controller.live().routing.sends.contains_key(&ids.send));
+    } else {
+        assert!(
+            matches!(result, Err(VariantError::ScopeViolation { .. })),
+            "mask-external assignment cascade must reject: {result:?}"
+        );
+        assert_eq!(h.controller.live_revision(), revision);
+        assert_eq!(
+            serde_json::to_value(h.controller.live()).unwrap(),
+            live_before
+        );
+        assert_eq!(
+            serde_json::to_value(h.candidate(set, branch)).unwrap(),
+            candidate_before
+        );
+    }
+}
+
+#[test]
+fn cb_strip_283_send_delete_cannot_cascade_outside_mask() {
+    for owns_fader in [false, true] {
+        for remove_edge in [false, true] {
+            let mut c = controller();
+            let ids = strip_fixture(&mut c);
+            let level = cross_mask_send_fixture(&mut c, &ids);
+            let op = if remove_edge {
+                ProjectOp::RemoveConnection {
+                    connection_id: h_send_connection(c.live(), ids.send),
+                }
+            } else {
+                ProjectOp::RemoveSend { send_id: ids.send }
+            };
+            assert_send_cascade_mask(c, &ids, level, op, owns_fader);
+        }
+    }
+}
+
+#[test]
+fn cb_strip_283_send_gain_unbind_cannot_cascade_outside_mask() {
+    for owns_fader in [false, true] {
+        let mut c = controller();
+        let ids = strip_fixture(&mut c);
+        let level = cross_mask_send_fixture(&mut c, &ids);
+        let op = ProjectOp::SetSendGainTarget {
+            send_id: ids.send,
+            gain_target: None,
+        };
+        assert_send_cascade_mask(c, &ids, level, op, owns_fader);
+    }
+}
+
