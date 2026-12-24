@@ -3653,9 +3653,13 @@ fn assert_send_cascade_mask(
         result.expect("closed send/fader mask permits its candidate-local cascade");
         let candidate = h.candidate(set, branch);
         assert!(!candidate.control.targets.contains_key(&level));
-        assert!(!candidate.control.assignments.values().any(|a| {
-            a.depth_source == Some(level) || a.target == level
-        }));
+        assert!(
+            !candidate
+                .control
+                .assignments
+                .values()
+                .any(|a| { a.depth_source == Some(level) || a.target == level })
+        );
         assert_eq!(
             candidate.routing.sends.contains_key(&ids.send),
             !removes_send
@@ -3718,4 +3722,3 @@ fn cb_strip_283_send_gain_unbind_cannot_cascade_outside_mask() {
         assert_send_cascade_mask(c, &ids, level, op, owns_fader);
     }
 }
-
