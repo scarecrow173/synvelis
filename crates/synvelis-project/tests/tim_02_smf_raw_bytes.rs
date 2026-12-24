@@ -636,3 +636,57 @@ fn smf_format0_merge_keeps_longest_source_end_even_on_eot_only_track() {
     assert_eq!(ends, [5]);
     assert_eq!(c.live().smf_documents[&source], original);
 }
+
+#[test]
+fn format0_merge_preserves_pedal_order_when_distinct_native_ticks_round_together() {
+    // Lower track index carries the later pedal-up. Both native ticks
+    // 1 and 2 map to output tick 1; track order alone leaves the pedal down.
+    let bytes = smf_file(
+        1,
+        960,
+        2,
+        &[
+            mtrk(&[ev(2, &cc(0, 64, 0)), ev(0, &cc(0, 1, 11)), ev(2, &eot())]),
+            mtrk(&[ev(1, &cc(0, 64, 127)), ev(1, &cc(0, 1, 22)), ev(2, &eot())]),
+        ],
+    );
+    let mut c = controller();
+    let (original, source) = import(&mut c, &bytes);
+    let file = export_smf(c.live(), &source, &options(SmfFormat::Format0, 480)).unwrap();
+    let expected = smf_file(
+        0,
+        480,
+        1,
+        &[mtrk(&[
+            ev(1, &cc(0, 64, 127)),
+            ev(0, &cc(0, 64, 0)),
+            ev(0, &cc(0, 1, 11)),
+            ev(0, &cc(0, 1, 22)),
+            ev(1, &eot()),
+        ])],
+    );
+    assert_eq!(file.bytes, expected);
+    assert_eq!(file.report.exact_count, 5);
+    assert_eq!(file.report.rounded_count, 1);
+    let reparsed = parse_smf(&file.bytes).unwrap();
+    let pedal: Vec<_> = reparsed.tracks[0]
+        .events
+        .iter()
+        .filter_map(|e| match &e.kind {
+            SmfEventKind::Cc {
+                controller: 64,
+                value,
+                ..
+            } => Some((e.tick.value(), *value)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(pedal, [(1, 127), (1, 0)]);
+    assert_eq!(c.live().smf_documents[&source], original);
+    assert_eq!(
+        export_smf(c.live(), &source, &options(SmfFormat::Format1, 960))
+            .unwrap()
+            .bytes,
+        bytes,
+    );
+}

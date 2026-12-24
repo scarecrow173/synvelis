@@ -1218,6 +1218,8 @@ fn validate_event_kind(kind: &SmfEventKind) -> Result<(), String> {
 struct EmitItem {
     /// Event tick (source or target division depending on stage).
     tick: i64,
+    /// Native tick for cross-track ordering when several ticks round to one.
+    source_tick: i64,
     /// Event kind (`EndOfTrack` items are handled per format).
     kind: SmfEventKind,
     /// Origin track index (format-0 merge tiebreak).
@@ -1439,6 +1441,7 @@ pub fn export_smf(
             }
             items.push(EmitItem {
                 tick: note.start.value(),
+                source_tick: note.start.value(),
                 kind: SmfEventKind::NoteOn {
                     channel: 0,
                     key: note.key,
@@ -1450,6 +1453,7 @@ pub fn export_smf(
             });
             items.push(EmitItem {
                 tick: end.value(),
+                source_tick: end.value(),
                 kind: SmfEventKind::NoteOff {
                     channel: 0,
                     key: note.key,
@@ -1502,6 +1506,7 @@ fn append_document_events(doc: &SmfDocument, items: &mut Vec<EmitItem>) {
             items.push(EmitItem {
                 zero_pair: zero_on.is_some(),
                 tick: event.tick.value(),
+                source_tick: event.tick.value(),
                 kind: event.kind.clone(),
                 track: u16::try_from(ti).unwrap_or(u16::MAX),
                 seq: u32::try_from(si).unwrap_or(u32::MAX),
@@ -1550,9 +1555,9 @@ fn shape_tracks(
                 .into_iter()
                 .filter(|c| !matches!(c.kind, SmfEventKind::EndOfTrack))
                 .collect();
-            merged.sort_by(|a, b| {
-                (a.tick, a.rank(), a.track, a.seq).cmp(&(b.tick, b.rank(), b.track, b.seq))
-            });
+            // Rounding must not reverse successive controller writes across tracks.
+            // For truly simultaneous events keep the track/ordinal tie-break.
+            merged.sort_by_key(|a| (a.tick, a.rank(), a.source_tick, a.track, a.seq));
             let mut track: Vec<(i64, SmfEventKind)> =
                 merged.into_iter().map(|c| (c.tick, c.kind)).collect();
             track.push((end_tick, SmfEventKind::EndOfTrack));

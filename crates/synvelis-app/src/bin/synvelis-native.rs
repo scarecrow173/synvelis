@@ -903,12 +903,19 @@ fn open_windows(
 fn run_loop(
     driver: &mut GpuiDriver,
     mut shell: NativeShell,
-    mut mounts: Vec<PendingMount>,
+    mounts: Vec<PendingMount>,
     screen_state: Rc<RefCell<MainScreenState>>,
     vcs_screens: Rc<RefCell<BTreeMap<ViewInstanceId, VcsScreenState>>>,
     autx_screens: Rc<RefCell<BTreeMap<ViewInstanceId, AutomationScreenPublish>>>,
 ) -> ExitCode {
     let mut view_driver = driver.clone();
+    let mounts = Rc::new(RefCell::new(mounts));
+    shell.install_runtime_mounts(
+        Rc::clone(&mounts),
+        Rc::clone(&screen_state),
+        Rc::clone(&vcs_screens),
+        Rc::clone(&autx_screens),
+    );
     let mut applied_state = screen_state.borrow().clone();
     let mut applied_vcs = vcs_screens.borrow().clone();
     // Automation publishes carry no `PartialEq` — the rev stamp is
@@ -917,35 +924,33 @@ fn run_loop(
     let mut applied_autx: BTreeMap<ViewInstanceId, u64> = BTreeMap::new();
     let mut slot_projection = NativeSlotProjectionState::new();
     let result = driver.run(Some(TICK), move |event, driver| {
-        // First `Ready` per mount is detected before `handle` consumes
-        // the event — `attach_view` needs the window registered in the
-        // shell's `windows` map, which `handle` performs.
+        let ready_window = match &event {
+            DriverEvent::Windowed {
+                window,
+                event: WindowLifecycle::Ready,
+            } => Some(*window),
+            _ => None,
+        };
+        shell.handle(event, driver);
+        // The shell may have committed a mounted saga or retired a
+        // window during this event. Re-read the live table only now.
+        let mut mounts = mounts.borrow_mut();
         let ready: Vec<usize> = mounts
             .iter()
             .enumerate()
-            .filter(|(_, m)| {
-                !m.attached
-                    && matches!(
-                        &event,
-                        DriverEvent::Windowed {
-                            window: w,
-                            event: WindowLifecycle::Ready,
-                        } if *w == m.window
-                    )
-            })
+            .filter(|(_, m)| !m.attached && Some(m.window) == ready_window)
             .map(|(i, _)| i)
             .collect();
-        shell.handle(event, driver);
         for &i in &ready {
             let window = {
                 let m = &mut mounts[i];
-                m.attached = true;
                 if let Err(e) = shell.attach_view(driver, m.window, &m.view_id, &m.targets) {
                     eprintln!("synvelis-native: view attach failed: {e}");
                     tracing::error!(error = %e, view_id = %m.view_id, "view attach failed");
-                } else {
-                    tracing::info!(view_id = %m.view_id, window = %m.window, "view attached");
+                    continue;
                 }
+                m.attached = true;
+                tracing::info!(view_id = %m.view_id, window = %m.window, "view attached");
                 m.window
             };
             if matches!(mounts[i].spec_kind, MountSpec::Library(..)) {
@@ -957,7 +962,7 @@ fn run_loop(
             let vcs_state = vcs_screens.borrow().clone();
             let autx_state = autx_screens.borrow().clone();
             if let Some(spec) = mounts[i].spec(&state, &vcs_state, &autx_state)
-                && let Err(e) = view_driver.update_view(window, spec)
+                && let Err(e) = view_driver.update_mounted_window(window, spec)
             {
                 tracing::error!(error = %e, "screen state update failed");
             }
@@ -974,12 +979,13 @@ fn run_loop(
             applied_vcs = vcs_state.clone();
             applied_autx = autx_revs;
             let mut pushed = false;
-            for m in mounts
-                .iter()
-                .filter(|m| m.attached && !matches!(m.spec_kind, MountSpec::Library(..)))
-            {
+            for m in mounts.iter().filter(|m| {
+                m.attached
+                    && shell.view_window(&m.view_id) == Some(m.window)
+                    && !matches!(m.spec_kind, MountSpec::Library(..))
+            }) {
                 if let Some(spec) = m.spec(&state, &vcs_state, &autx_state) {
-                    match view_driver.update_view(m.window, spec) {
+                    match view_driver.update_mounted_window(m.window, spec) {
                         Ok(()) => pushed = true,
                         Err(e) => tracing::error!(error = %e, "screen state update failed"),
                     }
@@ -999,7 +1005,7 @@ fn run_loop(
             }
         }
         shell.refresh_library_mounts(&mut mounts, &ready, driver, |window, spec| {
-            view_driver.update_view(window, spec)
+            view_driver.update_mounted_window(window, spec)
         });
     });
     match result {
@@ -1198,7 +1204,7 @@ fn run_uitest(mut host_log: logging::HostLog) -> ExitCode {
                 std::process::exit(3)
             };
             let mut view_driver = driver.clone();
-            let spec_driver = view_driver.clone();
+            let mut spec_driver = view_driver.clone();
             let mut slot_projection = NativeSlotProjectionState::new();
             let adapter = synvelis_app::uitest::SynvelisTestApp::new_with_native_projection(
                 shell,
@@ -1206,7 +1212,7 @@ fn run_uitest(mut host_log: logging::HostLog) -> ExitCode {
                 screen_state,
                 vcs_screens,
                 autx_screens,
-                Box::new(move |window, spec| spec_driver.update_view(window, spec)),
+                Box::new(move |window, spec| spec_driver.update_mounted_window(window, spec)),
                 Box::new(move |projection| slot_projection.apply(&mut view_driver, projection)),
             );
             if let Err(e) = ui.run(&mut driver, Some(TICK), adapter) {
