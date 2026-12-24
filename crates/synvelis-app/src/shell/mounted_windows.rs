@@ -301,8 +301,7 @@ impl NativeShell {
             // the new OS window was reaching Ready.
             match self.fresh_mount_spec(&runtime, &mut mount, driver) {
                 Ok(spec) => {
-                    if let Err(error) =
-                        self.update_product_mount_window(driver, mount.window, spec)
+                    if let Err(error) = self.update_product_mount_window(driver, mount.window, spec)
                     {
                         tracing::warn!(%error, view = %mount.view_id, "dock destination refresh failed");
                     }
