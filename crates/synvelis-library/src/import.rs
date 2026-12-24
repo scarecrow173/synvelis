@@ -60,14 +60,14 @@ use sha2::Digest as _;
 use synvelis_project::{
     AppliedImport, Asset, AssetId, Clip, ClipExtent, ClipId, ClipPlacement, ClipPlayback, Command,
     DirectoryBundleStore, IdGenerator, ImportId, LaneId, Operation, Project, ProjectController,
-    ProjectId, ProjectRevision, Source, SourceId, SourceState, TrackId,
+    ProjectId, ProjectRevision, RecordingSessionId, Source, SourceId, SourceState, TrackId,
     store::raw_asset_roots::{ProjectRawAssetRoot, RawAssetMaintenanceLease},
 };
 
 use crate::context::ProviderContext;
 use crate::digest::stream_digest;
 use crate::error::{ProviderError, ProviderErrorKind};
-use crate::project::ProjectBlobStore;
+use crate::project::{LocalBlobDir, ProjectBlobStore};
 use crate::provider::AssetProvider;
 use crate::refs::{ContentDigest, DigestAlgorithm, ObjectIdentity, PinnedAssetRef};
 
@@ -356,19 +356,24 @@ impl BlobWriteLease {
     }
 }
 
-/// Capability proving writer-lease continuity over a canonical blob
-/// publication. The owning publish path acquires the lease internally
-/// before its first write and returns this object; the matching commit
-/// API consumes a borrow of the same object, so the lease held at commit
-/// is necessarily the lease born before the publish writes — continuity
-/// is structural, not a caller-instruction. The capability is
-/// deliberately non-cloneable and never exposes its lease by value:
-/// dropping it before commit leaves no commit path for canonical media
-/// (the unleased entry refuses a payload adopting canonical SHA-256
-/// digests), and keeping it alive across commit retries preserves
-/// continuity for free.
+/// A recording-specific scope established by observing the published
+/// bytes under the same live lease. Session IDs alone are insufficient
+/// because independent project/staging stores can allocate identical IDs.
+struct RecordingPublicationBinding {
+    session_id: RecordingSessionId,
+    session_dir: PathBuf,
+    streams: BTreeMap<u16, (String, String)>,
+}
+
+/// Capability keeping one media root's writer lease alive across a
+/// canonical blob publication and its commit. A fresh capability carries
+/// no recording publication evidence. Recording publication additionally
+/// binds its checked SHA-256 media to the exact session and stream
+/// identities; the generic lease-only users keep their existing contract.
+/// The capability is non-cloneable and never exposes its lease by value.
 pub struct CanonicalPublication {
     write_lease: BlobWriteLease,
+    recording: Option<RecordingPublicationBinding>,
 }
 
 impl fmt::Debug for CanonicalPublication {
@@ -390,6 +395,81 @@ impl CanonicalPublication {
     pub fn acquire(media_root: &Path) -> io::Result<Self> {
         Ok(Self {
             write_lease: BlobWriteLease::acquire(media_root)?,
+            recording: None,
+        })
+    }
+
+    /// Bind a recording publication to the successful, observed media.
+    ///
+    /// Each entry is (stream index, canonical SHA-256 digest, raw digest,
+    /// canonical byte length). Check the actual bytes through the
+    /// lease's media root; never accept a report of success alone.
+    /// Called once after the publisher has completed its session's
+    /// publish/reuse pass. A later explicit re-publication creates a
+    /// new capability; neither a failed bind nor a fresh lease attests
+    /// a recording. No persistent schema is changed. Non-RT.
+    ///
+    /// # Errors
+    /// An already-bound capability, duplicate stream, invalid content
+    /// identity, missing staging directory, or failed blob verification.
+    pub fn bind_recorded_media<'a>(
+        &mut self,
+        session_id: RecordingSessionId,
+        session_dir: &Path,
+        streams: impl IntoIterator<Item = (u16, &'a str, &'a str, u64)>,
+        cx: &ProviderContext,
+    ) -> Result<(), ImportError> {
+        if self.recording.is_some() {
+            return Err(ImportError::Corrupt {
+                detail: "recording publication is already bound".into(),
+            });
+        }
+        let session_dir = fs::canonicalize(session_dir)
+            .map_err(|e| io_import("canonicalize recording session directory", e))?;
+        let store = LocalBlobDir::new(self.media_root().join("blobs"));
+        let mut verified = BTreeMap::new();
+        for (index, sha256, raw, len) in streams {
+            if raw.is_empty() || verified.contains_key(&index) {
+                return Err(ImportError::Corrupt {
+                    detail: format!("invalid or repeated recording stream {index}"),
+                });
+            }
+            let digest = ContentDigest::parse(sha256)?;
+            let identity = ObjectIdentity::new(digest.to_string())?;
+            verify_existing_blob(&store, &identity, &digest, len, cx)?;
+            verified.insert(index, (sha256.to_owned(), raw.to_owned()));
+        }
+        self.recording = Some(RecordingPublicationBinding {
+            session_id,
+            session_dir,
+            streams: verified,
+        });
+        Ok(())
+    }
+
+    /// Whether all requested streams are attested by this recording
+    /// publication, under its original live writer lease. Matching
+    /// bytes alone are insufficient: the session, staging directory,
+    /// stream index and raw provenance must also agree.
+    ///
+    /// This proves the media root that the capability actually observed,
+    /// not a separate project root selected outside this API. Non-RT.
+    #[must_use]
+    pub fn covers_recorded_media<'a>(
+        &self,
+        session_id: RecordingSessionId,
+        session_dir: &Path,
+        streams: impl IntoIterator<Item = (u16, &'a str, Option<&'a str>)>,
+    ) -> bool {
+        self.recording.as_ref().is_some_and(|binding| {
+            binding.session_id == session_id
+                && fs::canonicalize(session_dir).is_ok_and(|path| path == binding.session_dir)
+                && streams.into_iter().all(|(index, digest, raw)| {
+                    binding
+                        .streams
+                        .get(&index)
+                        .is_some_and(|(d, r)| d == digest && Some(r.as_str()) == raw)
+                })
         })
     }
 

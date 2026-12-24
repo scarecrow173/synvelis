@@ -38,7 +38,10 @@ use synvelis_library::{
     BlobPublishError, BlobPublisher, CanonicalPublication, ContentDigest, DigestAlgorithm,
     PrincipalId, ProviderContext, PublishDurability, StagedBlobPublisher,
 };
-use synvelis_project::project::{AssetDigest, DigestKind};
+use synvelis_project::{
+    RecordingSessionId,
+    project::{AssetDigest, DigestKind},
+};
 use synvelis_recording::load_finalized;
 use synvelis_recording::staging::{
     CANONICAL_MEDIA_FORMAT, CANONICAL_SCHEMA_VERSION, CanonicalSourceRef, StagingArea,
@@ -518,12 +521,10 @@ fn map_publish_error(stream_index: u16, e: BlobPublishError) -> PublishError {
 /// publish する。`finalize` 後・`commit_session_with_publication` 前に
 /// 呼ぶこと。
 ///
-/// writer lease は最初の write の前に内部で取得し、capability として
-/// report と共に返す。commit API は同じ capability の borrow を要求
-/// するため、commit 時点の lease は必ず publish 前に生まれた lease
-/// そのものであり continuity は構造的に保たれる。返した capability
-/// は commit 完了まで（retry を跨ぐなら retry 全てを通して）保持
-/// すること — drop すると canonical media の commit 経路は残らない。
+/// writer lease は最初の write の前に内部で取得する。成功した
+/// SHA-256 stream の実blobを同一lease下で確認し、録音sessionに
+/// bindしたcapabilityをreportと共に返す。commitはそのscopeと
+/// payloadの一致を検査する。同じcapabilityをretry間も保持すること。
 ///
 /// 冪等: 整合 receipt が残る stream は reused、receipt が無い/欠落
 /// blob のみ再公開する。session スコープの capture-fault marker が
@@ -558,13 +559,13 @@ pub fn publish_recorded_with(
     publisher: &dyn BlobPublisher,
     cx: &ProviderContext,
 ) -> Result<(CanonicalPublication, PublishReport), PublishError> {
-    // lease は最初の write の前にここで取得し、capability として返す。
-    // commit が同じ object を borrow する限り continuity は構造的で、
-    // drop/reacquire の substitution は表現できない。
-    let publication = CanonicalPublication::acquire(media_root).map_err(|e| PublishError::Io {
-        op: "acquire canonical publication lease",
-        detail: e.to_string(),
-    })?;
+    // Acquire before any writes. Bind only after observing the
+    // successful publication/reuse evidence for this actual session.
+    let mut publication =
+        CanonicalPublication::acquire(media_root).map_err(|e| PublishError::Io {
+            op: "acquire canonical publication lease",
+            detail: e.to_string(),
+        })?;
     let fins = load_finalized(area);
     let capture_fault = if area.capture_fault_marker_exists() {
         Some(
@@ -615,7 +616,48 @@ pub fn publish_recorded_with(
             StreamAction::Published(s) => report.published.push(s),
         }
     }
+    bind_recording_report(&mut publication, area, media_root, &report, cx)?;
     Ok((publication, report))
+}
+
+fn bind_recording_report(
+    publication: &mut CanonicalPublication,
+    area: &StagingArea,
+    media_root: &Path,
+    report: &PublishReport,
+    cx: &ProviderContext,
+) -> Result<(), PublishError> {
+    let session_id = RecordingSessionId::from_tagged(&area.manifest.session_id).map_err(|e| {
+        PublishError::Io {
+            op: "bind recording publication",
+            detail: e.to_string(),
+        }
+    })?;
+    if !publication.covers_media_root(media_root) {
+        return Err(PublishError::Io {
+            op: "bind recording publication",
+            detail: "publication media root changed".into(),
+        });
+    }
+    let streams = report
+        .published
+        .iter()
+        .chain(&report.reused)
+        .filter(|s| matches!(AssetDigest::parse(&s.digest).kind(), DigestKind::Sha256))
+        .map(|s| {
+            (
+                s.stream_index,
+                s.digest.as_str(),
+                s.raw_digest.as_str(),
+                s.byte_len,
+            )
+        });
+    publication
+        .bind_recorded_media(session_id, &area.session_dir, streams, cx)
+        .map_err(|e| PublishError::Io {
+            op: "bind recording publication",
+            detail: e.to_string(),
+        })
 }
 
 /// 検証済み stream 1 本の publish 判定。

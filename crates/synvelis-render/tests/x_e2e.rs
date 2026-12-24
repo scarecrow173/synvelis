@@ -873,6 +873,174 @@ fn x_04_capability_substitution_fails_closed() {
     );
 }
 
+// Distinct, ordinary publication flows must keep their own recording
+// evidence, even when their generated media has the same content address.
+fn stage_complete_recording(
+    controller: &mut ProjectController,
+    root: &Path,
+    lanes: &[LaneId],
+    epoch: ClockEpochId,
+) -> (StagingArea, RecordingSessionId) {
+    let (session_id, cfgs) = open_session(controller, lanes, epoch);
+    let (area, fin) = record_and_finalize(
+        controller,
+        root,
+        session_id,
+        &cfgs,
+        normal_req(lanes, epoch, 960),
+        epoch,
+        40_000,
+    );
+    assert!(fin.refs[0].1.is_ok());
+    rop(controller, RecordingOp::CloseSession { session_id });
+    (area, session_id)
+}
+
+fn assert_recording_publication_scope_refused(
+    controller: &mut ProjectController,
+    area: &StagingArea,
+    publication: &CanonicalPublication,
+) {
+    let before = controller.live().clone();
+    let revision = controller.live_revision();
+    let next_id = controller.peek_raw_id();
+    let err = commit_session_with_publication(controller, area, publication)
+        .expect_err("publication from a different scope must refuse");
+    assert!(
+        err.to_string()
+            .contains("publication evidence does not cover"),
+        "{err}"
+    );
+    assert_eq!(controller.live(), &before);
+    assert_eq!(controller.live_revision(), revision);
+    assert_eq!(controller.peek_raw_id(), next_id);
+    assert!(read_commit_manifest(area).unwrap().is_none());
+}
+
+#[test]
+fn x_04_recording_publication_scope_matches_session_and_store() {
+    let root = scratch("x04-recording-publication-scope");
+    let media_a = root.join("media-a");
+    let media_b = root.join("media-b");
+    let (mut a, lanes_a, epoch_a) = controller_with(1);
+    let (mut b, lanes_b, epoch_b) = controller_with(1);
+    let (area_a, session_a) =
+        stage_complete_recording(&mut a, &root.join("staging-a"), &lanes_a, epoch_a);
+    let (area_b, session_b) =
+        stage_complete_recording(&mut b, &root.join("staging-b"), &lanes_b, epoch_b);
+    // These are independent projects with the same stable-ID allocator
+    // and deterministic input. Neither IDs nor the digest alone distinguish
+    // their publication contexts.
+    assert_eq!(session_a, session_b);
+    let (pub_a, report_a) = publish_recorded(&area_a, &media_a).unwrap();
+    let (pub_b, report_b) = publish_recorded(&area_b, &media_b).unwrap();
+    assert_eq!(report_a.published.len(), 1);
+    assert_eq!(report_b.published.len(), 1);
+    let sa = &report_a.published[0];
+    let sb = &report_b.published[0];
+    assert_eq!(sa.digest, sb.digest);
+    assert_eq!(sa.raw_digest, sb.raw_digest);
+    assert!(pub_a.covers_media_root(&media_a));
+    assert!(pub_b.covers_media_root(&media_b));
+    assert!(!pub_b.covers_media_root(&media_a));
+
+    // A second session in the very same project/store also has its own
+    // confirmation, even if the recording happened to contain equal bytes.
+    let (area_next, session_next) =
+        stage_complete_recording(&mut a, &root.join("staging-a"), &lanes_a, epoch_a);
+    assert_ne!(session_next, session_a);
+    let (pub_next, report_next) = publish_recorded(&area_next, &media_a).unwrap();
+    assert_eq!(report_next.published[0].digest, sa.digest);
+
+    let generic = CanonicalPublication::acquire(&media_a).unwrap();
+    assert_recording_publication_scope_refused(&mut a, &area_a, &generic);
+    assert_recording_publication_scope_refused(&mut a, &area_a, &pub_b);
+    assert_recording_publication_scope_refused(&mut a, &area_a, &pub_next);
+
+    let a_result = commit_session_with_publication(&mut a, &area_a, &pub_a).unwrap();
+    assert!(matches!(a_result.outcome, CommitOutcome::Applied { .. }));
+    let next_result = commit_session_with_publication(&mut a, &area_next, &pub_next).unwrap();
+    assert!(matches!(next_result.outcome, CommitOutcome::Applied { .. }));
+    let b_result = commit_session_with_publication(&mut b, &area_b, &pub_b).unwrap();
+    assert!(matches!(b_result.outcome, CommitOutcome::Applied { .. }));
+    assert_eq!(a.live().sources.len(), 2);
+    assert_eq!(b.live().sources.len(), 1);
+    open_blob_verified(&media_a, &sa.digest).unwrap();
+    open_blob_verified(&media_b, &sb.digest).unwrap();
+}
+
+#[test]
+fn x_04_recording_publication_covers_only_completed_streams() {
+    let root = scratch("x04-publication-completed-streams");
+    let media_root = root.join("media");
+    let (mut c, lanes, epoch) = controller_with(2);
+    let (session_id, cfgs) = open_session(&mut c, &lanes, epoch);
+    let area = StagingArea::create(
+        &root,
+        &StagingSessionConfig {
+            session_id,
+            sample_rate: RATE,
+            streams: cfgs.clone(),
+        },
+    )
+    .unwrap();
+    let plan = preflight(c.live(), normal_req(&lanes, epoch, 960), RATE).unwrap();
+    let staging = area.clone();
+    let mut scenario: Scenario<StreamWriter> = Scenario::build_with(plan, move |i, ends, fault| {
+        StreamWriter::create(&staging, cfgs[i as usize].clone(), ends, fault).unwrap()
+    });
+    scenario.run_to_end(&mut MockInput::new(epoch, 0), 40_000);
+    for rig in &mut scenario.rigs {
+        rig.writer.checkpoint().unwrap();
+    }
+    let tag = session_id.to_tagged();
+
+    // Writers can be finalized separately. The first publication
+    // acknowledges only one completed stream, not the whole session.
+    let first = finish_all(&tag, RATE, [&mut scenario.rigs[0].writer]);
+    assert!(first.refs[0].1.is_ok());
+    let (early, early_report) = publish_recorded(&area, &media_root).unwrap();
+    assert_eq!(early_report.published.len(), 1);
+    assert_eq!(early_report.skipped.len(), 1);
+    assert_eq!(early_report.skipped[0].stream_index, 1);
+
+    let second = finish_all(&tag, RATE, [&mut scenario.rigs[1].writer]);
+    assert!(second.refs[0].1.is_ok());
+    rop(&mut c, RecordingOp::CloseSession { session_id });
+    let (complete, complete_report) = publish_recorded(&area, &media_root).unwrap();
+    assert_eq!(complete_report.reused.len(), 1);
+    assert_eq!(complete_report.published.len(), 1);
+    let s0 = &complete_report.reused[0];
+    let s1 = &complete_report.published[0];
+    assert_eq!(s0.stream_index, 0);
+    assert_eq!(s1.stream_index, 1);
+    assert_ne!(s0.digest, s1.digest);
+    assert!(complete.covers_recorded_media(
+        session_id,
+        &area.session_dir,
+        [
+            (0, s0.digest.as_str(), Some(s0.raw_digest.as_str())),
+            (1, s1.digest.as_str(), Some(s1.raw_digest.as_str())),
+        ],
+    ));
+    // Actual digest pairs from the other stream don't describe stream 0.
+    assert!(!complete.covers_recorded_media(
+        session_id,
+        &area.session_dir,
+        [(0, s1.digest.as_str(), Some(s1.raw_digest.as_str()))],
+    ));
+    assert_recording_publication_scope_refused(&mut c, &area, &early);
+
+    let done = commit_session_with_publication(&mut c, &area, &complete).unwrap();
+    assert!(matches!(done.outcome, CommitOutcome::Applied { .. }));
+    assert_eq!(done.sources_committed, 2);
+    let retry = commit_session_with_publication(&mut c, &area, &complete).unwrap();
+    assert!(matches!(retry.outcome, CommitOutcome::AlreadyApplied));
+    assert_eq!(done.content_hash, retry.content_hash);
+    open_blob_verified(&media_root, &s0.digest).unwrap();
+    open_blob_verified(&media_root, &s1.digest).unwrap();
+}
+
 // ---------- X-04: finalized-only visibility + crash/truncation ----------
 
 /// X-04: nothing but finalized+published+committed media can resolve —

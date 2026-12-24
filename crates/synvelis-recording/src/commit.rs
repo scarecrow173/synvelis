@@ -18,7 +18,7 @@ use std::{
 };
 
 use serde::{Deserialize, Serialize};
-use synvelis_library::{BlobWriteLease, CanonicalPublication};
+use synvelis_library::CanonicalPublication;
 use synvelis_project::project::{AssetDigest, DigestKind};
 use synvelis_project::{
     AppliedRecordingCommit, Asset, AssetId, CaptureSegment, CaptureSegmentId, CaptureStreamId,
@@ -1192,12 +1192,14 @@ pub fn commit_status(
 /// payload rather than the pre-commit staging state is race-free: the
 /// decision covers the same digests the mutation would root.
 fn payload_adopts_canonical_sha256(payload: &CommitPayload) -> bool {
-    payload.streams.iter().any(|stream| {
-        matches!(
-            AssetDigest::parse(&stream.digest).kind(),
-            DigestKind::Sha256
-        )
-    })
+    payload.streams.iter().any(stream_adopts_canonical_sha256)
+}
+
+fn stream_adopts_canonical_sha256(stream: &StreamEntry) -> bool {
+    matches!(
+        AssetDigest::parse(&stream.digest).kind(),
+        DigestKind::Sha256
+    )
 }
 
 /// record → finalize 済み session を Project へ冪等 commit する。
@@ -1220,11 +1222,11 @@ pub fn commit_session(
     commit_session_inner(controller, area, None)
 }
 
-/// [`commit_session`] の canonical-media 版。`publication` は publish
-/// 開始前に lease を内部取得して返した capability で、borrow が commit
-/// 完了（成功・失敗）まで lease を保持する。capability は retry 間で
-/// 保持し続けること — 同じ object を渡す限り continuity は構造的に
-/// 保たれる。commit 自体は media root の意味を解釈しない。
+/// [`commit_session`] の canonical-media 版。`publication` は同じ
+/// writer lease の下で録音session/streamの実SHA-256 blobを確認した
+/// capability。commit は採用payloadと証拠の一致を要求する。
+/// capability は retry 間で保持し続けること。別途選択したProject
+/// media rootとの一致は本APIの契約外。
 ///
 /// # Errors
 /// [`CommitError`]: manifest・I/O・project 層の非 recoverable 失敗。
@@ -1233,23 +1235,53 @@ pub fn commit_session_with_publication(
     area: &StagingArea,
     publication: &CanonicalPublication,
 ) -> Result<CommitReport, CommitError> {
-    commit_session_inner(controller, area, Some(publication.write_lease()))
+    commit_session_inner(controller, area, Some(publication))
+}
+
+fn validate_publication_payload(
+    area: &StagingArea,
+    session_id: RecordingSessionId,
+    payload: &CommitPayload,
+    publication: Option<&CanonicalPublication>,
+) -> Result<(), CommitError> {
+    if !payload_adopts_canonical_sha256(payload) {
+        return Ok(());
+    }
+    let publication = publication.ok_or_else(|| {
+        CommitError::Manifest(
+            "canonical SHA-256 media requires commit_session_with_publication".into(),
+        )
+    })?;
+    let streams = payload
+        .streams
+        .iter()
+        .filter(|stream| stream_adopts_canonical_sha256(stream))
+        .map(|stream| {
+            (
+                stream.stream_index,
+                stream.digest.as_str(),
+                stream.raw_digest.as_deref(),
+            )
+        });
+    if payload.session_id != area.manifest.session_id
+        || !publication.covers_recorded_media(session_id, &area.session_dir, streams)
+    {
+        return Err(CommitError::Manifest(
+            "canonical publication evidence does not cover the recording payload".into(),
+        ));
+    }
+    Ok(())
 }
 
 fn commit_session_inner(
     controller: &mut ProjectController,
     area: &StagingArea,
-    write_lease: Option<&BlobWriteLease>,
+    publication: Option<&CanonicalPublication>,
 ) -> Result<CommitReport, CommitError> {
     let session_id = RecordingSessionId::from_tagged(&area.manifest.session_id)
         .map_err(|_| CommitError::Manifest("bad session_id tag".into()))?;
     let prepared = prepare_manifest_checked(controller, area, |payload| {
-        if write_lease.is_none() && payload_adopts_canonical_sha256(payload) {
-            return Err(CommitError::Manifest(
-                "canonical SHA-256 media requires commit_session_with_publication".into(),
-            ));
-        }
-        Ok(())
+        validate_publication_payload(area, session_id, payload, publication)
     })?;
     let manifest = prepared.manifest;
     let hash = manifest.identity.content_hash.clone();
