@@ -654,6 +654,8 @@ pub struct SynvelisApp {
     /// every library op silently degrades to `unavailable` after any
     /// project switch.
     pub(crate) library_backend: Option<synvelis_workspace::LibraryBackend>,
+    library_initial_provider: Option<synvelis_library::ProviderId>,
+    library_startup_warning: Option<&'static str>,
     /// App-owned credential resolver shared into non-realtime Asset
     /// Library provider contexts. The `Arc` is cloned into workspace
     /// views/job contexts; no secret is retained by the app itself.
@@ -795,6 +797,8 @@ impl SynvelisApp {
             smpte_placement_scope: smpte_import::SmptePlacementScope::default(),
             random_hold_owner: random_hold_recipe::HoldRecipeOwner::default(),
             library_backend: None,
+            library_initial_provider: None,
+            library_startup_warning: None,
             credential_resolver: None,
         }
     }
@@ -824,6 +828,20 @@ impl SynvelisApp {
             .library_mut()
             .set_credentials(self.credential_resolver.clone());
         self.library_backend = Some(backend);
+    }
+
+    /// Set the saved selection for newly materialized views only. This does
+    /// not issue any browse, pin, fetch, or import request.
+    pub fn set_library_startup_preferences(
+        &mut self,
+        id: Option<synvelis_library::ProviderId>,
+        warning: Option<&'static str>,
+    ) {
+        self.library_startup_warning = warning;
+        self.library_initial_provider = id;
+        self.workspace
+            .library_mut()
+            .set_startup_preferences(id, warning);
     }
 
     /// Retains the app-owned credential resolver and attaches it to the
@@ -860,6 +878,9 @@ impl SynvelisApp {
     /// workspace — called after `project.new`/`open` replace the
     /// [`WorkspaceManager`], mirroring [`Self::bind_vcs_backend`].
     fn bind_library_backend(&mut self) {
+        self.workspace
+            .library_mut()
+            .set_startup_preferences(self.library_initial_provider, self.library_startup_warning);
         if let Some(backend) = &self.library_backend {
             self.workspace.library_mut().set_backend(backend.clone());
         }

@@ -85,8 +85,75 @@ fn mirror(root: &Path, id: ProviderId, forbidden: &[&Path]) -> Result<PathBuf, &
     Ok(repo)
 }
 
-/// Register only when explicitly requested. No git fetch at startup; no
-/// URL, credentials, raw reference or filesystem path in error messages.
+/// A parsed connection without a backend, directory creation, or network I/O.
+pub(super) struct GitSource {
+    remote: GitRemoteUrl,
+    revision: String,
+    pub(super) id: ProviderId,
+}
+
+impl GitSource {
+    pub(super) fn parse(raw: &OsStr, rev: Option<&OsStr>) -> Result<Self, &'static str> {
+        let raw = raw.to_str().ok_or(BAD_REMOTE)?;
+        // Also exclude query/fragment tokens, which don't have to appear in URL userinfo.
+        // A Windows verbatim local path starts with \\?\; the question mark there is not a query.
+        let checked = raw.strip_prefix(r"\\?\").unwrap_or(raw);
+        if raw.trim() != raw || checked.contains(['?', '#']) || raw.chars().any(char::is_control) {
+            return Err(BAD_REMOTE);
+        }
+        let remote = GitRemoteUrl::parse(raw).map_err(|_| BAD_REMOTE)?;
+        let rev = reference(rev)?;
+        let id = connection_id(&remote, rev);
+        Ok(Self {
+            remote,
+            revision: rev.to_string(),
+            id,
+        })
+    }
+
+    pub(super) fn local_source(&self) -> Option<PathBuf> {
+        let path = self.remote.lfs_objects_root()?;
+        path.parent()?.parent().map(Path::to_owned)
+    }
+
+    pub(super) fn install(
+        self,
+        registry: &mut ProviderRegistry,
+        root: &Path,
+        name: String,
+        protected: &[&Path],
+    ) -> Result<(), &'static str> {
+        let id = self.id;
+        let mut config = GitRemoteConfig::new(self.remote, mirror(root, id, protected)?);
+        config.reference = self.revision;
+        registry
+            .register(
+                ProviderDescriptor {
+                    id,
+                    kind: ProviderKind::GitRemote,
+                    display_name: name,
+                },
+                Arc::new(GitRemoteProvider::new(id, config)),
+            )
+            .map_err(|_| "Git asset provider could not be registered")
+    }
+}
+
+/// Parse all-or-none session settings. No Git or filesystem mutation.
+pub(super) fn session<'a>(
+    remote: Option<&OsStr>,
+    root: Option<&'a OsStr>,
+    rev: Option<&OsStr>,
+) -> Result<Option<(GitSource, &'a Path)>, &'static str> {
+    match (remote, root, rev) {
+        (None, None, None) => Ok(None),
+        (Some(remote), Some(root), _) => {
+            Ok(Some((GitSource::parse(remote, rev)?, Path::new(root))))
+        }
+        _ => Err("configure Git asset remote and mirror root together"),
+    }
+}
+
 pub(super) fn register(
     registry: &mut ProviderRegistry,
     remote: Option<&OsStr>,
@@ -94,39 +161,13 @@ pub(super) fn register(
     rev: Option<&OsStr>,
     protected: &[&Path],
 ) -> Result<Option<ProviderId>, &'static str> {
-    let (raw, root) = match (remote, root, rev) {
-        (None, None, None) => return Ok(None),
-        (Some(remote), Some(root), _) => (remote, Path::new(root)),
-        _ => return Err("configure Git asset remote and mirror root together"),
+    let Some((source, root)) = session(remote, root, rev)? else {
+        return Ok(None);
     };
-    let raw = raw.to_str().ok_or(BAD_REMOTE)?;
-    // Also exclude query/fragment tokens, which don't have to appear in URL userinfo.
-    // A Windows verbatim local path starts with \\?\; the question mark there is not a query.
-    let checked = raw.strip_prefix(r"\\?\").unwrap_or(raw);
-    if raw.trim() != raw || checked.contains(['?', '#']) || raw.chars().any(char::is_control) {
-        return Err(BAD_REMOTE);
-    }
-    let remote = GitRemoteUrl::parse(raw).map_err(|_| BAD_REMOTE)?;
-    let rev = reference(rev)?;
-    let id = connection_id(&remote, rev);
-    // For a file transport, lfs_objects_root is the provider's resolved
-    // <remote>/lfs/objects. Neither mirror nor its owner may overlap that remote.
-    let lfs = remote.lfs_objects_root();
-    let mut excluded = protected.to_vec();
-    if let Some(local) = lfs.as_deref().and_then(Path::parent).and_then(Path::parent) {
-        excluded.push(local);
-    }
-    let mut config = GitRemoteConfig::new(remote, mirror(root, id, &excluded)?);
-    rev.clone_into(&mut config.reference);
-    registry
-        .register(
-            ProviderDescriptor {
-                id,
-                kind: ProviderKind::GitRemote,
-                display_name: "Git Remote".into(),
-            },
-            Arc::new(GitRemoteProvider::new(id, config)),
-        )
-        .map_err(|_| "Git asset provider could not be registered")?;
+    let id = source.id;
+    let local = source.local_source();
+    let mut protected = protected.to_vec();
+    protected.extend(local.as_deref());
+    source.install(registry, root, "Git Remote".into(), &protected)?;
     Ok(Some(id))
 }
