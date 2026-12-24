@@ -30,7 +30,7 @@
 //!   surfaces that counter through `reconcile`, it does not
 //!   reinterpret it.
 //!
-//! [`RoutingFault`] covers the 18 Issue #106 §5 categories.
+//! [`RoutingFault`] covers Issue #106 §5 and transactional publication failures.
 
 use std::cell::{Ref, RefMut};
 use std::collections::{BTreeMap, BTreeSet};
@@ -39,9 +39,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use ruviform_audio::typed::probe::{ProbeConfig, ProbeCounts, ProbeEvent};
 use ruviform_audio::typed::{
-    CompileError, CompiledPlan, Compiler, CompilerConfig, FactoryError, GraphProcessor,
-    GraphRuntime, InstalledInfo, OfflineRenderSupport, PrepareOutcome, ProcessError, RtRuntime,
-    SharedStatusSnapshot, Slot,
+    ActivationError, CompileError, CompiledPlan, Compiler, CompilerConfig, FactoryError,
+    GraphProcessor, GraphRuntime, InstalledInfo, OfflineRenderSupport, PrecommitPublishError,
+    PrepareOutcome, ProcessError, RtRuntime, SharedStatusSnapshot, Slot,
 };
 use ruviform_audio::{
     TerminalNonFiniteBoundary, TerminalNonFiniteConfig, TerminalNonFiniteError,
@@ -83,6 +83,54 @@ use crate::routing_lower::{
     GainProcessor, LiveInputBinding, SemanticInput, SemanticLowered, SemanticNodeRole,
     StripProcessor, engine_format, lower_semantic_with_inputs,
 };
+
+/// Failure from the prospective publication path. External commit refusal
+/// is not stale Project input or a queue failure.
+#[derive(Debug)]
+pub enum RoutingPrecommitError<E> {
+    /// Semantic/build identity validation failed before the callback.
+    Routing(RoutingFault),
+    /// Ruviform refused the generation or complete command reservation.
+    Activation(ActivationError),
+    /// The caller rejected its external commit.
+    Precommit(E),
+}
+
+impl<E: std::fmt::Display> std::fmt::Display for RoutingPrecommitError<E> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Routing(fault) => write!(f, "routing publication rejected: {fault:?}"),
+            Self::Activation(error) => std::fmt::Display::fmt(error, f),
+            Self::Precommit(error) => write!(f, "project precommit rejected: {error}"),
+        }
+    }
+}
+
+impl<E: std::error::Error + 'static> std::error::Error for RoutingPrecommitError<E> {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Routing(_) => None,
+            Self::Activation(error) => Some(error),
+            Self::Precommit(error) => Some(error),
+        }
+    }
+}
+
+fn publication_fault(error: &ActivationError) -> RoutingFault {
+    match error {
+        ActivationError::CommandChannelFull | ActivationError::EventChannelFull => {
+            RoutingFault::PublishQueueFull
+        }
+        ActivationError::PreviousGenerationPending { .. } => {
+            RoutingFault::PreviousGenerationPending
+        }
+        ActivationError::GenerationNotFresh { .. } => RoutingFault::Superseded,
+        // The SDK's enum is non-exhaustive. Preserve the concrete SDK error
+        // in RoutingPrecommitError and fail closed if an unknown rejection
+        // appears; never claim it was an ordinary queue overflow.
+        _ => RoutingFault::InvalidRouting,
+    }
+}
 
 /// External inputs one build consumes — prepared clips in
 /// `SemanticLowered::playbacks` order, declared live audio inputs in
@@ -172,6 +220,8 @@ pub struct PreparedRouting {
     pub inputs: Vec<LiveInputBinding>,
     /// Generation assigned at compile time.
     pub generation: u64,
+    /// Published registry/allocator generation this candidate compiled against.
+    base_generation: u64,
     /// Staged prefetch producers (commit on publish).
     producers: Vec<PrefetchProducer>,
     /// Staged prefetch seek handles.
@@ -194,6 +244,28 @@ pub struct PreparedRouting {
     host_capability_generation: u64,
     /// Non-RT boundary handle for this generation's terminal-output event ring.
     nonfinite_boundary: Option<TerminalNonFiniteBoundary>,
+}
+
+impl PreparedRouting {
+    /// Whether this prepared candidate owns exactly one isolated plugin-state
+    /// endpoint for the expected semantic processor. No candidate handle is
+    /// vended before publication.
+    #[must_use]
+    pub fn has_isolated_preset_target(
+        &self,
+        processor: ProcessorId,
+        previous: ruviform_plugin_host::PluginHandle,
+    ) -> bool {
+        let [connection] = self.connections.as_slice() else {
+            return false;
+        };
+        connection.processor == processor
+            && connection.plugin.is_some()
+            && connection.control.is_some()
+            && connection
+                .state_handle
+                .is_some_and(|handle| handle != previous)
+    }
 }
 
 /// The outcome of [`RoutingEngine::prepare`]: either a freshly
@@ -763,6 +835,7 @@ impl RoutingEngine {
             playbacks,
             inputs,
             generation,
+            base_generation: self.graph.generation(),
             producers,
             handles,
             seek_nonces,
@@ -1121,13 +1194,87 @@ impl RoutingEngine {
         project: &Project,
         revision: ProjectRevision,
     ) -> Result<RoutingActivationReceipt, RoutingFault> {
+        self.publish_using(prepared, project, revision, |graph, compiled| {
+            graph
+                .publish(compiled)
+                .map_err(RoutingPrecommitError::<core::convert::Infallible>::Activation)
+        })
+        .map_err(|error| match error {
+            RoutingPrecommitError::Routing(fault) => fault,
+            RoutingPrecommitError::Activation(error) => publication_fault(&error),
+            RoutingPrecommitError::Precommit(never) => match never {},
+        })
+    }
+
+    /// Publishes a prospective snapshot only after an external non-RT
+    /// precommit succeeds, through Ruviform's complete-batch reservation.
+    ///
+    /// The current published generation must still equal the caller's pin
+    /// and the registry generation used at compile. The SDK additionally
+    /// proves that the prior generation is RT-active and admits the whole
+    /// delta before calling `precommit`. Candidate errors preserve the old
+    /// source map, processor leases, prefetch and published/active generation.
+    /// `project` is the prepared prospective image; the closure must
+    /// independently recheck and commit its external history or reject
+    /// without changing it. Successful return is only Published evidence.
+    ///
+    /// # Errors
+    /// [`RoutingPrecommitError`] preserves typed routing validation, SDK
+    /// admission failure and the caller's exact commit error separately.
+    pub fn publish_with_precommit<E>(
+        &mut self,
+        prepared: PreparedRouting,
+        project: &Project,
+        revision: ProjectRevision,
+        expected_previous_generation: u64,
+        precommit: impl FnOnce() -> Result<(), E>,
+    ) -> Result<RoutingActivationReceipt, RoutingPrecommitError<E>> {
+        if self.graph.generation() != expected_previous_generation
+            || prepared.base_generation != expected_previous_generation
+        {
+            return Err(RoutingPrecommitError::Routing(self.blocked(
+                prepared.request_id,
+                &prepared.key,
+                RoutingFault::Superseded,
+            )));
+        }
+        self.publish_using(prepared, project, revision, |graph, compiled| {
+            graph
+                .publish_with_precommit(compiled, precommit)
+                .map_err(|error| match error {
+                    PrecommitPublishError::Activation(error) => {
+                        RoutingPrecommitError::Activation(error)
+                    }
+                    PrecommitPublishError::Precommit(error) => {
+                        RoutingPrecommitError::Precommit(error)
+                    }
+                    _ => RoutingPrecommitError::Routing(RoutingFault::InvalidRouting),
+                })
+        })
+    }
+
+    fn publish_using<E>(
+        &mut self,
+        prepared: PreparedRouting,
+        project: &Project,
+        revision: ProjectRevision,
+        publish: impl FnOnce(&mut GraphRuntime, CompiledPlan) -> Result<(), RoutingPrecommitError<E>>,
+    ) -> Result<RoutingActivationReceipt, RoutingPrecommitError<E>> {
         let request_id = prepared.request_id;
         let key = prepared.key.clone();
         if key.project_revision != revision || project.project_id != key.project_id {
-            return Err(self.blocked(request_id, &key, RoutingFault::StaleProjectSnapshot));
+            return Err(RoutingPrecommitError::Routing(self.blocked(
+                request_id,
+                &key,
+                RoutingFault::StaleProjectSnapshot,
+            )));
         }
         if routing_fingerprint(project) != key.routing_fingerprint {
-            return Err(self.blocked(request_id, &key, RoutingFault::SpeculativeMismatch));
+            return Err(RoutingPrecommitError::Routing(self.blocked(
+                request_id,
+                &key,
+                RoutingFault::SpeculativeMismatch,
+            )));
         }
         // Capability drift has two halves: the project-side port /
         // processor capability sum inside the build key, and the
@@ -1139,7 +1286,11 @@ impl RoutingEngine {
         if port_capability_generation(project) != key.capability_generation
             || prepared.host_capability_generation != self.host.capability_generation()
         {
-            return Err(self.blocked(request_id, &key, RoutingFault::PluginCapabilityChanged));
+            return Err(RoutingPrecommitError::Routing(self.blocked(
+                request_id,
+                &key,
+                RoutingFault::PluginCapabilityChanged,
+            )));
         }
 
         let generation = prepared.compiled.plan.generation;
@@ -1152,17 +1303,25 @@ impl RoutingEngine {
             || prepared.source_map.project_id != key.project_id
             || prepared.source_map.project_revision != key.project_revision
         {
-            return Err(self.blocked(request_id, &key, RoutingFault::BadSourceMap));
+            return Err(RoutingPrecommitError::Routing(self.blocked(
+                request_id,
+                &key,
+                RoutingFault::BadSourceMap,
+            )));
         }
         // Generations are monotonic: a plan that is not newer than the
         // last published one is superseded — it must never displace
         // the newer plan or rewind the generation counter.
         if generation <= self.graph.published_plan().generation {
-            return Err(self.blocked(request_id, &key, RoutingFault::Superseded));
+            return Err(RoutingPrecommitError::Routing(self.blocked(
+                request_id,
+                &key,
+                RoutingFault::Superseded,
+            )));
         }
 
         let nonfinite_boundary = prepared.nonfinite_boundary;
-        match self.graph.publish(prepared.compiled) {
+        match publish(&mut self.graph, prepared.compiled) {
             Ok(()) => {
                 self.bindings = prepared.playbacks;
                 self.stats = prepared.stats;
@@ -1236,15 +1395,23 @@ impl RoutingEngine {
                     },
                 ))
             }
-            Err(_) => Err(self.fail_receipt(
-                Some(request_id),
-                &key,
-                RoutingActivationState::Failed {
-                    fault: RoutingFault::PublishQueueFull,
-                    last_good_generation: self.ledger.last_good_generation,
-                },
-                RoutingFault::PublishQueueFull,
-            )),
+            Err(error) => {
+                let fault = match &error {
+                    RoutingPrecommitError::Routing(fault) => *fault,
+                    RoutingPrecommitError::Activation(error) => publication_fault(error),
+                    RoutingPrecommitError::Precommit(_) => RoutingFault::PrecommitRejected,
+                };
+                self.fail_receipt(
+                    Some(request_id),
+                    &key,
+                    RoutingActivationState::Failed {
+                        fault,
+                        last_good_generation: self.ledger.last_good_generation,
+                    },
+                    fault,
+                );
+                Err(error)
+            }
         }
     }
 

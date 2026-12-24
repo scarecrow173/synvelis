@@ -1170,6 +1170,34 @@ impl RoutingControlDispatch {
         self.queue.len()
     }
 
+    /// Whether the exact sole control node is stopped at a quiescent
+    /// origin with no outstanding consumer-owned dispatch to discard.
+    ///
+    /// This finite check is for manual preset adoption; it is not permission
+    /// to replace a running graph or an out-of-band scheduler.
+    #[must_use]
+    pub fn is_quiescent_for_preset(&self, generation: u64, processor: ProcessorId) -> bool {
+        if !self.queue.is_empty() {
+            return false;
+        }
+        let Some(surface) = self.surface.as_ref() else {
+            return false;
+        };
+        if surface.generation != generation
+            || surface.clock_epoch_diverged
+            || surface.nodes.len() != 1
+            || !surface.report.musical_refresh_errors.is_empty()
+        {
+            return false;
+        }
+        surface.nodes.get(&processor).is_some_and(|node| {
+            node.staged_transport.is_empty()
+                && node.scheduled_transport.is_empty()
+                && node.transport.is_quiescent_preset_origin()
+                && node.dispatch.is_quiescent_for_preset()
+        })
+    }
+
     /// The most recent [`FastControlBlock`] — typed rejection evidence
     /// for [`FastControlOutcome::Blocked`].
     #[must_use]

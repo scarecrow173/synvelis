@@ -44,9 +44,9 @@ use ruviform_media_core::{
 };
 use ruviform_media_reader::PrefetchConfig;
 
-use synvelis_player::driver::{PlayReport, PumpPolicy};
+use synvelis_player::driver::{DriverState, PlayReport, PumpPolicy};
 use synvelis_player::host::ProcessorHost;
-use synvelis_player::lowering::{EngineConfig, plan_midi_clips, plan_playbacks};
+use synvelis_player::lowering::{EngineConfig, NodeContent, plan_midi_clips, plan_playbacks};
 use synvelis_player::plugin_state::PluginStateEndpoint;
 use synvelis_player::probe_trace::{ProbeTraceBridge, ProbeTraceControlBridge};
 use synvelis_player::process_boundary::{BoundaryPoint, ProcessBoundaryPlan};
@@ -57,7 +57,8 @@ use synvelis_player::routing_control::{
     ScheduledPlanInstallEvidence, ScheduledTransportControl,
 };
 use synvelis_player::routing_engine::{
-    ObservedBlock, PreparedRouting, RoutingDeps, RoutingEngine, RoutingPrepare, RoutingRt,
+    ObservedBlock, PreparedRouting, RoutingDeps, RoutingEngine, RoutingPrecommitError,
+    RoutingPrepare, RoutingRt,
 };
 use synvelis_player::routing_lower::{LiveInputBinding, SemanticInput};
 use synvelis_player::{
@@ -69,12 +70,13 @@ use synvelis_player::{PortId, ProcessorControl};
 use synvelis_project::controller::ProjectBaselineIdentity;
 use synvelis_project::trace::ProbeObservation;
 use synvelis_project::{
-    BeatPoint, BuildBudget, BuildMode, ClipId, ControlTrace, MidiCompSelection, MidiControllerLane,
-    MidiControllerLanes, ParameterTargetId, ProbeCaptureSegment, ProbeMode, ProbeObservationUpdate,
-    ProbePortError, ProbeSubscriptionKey, ProbeTracePort, ProcessorId, Project, ProjectRevision,
-    RoutingActivationReceipt, RoutingBuildRequestId, RoutingCompileRequest, RoutingFault,
-    RoutingReconcileReport, RoutingSourceMap, RuntimeClockEpochRef, RuntimeInstanceId,
-    SemanticProbeBinding, SourceId, TickTimeMapping, compile_midi_comp,
+    BeatPoint, BuildBudget, BuildMode, ClipId, ControlGraph, ControlTrace, MidiCompSelection,
+    MidiControllerLane, MidiControllerLanes, ParameterTargetId, ProbeCaptureSegment, ProbeMode,
+    ProbeObservationUpdate, ProbePortError, ProbeSubscriptionKey, ProbeTracePort, ProcessorId,
+    Project, ProjectRevision, RoutingActivationReceipt, RoutingBuildRequestId,
+    RoutingCompileRequest, RoutingFault, RoutingReconcileReport, RoutingSourceMap,
+    RuntimeClockEpochRef, RuntimeInstanceId, SemanticProbeBinding, SourceId, TickTimeMapping,
+    compile_midi_comp,
 };
 use synvelis_workspace::EnginePort;
 
@@ -133,6 +135,29 @@ impl std::fmt::Display for SessionEngineError {
 }
 
 impl std::error::Error for SessionEngineError {}
+
+/// Failure of the finite, manual preset publication lane. The old
+/// engine and Project remain live for every returned rejection.
+#[derive(Debug)]
+pub(crate) enum PresetPublicationError {
+    Boundary(&'static str),
+    Clip(SessionEngineError),
+    Control(synvelis_project::Error),
+    Routing(RoutingPrecommitError<synvelis_project::Error>),
+}
+
+impl std::fmt::Display for PresetPublicationError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Boundary(reason) => write!(f, "preset publication boundary: {reason}"),
+            Self::Clip(error) => std::fmt::Display::fmt(error, f),
+            Self::Control(error) => write!(f, "preset control model rejected: {error}"),
+            Self::Routing(error) => std::fmt::Display::fmt(error, f),
+        }
+    }
+}
+
+impl std::error::Error for PresetPublicationError {}
 
 /// TIM-02 clip→node delivery outcome (synvelis#623) — the honest
 /// record of where one compiled clip's events landed on the
@@ -519,6 +544,9 @@ struct Inner<B> {
     next_request_id: u64,
     graph_builds: u64,
     last_built_revision: ProjectRevision,
+    /// Baseline/revision whose routing was actually published or proved
+    /// equivalent. Failed build notifications never grant preset authority.
+    published_baseline: Option<(ProjectBaselineIdentity, ProjectRevision)>,
     /// Canonical formats consulted by the last build, keyed by source.
     source_formats: BTreeMap<SourceId, AudioFormat>,
     /// Generation counter bumped whenever the consulted canonical
@@ -828,6 +856,7 @@ fn new_inner<B>(bridge: B, config: SessionEngineConfig) -> Inner<B> {
         next_request_id: 1,
         graph_builds: 0,
         last_built_revision: ProjectRevision::default(),
+        published_baseline: None,
         source_formats: BTreeMap::new(),
         source_format_generation: 0,
         last_prepare_error: None,
@@ -1025,6 +1054,7 @@ impl SessionRoutingEngine<ProbeTraceBridge> {
                 next_request_id: 1,
                 graph_builds: 0,
                 last_built_revision: ProjectRevision::default(),
+                published_baseline: None,
                 source_formats: BTreeMap::new(),
                 source_format_generation: 0,
                 last_prepare_error: None,
@@ -1039,6 +1069,246 @@ impl SessionRoutingEngine<ProbeTraceBridge> {
                 inputs: Vec::new(),
             })),
         }
+    }
+
+    /// Publishes one prepared preset Project image without first committing
+    /// the Project or replacing any of the old live graph fields.
+    ///
+    /// Only the manual, stopped, original-cursor lane is supported. The
+    /// caller separately proves the workspace transport is stopped, its
+    /// captured state and prepared history token are still valid, and that
+    /// no out-of-band dispatcher can enqueue work. The callback must commit
+    /// through the prepared history path without notifying this engine
+    /// recursively. It may fail with its original typed Project error.
+    ///
+    /// Success is Published evidence only: observe the next block for Active.
+    /// Any post-publication control-surface error remains observable via
+    /// `last_control_error`, never reported as a rolled-back precommit.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "pin both Project images, owner, revisions and prior graph generation at the transaction boundary"
+    )]
+    pub(crate) fn publish_prepared_preset(
+        &self,
+        current: &Project,
+        revision: ProjectRevision,
+        owner: &ProjectBaselineIdentity,
+        prior_generation: u64,
+        processor: ProcessorId,
+        candidate: &Project,
+        next_revision: ProjectRevision,
+        precommit: impl FnOnce() -> Result<(), synvelis_project::Error>,
+    ) -> Result<RoutingActivationReceipt, PresetPublicationError> {
+        validate_preset_project_pair(current, revision, processor, candidate, next_revision)?;
+        let mut inner = self.inner.borrow_mut();
+        let inner = &mut *inner;
+        if prior_generation == 0
+            || inner.bridge.rt_status().active_generation != prior_generation
+            || inner.bridge.engine().state() != DriverState::Stopped
+            || inner.bridge.engine().cursor() != 0
+            || inner.config.mode != BuildMode::Realtime
+            || !inner.inputs.is_empty()
+            || !inner.bridge.input_bindings().is_empty()
+            || !inner
+                .published_baseline
+                .as_ref()
+                .is_some_and(|(baseline, accepted)| baseline == owner && *accepted == revision)
+        {
+            return Err(PresetPublicationError::Boundary(
+                "manual stopped origin, live generation and accepted baseline required",
+            ));
+        }
+        let Some(map) = inner.bridge.source_map() else {
+            return Err(PresetPublicationError::Boundary("no published source map"));
+        };
+        if map.generation != prior_generation
+            || map.project_id != current.project_id
+            || map.build_key.routing_fingerprint != synvelis_project::routing_fingerprint(current)
+        {
+            return Err(PresetPublicationError::Boundary(
+                "published graph pin changed",
+            ));
+        }
+        if inner.last_control_error.is_some()
+            || !inner.dispatch.as_ref().is_some_and(|dispatch| {
+                dispatch.is_quiescent_for_preset(prior_generation, processor)
+            })
+        {
+            return Err(PresetPublicationError::Boundary(
+                "target control surface has pending dispatch or transport state",
+            ));
+        }
+        let previous = inner.bridge.plugin_state_handles(prior_generation);
+        let [endpoint] = previous.as_slice() else {
+            return Err(PresetPublicationError::Boundary(
+                "exact sole live plugin state endpoint required",
+            ));
+        };
+        if endpoint.processor != processor {
+            return Err(PresetPublicationError::Boundary(
+                "live plugin owner changed",
+            ));
+        }
+
+        // Reconcile the current committed snapshot before constructing a
+        // prospective build. This may record a typed diagnostic, but cannot
+        // change the old published graph.
+        let report = inner.bridge.engine_mut().reconcile(
+            current,
+            revision,
+            inner.config.engine_config_generation,
+            inner.source_format_generation,
+        );
+        if !report.mismatches.is_empty() {
+            return Err(PresetPublicationError::Boundary(
+                "current graph no longer reconciles with Project or runtime",
+            ));
+        }
+
+        // Validate the prospective control graph without vending candidate
+        // one-shot controls or altering the old attached surface.
+        ControlGraph::compile(candidate).map_err(PresetPublicationError::Control)?;
+        let cache: RefCell<BTreeMap<SourceId, Option<AudioFormat>>> = RefCell::new(BTreeMap::new());
+        let media_root = inner.config.media_root.clone();
+        let canonical_of = |source_id: SourceId| -> Option<AudioFormat> {
+            let mut cache = cache.borrow_mut();
+            *cache.entry(source_id).or_insert_with(|| {
+                resolver::canonical_format(candidate, source_id, &media_root).ok()
+            })
+        };
+        let canonical_of: &dyn Fn(SourceId) -> Option<AudioFormat> = &canonical_of;
+        let (plans, skipped) = plan_playbacks(candidate, canonical_of, &inner.config.engine);
+        // At most one ordinary audio clip. A comp, loop, fade, missing
+        // playback or hidden replacement would have different cursor state.
+        if !skipped.is_empty()
+            || plans.len() != candidate.clips.len()
+            || plans.iter().any(|plan| {
+                !matches!(&plan.content, NodeContent::Clip(_))
+                    || plan.loop_window.is_some()
+                    || plan.fade.is_some()
+            })
+        {
+            return Err(PresetPublicationError::Boundary(
+                "only zero or one directly playable non-looping audio clip is supported",
+            ));
+        }
+        let consulted: BTreeMap<SourceId, AudioFormat> = cache
+            .borrow()
+            .iter()
+            .filter_map(|(source_id, format)| format.map(|format| (*source_id, format)))
+            .collect();
+        if consulted != inner.source_formats {
+            return Err(PresetPublicationError::Boundary(
+                "source format pin changed",
+            ));
+        }
+        let clips = plans
+            .iter()
+            .map(|plan| {
+                resolver::prepare(
+                    candidate,
+                    plan.source_id,
+                    &media_root,
+                    &inner.config.prefetch,
+                )
+                .map_err(|error| {
+                    PresetPublicationError::Clip(SessionEngineError::ClipResolve {
+                        source_id: plan.source_id,
+                        error: error.to_string(),
+                    })
+                })
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let request = RoutingCompileRequest {
+            request_id: RoutingBuildRequestId(inner.next_request_id),
+            expected_project_revision: next_revision,
+            mode: inner.config.mode,
+            resource_budget: inner.config.budget,
+            runtime_instance: inner.config.runtime_instance,
+            device_clock_epoch: inner.config.device_clock_epoch,
+        };
+        inner.next_request_id =
+            inner
+                .next_request_id
+                .checked_add(1)
+                .ok_or(PresetPublicationError::Boundary(
+                    "routing request identity exhausted",
+                ))?;
+        let deps = RoutingDeps {
+            canonical_of,
+            clips,
+            inputs: Vec::new(),
+            engine_config_generation: inner.config.engine_config_generation,
+            source_format_generation: inner.source_format_generation,
+        };
+
+        // The shared compatibility catalog is updated by the host during
+        // connect. The single non-RT manual owner preserves it on rejection;
+        // the real endpoint's authoritative parameter metadata is independently
+        // qualified by the pre-start host connect contract.
+        let catalog_before = inner
+            .param_catalog
+            .as_ref()
+            .map(|cell| (Rc::clone(cell), cell.borrow().clone()));
+        let publication = (|| {
+            let prepared = match inner
+                .bridge
+                .engine_mut()
+                .prepare(&request, candidate, next_revision, deps)
+                .map_err(|fault| {
+                    PresetPublicationError::Routing(RoutingPrecommitError::Routing(fault))
+                })? {
+                RoutingPrepare::Built(prepared) => prepared,
+                RoutingPrepare::Equivalent(_) => {
+                    return Err(PresetPublicationError::Boundary(
+                        "preset image must produce a new execution generation",
+                    ));
+                }
+            };
+            if !prepared.has_isolated_preset_target(processor, endpoint.handle) {
+                return Err(PresetPublicationError::Boundary(
+                    "prepared graph did not own an isolated target endpoint",
+                ));
+            }
+            inner
+                .bridge
+                .engine_mut()
+                .publish_with_precommit(
+                    *prepared,
+                    candidate,
+                    next_revision,
+                    prior_generation,
+                    precommit,
+                )
+                .map_err(PresetPublicationError::Routing)
+        })();
+        let receipt = match publication {
+            Ok(receipt) => receipt,
+            Err(error) => {
+                if let Some((cell, prior)) = catalog_before {
+                    *cell.borrow_mut() = prior;
+                }
+                return Err(error);
+            }
+        };
+
+        // External Project commit and graph publication succeeded together.
+        // Only now is it legal to replace the generation-scoped UI/control
+        // bindings and prospective timeline evidence.
+        inner.graph_builds += 1;
+        inner.last_built_revision = next_revision;
+        inner.published_baseline = Some((owner.clone(), next_revision));
+        inner.last_prepare_error = None;
+        inner.midi_evidence = compile_midi_clip_evidence(candidate, &inner.config.engine);
+        inner.smpte_evidence = crate::smpte_delivery::not_reconciled(candidate);
+        sync_control_dispatch(inner, candidate);
+        inner.pending_observe_cycles.clear();
+        inner.last_observed_window = None;
+        if let Some(dispatch) = inner.dispatch.as_mut() {
+            dispatch.sync_musical_transport(candidate);
+        }
+        stage_midi_delivery(inner, candidate, Some(owner));
+        Ok(receipt)
     }
 
     /// Runs `blocks` blocks of engine geometry — RT pumping plus
@@ -2148,6 +2418,74 @@ impl<B: SessionRoutingBackend + ProbeTracePort> EnginePort for SessionRoutingEng
     }
 }
 
+/// Only a state reference change for the one currently bound processor
+/// may use the first finite preset transaction. A later targeted graph
+/// adoption must explicitly preserve all other runtime owners.
+fn validate_preset_project_pair(
+    current: &Project,
+    revision: ProjectRevision,
+    processor: ProcessorId,
+    candidate: &Project,
+    next_revision: ProjectRevision,
+) -> Result<(), PresetPublicationError> {
+    if revision.0.checked_add(1) != Some(next_revision.0)
+        || current.routing.processors.len() != 1
+        || current.plugin_instances.instances.len() != 1
+        || !current
+            .routing
+            .processors
+            .get(&processor)
+            .is_some_and(|target| {
+                matches!(
+                    &target.binding,
+                    synvelis_project::ProcessorBinding::Resolved(_)
+                )
+            })
+        || current.clips.len() > 1
+        || !current.smpte_smf_clips.is_empty()
+        || !current.control.lanes.is_empty()
+        || !current.control.sources.is_empty()
+        || !current.control.assignments.is_empty()
+        || current.clips.values().any(|clip| {
+            !current.sources.contains_key(&clip.source_id)
+                || !matches!(
+                    &clip.playback.mapping,
+                    synvelis_project::PlaybackMapping::Natural
+                )
+        })
+    {
+        return Err(PresetPublicationError::Boundary(
+            "only one bound processor and static non-looping audio-only Project is supported",
+        ));
+    }
+    let prior = current.plugin_instances.instances.get(&processor).ok_or(
+        PresetPublicationError::Boundary("prior stable instance missing"),
+    )?;
+    let after = candidate.plugin_instances.instances.get(&processor).ok_or(
+        PresetPublicationError::Boundary("candidate stable instance missing"),
+    )?;
+    if after.authored_state.is_none() || after.authored_state == prior.authored_state {
+        return Err(PresetPublicationError::Boundary(
+            "distinct candidate state reference required",
+        ));
+    }
+    let mut normalized = candidate.clone();
+    normalized
+        .plugin_instances
+        .instances
+        .get_mut(&processor)
+        .ok_or(PresetPublicationError::Boundary(
+            "candidate stable instance missing",
+        ))?
+        .authored_state = prior.authored_state.clone();
+    if &normalized != current {
+        return Err(PresetPublicationError::Boundary(
+            "prospective Project differs outside the target state reference",
+        ));
+    }
+    Ok(())
+}
+
 /// One revision notification: plan → prepare clips → engine
 /// prepare → publish. Every failure path is evidence, never a panic
 /// and never a session error — the project commit already succeeded.
@@ -2236,7 +2574,9 @@ fn rebuild<B: SessionRoutingBackend + ProbeTracePort>(
         Ok(RoutingPrepare::Built(prepared)) => {
             // Publish failures are already recorded on the engine's
             // activation receipt — last-good stays live either way.
-            let _ = inner.bridge.publish(*prepared, project, revision);
+            if inner.bridge.publish(*prepared, project, revision).is_ok() {
+                inner.published_baseline = owner.cloned().map(|owner| (owner, revision));
+            }
             sync_control_dispatch(inner, project);
             // A publish mints a new control-surface generation:
             // observation cycles buffered under the previous surface
@@ -2247,7 +2587,10 @@ fn rebuild<B: SessionRoutingBackend + ProbeTracePort>(
         // NoRebuild equivalence leaves the live plan untouched, and
         // prepare faults are already recorded on the engine's
         // activation receipt — neither publishes nor mutates state.
-        Ok(RoutingPrepare::Equivalent(_)) | Err(_) => {}
+        Ok(RoutingPrepare::Equivalent(_)) => {
+            inner.published_baseline = owner.cloned().map(|owner| (owner, revision));
+        }
+        Err(_) => {}
     }
 
     // TIM-03 dynamic musical transport: the committed-revision path
@@ -2454,5 +2797,93 @@ fn sync_control_dispatch<B: SessionRoutingBackend>(inner: &mut Inner<B>, project
         Err(error) => {
             inner.last_control_error = Some(error.to_string());
         }
+    }
+}
+
+#[cfg(test)]
+mod preset_publication_tests {
+    use super::*;
+    use synvelis_project::plugin_state::InMemoryPluginStateStore;
+    use synvelis_project::preset_state::{
+        PluginPresetStateRef, Vst3PresetStateLayout, Vst3PresetStateTarget,
+    };
+    use synvelis_project::{
+        Command, ContentDigest, CounterIdGenerator, PluginRef, ProcessorBinding, ProjectController,
+        ProjectId, ProjectOp,
+    };
+
+    fn pair() -> (Project, Project, ProjectRevision, ProcessorId) {
+        let mut controller = ProjectController::new(
+            Project::new(ProjectId::new(71), "preset boundary"),
+            Box::new(CounterIdGenerator::new(1)),
+        );
+        let master = controller.live().routing.buses[&controller.live().routing.master].strip;
+        let plugin = PluginRef {
+            descriptor: "fixture".into(),
+            version: "1".into(),
+            capability_revision: 1,
+        };
+        let revision = controller
+            .apply(Command {
+                expected_revision: controller.live_revision(),
+                op: ProjectOp::InsertProcessor {
+                    strip_id: master,
+                    index: 0,
+                    name: "preset".into(),
+                    binding: ProcessorBinding::Resolved(plugin.clone()),
+                    sidechain_input: false,
+                },
+            })
+            .unwrap();
+        let current = controller.live().clone();
+        let (&processor, owner) = current.plugin_instances.instances.iter().next().unwrap();
+        let mut store = InMemoryPluginStateStore::new();
+        let state = PluginPresetStateRef::stage(
+            &mut store,
+            Vst3PresetStateTarget {
+                project_id: current.project_id,
+                processor,
+                instance: owner.id,
+                plugin,
+                artifact_digest: ContentDigest::sha256(b"isolated artifact"),
+                class_id: [7; 16],
+                layout: Vst3PresetStateLayout::Single,
+            },
+            b"opaque candidate state",
+        )
+        .unwrap();
+        let mut candidate = current.clone();
+        candidate
+            .plugin_instances
+            .instances
+            .get_mut(&processor)
+            .unwrap()
+            .authored_state = Some(state);
+        (current, candidate, revision, processor)
+    }
+
+    #[test]
+    fn preset_publication_accepts_only_the_expected_state_image_and_revision() {
+        let (current, candidate, revision, processor) = pair();
+        let next_revision = ProjectRevision(revision.0 + 1);
+        assert!(
+            validate_preset_project_pair(&current, revision, processor, &candidate, next_revision)
+                .is_ok()
+        );
+
+        let mut unrelated = candidate.clone();
+        unrelated.name.push_str(" unwanted");
+        assert!(
+            validate_preset_project_pair(&current, revision, processor, &unrelated, next_revision)
+                .is_err()
+        );
+        assert!(
+            validate_preset_project_pair(&current, revision, processor, &current, next_revision)
+                .is_err()
+        );
+        assert!(
+            validate_preset_project_pair(&current, revision, processor, &candidate, revision)
+                .is_err()
+        );
     }
 }
