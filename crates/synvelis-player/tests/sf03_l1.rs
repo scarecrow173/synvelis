@@ -773,6 +773,289 @@ fn sf03_04_publish_then_active_receipt() {
     assert_eq!(eng.source_map().unwrap().generation, 1);
 }
 
+/// The prospective Project image is not the live Project until the
+/// transaction callback commits it. The old decoded PCM, routing source
+/// map and RT generation survive every rejection. The next real callback
+/// alone proves candidate activation.
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "One ordered reservation, precommit, PCM and supersession scenario"
+)]
+fn prospective_routing_precommit_pending_reject_success_and_supersede() {
+    use ruviform_audio::typed::ActivationError;
+    use synvelis_player::routing_engine::RoutingPrecommitError;
+
+    let root = scratch("preset-publication");
+    let mut c = controller();
+    let imported = import_stereo(&mut c, &root, "a.wav", 4_800);
+    let (_, lane) = add_track_strip(&mut c);
+    let clip = add_clip(&mut c, lane, imported.commit.source_id, 0, 1_024, 0);
+    let media = root.join("media");
+    let current = c.live().clone();
+    let rev1 = c.live_revision();
+    let rev2 = ProjectRevision(rev1.0 + 1);
+    let mut candidate = current.clone();
+    candidate.clips.get_mut(&clip).unwrap().playback = natural_playback(31, 1_024);
+    let mut eng = new_engine();
+    let first = eng
+        .prepare(
+            &request(1, rev1),
+            &current,
+            rev1,
+            deps_for(&current, &media),
+        )
+        .unwrap()
+        .expect_built();
+    eng.publish(first, &current, rev1).unwrap();
+    let old_map = eng.source_map().unwrap().clone();
+
+    let pending = eng
+        .prepare(
+            &request(2, rev2),
+            &candidate,
+            rev2,
+            deps_for(&candidate, &media),
+        )
+        .unwrap()
+        .expect_built();
+    assert!(matches!(
+        eng.publish_with_precommit(pending, &candidate, rev2, 1, || -> Result<(), ()> {
+            panic!("a non-active previous graph must never commit the Project");
+        }),
+        Err(RoutingPrecommitError::Activation(
+            ActivationError::PreviousGenerationPending {
+                published: 1,
+                active: 0
+            }
+        ))
+    ));
+    assert_eq!(eng.source_map(), Some(&old_map));
+    assert_eq!(eng.rt_status().active_generation, 0);
+    assert_eq!(
+        eng.receipt().unwrap().fault,
+        Some(RoutingFault::PreviousGenerationPending)
+    );
+    let before = eng.run(1, PumpPolicy::Every(1)).unwrap();
+    assert_eq!(eng.rt_status().active_generation, 1);
+    for (channel, samples) in before.pcm.iter().enumerate() {
+        for (frame, sample) in samples.iter().enumerate() {
+            assert_eq!(
+                sample.to_bits(),
+                synvelis_player::fixture::fixture_sample_f32(channel, frame).to_bits()
+            );
+        }
+    }
+    eng.collect();
+
+    let rejected = eng
+        .prepare(
+            &request(3, rev2),
+            &candidate,
+            rev2,
+            deps_for(&candidate, &media),
+        )
+        .unwrap()
+        .expect_built();
+    let mut committed_revision = rev1;
+    let mut calls = 0;
+    assert!(matches!(
+        eng.publish_with_precommit(rejected, &candidate, rev2, 1, || {
+            calls += 1;
+            Err("external CAS rejected")
+        }),
+        Err(RoutingPrecommitError::Precommit("external CAS rejected"))
+    ));
+    assert_eq!(calls, 1);
+    assert_eq!(committed_revision, rev1);
+    assert_eq!(eng.source_map(), Some(&old_map));
+    assert_eq!(eng.rt_status().active_generation, 1);
+    assert_eq!(
+        eng.receipt().unwrap().fault,
+        Some(RoutingFault::PrecommitRejected)
+    );
+    eng.seek(0);
+    let after = eng.run(1, PumpPolicy::Every(1)).unwrap();
+    assert_eq!(after.pcm, before.pcm);
+    eng.collect();
+
+    // Two candidates share the old compiled registry. Even the later tag
+    // may not become valid merely because its caller pins the new generation.
+    eng.seek(0);
+    eng.stop();
+    eng.collect();
+    let good = eng
+        .prepare(
+            &request(4, rev2),
+            &candidate,
+            rev2,
+            deps_for(&candidate, &media),
+        )
+        .unwrap()
+        .expect_built();
+    let stale_later = eng
+        .prepare(
+            &request(5, rev2),
+            &candidate,
+            rev2,
+            deps_for(&candidate, &media),
+        )
+        .unwrap()
+        .expect_built();
+    let generation = good.generation;
+    assert!(stale_later.generation > generation);
+    let receipt = eng
+        .publish_with_precommit(good, &candidate, rev2, 1, || {
+            calls += 1;
+            committed_revision = rev2;
+            Ok::<(), ()>(())
+        })
+        .unwrap();
+    assert_eq!(calls, 2);
+    assert_eq!(committed_revision, rev2);
+    assert!(matches!(
+        receipt.state,
+        RoutingActivationState::Published { generation: published, .. } if published == generation
+    ));
+    assert_eq!(eng.rt_status().active_generation, 1);
+    assert_eq!(eng.source_map().unwrap().generation, generation);
+    let new = eng.run(1, PumpPolicy::Every(1)).unwrap();
+    for (channel, samples) in new.pcm.iter().enumerate() {
+        for (frame, sample) in samples.iter().enumerate() {
+            assert_eq!(
+                sample.to_bits(),
+                synvelis_player::fixture::fixture_sample_f32(channel, frame + 31).to_bits()
+            );
+        }
+    }
+    assert_ne!(new.pcm, before.pcm);
+    assert_eq!(eng.rt_status().active_generation, generation);
+    assert!(matches!(
+        eng.publish_with_precommit(
+            stale_later,
+            &candidate,
+            rev2,
+            generation,
+            || -> Result<(), ()> { panic!("compiled base generation was superseded") },
+        ),
+        Err(RoutingPrecommitError::Routing(RoutingFault::Superseded))
+    ));
+    assert_eq!(eng.source_map().unwrap().generation, generation);
+    assert_eq!(eng.rt_status().active_generation, generation);
+    eng.collect();
+}
+
+/// A failed prospective transaction must not erase a previously
+/// RT-observed owner receipt. The failure remains typed and the same old
+/// Project/map/PCM are available for a fresh retry. A successful new
+/// publication cannot subsequently be rolled back by a checkpoint.
+#[test]
+fn prospective_rejection_revalidates_old_active_receipt_and_retries() {
+    use synvelis_player::routing_engine::RoutingPrecommitError;
+
+    let root = scratch("preset-retry-authority");
+    let mut c = controller();
+    let imported = import_stereo(&mut c, &root, "a.wav", 4_800);
+    let (_, lane) = add_track_strip(&mut c);
+    let clip = add_clip(&mut c, lane, imported.commit.source_id, 0, 1_024, 0);
+    let media = root.join("media");
+    let current = c.live().clone();
+    let revision = c.live_revision();
+    let next_revision = ProjectRevision(revision.0 + 1);
+    let mut candidate = current.clone();
+    candidate.clips.get_mut(&clip).unwrap().playback = natural_playback(31, 1_024);
+    let mut engine = new_engine();
+    let first = engine
+        .prepare(
+            &request(1, revision),
+            &current,
+            revision,
+            deps_for(&current, &media),
+        )
+        .unwrap()
+        .expect_built();
+    engine.publish(first, &current, revision).unwrap();
+    let old_pcm = engine.run(1, PumpPolicy::Every(1)).unwrap().pcm;
+    engine.seek(0);
+    engine.stop();
+    engine.collect();
+    let old_receipt = engine.receipt().unwrap().clone();
+    let old_map = engine.source_map().unwrap().clone();
+    assert!(matches!(
+        old_receipt.state,
+        RoutingActivationState::Active { generation: 1, .. }
+    ));
+
+    let next = request(2, next_revision);
+    let checkpoint = engine
+        .checkpoint_active_publication(1, next.request_id)
+        .unwrap();
+    let rejected = engine
+        .prepare(
+            &next,
+            &candidate,
+            next_revision,
+            deps_for(&candidate, &media),
+        )
+        .unwrap()
+        .expect_built();
+    let rejected_generation = rejected.generation;
+    assert!(matches!(
+        engine.publish_with_precommit(rejected, &candidate, next_revision, 1, || {
+            Err("CAS rejected")
+        }),
+        Err(RoutingPrecommitError::Precommit("CAS rejected"))
+    ));
+    assert_eq!(
+        engine.receipt().unwrap().fault,
+        Some(RoutingFault::PrecommitRejected)
+    );
+    assert!(engine.restore_active_publication(checkpoint, &current, revision, 1, 1));
+    assert_eq!(engine.receipt(), Some(&old_receipt));
+    assert_eq!(engine.source_map(), Some(&old_map));
+    assert_eq!(engine.rt_status().active_generation, 1);
+    assert_eq!(engine.run(1, PumpPolicy::Every(1)).unwrap().pcm, old_pcm);
+    engine.seek(0);
+    engine.stop();
+    engine.collect();
+
+    let retry = request(3, next_revision);
+    let checkpoint = engine
+        .checkpoint_active_publication(1, retry.request_id)
+        .unwrap();
+    let prepared = engine
+        .prepare(
+            &retry,
+            &candidate,
+            next_revision,
+            deps_for(&candidate, &media),
+        )
+        .unwrap()
+        .expect_built();
+    let generation = prepared.generation;
+    assert!(generation > rejected_generation);
+    let receipt = engine
+        .publish_with_precommit(prepared, &candidate, next_revision, 1, || Ok::<(), ()>(()))
+        .unwrap();
+    assert!(matches!(
+        receipt.state,
+        RoutingActivationState::Published { generation: published, .. } if published == generation
+    ));
+    assert!(!engine.restore_active_publication(checkpoint, &current, revision, 1, 1));
+    assert_eq!(engine.receipt(), Some(&receipt));
+    assert_eq!(engine.source_map().unwrap().generation, generation);
+    let applied = engine.run(1, PumpPolicy::Every(1)).unwrap().pcm;
+    assert_eq!(engine.rt_status().active_generation, generation);
+    for (channel, samples) in applied.iter().enumerate() {
+        for (frame, sample) in samples.iter().enumerate() {
+            assert_eq!(
+                sample.to_bits(),
+                synvelis_player::fixture::fixture_sample_f32(channel, frame + 31).to_bits()
+            );
+        }
+    }
+}
+
 /// SF-ACT-04: prepare/compile/publish failures preserve last-good —
 /// the previous active plan keeps running and the receipt records
 /// the fault with `last_good_generation`.
