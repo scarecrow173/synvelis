@@ -77,7 +77,7 @@ pub struct FrozenTrack {
     pub authoring: ContentDigest,
     /// Exact version-one producer recipe identity.
     pub recipe: ContentDigest,
-    /// Strong original input pins, by stable SourceId.
+    /// Strong original input pins, by stable `SourceId`.
     pub inputs: BTreeMap<SourceId, FreezeInputPin>,
     /// Derived source registered into the same Project media roots.
     pub artifact_source: SourceId,
