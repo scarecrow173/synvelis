@@ -34,14 +34,14 @@ jobs:
       - name: Check out exact product candidate
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: 8c30a74d64a09754732c7d1c6c1e26aea6e7de02
+          ref: 276d9fbb4626139e9b4bb62b119954909baf958e
           fetch-depth: 1
           persist-credentials: false
           lfs: false
       - name: Verify exact source
         shell: bash
         run: |
-          test "$(git rev-parse HEAD)" = '8c30a74d64a09754732c7d1c6c1e26aea6e7de02'
+          test "$(git rev-parse HEAD)" = '276d9fbb4626139e9b4bb62b119954909baf958e'
           git show -s --format='%H %T'
       - name: Set up locked CI tools
         uses: scarecrow173/actions/actions/setup-ci-toolchain@d6d1f54d19dac43678409b2626738dc922953ee1
