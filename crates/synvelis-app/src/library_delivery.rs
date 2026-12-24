@@ -192,6 +192,7 @@ impl MountedLibrary {
 
 pub(crate) type Key = (WindowId, ViewInstanceId);
 
+#[derive(Clone, Copy)]
 pub(crate) struct Reservation {
     pub window: WindowId,
     pub view: ViewInstanceId,
@@ -220,6 +221,12 @@ impl LibraryDeliveries {
             tokens: Tokens::default(),
             submit,
         }
+    }
+
+    #[cfg(feature = "native")]
+    pub(crate) fn reserve_runtime(&mut self, reservation: Reservation) {
+        self.reserved
+            .insert((reservation.window, reservation.view), reservation);
     }
 
     pub(crate) fn activate(&mut self, key: Key, owner_generation: u32) {

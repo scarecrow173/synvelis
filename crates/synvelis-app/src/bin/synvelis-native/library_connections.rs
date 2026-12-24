@@ -14,7 +14,28 @@ enum Source {
     Git { source: GitSource, root: PathBuf },
 }
 
+/// Derive a new/mutated row's identity through the same constructors used
+/// on startup. No clone, fetch or directory creation happens here.
+pub(super) fn identify(row: &LibraryConnection) -> Result<ProviderId, &'static str> {
+    Ok(Source::from_row(row)?.id())
+}
+
 impl Source {
+    fn from_row(row: &LibraryConnection) -> Result<Self, &'static str> {
+        match row {
+            LibraryConnection::LocalFolder { root, .. } => Self::local(root),
+            LibraryConnection::GitRemote {
+                remote,
+                mirror_root,
+                reference,
+                ..
+            } => Ok(Self::Git {
+                source: GitSource::parse(OsStr::new(remote), reference.as_deref().map(OsStr::new))?,
+                root: mirror_root.clone(),
+            }),
+        }
+    }
+
     fn local(path: &Path) -> Result<Self, &'static str> {
         let path = path
             .canonicalize()
@@ -81,18 +102,7 @@ pub(super) fn assemble(
 ) -> Result<ProviderRegistry, &'static str> {
     let mut rows = BTreeMap::new();
     for row in &saved.connections {
-        let source = match row {
-            LibraryConnection::LocalFolder { root, .. } => Source::local(root)?,
-            LibraryConnection::GitRemote {
-                remote,
-                mirror_root,
-                reference,
-                ..
-            } => Source::Git {
-                source: GitSource::parse(OsStr::new(remote), reference.as_deref().map(OsStr::new))?,
-                root: mirror_root.clone(),
-            },
-        };
+        let source = Source::from_row(row)?;
         if row.id() != source.id() {
             return Err(
                 "saved library identity no longer matches its source; re-add the connection",

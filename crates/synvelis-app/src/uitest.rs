@@ -77,7 +77,7 @@ pub type NativeProjectionPush = Box<dyn FnMut(NativeSlotProjection) -> Result<()
 /// to every attached mount.
 pub struct SynvelisTestApp {
     shell: NativeShell,
-    mounts: Vec<PendingMount>,
+    mounts: Rc<RefCell<Vec<PendingMount>>>,
     screen_state: Rc<RefCell<MainScreenState>>,
     vcs_screens: Rc<RefCell<BTreeMap<ViewInstanceId, VcsScreenState>>>,
     autx_screens: Rc<RefCell<BTreeMap<ViewInstanceId, AutomationScreenPublish>>>,
@@ -119,7 +119,7 @@ impl SynvelisTestApp {
     /// authority.
     #[must_use]
     pub fn new_with_native_projection(
-        shell: NativeShell,
+        mut shell: NativeShell,
         mounts: Vec<PendingMount>,
         screen_state: Rc<RefCell<MainScreenState>>,
         vcs_screens: Rc<RefCell<BTreeMap<ViewInstanceId, VcsScreenState>>>,
@@ -132,6 +132,13 @@ impl SynvelisTestApp {
         // an op", and the pushed spec is rebuilt either way.
         let applied_state = screen_state.borrow().clone();
         let applied_vcs = vcs_screens.borrow().clone();
+        let mounts = Rc::new(RefCell::new(mounts));
+        shell.install_runtime_mounts(
+            Rc::clone(&mounts),
+            Rc::clone(&screen_state),
+            Rc::clone(&vcs_screens),
+            Rc::clone(&autx_screens),
+        );
         Self {
             applied_state,
             applied_vcs,
@@ -149,42 +156,37 @@ impl SynvelisTestApp {
 
 impl TestApp for SynvelisTestApp {
     fn on_event(&mut self, dev: DriverEvent, drv: &mut dyn WindowDriver) {
-        // First `Ready` per mount is detected before `handle` consumes
-        // the event — `attach_view` needs the window registered in the
-        // shell's `windows` map, which `handle` performs.
-        let ready: Vec<usize> = self
-            .mounts
+        let ready_window = match &dev {
+            DriverEvent::Windowed {
+                window,
+                event: WindowLifecycle::Ready,
+            } => Some(*window),
+            _ => None,
+        };
+        self.shell.handle(dev, drv);
+        let mut mounts = self.mounts.borrow_mut();
+        let ready: Vec<usize> = mounts
             .iter()
             .enumerate()
-            .filter(|(_, m)| {
-                !m.attached
-                    && matches!(
-                        &dev,
-                        DriverEvent::Windowed {
-                            window: w,
-                            event: WindowLifecycle::Ready,
-                        } if *w == m.window
-                    )
-            })
+            .filter(|(_, m)| !m.attached && Some(m.window) == ready_window)
             .map(|(i, _)| i)
             .collect();
-        self.shell.handle(dev, drv);
         for &i in &ready {
             let window = {
-                let m = &mut self.mounts[i];
-                m.attached = true;
+                let m = &mut mounts[i];
                 if let Err(e) = self
                     .shell
                     .attach_view(drv, m.window, &m.view_id, &m.targets)
                 {
                     eprintln!("synvelis-native: view attach failed: {e}");
                     tracing::error!(error = %e, view_id = %m.view_id, "view attach failed");
-                } else {
-                    tracing::info!(view_id = %m.view_id, window = %m.window, "view attached");
+                    continue;
                 }
+                m.attached = true;
+                tracing::info!(view_id = %m.view_id, window = %m.window, "view attached");
                 m.window
             };
-            if matches!(self.mounts[i].spec_kind, MountSpec::Library(..)) {
+            if matches!(mounts[i].spec_kind, MountSpec::Library(..)) {
                 continue; // one acknowledged push below, including on Ready
             }
             // A window that attached after the state cell moved must
@@ -192,7 +194,7 @@ impl TestApp for SynvelisTestApp {
             let state = self.screen_state.borrow().clone();
             let vcs_state = self.vcs_screens.borrow().clone();
             let autx_state = self.autx_screens.borrow().clone();
-            if let Some(spec) = self.mounts[i].spec(&state, &vcs_state, &autx_state)
+            if let Some(spec) = mounts[i].spec(&state, &vcs_state, &autx_state)
                 && let Err(e) = (self.push_spec)(window, spec)
             {
                 tracing::error!(error = %e, "screen state update failed");
@@ -213,11 +215,11 @@ impl TestApp for SynvelisTestApp {
             self.applied_vcs = vcs_state.clone();
             self.applied_autx = autx_revs;
             let mut pushed = false;
-            for m in self
-                .mounts
-                .iter()
-                .filter(|m| m.attached && !matches!(m.spec_kind, MountSpec::Library(..)))
-            {
+            for m in mounts.iter().filter(|m| {
+                m.attached
+                    && self.shell.view_window(&m.view_id) == Some(m.window)
+                    && !matches!(m.spec_kind, MountSpec::Library(..))
+            }) {
                 if let Some(spec) = m.spec(&state, &vcs_state, &autx_state) {
                     match (self.push_spec)(m.window, spec) {
                         Ok(()) => pushed = true,
@@ -234,7 +236,7 @@ impl TestApp for SynvelisTestApp {
         // `syn.library.*` op ran, then pushed like every other spec
         // change. Same semantics as `synvelis-native`'s run loop.
         self.shell
-            .refresh_library_mounts(&mut self.mounts, &ready, drv, &mut self.push_spec);
+            .refresh_library_mounts(&mut mounts, &ready, drv, &mut self.push_spec);
         // Attach/op-side projections are drained after view attach and
         // spec refresh so a projection emitted by this very event is
         // applied before the next frame; nothing waits for a later,
@@ -248,9 +250,10 @@ impl TestApp for SynvelisTestApp {
 
     /// Cleanup accounting reported verbatim as `CleanupReport::app`.
     fn shutdown(&mut self, _mode: ShutdownMode, drv: &mut dyn WindowDriver) -> Value {
+        let mounts = self.mounts.borrow();
         json!({
-            "mounts": self.mounts.len(),
-            "mounts_attached": self.mounts.iter().filter(|m| m.attached).count(),
+            "mounts": mounts.len(),
+            "mounts_attached": mounts.iter().filter(|m| m.attached).count(),
             "windows_open": drv.windows().len(),
         })
     }

@@ -196,6 +196,10 @@ pub const OPS: &[OpInfo] = &[
         summary: "one LibraryAction — provider.select|browse.*|search.*|entry.*|preview.*|import.*|drag.* — preview.fetch/import.submit/import.retry return CallOutcome::Job",
     },
     OpInfo {
+        name: crate::library_connection_editor::OP,
+        summary: "saved connection edit actions require their attached native Library window",
+    },
+    OpInfo {
         name: "syn.library.jobs",
         summary: "app-owned job ledger — cross-view projection of preview/import jobs {jobs:[{job_key,kind,state,stage,progress,terminal,...}]} (job_key? filter)",
     },
@@ -793,6 +797,10 @@ impl Service for AppService {
         } else if op == crate::ui_ops::native_smf_branch_surface::OP {
             self.app
                 .call_native_branch(params, ctx.origin)
+                .map(CallOutcome::Result)
+        } else if op == crate::library_connection_editor::OP {
+            self.app
+                .call_library_connections(params, ctx.origin)
                 .map(CallOutcome::Result)
         } else if op == crate::picture_cut_surface::OP {
             self.app
