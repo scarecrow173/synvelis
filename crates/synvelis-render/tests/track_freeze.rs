@@ -658,7 +658,9 @@ fn reopened_freeze_wav_matches_verified_pcm_even_without_original() {
     let mut reader = verified.into_reader().unwrap();
     let mut left = [0.0f32; 64];
     let mut right = [0.0f32; 64];
-    let read = reader.read_planar(&mut [&mut left, &mut right], 64).unwrap();
+    let read = reader
+        .read_planar(&mut [&mut left, &mut right], 64)
+        .unwrap();
     assert_eq!(read.frames, 64);
     for (channel, plane) in [&left, &right].into_iter().enumerate() {
         for (frame, sample) in plane.iter().enumerate() {

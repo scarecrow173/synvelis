@@ -712,7 +712,8 @@ fn verify_snapshot(
         bytes,
         FreezeWavFacts {
             sample_rate: facts.sample_rate.get(),
-            channels: u16::try_from(facts.layout.channels()).map_err(|_| FreezeStageError::Budget)?,
+            channels: u16::try_from(facts.layout.channels())
+                .map_err(|_| FreezeStageError::Budget)?,
             frames: facts.frames_emitted,
             byte_len,
             wav_sha256,

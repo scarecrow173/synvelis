@@ -78,8 +78,8 @@ fn reader(bytes: Arc<[u8]>, facts: FreezeWavFacts) -> Result<SourceReader<'stati
         return Err(corrupt("unexpected freeze WAV wire format"));
     }
     let stream_id = stream.stream.id;
-    let reader = SourceReader::open(Box::new(demuxer), stream_id, DecodeMode::Canonical)
-        .map_err(corrupt)?;
+    let reader =
+        SourceReader::open(Box::new(demuxer), stream_id, DecodeMode::Canonical).map_err(corrupt)?;
     let canonical = reader.metadata().canonical;
     if canonical.sample_rate.get() != facts.sample_rate
         || canonical.layout.channels() != u32::from(facts.channels)
