@@ -1389,7 +1389,9 @@ fn vs_d_rejects_take_from_another_pass_and_clip_from_another_take() {
     let revision = c.live_revision();
     let history_count = c.history_states().count();
     let media_before = fs::read(area.media_path(0)).unwrap();
-    assert!(!media_before.is_empty());
+    // Two 960-tick passes at 120 BPM and 48 kHz: 48,000 frames,
+    // stereo little-endian f32. Assert the exact native media size.
+    assert_eq!(media_before.len(), 48_000 * 2 * 4);
 
     // Recompute the normal manifest hash so these cases reach the
     // ownership checks rather than merely failing integrity hashing.
