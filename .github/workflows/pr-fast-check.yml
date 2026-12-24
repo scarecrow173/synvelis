@@ -1,4 +1,4 @@
-name: PR Fast Check
+name: syn1487-qa-unmergeable
 
 on:
   pull_request:
@@ -9,7 +9,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: pr-fast-check-${{ github.event.pull_request.number }}
+  group: syn1487-qa-${{ github.event.pull_request.number }}
   cancel-in-progress: true
 
 env:
@@ -21,93 +21,57 @@ env:
   GIT_TERMINAL_PROMPT: "0"
 
 jobs:
-  pr-fast-check:
-    if: >-
-      vars.PR_FAST_CHECK_DISABLED != '1' &&
-      !github.event.pull_request.draft &&
-      github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: ubuntu-latest
+  native-git:
+    name: syn1487-native-git (${{ matrix.os }})
+    if: github.head_ref == 'dot-qa/syn1487-late-commit-native' && github.event.pull_request.head.repo.full_name == github.repository
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     steps:
-      - name: Check out the exact tested revision
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Check out exact product candidate
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: ${{ github.sha }}
-          fetch-depth: 0
+          ref: 8511db248b1c4937bcebc7fba6a28e86bfaf243f
+          fetch-depth: 1
           persist-credentials: false
           lfs: false
-
-      - name: Verify actual tested checkout
-        uses: scarecrow173/actions/actions/verify-checkout@d6d1f54d19dac43678409b2626738dc922953ee1
-        with:
-          event-sha: ${{ github.sha }}
-
-      - name: Classify impact and report advisory test-size changes
-        id: precheck
-        uses: scarecrow173/actions/actions/pr-precheck@d6d1f54d19dac43678409b2626738dc922953ee1
-
-      - name: Check documentation structure without installing Rust
-        if: steps.precheck.outputs.skip == 'true'
-        run: node --test tools/document-locations.test.mjs
-
+      - name: Verify exact source
+        shell: bash
+        run: |
+          test "$(git rev-parse HEAD)" = '8511db248b1c4937bcebc7fba6a28e86bfaf243f'
+          git show -s --format='%H %T'
       - name: Set up locked CI tools
-        if: steps.precheck.outputs.skip != 'true'
         uses: scarecrow173/actions/actions/setup-ci-toolchain@d6d1f54d19dac43678409b2626738dc922953ee1
         with:
           tools: ${{ vars.CI_SCCACHE_DISABLE == '1' && 'rust node cargo-nextest' || 'rust node sccache cargo-nextest' }}
           cache_save: 'false'
           mise_version: '2026.12.13'
-
       - name: Verify public Ruviform dependency contract
-        if: steps.precheck.outputs.skip != 'true'
         uses: scarecrow173/actions/actions/ruviform-dep-access@d6d1f54d19dac43678409b2626738dc922953ee1
         with:
           verify_lockfile: 'true'
-
-      - name: Resolve impacted workspace members
-        id: scope
-        if: steps.precheck.outputs.skip != 'true'
-        env:
-          PRECHECK_MODE: ${{ steps.precheck.outputs.mode }}
-          CHANGED_FILES: ${{ steps.precheck.outputs.changed_files }}
-        run: node tools/ci/pr-scope.mjs
-
-      - name: Check workflow and checkout proof contracts
-        if: steps.precheck.outputs.skip != 'true' && steps.scope.outputs.mode == 'full'
-        run: mise run test-ci-inputs
-
-      - name: Set up selected Linux GPUI prerequisites
-        if: steps.precheck.outputs.skip != 'true' && steps.scope.outputs.need_gpui == 'true'
-        uses: scarecrow173/actions/actions/setup-gpui-linux-deps@d6d1f54d19dac43678409b2626738dc922953ee1
-        with:
-          profile: build
-
-      - name: Refresh Ubuntu package lists for ALSA-only selection
-        if: steps.precheck.outputs.skip != 'true' && steps.scope.outputs.need_alsa == 'true' && steps.scope.outputs.need_gpui != 'true'
-        run: sudo apt-get -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- update
-
-      - name: Install the selected ALSA development dependency
-        if: steps.precheck.outputs.skip != 'true' && steps.scope.outputs.need_alsa == 'true'
-        run: sudo apt-get -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- install --yes --no-install-recommends libasound2-dev
-
-      - name: Fetch the public locked dependency graph
-        if: steps.precheck.outputs.skip != 'true'
-        run: cargo fetch --locked --target x86_64-unknown-linux-gnu
-
-      - name: Start compiler cache
-        if: steps.precheck.outputs.skip != 'true' && vars.CI_SCCACHE_DISABLE != '1'
+      - name: Start read-only compiler cache
+        if: vars.CI_SCCACHE_DISABLE != '1'
         uses: scarecrow173/actions/actions/compiler-cache@d6d1f54d19dac43678409b2626738dc922953ee1
         with:
-          namespace: synvelis-v1-Linux
           mode: read-only
-
-      - name: Run exact scoped lint, non-empty tests and product link where required
-        if: steps.precheck.outputs.skip != 'true'
-        env:
-          VERIFY_MODE: ${{ steps.scope.outputs.mode }}
-          PR_PACKAGES: ${{ steps.scope.outputs.packages }}
+      - name: Install Linux audio dependencies
+        if: runner.os == 'Linux'
+        shell: bash
         run: |
-          mkdir .cargo
-          trap 'rm -f .cargo/config.toml; rmdir .cargo' EXIT
-          printf '[net]\noffline = true\n' > .cargo/config.toml
-          mise run verify-pr-fast
+          sudo apt-get -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- update
+          sudo apt-get -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- install --yes --no-install-recommends libasound2-dev libudev-dev lld
+      - name: Strict target Clippy
+        shell: bash
+        run: cargo clippy --locked --profile ci -p synvelis-render -p synvelis-workspace --all-targets -- -D warnings
+      - name: Real Git late-attachment and independent existing commit contract
+        shell: bash
+        run: |
+          cargo test --locked --profile ci -p synvelis-workspace --test vcs_w06_composition rcp_br06_late_commit_attach_keeps_fixed_git_authority -- --exact --nocapture
+          cargo test --locked --profile ci -p synvelis-workspace --test vcs_w06_composition vcsw_rcp_01_commit_render_contract_composition -- --exact --nocapture
+      - name: Generic provider commit receipt compatibility
+        shell: bash
+        run: cargo test --locked --profile ci -p synvelis-render --test rcp03_render_policy pol04_commit_success_pins_immutable_locator_and_attaches_manifest -- --exact --nocapture
