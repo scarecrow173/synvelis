@@ -101,11 +101,20 @@ fn conflicting_existing_blob_never_replaced_and_recovery_preserves_pin() {
     fs::write(&request.path, &bytes).unwrap();
     let out = import_local(&mut c, &request).unwrap();
     assert_eq!(out.blob.materialized, BlobMaterialization::Created);
+    assert_pcm_facts(&out.media, 65_537, bytes.len() as u64);
     assert_eq!(fs::read(&path).unwrap(), bytes);
+    assert_eq!(fs::read(&request.path).unwrap(), bytes);
     fs::write(tmp.staged(), b"changed after publish").unwrap();
+    fs::remove_file(&request.path).unwrap();
     assert_eq!(fs::read(&path).unwrap(), bytes);
-    assert!(import_local(&mut c, &request).unwrap().reused);
     let rev = c.live_revision();
+    let replay = import_local(&mut c, &request).unwrap();
+    assert!(replay.reused);
+    assert_pcm_facts(&replay.media, 65_537, bytes.len() as u64);
+    assert_eq!(replay.media.digest, out.media.digest);
+    assert_eq!(replay.media.durability, "replayed");
+    assert_eq!(replay.commit.source_id, out.commit.source_id);
+    assert_eq!(c.live_revision(), rev);
     fs::write(&path, &bad).unwrap();
     assert!(matches!(
         import_local(&mut c, &request),
@@ -113,6 +122,45 @@ fn conflicting_existing_blob_never_replaced_and_recovery_preserves_pin() {
     ));
     assert_eq!(c.live_revision(), rev);
     assert_eq!(fs::read(&path).unwrap(), bad);
+    assert_eq!(c.live().sources.len(), 1);
+}
+
+fn assert_pcm_facts(media: &synvelis_player::import::VerifiedMedia, frames: u64, bytes: u64) {
+    assert_eq!(media.frames, frames);
+    assert_eq!(media.declared_frames, Some(frames));
+    assert_eq!(media.byte_len, bytes);
+    assert_eq!(media.channels, 2);
+    assert_eq!(media.sample_rate, 48_000);
+    assert_eq!(media.container, "wav");
+    assert_eq!(media.codec, "pcm");
+}
+
+#[test]
+fn fresh_pcm_and_blob_only_replay_preserve_media_facts() {
+    let tmp = Temp::new("metadata");
+    let mut request = tmp.request();
+    let bytes = write_fixture(&request.path, 2, 48_000, 17).unwrap();
+    let mut c = controller();
+    let first = import_local(&mut c, &request).unwrap();
+    assert_pcm_facts(&first.media, 17, bytes.len() as u64);
+    assert_eq!(first.media.digest, content_digest(&bytes));
+    assert_eq!(fs::read(&first.blob.path).unwrap(), bytes);
+    assert_eq!(fs::read(&request.path).unwrap(), bytes);
+    let revision = c.live_revision();
+
+    // Neither the original nor the staged payload exists. The manifest
+    // and verified blob are the only recovery inputs.
+    fs::remove_file(&request.path).unwrap();
+    fs::remove_file(tmp.staged()).unwrap();
+    request.resume = Some(first.commit.import_id);
+    let replay = import_local(&mut c, &request).unwrap();
+    assert!(replay.reused);
+    assert_pcm_facts(&replay.media, 17, bytes.len() as u64);
+    assert_eq!(replay.media.digest, first.media.digest);
+    assert_eq!(replay.commit.source_id, first.commit.source_id);
+    assert_eq!(replay.commit.asset_id, first.commit.asset_id);
+    assert_eq!(c.live_revision(), revision);
+    assert_eq!(fs::read(&first.blob.path).unwrap(), bytes);
     assert_eq!(c.live().sources.len(), 1);
 }
 
