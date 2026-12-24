@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     ContentDigest, Error, PluginInstanceId, PluginRef, ProcessorId, Project, ProjectController,
-    ProjectRevision,
+    ProjectId, ProjectRevision,
     controller::{ProjectBaselineIdentity, ProjectRevisionLease},
     plugin_instance::PluginInstanceIdentity,
     plugin_state::{PluginStateStore, PluginStateStoreError},
@@ -41,6 +41,8 @@ pub enum PresetStateEncoding {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Vst3PresetStateTarget {
+    /// Project whose stable instance namespace owns this state.
+    pub project_id: ProjectId,
     /// Semantic processor owning the state.
     pub processor: ProcessorId,
     /// Stable instance issued for this exact authored binding.
@@ -208,12 +210,14 @@ impl PluginPresetStateRef {
 
     pub(crate) fn validate_owner(
         &self,
+        project_id: ProjectId,
         processor: ProcessorId,
         owner: &PluginInstanceIdentity,
     ) -> Result<(), Error> {
         self.checked_len()
             .map_err(|error| Error::Validation(error.to_string()))?;
-        if self.target.processor != processor
+        if self.target.project_id != project_id
+            || self.target.processor != processor
             || self.target.instance != owner.id
             || self.target.plugin != owner.plugin
         {
@@ -279,8 +283,8 @@ impl PreparedPresetStateChange {
             .instances
             .get(&processor)
             .ok_or_else(|| Error::NotFound(format!("preset state owner {processor}")))?;
-        previous.validate_owner(processor, owner)?;
-        candidate.validate_owner(processor, owner)?;
+        previous.validate_owner(original.project_id, processor, owner)?;
+        candidate.validate_owner(original.project_id, processor, owner)?;
         previous
             .read_verified(store)
             .map_err(|error| Error::Validation(error.to_string()))?;

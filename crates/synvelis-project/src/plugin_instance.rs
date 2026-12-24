@@ -242,7 +242,7 @@ impl PluginInstanceIdentities {
                     Error::NotFound(format!("processor {processor_id} (plugin instance)"))
                 })?;
             if let Some(state) = &entry.authored_state {
-                state.validate_owner(*processor_id, entry)?;
+                state.validate_owner(project.project_id, *processor_id, entry)?;
             }
             match &processor.binding {
                 ProcessorBinding::Resolved(plugin) => {

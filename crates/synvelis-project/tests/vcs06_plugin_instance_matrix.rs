@@ -1145,6 +1145,7 @@ fn authored_preset_state_is_visible_in_semantic_diff() {
     );
     let owner = c.live().plugin_instances.instances[&processor].id;
     let target = Vst3PresetStateTarget {
+        project_id: c.live().project_id,
         processor,
         instance: owner,
         plugin,

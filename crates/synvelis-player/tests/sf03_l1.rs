@@ -1243,6 +1243,7 @@ fn authored_preset_state_cannot_fall_through_to_default_processor() {
     let state = PluginPresetStateRef::stage(
         &mut store,
         Vst3PresetStateTarget {
+            project_id: c.live().project_id,
             processor,
             instance: owner.id,
             plugin: binding,

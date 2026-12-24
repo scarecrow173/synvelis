@@ -70,9 +70,11 @@ fn fixture() -> (ProjectController, Vst3PresetStateTarget) {
     );
     let (&processor, owner) = c.live().plugin_instances.instances.iter().next().unwrap();
     let instance = owner.id;
+    let project_id = c.live().project_id;
     (
         c,
         Vst3PresetStateTarget {
+            project_id,
             processor,
             instance,
             plugin,
@@ -84,10 +86,11 @@ fn fixture() -> (ProjectController, Vst3PresetStateTarget) {
 }
 
 fn attach(project: &Project, state: PluginPresetStateRef) -> Project {
+    let processor = state.target().processor;
     let mut next = project.clone();
     next.plugin_instances
         .instances
-        .get_mut(&state.target().processor)
+        .get_mut(&processor)
         .unwrap()
         .authored_state = Some(state);
     next
@@ -330,6 +333,10 @@ fn invalid_owner_artifact_and_blob_sizes_fail_before_transaction() {
         PreparedPresetStateChange::prepare(&c, c.live_revision(), good.clone(), candidate, &blobs)
             .is_err()
     );
+    let mut foreign_target = target.clone();
+    foreign_target.project_id = ProjectId::new(99);
+    let foreign = PluginPresetStateRef::stage(&mut blobs, foreign_target, b"opaque").unwrap();
+    assert!(attach(c.live(), foreign).validate_references().is_err());
     let image = attach(c.live(), good);
     let mut forged = serde_json::to_value(image).unwrap();
     forged["plugin_instances"]["instances"][target.processor.to_tagged()]["authored_state"]["target"]
