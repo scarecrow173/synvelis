@@ -19,7 +19,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::fs;
-use std::io::Write;
+use std::io::{Read, Write};
 use std::num::NonZeroU64;
 use std::path::{Path, PathBuf};
 
@@ -1468,6 +1468,26 @@ pub trait PluginStateStore {
     /// # Errors
     /// [`PluginStateStoreError::NotFound`]/[`PluginStateStoreError::Failed`].
     fn read_blob(&self, digest: &ContentDigest) -> Result<Vec<u8>, PluginStateStoreError>;
+
+    /// Read at most the requested opaque state bound. Filesystem stores
+    /// enforce the bound while reading; existing custom stores may use
+    /// this compatible default and check the returned length.
+    ///
+    /// # Errors
+    /// Missing/unreadable content or a blob exceeding the supplied bound.
+    fn read_blob_bounded(
+        &self,
+        digest: &ContentDigest,
+        max_len: usize,
+    ) -> Result<Vec<u8>, PluginStateStoreError> {
+        let bytes = self.read_blob(digest)?;
+        if bytes.len() > max_len {
+            return Err(PluginStateStoreError::Failed(
+                "plugin state blob exceeds requested bound".into(),
+            ));
+        }
+        Ok(bytes)
+    }
 }
 
 /// The manifest file name for `bytes` — content-derived, immutable.
@@ -1651,17 +1671,26 @@ pub struct DirectoryPluginStateStore {
 }
 
 impl DirectoryPluginStateStore {
+    /// Bind a store's owned location without creating or checking it.
+    /// Bundle owners use this for lazy existing-object reads; producers
+    /// still call `create` before publishing.
+    pub(crate) fn bind_root(root: impl AsRef<Path>) -> Self {
+        Self {
+            root: root.as_ref().to_path_buf(),
+        }
+    }
+
     /// Creates `<root>/manifests` and `<root>/blobs`.
     ///
     /// # Errors
     /// [`PluginStateStoreError::Failed`] on filesystem errors.
     pub fn create(root: impl AsRef<Path>) -> Result<Self, PluginStateStoreError> {
-        let root = root.as_ref().to_path_buf();
+        let store = Self::bind_root(root);
         for dir in ["manifests", "blobs"] {
-            fs::create_dir_all(root.join(dir))
+            fs::create_dir_all(store.root.join(dir))
                 .map_err(|e| PluginStateStoreError::Failed(format!("create {dir}: {e}")))?;
         }
-        Ok(Self { root })
+        Ok(store)
     }
 
     fn manifests_dir(&self) -> PathBuf {
@@ -1905,6 +1934,30 @@ impl PluginStateStore for DirectoryPluginStateStore {
                 format!("read blob {digest}: {error}")
             })
         })
+    }
+
+    fn read_blob_bounded(
+        &self,
+        digest: &ContentDigest,
+        max_len: usize,
+    ) -> Result<Vec<u8>, PluginStateStoreError> {
+        let read_error = |error: std::io::Error| {
+            read_io_error(PluginStateStoreOperation::BlobRead, &error, |e| {
+                format!("read blob {digest}: {e}")
+            })
+        };
+        let file = fs::File::open(self.blobs_dir().join(digest_hex(digest))).map_err(read_error)?;
+        let bound = u64::try_from(max_len).unwrap_or(u64::MAX).saturating_add(1);
+        let mut bytes = Vec::new();
+        file.take(bound)
+            .read_to_end(&mut bytes)
+            .map_err(read_error)?;
+        if bytes.len() > max_len {
+            return Err(PluginStateStoreError::Failed(
+                "plugin state blob exceeds requested bound".into(),
+            ));
+        }
+        Ok(bytes)
     }
 }
 

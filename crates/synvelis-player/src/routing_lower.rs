@@ -38,10 +38,10 @@ use ruviform_rt::RtContext;
 use synvelis_project::{
     BuildBudget, ChannelStrip, ConnectionKind, ControlOwner, ExplicitChannelMap, MappingResolution,
     NotLoweredReason, ParameterRole, PlaybackContentRef, PlaybackOverlapSide, PortDirection,
-    PortOwner, PortRole, Processor, ProcessorId, Project, RoutingBuildKey, RoutingConnection,
-    RoutingConnectionId, RoutingFault, RoutingModel, RoutingPlaybackRef, RoutingSourceMap,
-    SemanticNodeRef, SemanticPortId, SendConfig, SendId, SendTap, SignalDomain, SourceId, StripId,
-    UnsupportedReason,
+    PortOwner, PortRole, Processor, ProcessorBinding, ProcessorId, Project, RoutingBuildKey,
+    RoutingConnection, RoutingConnectionId, RoutingFault, RoutingModel, RoutingPlaybackRef,
+    RoutingSourceMap, SemanticNodeRef, SemanticPortId, SendConfig, SendId, SendTap, SignalDomain,
+    SourceId, StripId, UnsupportedReason,
 };
 
 use crate::lowering::{
@@ -78,6 +78,11 @@ pub enum SemanticLowerError {
         /// What could not be resolved.
         detail: String,
     },
+    /// Authored opaque state does not match the Project owner or binding.
+    PresetStateInvalid {
+        /// Affected processor.
+        processor: ProcessorId,
+    },
     /// The project has no master bus/strip to terminate at.
     MasterMissing,
     /// A send references a gain target absent from the control model.
@@ -109,6 +114,7 @@ impl SemanticLowerError {
                 RoutingFault::UnsupportedFormatOrTimeMap
             }
             Self::PortUnresolved { .. } => RoutingFault::PortUnresolved,
+            Self::PresetStateInvalid { .. } => RoutingFault::InvalidRouting,
             Self::MissingStrip { .. } | Self::MasterMissing | Self::DanglingGainTarget { .. } => {
                 RoutingFault::InvalidRouting
             }
@@ -1010,6 +1016,18 @@ impl<'a> Lower<'a> {
         &mut self,
         processor: &Processor,
     ) -> Result<(NodeId, Vec<PortId>), SemanticLowerError> {
+        if let Some(owner) = self.project.plugin_instances.instances.get(&processor.id)
+            && let Some(state) = &owner.authored_state
+            && (state.target().project_id != self.project.project_id
+                || state.target().instance != owner.id
+                || state.target().processor != processor.id
+                || state.target().plugin != owner.plugin
+                || !matches!(&processor.binding, ProcessorBinding::Resolved(plugin) if plugin == &owner.plugin))
+        {
+            return Err(SemanticLowerError::PresetStateInvalid {
+                processor: processor.id,
+            });
+        }
         let mut defs = Vec::with_capacity(processor.port_ids.len());
         for port_id in &processor.port_ids {
             let port = self

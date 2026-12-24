@@ -4,7 +4,7 @@
 //! through the final synchronous readback and the stop/revalidation boundary.
 
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::mem;
 use std::rc::Rc;
@@ -34,7 +34,7 @@ const MAX_PROOF_AGE: Duration = Duration::from_secs(60);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum L1TailExportError {
-    /// No eligible L1 route, a non-single manual capture, local inserts, or non-Known tail.
+    /// No eligible L1 route, incompatible capture/tail policy, or local inserts.
     UnsupportedShape,
     /// No live proof was collected for this render.
     MissingCapture,
@@ -198,17 +198,27 @@ impl ProcessorHost for LiveTailHost<'_> {
         &mut self,
         request: ProcessorConnectRequest,
     ) -> Result<AttestedProcessorConnection, ProcessorConnectError> {
+        self.connect_with_offline_attestation_and_preset_state(request, None)
+    }
+
+    fn connect_with_offline_attestation_and_preset_state(
+        &mut self,
+        request: ProcessorConnectRequest,
+        state: Option<&synvelis_project::preset_state::PluginPresetStateRef>,
+    ) -> Result<AttestedProcessorConnection, ProcessorConnectError> {
         let capture = &self.capture;
-        self.inner.connect_observing_offline_attestation(
-            &request,
-            |host, handle, request, attestation| {
-                // The result is saved once, including refusal. No caller
-                // supplied generation, state digest or tail substitutes.
-                if let Ok(slot) = capture.slot(request.processor.id) {
-                    let _ = slot.record(host, attested_binding(handle, request, attestation));
-                }
-            },
-        )
+        self.inner
+            .connect_observing_offline_attestation_with_preset_state(
+                &request,
+                state,
+                |host, handle, request, attestation| {
+                    // The result is saved once, including refusal. No caller
+                    // supplied generation, state digest or tail substitutes.
+                    if let Ok(slot) = capture.slot(request.processor.id) {
+                        let _ = slot.record(host, attested_binding(handle, request, attestation));
+                    }
+                },
+            )
     }
 }
 
@@ -272,9 +282,16 @@ impl CaptureSource {
     }
 }
 
+#[derive(Clone, Copy)]
+enum TailGateMode {
+    Strict,
+    ExplicitLimit,
+}
+
 pub(super) struct TailGate {
     capture: CaptureSource,
     host: Rc<RefCell<PluginHost>>,
+    mode: TailGateMode,
 }
 
 pub(super) struct ConnectedL1<'a> {
@@ -290,6 +307,7 @@ pub(super) struct ConnectedL1<'a> {
 pub(super) struct ArmedTail {
     host: Rc<RefCell<PluginHost>>,
     captured: Vec<Captured>,
+    mode: TailGateMode,
 }
 
 impl TailGate {
@@ -297,6 +315,7 @@ impl TailGate {
         Self {
             capture: CaptureSource::Manual(capture),
             host,
+            mode: TailGateMode::Strict,
         }
     }
 
@@ -304,7 +323,30 @@ impl TailGate {
         Self {
             capture: CaptureSource::Observed(capture),
             host,
+            mode: TailGateMode::Strict,
         }
+    }
+
+    pub(super) fn observed_limit(
+        capture: ObservedTailCapture,
+        host: Rc<RefCell<PluginHost>>,
+    ) -> Self {
+        Self {
+            capture: CaptureSource::Observed(capture),
+            host,
+            mode: TailGateMode::ExplicitLimit,
+        }
+    }
+
+    pub(super) fn accepts_request(&self, requested: Option<crate::TailPolicy>) -> bool {
+        matches!(
+            (self.mode, requested),
+            (TailGateMode::Strict, Some(crate::TailPolicy::Known(_)))
+                | (
+                    TailGateMode::ExplicitLimit,
+                    Some(crate::TailPolicy::Estimated(_))
+                )
+        )
     }
 
     pub(super) fn admit(
@@ -325,24 +367,37 @@ impl TailGate {
             .map_err(|_| L1TailExportError::OwnerBusy)?;
         let mut owners = Vec::with_capacity(connections.len());
         let mut local = BTreeMap::new();
+        let mut seen_nodes = BTreeSet::new();
         for (node, connected) in connections {
             let captured = match &self.capture {
                 CaptureSource::Manual(manual) => manual.consume()?,
                 CaptureSource::Observed(observed) => observed.consume(connected.processor)?,
             };
-            let frames = check_capture(&mut host, &captured, connected)?;
-            if local.insert(*node, frames).is_some() {
+            let kind = check_capture(&mut host, &captured, connected)?;
+            if !seen_nodes.insert(*node) {
                 return Err(L1TailExportError::ConflictingCapture);
+            }
+            match (self.mode, kind) {
+                (_, PluginTailKind::Finite(frames)) => {
+                    local.insert(*node, frames);
+                }
+                (TailGateMode::Strict, _) => return Err(L1TailExportError::NonFinite),
+                // Leave nonfinite declarations OUT of the known-part
+                // arithmetic. This traversal only checks the supported
+                // graph shape and overflow for an explicit limit; its
+                // numerical result cannot authorize Estimated output.
+                (TailGateMode::ExplicitLimit, _) => {}
             }
             owners.push(*captured);
         }
         let bound = self.capture.required_tail(graph, output, &local)?;
-        if requested_tail < bound {
+        if matches!(self.mode, TailGateMode::Strict) && requested_tail < bound {
             return Err(L1TailExportError::InsufficientTail);
         }
         Ok(ArmedTail {
             host: Rc::clone(&self.host),
             captured: owners,
+            mode: self.mode,
         })
     }
 }
@@ -351,7 +406,7 @@ fn check_capture(
     host: &mut PluginHost,
     captured: &Captured,
     connected: &ConnectedL1<'_>,
-) -> Result<u64, L1TailExportError> {
+) -> Result<PluginTailKind, L1TailExportError> {
     let binding = &captured.binding;
     let scope = connected.attestation.scope();
     let assumed_state = binding.state_digest.to_string();
@@ -369,10 +424,7 @@ fn check_capture(
         return Err(L1TailExportError::BindingMismatch);
     }
     captured.proof.require_same_owner(host, binding.handle)?;
-    let PluginTailKind::Finite(frames) = captured.proof.observed_kind() else {
-        return Err(L1TailExportError::NonFinite);
-    };
-    Ok(frames)
+    Ok(captured.proof.observed_kind())
 }
 
 /// Longest additive path to the actual audio output. This is independent of
@@ -462,9 +514,18 @@ impl ArmedTail {
             if !matches!(reply, HostReply::Ok) {
                 return Err(L1TailExportError::StopNotAcknowledged);
             }
-            captured
-                .proof
-                .require_finite(&mut host, binding, MAX_PROOF_AGE)?;
+            match self.mode {
+                TailGateMode::Strict => {
+                    captured
+                        .proof
+                        .require_finite(&mut host, binding, MAX_PROOF_AGE)?;
+                }
+                TailGateMode::ExplicitLimit => {
+                    captured
+                        .proof
+                        .require_current_for_limit(&mut host, binding, MAX_PROOF_AGE)?;
+                }
+            }
             Ok(captured.proof.observed_at())
         });
         verify_joint_freshness(verified, Instant::now)

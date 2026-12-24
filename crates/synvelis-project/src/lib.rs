@@ -31,6 +31,7 @@ pub mod placement;
 pub mod plugin_instance;
 pub mod plugin_state;
 pub mod ppqn;
+pub mod preset_state;
 pub mod probe;
 pub mod probe_trace;
 pub mod project;

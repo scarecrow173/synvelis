@@ -49,7 +49,7 @@ pub(crate) fn encode_candidate(project: &crate::Project) -> Result<Vec<u8>, Vari
 /// # Errors
 /// [`VariantError::CandidateUnavailable`] on missing bytes, digest
 /// mismatch, undecodable payload, or unsupported schema. V23 and v24 candidates
-/// retain legacy solo behavior through the ordered snapshot migrations;
+/// retain legacy solo behavior; v25 keeps its authored policy through the ordered snapshot migrations;
 /// neither the original content hash nor its reference is rewritten.
 pub fn decode_candidate(
     store: &dyn BranchContentStore,
@@ -68,9 +68,10 @@ pub fn decode_candidate(
     };
     let current = crate::store::SCHEMA_VERSION;
     // V23 adds an empty velocity overlay; V24 keeps the old solo policy.
-    // Both preserve prior candidates' IDs, scope and effective values.
-    // Do not automatically accept other historical/future schemas.
-    let legacy_identity_migration = matches!((*schema_version, current), (23 | 24, 25));
+    // V25 has that policy authored and no preset state attachments.
+    // Preserve the original payload identity. Do not automatically accept
+    // other historical/future schemas.
+    let legacy_identity_migration = matches!((*schema_version, current), (23..=25, 26));
     if *schema_version != current && !legacy_identity_migration {
         return Err(VariantError::CandidateUnavailable {
             detail: format!(

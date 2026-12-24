@@ -729,6 +729,24 @@ fn project_button(key_name: &str, label: &str, action: &str) -> ComponentSpec {
 /// discrete `Action` on [`TRANSPORT_TARGET`]; `ControlsUi::route_action`
 /// resolves `play`/`stop` into the transport ops and broadcasts the
 /// resulting `TransportProjection` (synvelis#112 slice 1).
+pub(crate) const DOCK_TARGET: &str = "synvelis.window.dock";
+pub(crate) const DOCK_DETACH_KEY: &str = "screen2.dock.detach";
+
+fn detach_button() -> ComponentSpec {
+    ComponentSpec::Button(ButtonSpec {
+        key: key(DOCK_DETACH_KEY),
+        label: "Detach to new window".into(),
+        target: DOCK_TARGET.into(),
+        action: "detach".into(),
+        params: None,
+        visual: ComponentVisualState::default(),
+        a11y: A11ySpec {
+            label: Some("Detach to new window".into()),
+            ..A11ySpec::default()
+        },
+    })
+}
+
 pub(crate) const APPEARANCE_TARGET: &str = "synvelis.appearance";
 
 fn appearance_choices() -> ComponentSpec {
@@ -2170,6 +2188,7 @@ pub fn secondary_screen_spec(state: &MainScreenState) -> ViewSpec {
             "screen2.root",
             Some("Synvelis — Secondary"),
             vec![
+                detach_button(),
                 transport_status_label(&state.transport),
                 panel(
                     "transport2.buttons",

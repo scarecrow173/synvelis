@@ -286,10 +286,9 @@ pub struct RoutingSourceMap {
     pub playback_bindings: Vec<RoutingPlaybackRef>,
 }
 
-/// Explicit build/activation failure taxonomy — the 18 categories of
-/// Issue #106 §5, one variant each.
-/// No duplicate or catch-all classification exists: every fault
-/// path maps to exactly one variant.
+/// Explicit build/activation failure taxonomy — Issue #106 §5 plus
+/// transactional publication admission and external commit failures.
+/// Distinct contract failures retain distinct categories.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum RoutingFault {
     /// The committed project revision (or project identity) moved past
@@ -322,6 +321,11 @@ pub enum RoutingFault {
     /// The runtime command/event channel could not hold the plan
     /// delta — nothing was published, last-good retained.
     PublishQueueFull,
+    /// The preceding published graph is still pending RT activation, so a
+    /// transactional candidate was not admitted or externally committed.
+    PreviousGenerationPending,
+    /// The externally owned Project/history precommit rejected publication.
+    PrecommitRejected,
     /// A published plan was processed but its generation was never
     /// observed active — activation evidence is overdue.
     ActivationNotObserved,
@@ -536,7 +540,7 @@ pub fn routing_fingerprint(project: &Project) -> RoutingFingerprint {
             base: t.base,
         })
         .collect();
-    let projection = serde_json::json!({
+    let mut projection = serde_json::json!({
         "routing": project.routing,
         "targets": targets,
         "tracks": project.tracks,
@@ -544,6 +548,23 @@ pub fn routing_fingerprint(project: &Project) -> RoutingFingerprint {
         "clips": project.clips,
         "comp": project.comp,
     });
+    // Same descriptor/binding with a different authored state must not
+    // qualify the old runtime via execution equivalence. Keep the exact
+    // legacy projection when no state is attached.
+    let state_refs: std::collections::BTreeMap<_, _> = project
+        .plugin_instances
+        .instances
+        .iter()
+        .filter_map(|(processor, owner)| {
+            owner
+                .authored_state
+                .as_ref()
+                .map(|state| (processor, state))
+        })
+        .collect();
+    if !state_refs.is_empty() {
+        projection["plugin_preset_states"] = serde_json::json!(state_refs);
+    }
     let bytes = serde_json::to_vec(&projection).unwrap_or_default();
     let mut hash = 0xcbf2_9ce4_8422_2325u64;
     for byte in bytes {
