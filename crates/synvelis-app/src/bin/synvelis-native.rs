@@ -78,6 +78,8 @@ use ruviform_ui_gpui::{GpuiDriver, ViewMount, ViewMountPin};
 use serde_json::json;
 #[path = "synvelis-native/appearance.rs"]
 mod appearance;
+#[path = "synvelis-native/library_connections.rs"]
+mod library_connections;
 #[path = "synvelis-native/library_git.rs"]
 mod library_git;
 #[path = "synvelis-native/workspace_window.rs"]
@@ -421,25 +423,55 @@ fn register_local_folder(
 /// Bind both providers in the same registry. Git is optional, but explicit
 /// Git configuration must not silently turn into a Local-only session.
 fn compose_library_backend(app: &mut SynvelisApp) -> Result<(), &'static str> {
-    let mut registry = synvelis_library::ProviderRegistry::new();
+    let config_dir =
+        product_preference_path().and_then(|p| p.parent().map(std::path::Path::to_owned));
     let local = std::env::var_os("SYNVELIS_LIBRARY_DIR").map(PathBuf::from);
-    let has_local = local
-        .as_deref()
-        .is_some_and(|p| register_local_folder(&mut registry, p));
     let project = std::env::var_os("SYNVELIS_PROJECT_DIR").map(PathBuf::from);
-    let protected = project
-        .as_deref()
-        .into_iter()
-        .chain(local.as_deref().filter(|_| has_local))
-        .collect::<Vec<_>>();
-    let git = library_git::register(
-        &mut registry,
-        std::env::var_os("SYNVELIS_LIBRARY_GIT_REMOTE").as_deref(),
-        std::env::var_os("SYNVELIS_LIBRARY_GIT_MIRROR_ROOT").as_deref(),
-        std::env::var_os("SYNVELIS_LIBRARY_GIT_REF").as_deref(),
-        &protected,
-    )?;
-    if !has_local && git.is_none() {
+    let remote = std::env::var_os("SYNVELIS_LIBRARY_GIT_REMOTE");
+    let mirror = std::env::var_os("SYNVELIS_LIBRARY_GIT_MIRROR_ROOT");
+    let reference = std::env::var_os("SYNVELIS_LIBRARY_GIT_REF");
+    let session = library_connections::Startup {
+        local: local.as_deref(),
+        project: project.as_deref(),
+        remote: remote.as_deref(),
+        mirror: mirror.as_deref(),
+        reference: reference.as_deref(),
+    };
+    let loaded = library_connections::load_saved(config_dir.as_deref(), &session);
+    let (loaded, warning) = match loaded {
+        Ok(loaded) => (loaded, None),
+        Err(reason) => {
+            tracing::warn!(
+                reason,
+                "saved library connections not activated; settings were not changed"
+            );
+            (None, Some(reason))
+        }
+    };
+    let has_settings = loaded.is_some() || warning.is_some();
+    let (registry, initial) = if let Some(pair) = loaded {
+        pair
+    } else {
+        let mut registry = synvelis_library::ProviderRegistry::new();
+        let has_local = local
+            .as_deref()
+            .is_some_and(|p| register_local_folder(&mut registry, p));
+        let protected = project
+            .as_deref()
+            .into_iter()
+            .chain(local.as_deref().filter(|_| has_local))
+            .collect::<Vec<_>>();
+        library_git::register(
+            &mut registry,
+            remote.as_deref(),
+            mirror.as_deref(),
+            reference.as_deref(),
+            &protected,
+        )?;
+        (registry, None)
+    };
+    let count = registry.list().len();
+    if count == 0 && !has_settings {
         return Ok(());
     }
     let cache = std::env::var_os("SYNVELIS_LIBRARY_CACHE_DIR").and_then(|cache_dir| {
@@ -465,12 +497,8 @@ fn compose_library_backend(app: &mut SynvelisApp) -> Result<(), &'static str> {
         principal: synvelis_library::PrincipalId::new("user").expect("static principal id"),
         cache,
     });
-    tracing::info!(
-        local = has_local,
-        git = git.is_some(),
-        cached,
-        "library provider backend bound"
-    );
+    app.set_library_startup_preferences(initial, warning);
+    tracing::info!(providers = count, cached, "library provider backend bound");
     Ok(())
 }
 

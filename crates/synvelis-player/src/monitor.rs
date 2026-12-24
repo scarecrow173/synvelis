@@ -76,22 +76,6 @@ fn approach(gain: f32, target: f32, step: f32) -> f32 {
     }
 }
 
-/// gain 1.0/0.0 を乗算せず通過させ、native placement の bit 一致を
-/// 保つ（`x * 1.0 == x` だが `-0.0` 正規化を避けるため明示分岐）。
-/// gain は `approach` が目標値へ厳密に到達するため 0.0/1.0 の
-/// 完全一致比較が意味を持つ。
-#[allow(clippy::float_cmp)]
-#[inline]
-fn apply(gain: f32, sample: f32) -> f32 {
-    if gain == 1.0 {
-        sample
-    } else if gain == 0.0 {
-        0.0
-    } else {
-        sample * gain
-    }
-}
-
 /// 非 RT の monitor gain-ramp adapter。
 ///
 /// `block_frames` は 1 block の最大 frame 数。`block.frames` が
@@ -190,12 +174,11 @@ impl MonitorAdapter {
             let pb_ch = block.playback.get(c);
             let out = &mut self.scratch[c];
             for (i, o) in out.iter_mut().enumerate().take(frames) {
-                *o = apply(
-                    self.in_gain_scratch[i],
-                    in_ch.and_then(|ch| ch.get(i)).copied().unwrap_or(0.0),
-                ) + apply(
+                *o = crate::monitor_rt::mix(
                     self.pb_gain_scratch[i],
                     pb_ch.and_then(|ch| ch.get(i)).copied().unwrap_or(0.0),
+                    self.in_gain_scratch[i],
+                    in_ch.and_then(|ch| ch.get(i)).copied().unwrap_or(0.0),
                 );
             }
         }
