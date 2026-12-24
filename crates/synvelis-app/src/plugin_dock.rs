@@ -55,7 +55,7 @@ use std::fmt;
 use std::rc::Rc;
 
 use ruviform_plugin_core::{
-    GuiKeyEvent, ParentLease, ParentSlotLease, PluginEditorSessionId, PluginHandle,
+    GuiKeyEvent, LifecycleState, ParentLease, ParentSlotLease, PluginEditorSessionId, PluginHandle,
 };
 use ruviform_plugin_host::{
     AttachMode, EditorCapabilities, EditorOpError, EditorSessionError, EditorSessionOps,
@@ -734,7 +734,21 @@ pub type PluginEditorHostObj = dyn PluginEditorHost;
 /// cannot name `dyn`, so commands bridge through this.
 struct OpsBridge<'a>(Box<dyn EditorSessionOps + 'a>);
 
+#[cfg(test)]
+pub(crate) fn bridge_editor_ops_for_test(
+    ops: Box<dyn EditorSessionOps + '_>,
+) -> impl EditorSessionOps + '_ {
+    OpsBridge(ops)
+}
+
 impl EditorSessionOps for OpsBridge<'_> {
+    fn instance_lifecycle_reader(
+        &self,
+        instance: PluginHandle,
+    ) -> Option<Box<dyn Fn() -> LifecycleState>> {
+        self.0.instance_lifecycle_reader(instance)
+    }
+
     fn capabilities(
         &self,
         session: PluginEditorSessionId,
@@ -1801,9 +1815,24 @@ impl PluginDock {
         &mut self,
         sessions: &mut PluginEditorSessions,
     ) -> Vec<ruviform_plugin_host::EditorSessionEvent> {
-        self.binding
+        let events = self
+            .binding
             .and_then(|b| sessions.session_mut(b.session))
-            .map_or_else(Vec::new, PluginEditorSession::drain_events)
+            .map_or_else(Vec::new, PluginEditorSession::drain_events);
+        // The SDK can observe a terminal instance directly during tick or
+        // drain, without a manual notification. Retire only its lease,
+        // leaving the panel/slot and concluded binding inspectable.
+        if events.iter().any(|event| {
+            matches!(
+                event,
+                ruviform_plugin_host::EditorSessionEvent::Terminated { .. }
+            )
+        }) && let Some(binding) = self.binding.as_mut()
+            && let Some(lease) = binding.lease.take()
+        {
+            let _ = self.authority.borrow_mut().release_lease(lease);
+        }
+        events
     }
 
     /// The `(session, handle, slot)` triple for commands needing the

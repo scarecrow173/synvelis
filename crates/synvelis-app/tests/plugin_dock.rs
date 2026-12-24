@@ -27,10 +27,10 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 use ruviform_plugin_core::{
-    BufferView, BufferViewMut, ErasedPlugin, EventList, GuiHandle, GuiSize, HostError, ParentLease,
-    ParentSlotLease, Plugin, PluginDescriptor, PluginEditorSessionId, PluginFactory, PluginHandle,
-    PluginProcessor, PrepareError, ProcessConfig, ProcessContext, ProcessResult, TransportInfo,
-    erase, erase_sendable,
+    BufferView, BufferViewMut, ErasedPlugin, EventList, GuiHandle, GuiSize, HostError,
+    LifecycleState, ParentLease, ParentSlotLease, Plugin, PluginDescriptor, PluginEditorSessionId,
+    PluginFactory, PluginHandle, PluginProcessor, PrepareError, ProcessConfig, ProcessContext,
+    ProcessResult, TransportInfo, erase, erase_sendable,
 };
 use ruviform_plugin_host::{
     AttachMode, EditorCapabilities, EditorOpError, EditorSessionError, EditorSessionOps,
@@ -241,6 +241,7 @@ struct OpsLog {
     reattach_err: Option<EditorOpError>,
     focus_err: Option<EditorOpError>,
     size_err: Option<EditorOpError>,
+    lifecycle: Option<Rc<Cell<LifecycleState>>>,
 }
 
 type SharedOps = Rc<RefCell<OpsLog>>;
@@ -250,11 +251,23 @@ type SharedOps = Rc<RefCell<OpsLog>>;
 /// "attaching", so a stale/revoked token is `LeaseRejected` exactly
 /// like a real driver's adapter.
 struct FakeOpsAdapter<'a> {
+    instance: PluginHandle,
     log: SharedOps,
     redeem: Box<LeaseRedeemer<'a>>,
 }
 
 impl EditorSessionOps for FakeOpsAdapter<'_> {
+    fn instance_lifecycle_reader(
+        &self,
+        instance: PluginHandle,
+    ) -> Option<Box<dyn Fn() -> LifecycleState>> {
+        if instance != self.instance {
+            return None;
+        }
+        let lifecycle = self.log.borrow().lifecycle.clone()?;
+        Some(Box::new(move || lifecycle.get()))
+    }
+
     fn capabilities(
         &self,
         _session: PluginEditorSessionId,
@@ -427,7 +440,11 @@ impl PluginEditorHost for FakeEditorHost {
             return Err(e);
         }
         let log = self.scripts.get(&handle.slot()).map_or_default(Rc::clone);
-        Ok(Box::new(FakeOpsAdapter { log, redeem }))
+        Ok(Box::new(FakeOpsAdapter {
+            instance: handle,
+            log,
+            redeem,
+        }))
     }
 }
 
@@ -943,6 +960,62 @@ fn window_lost_converges_session_and_frees_slot() {
         is_closed(p.state().as_ref()),
         "concluded session stays concluded"
     );
+}
+
+/// A terminal reader is consumed by the real panel bridge, not by a
+/// manual notification adapter. The dead editor lease is released on
+/// the first drain; the panel stays present and a healthy peer remains.
+#[test]
+fn terminal_reader_drains_once_and_releases_only_failed_editor_lease() {
+    use ruviform_plugin_host::EditorSessionEvent;
+    let mut p = Panel::new(9, 1);
+    let lifecycle = Rc::new(Cell::new(LifecycleState::Initialized));
+    let log = p.host.add_instance(7);
+    log.borrow_mut().lifecycle = Some(Rc::clone(&lifecycle));
+    p.dock
+        .open(
+            &mut p.sessions,
+            &mut p.host,
+            inst(7),
+            size(),
+            AttachMode::Docked,
+        )
+        .unwrap();
+    let lease = p.dock.binding().unwrap().lease().unwrap();
+    let slot = p.dock.slot().unwrap();
+    assert_eq!(
+        p.dock.drain_session_events(&mut p.sessions),
+        [EditorSessionEvent::Attached {
+            mode: AttachMode::Docked
+        }]
+    );
+
+    let mut peer = Panel::with_authority(10, 1, Rc::clone(&p.authority));
+    peer.open(7);
+    let peer_lease = peer.dock.binding().unwrap().lease().unwrap();
+
+    lifecycle.set(LifecycleState::Failed);
+    p.dock.tick(&mut p.sessions);
+    assert_eq!(
+        p.dock.drain_session_events(&mut p.sessions),
+        [EditorSessionEvent::Terminated {
+            cause: SessionFailCause::HostLost
+        }]
+    );
+    assert!(is_closed(p.state().as_ref()));
+    assert!(p.dock.binding().unwrap().lease().is_none());
+    assert!(p.authority.borrow().validate_lease(lease).is_err());
+    assert_eq!(p.slot_state(slot), Some(SlotState::Declared));
+    assert_eq!(
+        p.dock.drain_session_events(&mut p.sessions),
+        [] as [EditorSessionEvent; 0]
+    );
+
+    // A legacy adapter supplies no reader; its live lease is unchanged.
+    assert!(is_attached(peer.state().as_ref()));
+    assert!(peer.authority.borrow().validate_lease(peer_lease).is_ok());
+    p.dock.close(&mut p.sessions, None).unwrap();
+    assert!(p.dock.binding().is_none());
 }
 
 /// Host-loss during close converges honestly: `close(None)` records

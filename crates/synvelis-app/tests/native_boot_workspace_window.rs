@@ -109,3 +109,49 @@ fn failed_native_boot_reservation_cannot_create_a_workspace_record() {
     assert!(matches!(err, UiError::BackendUnavailable { .. }));
     assert!(app.workspace().capture().unwrap().layout.windows.is_empty());
 }
+
+#[test]
+fn unsupported_native_inspector_recall_preserves_the_mounted_project_window() {
+    use ruviform_ui::WindowHandle;
+    use synvelis_workspace::{WorkspaceError, WorkspacePreset};
+
+    let mut app = fresh_app();
+    let mut driver = FakeDriver::new();
+    let spec = WindowSpec {
+        title: "Synvelis".into(),
+        ..WindowSpec::default()
+    };
+    let main = workspace_window::reserve(&mut app, &spec, |s| driver.create_window(s)).unwrap();
+    app.op_window_lifecycle(&json!({"event":"ready","window_id":main.to_string()}))
+        .unwrap();
+    app.op_view_attach(&json!({"view_id": "view-1", "window_id":main.to_string()}))
+        .unwrap();
+    let preset = WorkspacePreset::from_json(include_str!(
+        "../../../assets/workspaces/synvelis.mixing.json"
+    ))
+    .unwrap();
+    let before = app.workspace().capture().unwrap().to_json().unwrap();
+    let watermark = app.workspace().view_id_watermark();
+    let revision = app.workspace().session().revision();
+    let graph_builds = app.workspace().session().engine().graph_builds();
+
+    for _ in 0..2 {
+        let result = app.workspace_mut().apply_preset(&preset, &[]);
+        assert!(matches!(
+            result,
+            Err(WorkspaceError::Ui(UiError::BackendUnavailable { .. }))
+        ));
+        assert_eq!(
+            app.workspace().capture().unwrap().to_json().unwrap(),
+            before
+        );
+        assert_eq!(app.workspace().host.windows(), [main]);
+        assert_eq!(driver.windows(), [main]);
+        assert_eq!(app.workspace().view_id_watermark(), watermark);
+        assert_eq!(app.workspace().session().revision(), revision);
+        assert_eq!(
+            app.workspace().session().engine().graph_builds(),
+            graph_builds
+        );
+    }
+}

@@ -2924,6 +2924,7 @@ impl SynvelisApp {
             EditorOpError::LeaseRejected => SessionFailCause::LeaseInvalid,
             EditorOpError::Timeout => SessionFailCause::Timeout,
             EditorOpError::HostLost => SessionFailCause::HostLost,
+            EditorOpError::WindowLost => SessionFailCause::WindowLost,
             EditorOpError::GraphicsLost => SessionFailCause::GraphicsLost,
             EditorOpError::Plugin => SessionFailCause::PluginFailed,
             EditorOpError::Io => SessionFailCause::Transport,

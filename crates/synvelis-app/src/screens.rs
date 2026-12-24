@@ -2195,7 +2195,7 @@ pub fn secondary_screen_spec(state: &MainScreenState) -> ViewSpec {
 /// earlier host's, so stale receipts are absorbed by the dead
 /// namespace instead of mutating the live binding (RF387
 /// `fresh_host_same_logical_id` contract).
-fn mount_screen_view(
+pub(crate) fn mount_screen_view(
     attach_epochs: &Rc<RefCell<AttachEpochAllocator>>,
     instance: ViewInstanceId,
     spec: ViewSpec,
@@ -2335,6 +2335,7 @@ pub fn mount_library_view(
 
 /// Which product screen a [`PendingMount`] displays — decides both
 /// the mount-time spec and every `update_view` push.
+#[derive(Clone)]
 pub enum MountSpec {
     /// [`main_screen_spec`] over [`MainScreenState`].
     Main,
@@ -2364,6 +2365,7 @@ pub enum MountSpec {
 /// `synvelis-native`'s normal loop and the `uitest` seam's app
 /// adapter, so the externally-driven lane applies the identical
 /// mount/attach/push semantics.
+#[derive(Clone)]
 pub struct PendingMount {
     /// The reserved window this mount's view attaches on.
     pub window: WindowId,
