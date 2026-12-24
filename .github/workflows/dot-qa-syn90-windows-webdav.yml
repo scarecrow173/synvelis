@@ -1,0 +1,52 @@
+name: dot-qa-syn90-windows-webdav
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+permissions:
+  contents: read
+jobs:
+  credential-to-offline:
+    if: github.head_ref == 'dot-qa/syn90-windows-credential-webdav'
+    runs-on: windows-latest
+    timeout-minutes: 55
+    env:
+      MISE_ENV: ci
+      CARGO_INCREMENTAL: '0'
+      CARGO_BUILD_JOBS: '3'
+      CARGO_NET_GIT_FETCH_WITH_CLI: 'true'
+      GIT_LFS_SKIP_SMUDGE: '1'
+      GIT_TERMINAL_PROMPT: '0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 2
+          lfs: true
+          persist-credentials: false
+      - name: Verify the product tree and the single committed audio fixture
+        shell: bash
+        run: |
+          set -euo pipefail
+          git diff --exit-code 0a80733c210afd5b04413c452e8618801331597a HEAD -- . ':!.github/workflows/dot-qa-syn90-windows-webdav.yml' ':!dot-qa-syn90.py'
+          git lfs checkout docker/webdav/data/library/verified-playback.wav
+          python -c "from pathlib import Path; p=Path('docker/webdav/data/library/verified-playback.wav').read_bytes(); assert p[:4] == b'RIFF' and len(p) == 4140"
+      - name: Set up the locked product toolchain
+        uses: scarecrow173/actions/actions/setup-ci-toolchain@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          tools: rust sccache node
+          cache_save: 'false'
+          mise_version: '2026.12.13'
+      - uses: scarecrow173/actions/actions/ruviform-dep-access@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          verify_lockfile: 'true'
+      - uses: scarecrow173/actions/actions/compiler-cache@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          mode: read-only
+      - name: Compile the unmodified production probe against the exact product dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          python dot-qa-syn90.py build
+      - name: Windows store, real TLS WebDAV and fresh-process offline PCM
+        shell: bash
+        run: python dot-qa-syn90.py run
