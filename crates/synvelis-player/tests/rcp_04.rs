@@ -1644,6 +1644,26 @@ fn ex05_refused_publish_closes_stale_delivery_without_touching_retained_plan() {
     assert_eq!(stale_reply.fault, Some(RoutingFault::StaleProjectSnapshot));
     assert_eq!(rec.delivery_gate(replacement.generation), DeliveryDecision::Allow);
     assert!(rec.outcome().mismatches.is_empty());
+
+    // Equal revision and fingerprint do not authorize control delivery
+    // across a clock-epoch change, even without an explicit reconcile.
+    let mut shifted = current.clone();
+    shifted.clock_epoch = synvelis_project::RuntimeClockEpochRef(2);
+    let pending = rec.prepare(&select(&current).receipt);
+    let failed = rec.publish(&pending, &shifted, &caps, Ok(()));
+    assert_eq!(failed.fault, Some(RoutingFault::DeviceEpochChanged));
+    assert!(
+        rec.outcome().mismatches.contains(
+            &synvelis_project::RoutingReconcileMismatch::DeviceEpoch
+        )
+    );
+    assert_eq!(
+        rec.delivery_gate(replacement.generation),
+        DeliveryDecision::BlockStaleGeneration {
+            active_generation: Some(replacement.generation),
+        }
+    );
+    assert_eq!(rec.last_good().unwrap().generation, initial.generation);
 }
 
 #[test]
