@@ -640,6 +640,7 @@ fn plugin_instance_replaced_selection_transplants_new_identity() {
         PluginInstanceIdentity {
             id: PluginInstanceId::new(9),
             plugin: plugin_b.clone(),
+            authored_state: None,
         },
     );
     after_project.plugin_instances.watermark = 10;
@@ -681,6 +682,7 @@ fn plugin_instance_replaced_selection_transplants_new_identity() {
         PluginInstanceIdentity {
             id: PluginInstanceId::new(9),
             plugin: plugin_b.clone(),
+            authored_state: None,
         }
     );
     assert_eq!(store.watermark, 10);
@@ -1113,4 +1115,91 @@ fn plugin_instance_ack_gap_replays_without_double_mutation() {
     assert_eq!(store.instances[&proc].plugin, plugin_a);
     assert_eq!(store.watermark, 8);
     assert_eq!(before_c.live().routing.processors.len(), 1);
+}
+
+// A preset reference changes the existing PluginInstance object, not the
+// stable instance identity or processor binding. VCS comparison must not
+// silently report an equal candidate when only the state digest differs.
+#[test]
+fn authored_preset_state_is_visible_in_semantic_diff() {
+    use synvelis_project::preset_state::{
+        PluginPresetStateRef, Vst3PresetStateLayout, Vst3PresetStateTarget,
+    };
+    let mut c = controller();
+    apply_op(
+        &mut c,
+        ProjectOp::AddTrack {
+            name: "track".into(),
+        },
+    );
+    let track = *c.live().tracks.keys().next().unwrap();
+    apply_op(&mut c, ProjectOp::AddTrackStrip { track_id: track });
+    let strip = c.live().routing.strip_of_track(track).unwrap().id;
+    let plugin = plugin_ref("fixture", "1", 3);
+    let processor = insert_processor(
+        &mut c,
+        strip,
+        0,
+        "fx",
+        ProcessorBinding::Resolved(plugin.clone()),
+    );
+    let owner = c.live().plugin_instances.instances[&processor].id;
+    let target = Vst3PresetStateTarget {
+        project_id: c.live().project_id,
+        processor,
+        instance: owner,
+        plugin,
+        artifact_digest: ContentDigest::sha256(b"binary"),
+        class_id: [1; 16],
+        layout: Vst3PresetStateLayout::Single,
+    };
+    let mut store = synvelis_project::plugin_state::InMemoryPluginStateStore::new();
+    let a = PluginPresetStateRef::stage(&mut store, target.clone(), b"old").unwrap();
+    let b = PluginPresetStateRef::stage(&mut store, target, b"new").unwrap();
+    let image = |state| {
+        let mut project = c.live().clone();
+        project
+            .plugin_instances
+            .instances
+            .get_mut(&processor)
+            .unwrap()
+            .authored_state = Some(state);
+        project
+    };
+    let before = snap_manual(image(a), "old-state");
+    let after = snap_manual(image(b), "new-state");
+    let diff = compare(&before, &after);
+    assert_eq!(diff.completeness, ComparisonCompleteness::Complete);
+    let changed = changes_of(&diff, ObjectKind::PluginInstance);
+    assert_ne!(changed, [] as [&synvelis_project::diff::SemanticChange; 0]);
+    assert!(
+        changed
+            .iter()
+            .all(|change| change.object.stable_id == processor.to_tagged())
+    );
+
+    // Existing entity apply has no prepared state adoption or verified
+    // opaque transfer. A valid selected change must not mutate the writer.
+    let mut live = ProjectController::new(
+        before.projection.project().clone(),
+        Box::new(CounterIdGenerator::new(1)),
+    );
+    let original = live.live().clone();
+    let revision = live.live_revision();
+    let intent = intent_for(&live, &diff, &after, &changed);
+    let source = sources_for(&diff, &before, &after);
+    let rejected = run_apply(
+        &mut live,
+        &intent,
+        &source,
+        &mut InMemoryApplyJournal::new(),
+    );
+    assert!(
+        format!("{rejected:?}")
+            .contains("preset state transfer requires transactional state adoption"),
+        "{rejected:?}"
+    );
+    assert_eq!(live.live(), &original);
+    assert_eq!(live.live_revision(), revision);
+    assert_eq!(live.history_states().count(), 0);
 }

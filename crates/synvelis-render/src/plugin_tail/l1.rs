@@ -6,8 +6,9 @@ use std::time::{Duration, Instant};
 
 use ruviform_audio_plugin_bridge::{OfflineHostMode, OfflinePluginAbi, OfflinePluginArtifact};
 use ruviform_plugin_core::{
-    HostError, LifecycleState, PluginArtifactIdentity, PluginHostMode, PluginProvenance,
-    ProvenanceAuthority, ProvenanceField, StateCaptureMode, StateCaptureProvenance,
+    DeclaredTail, HostError, LifecycleState, PluginArtifactIdentity, PluginHostMode,
+    PluginProvenance, ProvenanceAuthority, ProvenanceField, StateCaptureMode,
+    StateCaptureProvenance, TailFact,
 };
 use ruviform_plugin_host::{HostCommand, HostReply, L1TailObservation, PluginHost};
 use synvelis_project::ContentDigest;
@@ -111,6 +112,43 @@ impl L1PluginTailProof {
         }
         // Waiting for the control reply may itself cross the deadline.
         self.require_fresh_finite(live, max_age)
+    }
+
+    /// Recheck the same owner/state for a deliberately estimated output.
+    /// This returns no finite bound or exact-cache authority. The SDK
+    /// deliberately cannot corroborate an unavailable extension; compare
+    /// a freshly queried explicit Unavailable snapshot instead, and never
+    /// claim that the plugin's unobservable tail length stayed constant.
+    pub(crate) fn require_current_for_limit(
+        &self,
+        host: &mut PluginHost,
+        live: &PluginTailBinding,
+        max_age: Duration,
+    ) -> Result<(), L1PluginTailError> {
+        self.proof.require_current_kind(
+            live,
+            self.observation.declaration(),
+            Instant::now(),
+            max_age,
+        )?;
+        if check_binding(host, live)? != self.provenance {
+            return Err(L1PluginTailError::BindingMismatch);
+        }
+        let current = match self.observation.declaration() {
+            DeclaredTail::Snapshot(snapshot) if snapshot.fact == TailFact::Unavailable => {
+                host.observe_l1_tail(live.handle)?.declaration()
+            }
+            _ => {
+                if !host.revalidate_l1_tail(live.handle, &self.observation)? {
+                    return Err(PluginTailError::DeclarationStale.into());
+                }
+                self.observation.declaration()
+            }
+        };
+        // Check freshness after waiting on the actual control reply.
+        self.proof
+            .require_current_kind(live, current, Instant::now(), max_age)?;
+        Ok(())
     }
 
     pub(crate) const fn observed_at(&self) -> Instant {

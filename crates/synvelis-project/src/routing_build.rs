@@ -536,7 +536,7 @@ pub fn routing_fingerprint(project: &Project) -> RoutingFingerprint {
             base: t.base,
         })
         .collect();
-    let projection = serde_json::json!({
+    let mut projection = serde_json::json!({
         "routing": project.routing,
         "targets": targets,
         "tracks": project.tracks,
@@ -544,6 +544,23 @@ pub fn routing_fingerprint(project: &Project) -> RoutingFingerprint {
         "clips": project.clips,
         "comp": project.comp,
     });
+    // Same descriptor/binding with a different authored state must not
+    // qualify the old runtime via execution equivalence. Keep the exact
+    // legacy projection when no state is attached.
+    let state_refs: std::collections::BTreeMap<_, _> = project
+        .plugin_instances
+        .instances
+        .iter()
+        .filter_map(|(processor, owner)| {
+            owner
+                .authored_state
+                .as_ref()
+                .map(|state| (processor, state))
+        })
+        .collect();
+    if !state_refs.is_empty() {
+        projection["plugin_preset_states"] = serde_json::json!(state_refs);
+    }
     let bytes = serde_json::to_vec(&projection).unwrap_or_default();
     let mut hash = 0xcbf2_9ce4_8422_2325u64;
     for byte in bytes {
