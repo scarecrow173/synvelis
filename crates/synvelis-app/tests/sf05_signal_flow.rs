@@ -1016,6 +1016,34 @@ fn signal_flow_state_is_per_view_and_survives_snapshot_round_trip() {
     ));
 }
 
+// The fixture edits declared internal layouts directly. Keep the default
+// track-to-Master route valid as well: a mono output feeding the existing
+// stereo Master needs an explicit two-output index map before the gesture
+// starts. This is fixture setup, not the candidate's weighted conversion.
+fn configure_conversion_fixture_layouts(
+    project: &mut Project,
+    source: SemanticPortId,
+    target: SemanticPortId,
+    source_channels: u32,
+    target_channels: u32,
+) {
+    project.routing.ports.get_mut(&source).unwrap().channels = source_channels;
+    project.routing.ports.get_mut(&target).unwrap().channels = target_channels;
+    if source_channels == 1 {
+        let route = project
+            .routing
+            .connections
+            .values_mut()
+            .find(|conn| conn.source == source)
+            .expect("source strip has its seeded Master route");
+        assert_eq!(project.routing.ports[&route.destination].channels, 2);
+        route.channel_map = Some(synvelis_project::ExplicitChannelMap {
+            entries: vec![0, 0],
+        });
+    }
+    project.validate_references().unwrap();
+}
+
 #[test]
 fn conversion_probe_measures_only_the_dropped_pair_without_consent_or_project_writes() {
     use synvelis_project::CounterIdGenerator;
@@ -1034,8 +1062,13 @@ fn conversion_probe_measures_only_the_dropped_pair_without_consent_or_project_wr
         let source = strip_main_port(c.live(), left, PortDirection::Output);
         let target = strip_main_port(c.live(), right, PortDirection::Input);
         let mut project = c.live().clone();
-        project.routing.ports.get_mut(&source).unwrap().channels = source_channels;
-        project.routing.ports.get_mut(&target).unwrap().channels = target_channels;
+        configure_conversion_fixture_layouts(
+            &mut project,
+            source,
+            target,
+            source_channels,
+            target_channels,
+        );
         let watermark = project.id_watermark;
         *c = ProjectController::new(
             project.clone(),
@@ -1047,7 +1080,7 @@ fn conversion_probe_measures_only_the_dropped_pair_without_consent_or_project_wr
         let hover = app
             .op_signal_flow_routing(&json!({"action":"hover", "port":target.to_tagged()}))
             .unwrap();
-        assert_eq!(hover["assessment"]["verdict"], "needs_mapping");
+        assert_eq!(hover["assessment"]["verdict"], "needs_mapping", "{hover:?}");
         assert!(
             app.op_signal_flow_routing(&op).is_err(),
             "hover must not authorize a probe"
@@ -1112,8 +1145,13 @@ fn conversion_probe_rejects_mono_stereo_pair_that_would_close_cycle() {
             },
         );
         let mut project = c.live().clone();
-        project.routing.ports.get_mut(&source).unwrap().channels = source_channels;
-        project.routing.ports.get_mut(&target).unwrap().channels = target_channels;
+        configure_conversion_fixture_layouts(
+            &mut project,
+            source,
+            target,
+            source_channels,
+            target_channels,
+        );
         let watermark = project.id_watermark;
         *c = ProjectController::new(
             project.clone(),
