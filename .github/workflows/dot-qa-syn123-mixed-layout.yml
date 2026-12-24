@@ -17,8 +17,8 @@ jobs:
       MISE_ENV: ci
       CARGO_INCREMENTAL: "0"
       CARGO_BUILD_JOBS: "2"
-      PRODUCT_SHA: 64267e488c01a24a475a36286532f63378313a41
-      EXPECT_RED: "1"
+      PRODUCT_SHA: e73d76674c092d58745849461392716e63950e9d
+      EXPECT_RED: "0"
     steps:
       - name: Checkout exact product or regression baseline
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -44,7 +44,7 @@ jobs:
         run: |
           sudo apt-get -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- update
           sudo apt-get -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- install --yes --no-install-recommends libasound2-dev
-      - name: Exercise both exact failure oracles
+      - name: Exercise exact cycle rejection oracle
         shell: bash
         run: |
           set -euo pipefail
