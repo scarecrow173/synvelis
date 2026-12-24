@@ -63,6 +63,11 @@ fn activated_fixture() -> (PluginHost, PluginTailBinding, Vec<u8>) {
     spec.isolation = OutOfProcessIsolation::Dedicated;
     let mut host = PluginHost::new();
     host.register_out_of_process(spec).unwrap();
+    let (binding, bytes) = activate_fixture(&mut host, sha.as_str());
+    (host, binding, bytes)
+}
+
+fn activate_fixture(host: &mut PluginHost, artifact_sha: &str) -> (PluginTailBinding, Vec<u8>) {
     let HostReply::Instantiated { handle } = host
         .execute(HostCommand::Instantiate {
             plugin_id: DESCRIPTOR.id.to_owned(),
@@ -96,7 +101,7 @@ fn activated_fixture() -> (PluginHost, PluginTailBinding, Vec<u8>) {
             version: DESCRIPTOR.version.into(),
             capability_revision: 1,
         },
-        artifact: OfflinePluginArtifact::BinarySha256(sha.as_str().into()),
+        artifact: OfflinePluginArtifact::BinarySha256(artifact_sha.into()),
         abi: OfflinePluginAbi::Vst3,
         host_mode: OfflineHostMode::L1,
         state_digest: ContentDigest::sha256(&bytes),
@@ -106,7 +111,7 @@ fn activated_fixture() -> (PluginHost, PluginTailBinding, Vec<u8>) {
             sample_format: SampleFormat::F32,
         },
     };
-    (host, binding, bytes)
+    (binding, bytes)
 }
 
 fn require_real_vst3_block(endpoint: &mut PluginEndpoint) {
@@ -230,4 +235,57 @@ fn equal_numeric_bindings_in_different_hosts_do_not_share_evidence() {
         host.execute(HostCommand::Deactivate { handle }).unwrap();
         host.execute(HostCommand::Destroy { handle }).unwrap();
     }
+}
+
+#[test]
+#[ignore = "requires same-pin RF VST3 generic runner and test_stateful binary SHA receipts"]
+fn reused_slot_after_vst3_reconnect_rejects_the_retired_tail_proof() {
+    let (mut host, old, old_state) = activated_fixture();
+    let retired_proof = L1PluginTailProof::observe(&mut host, old.clone()).unwrap();
+    assert_eq!(
+        retired_proof.require_finite(&mut host, &old, AGE).unwrap(),
+        FinitePluginTail::empty_at(old.format.sample_rate)
+    );
+    run_one_block_and_stop(&mut host, &retired_proof, &old);
+    host.execute(HostCommand::Deactivate { handle: old.handle })
+        .unwrap();
+    host.execute(HostCommand::Destroy { handle: old.handle })
+        .unwrap();
+
+    let OfflinePluginArtifact::BinarySha256(artifact) = &old.artifact else {
+        panic!("real binary only");
+    };
+    let (replacement, new_state) = activate_fixture(&mut host, artifact);
+    assert_eq!(replacement.handle.slot(), old.handle.slot());
+    assert_ne!(replacement.handle.generation(), old.handle.generation());
+    assert_eq!(new_state, old_state);
+    // Deliberately retain the external product's numeric generation and
+    // every other visible binding fact. Only the real registry lease
+    // distinguishes the replacement.
+    let mut expected = old.clone();
+    expected.handle = replacement.handle;
+    assert_eq!(replacement, expected);
+    assert_eq!(
+        retired_proof.require_finite(&mut host, &old, AGE),
+        Err(L1PluginTailError::NotQuiescent)
+    );
+    assert_eq!(
+        retired_proof.require_finite(&mut host, &replacement, AGE),
+        Err(L1PluginTailError::Tail(PluginTailError::BindingChanged))
+    );
+
+    let fresh = L1PluginTailProof::observe(&mut host, replacement.clone()).unwrap();
+    run_one_block_and_stop(&mut host, &fresh, &replacement);
+    assert_eq!(
+        fresh.require_finite(&mut host, &replacement, AGE).unwrap(),
+        FinitePluginTail::empty_at(replacement.format.sample_rate)
+    );
+    host.execute(HostCommand::Deactivate {
+        handle: replacement.handle,
+    })
+    .unwrap();
+    host.execute(HostCommand::Destroy {
+        handle: replacement.handle,
+    })
+    .unwrap();
 }
