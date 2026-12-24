@@ -1,0 +1,74 @@
+name: dot-qa-syn283-send-mask
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize]
+permissions:
+  contents: read
+concurrency:
+  group: syn283-mask-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  qualify:
+    if: ${{ github.event.pull_request.draft && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'dot-qa/syn283-send-mask' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      MISE_ENV: ci
+      CARGO_INCREMENTAL: "0"
+      CARGO_BUILD_JOBS: "2"
+      PRODUCT_SHA: 45ca50396fab11e3149dcf040b0d2aaf8b417ece
+      EXPECT_RED: "1"
+    steps:
+      - name: Checkout exact product or regression baseline
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ env.PRODUCT_SHA }}
+          persist-credentials: false
+      - shell: bash
+        run: test "$(git rev-parse HEAD)" = "$PRODUCT_SHA"
+      - name: Setup pinned tools
+        uses: scarecrow173/actions/actions/setup-ci-toolchain@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          tools: rust sccache node
+          cache_save: "false"
+          mise_version: '2026.12.13'
+      - uses: scarecrow173/actions/actions/ruviform-dep-access@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          verify_lockfile: 'true'
+      - uses: scarecrow173/actions/actions/compiler-cache@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          mode: read-only
+      - name: Linux prerequisites
+        shell: bash
+        run: |
+          sudo apt-get -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- update
+          sudo apt-get -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- install --yes --no-install-recommends libasound2-dev
+      - name: Exercise both exact failure oracles
+        shell: bash
+        run: |
+          set -euo pipefail
+          for name in cb_strip_283_send_delete_cannot_cascade_outside_mask cb_strip_283_send_gain_unbind_cannot_cascade_outside_mask; do
+            listed="$(cargo test --locked --profile ci -p synvelis-project --test cb06_strip_fields "$name" -- --exact --list)"
+            test "$(grep -c "^$name: test$" <<< "$listed")" = 1
+            set +e
+            cargo test --locked --profile ci -p synvelis-project --test cb06_strip_fields "$name" -- --exact --nocapture |& tee "$RUNNER_TEMP/$name.log"
+            status=${PIPESTATUS[0]}
+            set -e
+            if [[ "$EXPECT_RED" == 1 ]]; then
+              test "$status" = 101
+              grep -F "test $name ... FAILED" "$RUNNER_TEMP/$name.log"
+              grep -F "test result: FAILED. 0 passed; 1 failed" "$RUNNER_TEMP/$name.log"
+              grep -F 'mask-external assignment cascade must reject: Ok(())' "$RUNNER_TEMP/$name.log"
+            else
+              test "$status" = 0
+              grep -F "test $name ... ok" "$RUNNER_TEMP/$name.log"
+            fi
+          done
+      - name: Strip candidates and closure regression
+        if: env.EXPECT_RED == '0'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo clippy --locked --profile ci -p synvelis-project --test cb06_strip_fields -- -D warnings
+          cargo test --locked --profile ci -p synvelis-project --test cb06_strip_fields -- --nocapture
