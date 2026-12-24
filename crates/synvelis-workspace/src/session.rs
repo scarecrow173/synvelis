@@ -563,6 +563,40 @@ impl ProjectSession {
         );
     }
 
+    /// The Project half of a reserved, non-RT preset graph publication.
+    /// This intentionally does not notify the ordinary engine port: the
+    /// caller is publishing the already qualified prepared generation.
+    ///
+    /// # Errors
+    /// Stale domain/CAS preparation; no Project/history mutation.
+    pub fn commit_prepared_preset_state(
+        &mut self,
+        prepared: synvelis_project::preset_state::PreparedPresetStateChange,
+        store: &dyn synvelis_project::plugin_state::PluginStateStore,
+    ) -> Result<ProjectRevision, Error> {
+        self.controller
+            .commit_prepared_preset_state(prepared, store)
+    }
+
+    /// The Project half of a reserved, non-RT preset history publication.
+    ///
+    /// # Errors
+    /// Stale domain/history/CAS preparation; no Project/history mutation.
+    pub fn commit_prepared_preset_history(
+        &mut self,
+        prepared: synvelis_project::controller::PreparedPresetHistoryStep,
+        store: &dyn synvelis_project::plugin_state::PluginStateStore,
+    ) -> Result<ProjectRevision, Error> {
+        self.controller
+            .commit_prepared_preset_history(prepared, store)
+    }
+
+    /// Notify control-session observers after the transactional prepared
+    /// graph has successfully published. Do not request a second rebuild.
+    pub fn notify_preset_publication(&mut self) {
+        self.control.note_project_changed(self.controller.live());
+    }
+
     /// Notifies the engine port and control session that the project
     /// advanced *outside* [`Self::apply`]/undo/redo — for mutation
     /// paths that must commit through [`Self::controller_mut`]
