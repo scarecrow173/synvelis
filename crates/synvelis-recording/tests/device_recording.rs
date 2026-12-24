@@ -317,8 +317,8 @@ fn fake_position_to_first_stamp_refuses_misalignment_or_missing_evidence_and_pre
         let (payload, recoverable) =
             build_payload(&project, &rig.area, session_id(1), &mut || 0).unwrap();
         assert_eq!(recoverable.len(), 1);
-        assert!(payload.streams.is_empty());
-        assert!(payload.passes.is_empty());
+        assert_eq!(payload.streams, [] as [synvelis_recording::StreamEntry; 0]);
+        assert_eq!(payload.passes, [] as [synvelis_recording::PassEntry; 0]);
     }
 }
 
