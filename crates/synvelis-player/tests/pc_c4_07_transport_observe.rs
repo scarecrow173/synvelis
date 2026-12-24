@@ -1140,3 +1140,165 @@ fn pc_c4_07_10_receipts_confirm_mirror_generations() {
     );
     assert_eq!(span.ctx.plan_generation, PlanGeneration::new(2));
 }
+
+fn install_random_hold(
+    c: &mut ProjectController,
+    target: ParameterTargetId,
+) -> synvelis_project::ModulationSourceId {
+    use synvelis_project::{Polarity, SourceKind, Transform};
+    let lane = c
+        .live()
+        .control
+        .lanes
+        .values()
+        .find(|lane| lane.target == target)
+        .unwrap()
+        .id;
+    apply(c, ProjectOp::RemoveAutomationLane { lane });
+    apply(
+        c,
+        ProjectOp::AddModulationSource {
+            owner: ControlOwner::Project,
+            kind: SourceKind::RandomHoldV1 {
+                seed: 0,
+                hold_frames: 128_u64.try_into().unwrap(),
+                frames_per_second: 48_000_u32.try_into().unwrap(),
+            },
+        },
+    );
+    let source = *c.live().control.sources.keys().next_back().unwrap();
+    apply(
+        c,
+        ProjectOp::AddModulationAssignment {
+            source,
+            target,
+            depth: 1.0,
+            depth_source: None,
+            polarity: Polarity::Bipolar,
+            transform: Transform::Identity,
+            enabled: true,
+        },
+    );
+    source
+}
+
+fn scheduled_hold_seek(
+    processor: ProcessorId,
+    head: u64,
+) -> synvelis_player::routing_control::ScheduledControlBatch {
+    use synvelis_player::routing_control::{
+        ScheduledAutomationControl, ScheduledControlBatch, ScheduledControlBatchItem,
+        ScheduledTransportControl,
+    };
+    let position = MediaTime::new(64, frame_base());
+    ScheduledControlBatch {
+        processor,
+        window_start_frame: head,
+        window_frames: 256,
+        items: vec![
+            ScheduledControlBatchItem::Transport(ScheduledTransportControl {
+                command: TransportCommand::Seek(position),
+                offset_frames: 0,
+            }),
+            ScheduledControlBatchItem::Automation(ScheduledAutomationControl {
+                pos: BeatPoint::new(64, 24_000).unwrap(),
+                position,
+                offset_frames: 0,
+            }),
+        ],
+    }
+}
+
+/// A recipe edit changes evaluation without changing the graph generation.
+/// Refuse the old scheduled evaluator before its seek or plan can escape.
+/// Sync then delivers the same Project position on two different callbacks.
+#[test]
+fn scheduled_random_hold_refuses_stale_recipe_and_replays_exact_project_position() {
+    use synvelis_player::{binding::BindingError, routing_control::BoundaryStageError};
+    use synvelis_project::control::random_hold_recipe::{RandomHoldRecipe, SetRandomHoldRecipe};
+    let root = scratch("scheduled-hold-freshness");
+    let (mut c, _media, processor, target, mut eng, mut dispatch, instances) =
+        playing_surface(&root, true);
+    let source = install_random_hold(&mut c, target);
+    dispatch
+        .sync(&mut eng, 1, c.live(), &catalog(processor))
+        .unwrap();
+    let capability = synvelis_project::routing_tx::port_capability_generation(c.live());
+    let revision = c.live_revision();
+    c.apply(Command {
+        expected_revision: revision,
+        op: SetRandomHoldRecipe {
+            source,
+            recipe: RandomHoldRecipe {
+                seed: 0,
+                hold_frames: 64_u64.try_into().unwrap(),
+                frames_per_second: 48_000_u32.try_into().unwrap(),
+            },
+        },
+    })
+    .unwrap();
+    assert_eq!(
+        capability,
+        synvelis_project::routing_tx::port_capability_generation(c.live())
+    );
+    let before = dispatch.scheduled_install_records(processor).unwrap();
+    let err = dispatch
+        .boundary_stage_window_scheduled(
+            c.live(),
+            &scheduled_hold_seek(processor, 512),
+            vec![],
+            active_generation(&eng),
+        )
+        .expect_err("old RandomHold plan must not stage a seek or an automation install");
+    assert!(matches!(
+        err,
+        BoundaryStageError::Binding(BindingError::PlanStale)
+    ));
+    assert_eq!(
+        dispatch.scheduled_install_records(processor).unwrap(),
+        before
+    );
+    run_and_observe(&mut eng, &mut dispatch, 1, 512);
+    // The pre-existing playing surface advances to 256. The rejected seek
+    // must not re-anchor it to 64 or deliver anything there.
+    assert_eq!(
+        dispatch
+            .last_observed_span(processor)
+            .unwrap()
+            .ctx
+            .position_ticks,
+        256
+    );
+    let log = Arc::clone(&instances.lock().unwrap()[0]);
+    assert!(
+        log.lock()
+            .unwrap()
+            .iter()
+            .all(|event| event.abs_frame != 64)
+    );
+
+    dispatch
+        .sync(&mut eng, 1, c.live(), &catalog(processor))
+        .unwrap();
+    // Literal independent V1 seed-zero cell-1 oracle (width64 at frame64);
+    // the unrefreshed 128-frame recipe would return 0x3fd4_50b3_9b93_839e.
+    let want = 0x3fd3_56f9_4c0a_ce30;
+    for head in [768, 1024] {
+        let count = log.lock().unwrap().len();
+        let receipt = dispatch
+            .boundary_stage_window_scheduled(
+                c.live(),
+                &scheduled_hold_seek(processor, head),
+                vec![],
+                active_generation(&eng),
+            )
+            .unwrap();
+        assert_eq!((receipt.commands.len(), receipt.installs.len()), (1, 1));
+        run_and_observe(&mut eng, &mut dispatch, 1, head);
+        let got: Vec<_> = log.lock().unwrap()[count..]
+            .iter()
+            .map(|d| (d.abs_frame, d.param_id, d.value.to_bits()))
+            .collect();
+        assert_eq!(got, [(64, 7, want)], "seek at physical frame {head}");
+    }
+}

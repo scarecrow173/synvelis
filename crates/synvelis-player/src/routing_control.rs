@@ -2631,7 +2631,9 @@ impl RoutingControlDispatch {
     /// [`BoundaryStageError::EmptyBatch`],
     /// [`BoundaryStageError::ScheduleOutOfWindow`],
     /// [`BoundaryStageError::ScheduleWindowUnavailable`], and
-    /// [`BoundaryStageError::CorrelationExhausted`].
+    /// [`BoundaryStageError::CorrelationExhausted`]. Automation groups
+    /// also refuse a stale compiled evaluator before staging any item;
+    /// synchronize the surface using [`Self::sync`] before resubmitting.
     ///
     /// # Panics
     /// Panics only if the boundary-session presence check is invalidated
@@ -2682,6 +2684,18 @@ impl RoutingControlDispatch {
             .ok_or(BoundaryStageError::NoSession(batch.processor))?;
         if node.boundary.is_none() {
             return Err(BoundaryStageError::NoSession(batch.processor));
+        }
+        // The generation pin is not a control-model revision pin. A recipe,
+        // depth or automation edit can invalidate the compiled evaluator
+        // without replacing the processor. Refuse the *whole* group before
+        // minting correlations or plans; caller can sync and retry.
+        if batch
+            .items
+            .iter()
+            .any(|item| matches!(item, ScheduledControlBatchItem::Automation(_)))
+            && surface.plan.is_stale(project)
+        {
+            return Err(BoundaryStageError::Binding(BindingError::PlanStale));
         }
         let pin = node
             .boundary
