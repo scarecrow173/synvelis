@@ -802,9 +802,7 @@ fn multi_span_comp_fixture() -> (
     (ws, target, lane, ids)
 }
 
-#[test]
-fn aut_f01_disjoint_comp_interleaves_all_certified_spans_without_touching_gaps() {
-    let (mut ws, target, lane, ids) = multi_span_comp_fixture();
+fn assert_rejected_multi_span_candidates(ws: &mut Ws, ids: [RecordingTransactionId; 5]) {
     let before = ws.session().project().clone();
     let revision = ws.session().revision();
     let builds = ws.session().engine().graph_builds();
@@ -816,7 +814,7 @@ fn aut_f01_disjoint_comp_interleaves_all_certified_spans_without_touching_gaps()
         .passes()
         .clone();
 
-    select(&mut ws, ids[0]);
+    select(ws, ids[0]);
     for (bad, expected) in [
         (ids[0], Refusal::InvalidComp),
         (ids[2], Refusal::InvalidComp),
@@ -830,7 +828,7 @@ fn aut_f01_disjoint_comp_interleaves_all_certified_spans_without_touching_gaps()
                 .unwrap_err(),
             expected
         );
-        assert_unchanged(&ws, &before, revision, builds);
+        assert_unchanged(ws, &before, revision, builds);
         assert_eq!(
             ws.session()
                 .control()
@@ -840,6 +838,22 @@ fn aut_f01_disjoint_comp_interleaves_all_certified_spans_without_touching_gaps()
             &originals
         );
     }
+}
+
+#[test]
+fn aut_f01_disjoint_comp_interleaves_all_certified_spans_without_touching_gaps() {
+    let (mut ws, target, lane, ids) = multi_span_comp_fixture();
+    assert_rejected_multi_span_candidates(&mut ws, ids);
+    let before = ws.session().project().clone();
+    let revision = ws.session().revision();
+    let builds = ws.session().engine().graph_builds();
+    let originals = ws
+        .session()
+        .control()
+        .retained_automation_takes()
+        .unwrap()
+        .passes()
+        .clone();
 
     // Begin with the later pass; the actual operation must alternate both
     // pass IDs in temporal order instead of concatenating each pass's writes.
