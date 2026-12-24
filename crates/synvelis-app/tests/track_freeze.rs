@@ -225,7 +225,7 @@ fn freeze_adopts_verified_media_and_rejects_missing_original_restoration_without
         Some(plain_cut.clone()),
     ));
     assert!(plain_receipt.verified.pcm_checked);
-    assert!(plain_receipt.frozen_sources.is_empty());
+    assert_eq!(plain_receipt.frozen_sources, Vec::new());
     let half_cut: Vec<Vec<f32>> = plain_cut
         .iter()
         .map(|plane| plane.iter().map(|sample| sample * 0.5).collect())
