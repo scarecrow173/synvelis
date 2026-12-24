@@ -348,14 +348,34 @@ fn full_export_digest(
     plan: &TransportPlan<EventKind>,
     span: ExportSpan,
 ) -> String {
-    let drive_end = span.range_end + span.tail_frames + u64::from(PLUGIN_LATENCY);
+    full_export_digest_with_tail(
+        processor,
+        source_id,
+        content_digest,
+        frame_base,
+        plan,
+        span.range_end,
+        TailPolicy::Known(span.tail_frames),
+    )
+}
+
+fn full_export_digest_with_tail(
+    processor: ProcessorId,
+    source_id: SourceId,
+    content_digest: &str,
+    frame_base: TimeBase,
+    plan: &TransportPlan<EventKind>,
+    range_end: u64,
+    tail: TailPolicy,
+) -> String {
+    let drive_end = range_end + tail.frames() + u64::from(PLUGIN_LATENCY);
     let geometry = RuntimeDigestGeometry {
         sample_rate: RATE,
         graph_channels: 2,
         output_layout: ChannelLayout::Stereo,
         range_start: 0,
-        range_end: span.range_end,
-        tail: TailPolicy::Known(span.tail_frames),
+        range_end,
+        tail,
         preroll: 0,
         max_block: MAX_BLOCK,
         play_pos: 0,
@@ -729,6 +749,26 @@ fn fixture_attestation(
     runtime_digest: &str,
     instance_token: String,
 ) -> OfflineRenderAttestation {
+    fixture_attestation_with_tail(
+        fixture,
+        cfg,
+        artifact_sha,
+        initial_state,
+        runtime_digest,
+        instance_token,
+        TailSpec::Known(fixture.span.tail_frames),
+    )
+}
+
+fn fixture_attestation_with_tail(
+    fixture: AttestedFixture,
+    cfg: &AttachConfig,
+    artifact_sha: &str,
+    initial_state: &[u8],
+    runtime_digest: &str,
+    instance_token: String,
+    tail: TailSpec,
+) -> OfflineRenderAttestation {
     let format = fixture.format;
     let scope = OfflineRenderScope {
         plugin_id: fixture.descriptor.id.into(),
@@ -755,7 +795,7 @@ fn fixture_attestation(
         },
         initial_state_sha256: sha256_hex(initial_state),
         transport_program_sha256: runtime_digest.to_owned(),
-        tail: TailSpec::Known(fixture.span.tail_frames),
+        tail,
     };
     let (artifact, oracle) = fixture.proof.map_or_else(
         || {

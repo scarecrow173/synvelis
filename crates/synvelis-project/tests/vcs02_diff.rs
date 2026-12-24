@@ -1388,6 +1388,7 @@ fn plugin_instance_on_ambiguous_processor_raw_is_ambiguous() {
         PluginInstanceIdentity {
             id: PluginInstanceId::new(1),
             plugin: plugin_ref(),
+            authored_state: None,
         },
     );
     before.plugin_instances.watermark = 2;
