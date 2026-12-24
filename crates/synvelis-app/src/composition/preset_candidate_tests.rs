@@ -616,15 +616,15 @@ fn saved_ref_digest(app: &SynvelisApp, processor: ProcessorId) -> ContentDigest 
 
 #[expect(clippy::too_many_lines)] // one real ABI lifecycle and full product Apply/Undo/Redo/reopen
 fn run_preset_transaction(name: &str, layout: PresetLayout, class: PresetClassId) {
-    let (entry, policy) = registered_policy(name);
-    let scratch =
-        synvelis_test_support::test_tmp_dir().join(format!("sv1440-{name}-{}", std::process::id()));
     struct Remove(std::path::PathBuf);
     impl Drop for Remove {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.0);
         }
     }
+    let (entry, policy) = registered_policy(name);
+    let scratch =
+        synvelis_test_support::test_tmp_dir().join(format!("sv1440-{name}-{}", std::process::id()));
     let _remove = Remove(scratch.clone());
     std::fs::create_dir_all(&scratch).unwrap();
     let bundle = scratch.join("project");

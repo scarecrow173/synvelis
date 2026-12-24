@@ -1104,7 +1104,8 @@ impl SessionRoutingEngine<ProbeTraceBridge> {
     /// `last_control_error`, never reported as a rolled-back precommit.
     #[expect(
         clippy::too_many_arguments,
-        reason = "pin both Project images, owner, revisions and prior graph generation at the transaction boundary"
+        clippy::too_many_lines,
+        reason = "Keep the owner pins, preparation, reserved precommit, and postcommit side-effect order in one auditable finite transaction"
     )]
     pub(crate) fn publish_prepared_preset(
         &self,
@@ -2525,7 +2526,8 @@ fn validate_preset_project_pair(
         .ok_or(PresetPublicationError::Boundary(
             "candidate stable instance missing",
         ))?
-        .authored_state = prior.authored_state.clone();
+        .authored_state
+        .clone_from(&prior.authored_state);
     if &normalized != current {
         return Err(PresetPublicationError::Boundary(
             "prospective Project differs outside the target state reference",

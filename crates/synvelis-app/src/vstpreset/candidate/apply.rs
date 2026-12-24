@@ -1,13 +1,17 @@
 //! Preset-state transaction for the currently supported manual control
 //! boundary. No live `RestoreState`/`StopProcessing` is issued by this operation.
 
-use std::{cell::RefCell, rc::Rc};
+use std::{cell::RefCell, io::Read, rc::Rc};
 
-use ruviform_plugin_core::{PluginProvenance, ProvenanceAuthority, ProvenanceField};
+use ruviform_plugin_core::{
+    LifecycleState, ParameterEnumerationStatus, ParameterSnapshot, PluginHandle, PluginProvenance,
+    ProvenanceAuthority, ProvenanceField,
+};
+use ruviform_plugin_host::{HostCommand, HostReply, PluginHost};
 use ruviform_plugin_vst3::preset::{PresetClassId, PresetLayout};
 use synvelis_project::{
-    ContentDigest, Error as ProjectError, PluginRef, ProcessorId, ProjectRevision,
-    RoutingActivationReceipt,
+    ContentDigest, Error as ProjectError, PluginInstanceId, PluginRef, ProcessorId,
+    ProjectRevision, RoutingActivationReceipt,
     controller::PresetHistoryDirection,
     plugin_state::{DirectoryPluginStateStore, PluginStateStore, PluginStateStoreError},
     preset_state::{
@@ -16,7 +20,12 @@ use synvelis_project::{
     },
 };
 
-use super::*;
+use super::{Error, Vst3PresetCandidateError, capture_baseline, decode_pinned_input};
+use crate::{
+    SynvelisApp,
+    plugin_registry::PluginRegistryEntry,
+    vstpreset::{Vst3PresetPreview, read_bounded, sha256_hex},
+};
 
 /// Preset publication refusal. A post-publication RT/parameter observation
 /// is separately attributed; it is not a precommit error or a rollback.
