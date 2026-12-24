@@ -123,8 +123,8 @@ fn typed_action(
     view: &str,
     params: Value,
 ) {
-    let mut params = params;
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    let mut params = params;
     let id = format!(
         "typed-B3-{}",
         NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
