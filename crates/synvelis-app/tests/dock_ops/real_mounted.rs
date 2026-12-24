@@ -111,9 +111,13 @@ fn painted_word_center(window: &str, word: &str) -> Option<(u32, u32)> {
         .stderr(Stdio::null())
         .spawn()
         .expect("Tesseract required to resolve actual rendered button");
-    process.stdin.take()?.write_all(&input.stdout).ok()?;
+    // Always close stdin and reap the child, even on a broken pipe.
+    let wrote = process
+        .stdin
+        .take()
+        .is_some_and(|mut stdin| stdin.write_all(&input.stdout).is_ok());
     let output = process.wait_with_output().ok()?;
-    if !output.status.success() {
+    if !wrote || !output.status.success() {
         return None;
     }
     let text = String::from_utf8_lossy(&output.stdout);
@@ -206,6 +210,12 @@ impl DockTrigger {
     }
 }
 
+fn rgba_pixels(image: &RgbaImage) -> Option<&[[u8; 4]]> {
+    let (pixels, remainder) = image.pixels().as_chunks::<4>();
+    (remainder.is_empty() && u64::try_from(pixels.len()).ok()? == image.pixel_count())
+        .then_some(pixels)
+}
+
 /// Count visibly different RGB pixels; ignore alpha and tiny rounding
 /// differences. The same-screen pre-move capture is the reference.
 fn changed(a: &RgbaImage, b: &RgbaImage) -> Option<usize> {
@@ -213,12 +223,53 @@ fn changed(a: &RgbaImage, b: &RgbaImage) -> Option<usize> {
         return None;
     }
     Some(
-        a.pixels()
-            .chunks_exact(4)
-            .zip(b.pixels().chunks_exact(4))
+        rgba_pixels(a)?
+            .iter()
+            .zip(rgba_pixels(b)?)
             .filter(|(a, b)| a[..3].iter().zip(&b[..3]).any(|(x, y)| x.abs_diff(*y) > 16))
             .count(),
     )
+}
+
+fn trigger_native_dock(
+    trigger: DockTrigger,
+    driver: &mut TestDriver,
+    source: u64,
+    source_x: &str,
+    before: &RgbaImage,
+) -> Option<CommandJournal> {
+    match trigger {
+        DockTrigger::Ipc => {
+            let body = json!({
+                "v":1,"kind":"intent","id":"dock-new","op":"syn.window.dock_prepare_new_window",
+                "params":{"view_id":"view-2","title":"Mounted Dock Demo"}
+            })
+            .to_string();
+            driver
+                .prepare_fixture("ipc_emit", None, json!({"window":source,"body":body}))
+                .unwrap();
+            None
+        }
+        DockTrigger::Pointer => {
+            let (x, y) = wait_for("rendered Detach button OCR", || {
+                painted_word_center(source_x, "Detach")
+            });
+            assert!(x < before.width() && y < before.height());
+            eprintln!("actual X11 Detach control at client ({x},{y})");
+            xdo(&["windowraise", source_x]);
+            let journal = CommandJournal::before_click(driver);
+            xdo(&[
+                "mousemove",
+                "--window",
+                source_x,
+                &x.to_string(),
+                &y.to_string(),
+                "click",
+                "1",
+            ]);
+            Some(journal)
+        }
+    }
 }
 
 fn exercise_native_dock(trigger: DockTrigger) {
@@ -262,45 +313,13 @@ fn exercise_native_dock(trigger: DockTrigger) {
     xdo(&["windowmove", &source_x, "0", "900"]);
     let before = wait_for("source pixels before moving", || {
         let image = capture(&source_x)?;
-        let colors: std::collections::HashSet<_> = image
-            .pixels()
-            .chunks_exact(4)
+        let colors: std::collections::HashSet<_> = rgba_pixels(&image)?
+            .iter()
             .map(|pixel| [pixel[0], pixel[1], pixel[2]])
             .collect();
         (colors.len() > 32).then_some(image)
     });
-    let mut journal = match trigger {
-        DockTrigger::Ipc => {
-            let body = json!({
-                "v":1,"kind":"intent","id":"dock-new","op":"syn.window.dock_prepare_new_window",
-                "params":{"view_id":"view-2","title":"Mounted Dock Demo"}
-            })
-            .to_string();
-            driver
-                .prepare_fixture("ipc_emit", None, json!({"window":source,"body":body}))
-                .unwrap();
-            None
-        }
-        DockTrigger::Pointer => {
-            let (x, y) = wait_for("rendered Detach button OCR", || {
-                painted_word_center(&source_x, "Detach")
-            });
-            assert!(x < before.width() && y < before.height());
-            eprintln!("actual X11 Detach control at client ({x},{y})");
-            xdo(&["windowraise", &source_x]);
-            let journal = CommandJournal::before_click(&mut driver);
-            xdo(&[
-                "mousemove",
-                "--window",
-                &source_x,
-                &x.to_string(),
-                &y.to_string(),
-                "click",
-                "1",
-            ]);
-            Some(journal)
-        }
-    };
+    let mut journal = trigger_native_dock(trigger, &mut driver, source, &source_x, &before);
     let destination = wait_for("real new-window saga committed", || {
         if let Some(journal) = &mut journal {
             journal.poll(&mut driver, source);
