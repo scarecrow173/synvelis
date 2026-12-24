@@ -20,7 +20,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use ruviform_ui::dock::{
     Axis, DockNode, DockTree, LAYOUT_SCHEMA_VERSION, LayoutSnapshot, MonitorHint, ViewInstanceId,
-    WindowCloseDisposition, WindowSnapshot,
+    WindowCloseDisposition, WindowPlacement, WindowSnapshot,
 };
 use ruviform_ui::event::HostEvent;
 use ruviform_ui::window::{MonitorInfo, WindowHandle, WindowId};
@@ -597,22 +597,70 @@ fn project_dock_slots(
 }
 
 impl<H: WindowHandle> WorkspaceManager<H> {
+    // Stage actual host windows (not guessed IDs) while the old layout is
+    // still fully usable. No view ID, focus assignment or project mutation
+    // is committed here. On a refused create, retire only this attempt's
+    // empty windows, in reverse reservation order.
+    fn stage_preset_windows(
+        &mut self,
+        preset: &WorkspacePreset,
+        placements: &[WindowPlacement],
+        monitors: &[MonitorInfo],
+    ) -> Result<Vec<WindowId>, WorkspaceError> {
+        let mut staged = Vec::with_capacity(placements.len());
+        for (window, placement) in preset.windows.iter().zip(placements) {
+            match self.create_restored_window(&window.title, placement, monitors) {
+                Ok(id) => staged.push(id),
+                Err(error) => return Err(self.release_staged_windows(&staged, error)),
+            }
+        }
+        Ok(staged)
+    }
+
+    fn release_staged_windows(
+        &mut self,
+        staged: &[WindowId],
+        cause: WorkspaceError,
+    ) -> WorkspaceError {
+        let mut failures = Vec::new();
+        for &id in staged.iter().rev() {
+            // If the host refuses destruction, keep its live record. Never
+            // claim the window vanished or overwrite the original cause.
+            let result = self
+                .host
+                .destroy_window(id)
+                .map_err(WorkspaceError::from)
+                .and_then(|()| self.on_window_event(id, &HostEvent::Destroyed));
+            if let Err(error) = result {
+                failures.push(format!("{id}: {error}"));
+            }
+        }
+        if failures.is_empty() {
+            cause
+        } else {
+            WorkspaceError::Preset(format!(
+                "{cause}; staged window cleanup failed: {}",
+                failures.join("; ")
+            ))
+        }
+    }
+
     /// Applies `preset` as the workspace's full layout.
     ///
     /// Steps: validate → plan existing and new slot bindings without
     /// registering or consuming new ids → validate and restore the
-    /// [`LayoutSnapshot`] → register planned views → close existing
-    /// windows (views park in the detached pool) → free bound views →
-    /// create windows and attach restored trees → re-apply links and
+    /// [`LayoutSnapshot`] → stage replacement windows → close existing
+    /// windows (views park in the detached pool) → register planned views
+    /// and attach the restored trees → re-apply links and
     /// focus. Existing windows are always closed (preset apply is a
     /// full-layout replace; `veto_close` does not apply — views and
     /// their state are preserved, never destroyed).
     ///
     /// Residual views (existing views no preset slot adopted) stay in
     /// the detached pool with their state intact. Project/session
-    /// state is never touched. Once a valid plan begins applying,
-    /// a host or dock failure can still leave a partially applied
-    /// layout. Prevalidation is not a host transaction or rollback.
+    /// state is never touched. A refused replacement window leaves the old
+    /// layout intact. A later failure after retiring old windows can still
+    /// leave the switch incomplete; host operations are not transactional.
     ///
     /// # Errors
     /// [`WorkspaceError::Preset`] on validation, layout-structure
@@ -701,6 +749,22 @@ impl<H: WindowHandle> WorkspaceManager<H> {
             .restore(monitors)
             .map_err(|e| WorkspaceError::Preset(format!("layout invalid: {e}")))?;
 
+        let old: Vec<WindowId> = self.windows.iter().map(|w| w.id).collect();
+        report.windows = self.stage_preset_windows(preset, &restored.placements, monitors)?;
+        // An unsupported backend has returned by this point with no old
+        // window retired or new logical view registered.
+        for w in old {
+            if let Err(error) = self.host.destroy_window(w) {
+                return Err(self.release_staged_windows(&report.windows, error.into()));
+            }
+            if let Some(rec) = self.windows.iter_mut().find(|r| r.id == w) {
+                rec.disposition = WindowCloseDisposition::DetachViews;
+            }
+            if let Err(error) = self.on_window_event(w, &HostEvent::Destroyed) {
+                return Err(self.release_staged_windows(&report.windows, error));
+            }
+        }
+
         // The structural preflight passed. Register the exact planned ids
         // using the same detached/state path as ordinary view adoption.
         for (id, pv) in new_views {
@@ -709,17 +773,6 @@ impl<H: WindowHandle> WorkspaceManager<H> {
             if let Some(state) = &pv.state {
                 self.states.insert(id, state.clone().into_view_state());
             }
-        }
-
-        // 3. Close every existing window: views land in the detached
-        //    pool (DetachViews) — nothing is destroyed.
-        let old: Vec<WindowId> = self.windows.iter().map(|w| w.id).collect();
-        for w in old {
-            if let Some(rec) = self.windows.iter_mut().find(|r| r.id == w) {
-                rec.disposition = WindowCloseDisposition::DetachViews;
-            }
-            self.host.destroy_window(w)?;
-            self.on_window_event(w, &HostEvent::Destroyed)?;
         }
 
         // 4. Views that the preset docks into windows must be *free*
@@ -733,14 +786,8 @@ impl<H: WindowHandle> WorkspaceManager<H> {
             }
         }
 
-        // 5. Create windows and attach restored trees.
-        for (i, placement) in restored.placements.iter().enumerate() {
-            let title = preset
-                .windows
-                .get(i)
-                .map_or_else(|| format!("window {}", i + 1), |w| w.title.clone());
-            let wid = self.create_restored_window(&title, placement, monitors)?;
-            report.windows.push(wid);
+        // 5. Attach restored trees to the already reserved host IDs.
+        for (&wid, placement) in report.windows.iter().zip(&restored.placements) {
             if let Some(tree) = &placement.tree {
                 self.dock.apply_restored_tree(wid, tree.clone())?;
             }
