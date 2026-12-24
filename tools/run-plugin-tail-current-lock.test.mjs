@@ -28,8 +28,10 @@ test("resolve only the exact manifest and native artifact kind", () => {
 test("reject empty, partial and ambiguous selections", () => {
   const first = "stateful_vst3_revalidates_zero_only_for_the_same_live_unchanged_binding: test";
   const second = "equal_numeric_bindings_in_different_hosts_do_not_share_evidence: test";
-  assertNonEmptyCases([first, second].join("\n"), "plugin_tail_l1");
+  const reconnect = "reused_slot_after_vst3_reconnect_rejects_the_retired_tail_proof: test";
+  assertNonEmptyCases([first, second, reconnect].join("\n"), "plugin_tail_l1");
+  throws(() => assertNonEmptyCases([first, second].join("\n"), "plugin_tail_l1"), /reused_slot_after_vst3_reconnect/);
   throws(() => assertNonEmptyCases("", "plugin_tail_l1"), /exactly one/);
   throws(() => assertNonEmptyCases(first, "plugin_tail_l1"), /equal_numeric_bindings/);
-  throws(() => assertNonEmptyCases([first, first, second].join("\n"), "plugin_tail_l1"), /exactly one/);
+  throws(() => assertNonEmptyCases([first, first, second, reconnect].join("\n"), "plugin_tail_l1"), /exactly one/);
 });
