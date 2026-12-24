@@ -215,7 +215,10 @@ fn current_schema_and_history_keep_valid_refs_but_rebind_retires_them() {
     let state = PluginPresetStateRef::stage(&mut blobs, target.clone(), b"opaque").unwrap();
     let with_state = attach(c.live(), state.clone());
     with_state.validate_references().unwrap();
-    let mut persisted = ProjectController::new(with_state, Box::new(CounterIdGenerator::new(1)));
+    let mut persisted = ProjectController::new(
+        with_state,
+        Box::new(CounterIdGenerator::new(c.snapshot_id_watermark())),
+    );
     let mut store = InMemoryStore::new();
     persisted.save(&mut store).unwrap();
     let mut reopened = fixture().0;
