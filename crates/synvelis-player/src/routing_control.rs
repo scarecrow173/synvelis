@@ -70,7 +70,7 @@
 //! Instance snapshots take precedence over legacy caller catalogs.
 //! An explicit rescan runs only on the non-RT control plane.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt;
 use std::sync::Arc;
 
@@ -667,8 +667,8 @@ pub struct ReportDrainReport {
     pub param_reports: usize,
     /// Reports that advanced a ledger entry to `Reported`.
     pub reported: usize,
-    /// Param reports naming a `ParamId` no session binding covers —
-    /// counted, never attributed to a target.
+    /// Param reports without a unique current binding (including revoked
+    /// and ambiguously reused raw IDs) — counted, never attributed.
     pub unbound_param: usize,
     /// Bound-param reports [`ParamDispatch::record_reported`]
     /// declined — no eligible `Scheduled`/`Dispatched` entry exists
@@ -895,6 +895,10 @@ struct NodeSurface {
     dispatch: DispatchTraceAdapter,
     parameter_snapshot: Option<PluginParameterSnapshotEndpoint>,
     write_rejections: BTreeMap<ParameterTargetId, String>,
+    /// Targets admitted by the latest binding pass. The session retains
+    /// historical snapshot bindings to reject stale tokens; that history
+    /// is not live authority for untagged plugin output reports.
+    report_targets: BTreeSet<ParameterTargetId>,
     /// TIM-03 per-generation [`ProcessBoundarySession`] — `Some` only
     /// when the vended [`crate::ProcessorControl`] carried a
     /// [`crate::BoundarySessionSpec`] (the processor was attached
@@ -1937,11 +1941,31 @@ impl RoutingControlDispatch {
                                 continue;
                             };
                             report.param_reports += 1;
-                            let target = node
-                                .session
-                                .bindings()
-                                .find(|b| b.plugin_param == param.param_id)
-                                .map(|b| b.synvelis_target);
+                            // Output events carry a raw ID, not the capability
+                            // generation. Never resolve one through a revoked
+                            // or previously removed session row, or attribute
+                            // an ambiguous reused ID to a different target.
+                            let target = {
+                                let mut matches = node
+                                    .session
+                                    .bindings()
+                                    .filter(|b| b.plugin_param == param.param_id);
+                                let first = matches.next();
+                                first
+                                    .filter(|binding| {
+                                        matches.next().is_none()
+                                            && node
+                                                .report_targets
+                                                .contains(&binding.synvelis_target)
+                                    })
+                                    .map(|binding| binding.synvelis_target)
+                            };
+                            let target = target.filter(|target| {
+                                node.dispatch
+                                    .boundary_dispatch_mut()
+                                    .resolve_write(*target)
+                                    .is_ok_and(|binding| binding.param == param.param_id)
+                            });
                             if let Some(target) = target {
                                 if node.dispatch.record_reported(target, param.value) {
                                     report.reported += 1;
@@ -3319,6 +3343,7 @@ impl RoutingControlDispatch {
                 session,
                 parameter_snapshot: control.parameter_snapshot,
                 write_rejections: BTreeMap::new(),
+                report_targets: BTreeSet::new(),
                 wrap_sim: WrapSim::new(control.frame_base),
                 next_schedule_correlation: 1,
                 dispatch,
@@ -3395,6 +3420,7 @@ impl RoutingControlDispatch {
     ) {
         let params: &[ParamInfo] = catalogs.get(&processor).map_or(&[], Vec::as_slice);
         node.write_rejections.clear();
+        node.report_targets.clear();
         for target in project.control.targets.values() {
             if target.owner != ControlOwner::Processor(processor) || target.capability.is_none() {
                 continue;
@@ -3404,6 +3430,7 @@ impl RoutingControlDispatch {
                 .bind_with_session(&mut node.session, project, target.id, params)
             {
                 Ok(_) => {
+                    node.report_targets.insert(target.id);
                     report.unbound.remove(&target.id);
                     report.bound_targets += 1;
                 }
@@ -3501,6 +3528,7 @@ impl RoutingControlDispatch {
         surface.report.bound_targets = 0;
         for (processor, node) in &mut surface.nodes {
             if !node.session.is_current(capability, surface.generation) {
+                node.report_targets.clear();
                 continue;
             }
             // Enumeration drift flips bindings defunct before rebind —

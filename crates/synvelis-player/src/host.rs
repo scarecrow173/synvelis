@@ -1186,15 +1186,14 @@ impl PluginReportDrain {
         active_generation: Option<u64>,
         project: &Project,
     ) -> crate::DrainPassReport {
+        // An untagged ParamValue drained in this pass may have been
+        // emitted before a structural rescan. Publish invalidation first,
+        // matching the separate pre-tick and post-tick production legs.
+        let param_notices =
+            self.drain_param_notices(dispatch, endpoints, generation, active_generation, project);
         crate::DrainPassReport {
             report: self.drain(dispatch, endpoints, generation, active_generation),
-            param_notices: self.drain_param_notices(
-                dispatch,
-                endpoints,
-                generation,
-                active_generation,
-                project,
-            ),
+            param_notices,
         }
     }
 }
