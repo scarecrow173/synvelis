@@ -1171,7 +1171,7 @@ fn authored_preset_state_is_visible_in_semantic_diff() {
     let diff = compare(&before, &after);
     assert_eq!(diff.completeness, ComparisonCompleteness::Complete);
     let changed = changes_of(&diff, ObjectKind::PluginInstance);
-    assert!(!changed.is_empty());
+    assert_ne!(changed, [] as [&synvelis_project::diff::SemanticChange; 0]);
     assert!(
         changed
             .iter()
