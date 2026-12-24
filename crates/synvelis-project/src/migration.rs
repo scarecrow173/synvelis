@@ -119,6 +119,10 @@ const STEPS: &[MigrationStep] = &[
         from: 25,
         migrate: migrate_v25_preset_state,
     },
+    MigrationStep {
+        from: 26,
+        migrate: migrate_v26_freeze_binding,
+    },
 ];
 
 /// Runs the ordered ladder from `version` to [`SCHEMA_VERSION`].
@@ -139,6 +143,9 @@ pub(crate) fn migrate_to_current(version: u32, mut project: Project) -> Result<P
         return Err(Error::Validation(
             "authored preset state requires schema v26".into(),
         ));
+    }
+    if version < 27 && !project.frozen_tracks.is_empty() {
+        return Err(Error::Validation("authored frozen track requires schema v27".into()));
     }
     let mut version = version;
     while version != SCHEMA_VERSION {
@@ -681,5 +688,12 @@ fn migrate_v24_solo_policy(mut project: Project) -> Result<Project, Error> {
 // a future field in their envelope; migration is otherwise byte-faithful.
 #[allow(clippy::unnecessary_wraps)] // uniform migration registry signature
 fn migrate_v25_preset_state(project: Project) -> Result<Project, Error> {
+    Ok(project)
+}
+
+// Earlier snapshots cannot own a frozen binding. The pre-ladder check
+// prevents a future field from acquiring authority via migration.
+#[allow(clippy::unnecessary_wraps)] // uniform migration registry signature
+fn migrate_v26_freeze_binding(project: Project) -> Result<Project, Error> {
     Ok(project)
 }

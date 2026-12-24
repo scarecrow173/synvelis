@@ -367,6 +367,7 @@ impl DomainAdapter for ProjectMetaAdapter {
                 "render_policy": render_policy_leaf(p.render_policy.as_ref()),
                 "cues":p.cues,
                 "picture":p.picture,
+                "frozen_tracks":p.frozen_tracks,
             })
         };
         let before = view(ctx.before);

@@ -103,7 +103,7 @@ fn authored_smf_velocity_is_v24_only_and_ordinary_v23_remains_readable() {
     let (mut c, clip_id, target) = fixture();
     let mut current = InMemoryStore::new();
     let plain = save(&mut c, &mut current);
-    assert_eq!(SCHEMA_VERSION, 26);
+    assert_eq!(SCHEMA_VERSION, 27);
     assert!(plain["project"].get("smf_clip_note_velocities").is_none());
     let mut migrated = controller();
     migrated

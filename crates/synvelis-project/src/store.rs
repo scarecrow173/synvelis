@@ -104,7 +104,8 @@ pub mod raw_asset_roots;
 /// v24 adds authored Note On velocity overrides on individual clips (#280).
 /// v25 distinguishes path-based solo in new projects from the legacy strip policy.
 /// v26 adds optional revision-owned opaque preset state references to plugin instances.
-pub const SCHEMA_VERSION: u32 = 26;
+/// v27 adds explicit verified derived pre-fader frozen track bindings (#1046).
+pub const SCHEMA_VERSION: u32 = 27;
 
 /// Versioned snapshot wrapper. Unknown fields are rejected on load so a
 /// newer format fails loudly instead of being silently degraded.

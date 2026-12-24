@@ -590,7 +590,8 @@ pub struct ComparisonSpec {
 /// v7 adds the ordered reference picture and immutable stream pins.
 /// v8 includes authored SMPTE SMF original references in the media domain.
 /// v9 includes native SMPTE lane clips in the arrangement domain.
-pub const DIFF_POLICY_VERSION: u32 = 9;
+/// v10 includes the explicit verified pre-fader frozen track bindings in Project.
+pub const DIFF_POLICY_VERSION: u32 = 10;
 
 impl ComparisonSpec {
     /// A spec comparing `before` → `after` over all domains.

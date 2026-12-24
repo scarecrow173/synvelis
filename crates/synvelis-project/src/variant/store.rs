@@ -69,9 +69,10 @@ pub fn decode_candidate(
     let current = crate::store::SCHEMA_VERSION;
     // V23 adds an empty velocity overlay; V24 keeps the old solo policy.
     // V25 has that policy authored and no preset state attachments.
+    // V26 may own preset state, but has no frozen track binding.
     // Preserve the original payload identity. Do not automatically accept
     // other historical/future schemas.
-    let legacy_identity_migration = matches!((*schema_version, current), (23..=25, 26));
+    let legacy_identity_migration = matches!((*schema_version, current), (23..=26, 27));
     if *schema_version != current && !legacy_identity_migration {
         return Err(VariantError::CandidateUnavailable {
             detail: format!(

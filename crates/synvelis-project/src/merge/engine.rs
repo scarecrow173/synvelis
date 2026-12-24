@@ -176,6 +176,19 @@ impl Rows {
                         }],
                     );
                 }
+                // An unsupported freeze-binding change must never be silently
+                // dropped by the legacy singleton merge application.
+                if input.base.projection.project().frozen_tracks
+                    != head.projection.project().frozen_tracks
+                {
+                    self.collect(
+                        comparison,
+                        [ComparisonIssue::PartialProjection {
+                            domain: ComparisonDomain::Project,
+                            detail: "frozen-track-merge-needs-typed-field-application".into(),
+                        }],
+                    );
+                }
                 // Never return success while dropping a cue edit.
                 if input.base.projection.project().cues != head.projection.project().cues {
                     self.collect(
