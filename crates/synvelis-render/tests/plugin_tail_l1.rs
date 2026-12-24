@@ -128,6 +128,11 @@ fn require_real_vst3_block(endpoint: &mut PluginEndpoint) {
             .process_with_provenance(&inputs, &mut outputs, EventList::empty(FRAMES_U32), None)
             .unwrap();
         if outcome.provenance == ProcessOutcomeProvenance::Observed {
+            // The source-built fixture starts at unit gain. Check the
+            // nonzero stereo block itself, not just publication metadata.
+            for (plane, expected) in [(&left, 0.25_f32), (&right, -0.25_f32)] {
+                assert!(plane.iter().all(|sample| sample.to_bits() == expected.to_bits()));
+            }
             return;
         }
         assert!(Instant::now() < end, "no observed VST3 block");
