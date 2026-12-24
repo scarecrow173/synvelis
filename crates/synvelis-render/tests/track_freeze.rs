@@ -631,3 +631,101 @@ fn staged_freeze_requires_the_original_live_controller_baseline() {
         .recheck(&fixture.control, &cancel)
         .unwrap();
 }
+
+#[test]
+fn reopened_freeze_wav_matches_verified_pcm_even_without_original() {
+    use sha2::{Digest, Sha256};
+    use synvelis_player::freeze_wav::verify_freeze_wav;
+    use synvelis_project::freeze_wav::FreezeWavFacts;
+
+    let fixture = Fixture::new();
+    let cancel = CancellationToken::new();
+    let intent = fixture.prepare(&cancel).unwrap();
+    let destination = fixture.temp.0.join("unpublished.wav");
+    let mut stage = intent.stage_wav(&destination, &cancel).unwrap();
+    let snapshot = stage
+        .detach_for(&fixture.control, u64::MAX, &cancel)
+        .unwrap();
+    let facts = snapshot.receipt().output_facts();
+    assert_eq!(facts.pcm_sha256, expected_frozen_pcm());
+    drop(stage);
+    fs::remove_file(&fixture.imported.blob.path).unwrap();
+    assert!(!destination.exists());
+
+    let bytes = snapshot.as_bytes().to_vec();
+    let verified = verify_freeze_wav(bytes.clone(), facts, None, &cancel).unwrap();
+    assert_eq!(verified.facts(), facts);
+    let mut reader = verified.into_reader().unwrap();
+    let mut left = [0.0f32; 64];
+    let mut right = [0.0f32; 64];
+    let read = reader
+        .read_planar(&mut [&mut left, &mut right], 64)
+        .unwrap();
+    assert_eq!(read.frames, 64);
+    for (channel, plane) in [&left, &right].into_iter().enumerate() {
+        for (frame, sample) in plane.iter().enumerate() {
+            let expected = if frame < 16 {
+                0.0
+            } else {
+                fixture_sample_f32(channel, frame)
+            };
+            assert_eq!(sample.to_bits(), expected.to_bits());
+        }
+    }
+
+    // Matching complete WAV bytes must not launder incorrect decoded evidence.
+    for forged in [
+        FreezeWavFacts {
+            frames: facts.frames + 1,
+            ..facts
+        },
+        FreezeWavFacts {
+            channels: 1,
+            ..facts
+        },
+        FreezeWavFacts {
+            sample_rate: 44_100,
+            ..facts
+        },
+        FreezeWavFacts {
+            byte_len: facts.byte_len - 1,
+            ..facts
+        },
+        FreezeWavFacts {
+            pcm_sha256: [0; 32],
+            ..facts
+        },
+    ] {
+        assert!(matches!(
+            verify_freeze_wav(bytes.clone(), forged, None, &cancel),
+            Err(ResolveError::Corrupt { .. })
+        ));
+    }
+
+    let mut changed = bytes.clone();
+    let data = changed.windows(4).position(|part| part == b"data").unwrap() + 8;
+    changed[data + 16 * 2 * 4 + 1] ^= 16;
+    assert!(matches!(
+        verify_freeze_wav(changed.clone(), facts, None, &cancel),
+        Err(ResolveError::Corrupt { .. })
+    ));
+    let forged = FreezeWavFacts {
+        wav_sha256: Sha256::digest(&changed).into(),
+        ..facts
+    };
+    assert!(matches!(
+        verify_freeze_wav(changed, forged, None, &cancel),
+        Err(ResolveError::Corrupt { .. })
+    ));
+
+    let false_pcm = vec![vec![0.0; 64]; 2];
+    assert!(matches!(
+        verify_freeze_wav(bytes.clone(), facts, Some(&false_pcm), &cancel),
+        Err(ResolveError::Corrupt { .. })
+    ));
+    cancel.cancel();
+    assert!(matches!(
+        verify_freeze_wav(bytes, facts, None, &cancel),
+        Err(ResolveError::Cancelled)
+    ));
+}

@@ -19,10 +19,12 @@ use ruviform_media_core::{MediaDuration, MediaTime, MediaTimestamp};
 use ruviform_media_io::{AudioFrame, Encoder, Error as MediaError, Frame, Muxer};
 use sha2::{Digest, Sha256};
 use synvelis_player::error::ResolveError;
+use synvelis_player::freeze_wav::verify_freeze_wav;
 use synvelis_player::lowering::NodeContent;
 use synvelis_player::routing_lower::{
     SemanticLowered, SemanticNodeRole, StripProcessor, TrackPreFaderError, lower_track_pre_fader,
 };
+use synvelis_project::freeze_wav::{FREEZE_WAV_MAX_BYTES, FREEZE_WAV_MAX_FRAMES, FreezeWavFacts};
 use synvelis_project::snapshot::ContentDigest;
 use synvelis_project::{
     BuildBudget, BuildMode, LOWERING_POLICY_VERSION, ProjectController, ProjectId, ProjectRevision,
@@ -34,12 +36,9 @@ use super::pcm::{capture_source, capture_sources, exact_window};
 use super::{FreezeError, FreezeIntent};
 use crate::OfflineRenderSupport;
 use crate::processor::ClipRenderer;
-use crate::verify::check_freeze_snapshot;
 
-const FRAME_CAP: u64 = 262_144;
 const MAX_CLIPS: usize = 64;
 const INPUT_SAMPLE_CAP: u64 = 2_097_152;
-const WAV_BYTE_CAP: u64 = FRAME_CAP * 8 + 4096;
 const BUDGET: BuildBudget = BuildBudget {
     max_nodes: 128,
     max_connections: 256,
@@ -114,6 +113,22 @@ pub struct FreezeWavReceipt {
     pub pcm_sha256: [u8; 32],
     /// Number of bytes read from the same sealed object.
     pub byte_len: u64,
+}
+
+impl FreezeWavReceipt {
+    /// Complete bounded encoded and decoded identity, independent of any
+    /// authority to adopt this artifact or to change track playback.
+    #[must_use]
+    pub const fn output_facts(&self) -> FreezeWavFacts {
+        FreezeWavFacts {
+            sample_rate: self.sample_rate,
+            channels: self.channels,
+            frames: self.frames,
+            byte_len: self.byte_len,
+            wav_sha256: self.wav_sha256,
+            pcm_sha256: self.pcm_sha256,
+        }
+    }
 }
 
 /// Owned immutable WAV bytes and the render receipt they match.
@@ -196,7 +211,7 @@ impl VerifiedFreezeWav<'_> {
         cancel: &CancellationToken,
     ) -> Result<FreezeWavSnapshot, FreezeStageError> {
         cancellable(cancel)?;
-        let limit = max_bytes.min(WAV_BYTE_CAP);
+        let limit = max_bytes.min(FREEZE_WAV_MAX_BYTES);
         if self.receipt.byte_len > limit {
             return Err(FreezeStageError::Budget);
         }
@@ -253,7 +268,7 @@ impl FreezeIntent {
         cancellable(cancel)?;
         let engine = self.engine;
         if self.end_frame == 0
-            || self.end_frame > FRAME_CAP
+            || self.end_frame > FREEZE_WAV_MAX_FRAMES
             || engine.block_frames > BUDGET.max_frames
         {
             return Err(FreezeStageError::Budget);
@@ -686,18 +701,38 @@ fn verify_snapshot(
     expected: &[Vec<f32>],
     cancel: &CancellationToken,
 ) -> Result<VerifiedSnapshot, FreezeStageError> {
-    let bytes = snapshot_bytes(sealed, WAV_BYTE_CAP, cancel)?;
+    let bytes = snapshot_bytes(sealed, FREEZE_WAV_MAX_BYTES, cancel)?;
     let byte_len = u64::try_from(bytes.len()).map_err(|_| FreezeStageError::Budget)?;
     let wav_sha256 = Sha256::digest(&bytes).into();
-    // Take ownership of the exact same copy already hashed above. This
-    // requires no additional file reopen and is independent of the writer.
-    let verified = check_freeze_snapshot(bytes, facts, expected);
-    cancellable(cancel)?;
-    verified.map_err(FreezeStageError::Media)?;
+    let pcm_sha256 = pcm_digest(facts, expected, cancel)?;
+    // The playback-side verifier consumes the exact immutable byte copy and
+    // compares all decoded bits with the independently captured render output.
+    // Neither the renderer nor a later re-open trusts the claimed PCM hash alone.
+    verify_freeze_wav(
+        bytes,
+        FreezeWavFacts {
+            sample_rate: facts.sample_rate.get(),
+            channels: u16::try_from(facts.layout.channels())
+                .map_err(|_| FreezeStageError::Budget)?,
+            frames: facts.frames_emitted,
+            byte_len,
+            wav_sha256,
+            pcm_sha256,
+        },
+        Some(expected),
+        cancel,
+    )
+    .map_err(|error| match error {
+        ResolveError::Cancelled => FreezeStageError::Cancelled,
+        error => FreezeStageError::Media(MediaError::with_source(
+            ruviform_media_io::ErrorKind::InvalidData,
+            error,
+        )),
+    })?;
     Ok(VerifiedSnapshot {
         byte_len,
         wav_sha256,
-        pcm_sha256: pcm_digest(facts, expected, cancel)?,
+        pcm_sha256,
     })
 }
 
@@ -707,7 +742,7 @@ fn snapshot_bytes(
     cancel: &CancellationToken,
 ) -> Result<Vec<u8>, FreezeStageError> {
     cancellable(cancel)?;
-    let cap = max_bytes.min(WAV_BYTE_CAP);
+    let cap = max_bytes.min(FREEZE_WAV_MAX_BYTES);
     let limit = usize::try_from(cap).map_err(|_| FreezeStageError::Budget)?;
     let input = stage
         .open_readback()
@@ -783,7 +818,7 @@ fn seal_hash(
         }
         bytes = bytes
             .checked_add(u64::try_from(n).map_err(|_| FreezeStageError::Budget)?)
-            .filter(|n| *n <= WAV_BYTE_CAP)
+            .filter(|n| *n <= FREEZE_WAV_MAX_BYTES)
             .ok_or(FreezeStageError::Budget)?;
         sha.update(&scratch[..n]);
     }
@@ -907,9 +942,29 @@ mod tests {
             let changed_hash = seal_hash(&mut sealed, &cancel).unwrap();
             assert_eq!(changed_hash.0, certified.byte_len);
             assert_ne!(changed_hash.1, certified.wav_sha256);
-            assert!(check_freeze_snapshot(changed.clone(), &facts, &expected).is_err());
+            let changed_facts = FreezeWavFacts {
+                sample_rate: rate.get(),
+                channels: 1,
+                frames: 4,
+                byte_len: changed_hash.0,
+                wav_sha256: changed_hash.1,
+                pcm_sha256: certified.pcm_sha256,
+            };
+            assert!(
+                verify_freeze_wav(changed.clone(), changed_facts, Some(&expected), &cancel)
+                    .is_err()
+            );
             let changed_expected = vec![vec![0.5_f32, -0.5, 0.75, 0.125]];
-            check_freeze_snapshot(changed, &facts, &changed_expected).unwrap();
+            verify_freeze_wav(
+                changed,
+                FreezeWavFacts {
+                    pcm_sha256: pcm_digest(&facts, &changed_expected, &cancel).unwrap(),
+                    ..changed_facts
+                },
+                Some(&changed_expected),
+                &cancel,
+            )
+            .unwrap();
             assert!(matches!(
                 confirm_stage(&mut sealed, &certified, &cancel),
                 Err(FreezeStageError::Integrity)
