@@ -1126,8 +1126,7 @@ fn conversion_probe_rejects_mono_stereo_pair_that_would_close_cycle() {
             .op_signal_flow_routing(&json!({"action":"hover", "port":target.to_tagged()}))
             .unwrap();
         assert_eq!(
-            hover["assessment"]["verdict"],
-            "prohibited",
+            hover["assessment"]["verdict"], "prohibited",
             "channel-map consent cannot legalize a cycle"
         );
         assert!(
