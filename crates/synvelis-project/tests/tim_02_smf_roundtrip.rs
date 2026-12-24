@@ -537,6 +537,119 @@ fn smf_authored_downconversion_rejects_collapsed_positive_duration() {
     assert_collapsed_note_is_rejected(c.live(), source);
 }
 
+/// Observe one key at the receiving end, independently of the export ordering.
+fn sounding_end(track: &SmfTrack) -> Option<i64> {
+    let (mut key_down, mut damper, mut sounding) = (false, false, false);
+    for event in &track.events {
+        match event.kind {
+            SmfEventKind::NoteOn { key: 60, .. } => {
+                key_down = true;
+                sounding = true;
+            }
+            SmfEventKind::NoteOff { key: 60, .. } => key_down = false,
+            SmfEventKind::Cc {
+                controller: 64,
+                value,
+                ..
+            } => damper = value >= 64,
+            _ => continue,
+        }
+        if sounding && !key_down && !damper {
+            return Some(event.tick.value());
+        }
+    }
+    None
+}
+
+#[test]
+fn rounded_smf_respects_damper_before_later_release_but_not_true_ties() {
+    // The two native ticks 1 and 2 round to the same tick at 480 PPQN.
+    for (down_tick, expected_end) in [(1, 2), (2, 1)] {
+        let original = smf_file(
+            1,
+            960,
+            &[mtrk(&[
+                ev(0, &note_on(0, 60, 90)),
+                ev(down_tick, &cc(0, 64, 127)),
+                ev(2 - down_tick, &note_off(0, 60, 0)),
+                ev(2, &cc(0, 64, 0)),
+                ev(0, &eot()),
+            ])],
+        );
+        let mut c = controller();
+        let (_, source) = import_doc(&mut c, &original);
+        for format in [SmfFormat::Format0, SmfFormat::Format1] {
+            let file = export(c.live(), &source, format, 480);
+            let (_, doc, _) = reimport(&file.bytes);
+            assert_eq!(sounding_end(&doc.tracks[0]), Some(expected_end));
+            let [first, second] = if down_tick == 1 {
+                [ev(1, &cc(0, 64, 127)), ev(0, &note_off(0, 60, 0))]
+            } else {
+                // Genuinely simultaneous events retain the existing release-first rule.
+                [ev(1, &note_off(0, 60, 0)), ev(0, &cc(0, 64, 127))]
+            };
+            let track = mtrk(&[
+                ev(0, &note_on(0, 60, 90)),
+                first,
+                second,
+                ev(1, &cc(0, 64, 0)),
+                ev(0, &eot()),
+            ]);
+            let format_id = u16::from(format == SmfFormat::Format1);
+            assert_eq!(file.bytes, smf_file(format_id, 480, &[track]));
+        }
+        assert_eq!(
+            export(c.live(), &source, SmfFormat::Format1, 960).bytes,
+            original
+        );
+    }
+}
+
+#[test]
+fn authored_smf_preserves_overlapping_keys_when_boundaries_round_together() {
+    let mut c = controller();
+    apply(
+        &mut c,
+        ProjectOp::AddMidiSource {
+            division: MidiDivision::ppqn(960).unwrap(),
+        },
+    );
+    let source = *c.live().midi_sources.keys().next().unwrap();
+    // Key 62 starts at native tick 1, before key 60 releases at tick 2.
+    for (key, start, len) in [(60, 0, 2), (62, 1, 3)] {
+        apply(
+            &mut c,
+            ProjectOp::AddMidiNote {
+                source_id: source,
+                key,
+                velocity: 90,
+                start: MidiTick::new(start).unwrap(),
+                len: MidiTick::new(len).unwrap(),
+            },
+        );
+    }
+    for format in [SmfFormat::Format0, SmfFormat::Format1] {
+        let file = export(c.live(), &source, format, 480);
+        let (_, doc, _) = reimport(&file.bytes);
+        let boundary: Vec<_> = doc
+            .tracks
+            .last()
+            .unwrap()
+            .events
+            .iter()
+            .filter(|event| event.tick.value() == 1)
+            .map(|event| &event.kind)
+            .collect();
+        assert!(matches!(
+            boundary.as_slice(),
+            [
+                SmfEventKind::NoteOn { key: 62, .. },
+                SmfEventKind::NoteOff { key: 60, .. }
+            ]
+        ));
+    }
+}
+
 /// Two one-tick notes that survive the same conversion may touch on
 /// the output grid: keep the existing Off-before-On ordering.
 #[test]

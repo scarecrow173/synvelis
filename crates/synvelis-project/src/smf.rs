@@ -1227,7 +1227,7 @@ fn validate_event_kind(kind: &SmfEventKind) -> Result<(), String> {
 struct EmitItem {
     /// Event tick (source or target division depending on stage).
     tick: i64,
-    /// Native tick for cross-track ordering when several ticks round to one.
+    /// Native tick distinguishes true simultaneity from a rounding collision.
     source_tick: i64,
     /// Event kind (`EndOfTrack` items are handled per format).
     kind: SmfEventKind,
@@ -1564,9 +1564,8 @@ fn shape_tracks(
                 .into_iter()
                 .filter(|c| !matches!(c.kind, SmfEventKind::EndOfTrack))
                 .collect();
-            // Rounding must not reverse successive controller writes across tracks.
-            // For truly simultaneous events keep the track/ordinal tie-break.
-            merged.sort_by_key(|a| (a.tick, a.rank(), a.source_tick, a.track, a.seq));
+            // Only genuine source-time ties use release/setup/retrigger priority.
+            merged.sort_by_key(|a| (a.tick, a.source_tick, a.rank(), a.track, a.seq));
             let mut track: Vec<(i64, SmfEventKind)> =
                 merged.into_iter().map(|c| (c.tick, c.kind)).collect();
             track.push((end_tick, SmfEventKind::EndOfTrack));
@@ -1574,14 +1573,9 @@ fn shape_tracks(
         }
         SmfFormat::Format1 => {
             if let Some(n) = doc_track_count {
-                // Preserve track structure; within a track, order by
-                // (converted tick, emit rank, original seq) so
-                // same-tick `NoteOff` precedes `NoteOn`
-                // deterministically.
+                // Preserve native chronology inside each rounded output tick.
                 let mut items = converted;
-                items.sort_by(|a, b| {
-                    (a.track, a.tick, a.rank(), a.seq).cmp(&(b.track, b.tick, b.rank(), b.seq))
-                });
+                items.sort_by_key(|a| (a.track, a.tick, a.source_tick, a.rank(), a.seq));
                 let mut iter = items.into_iter().peekable();
                 for ti in 0..n {
                     let mut track: Vec<(i64, SmfEventKind)> = Vec::new();
@@ -1603,9 +1597,10 @@ fn shape_tracks(
                 // Synthesized Format 1: empty conductor track + one
                 // event track.
                 out_tracks.push(vec![(0, SmfEventKind::EndOfTrack)]);
+                let mut items = converted;
+                items.sort_by_key(|a| (a.tick, a.source_tick, a.rank(), a.seq));
                 let mut events: Vec<(i64, SmfEventKind)> =
-                    converted.into_iter().map(|c| (c.tick, c.kind)).collect();
-                events.sort_by_key(|a| (a.0, emit_rank(&a.1)));
+                    items.into_iter().map(|c| (c.tick, c.kind)).collect();
                 let last_tick = events.last().map_or(0, |(t, _)| *t);
                 events.push((last_tick, SmfEventKind::EndOfTrack));
                 out_tracks.push(events);
