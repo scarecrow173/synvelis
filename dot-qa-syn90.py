@@ -86,7 +86,7 @@ def run():
             if p.returncode!=0: raise RuntimeError("probe failed: "+str(args[0]))
             return out
         sslctx=ssl.create_default_context(cafile=str(root/"ca.pem"))
-        def http(method,path,headers):
+        def request(method,path,headers):
             c=http.client.HTTPSConnection("127.0.0.1",port,context=sslctx,timeout=5)
             try:
                 c.request(method,path,headers=headers); r=c.getresponse()
@@ -101,14 +101,14 @@ def run():
             for _ in range(50):
                 if server.poll() is not None: raise RuntimeError("loopback WebDAV server exited")
                 try:
-                    if http("GET",path,{})[0]==401: break
+                    if request("GET",path,{})[0]==401: break
                 except OSError: pass
                 time.sleep(.2)
             else: raise RuntimeError("server never returned unauthenticated 401")
-            status,etag,body=http("GET",path,{"Authorization":auth})
+            status,etag,body=request("GET",path,{"Authorization":auth})
             assert status==200 and etag and etag.startswith('"') and etag.endswith('"') and body==sample.read_bytes()
-            assert http("GET",path,{"Authorization":auth,"If-Match":'"other-version"'})[0]==412
-            sr,_,prefix=http("GET",path,{"Authorization":auth,"If-Match":etag,"Range":"bytes=0-15"})
+            assert request("GET",path,{"Authorization":auth,"If-Match":'"other-version"'})[0]==412
+            sr,_,prefix=request("GET",path,{"Authorization":auth,"If-Match":etag,"Range":"bytes=0-15"})
             assert sr==206 and prefix==body[:16]
             print("Real TLS WebDAV preflight: 401, strong ETag, wrong If-Match 412, pinned Range 206",flush=True)
             probe("credential-check",missing,"credential-missing")
