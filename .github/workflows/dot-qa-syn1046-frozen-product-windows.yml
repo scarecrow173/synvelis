@@ -20,11 +20,11 @@ jobs:
       - name: Checkout exact product
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: f5785a404d85d06d15006aac28fcb3d44e9878e3
+          ref: ae5f253c013efe9e0e6464b0ed4d9734f2415aa4
           persist-credentials: false
       - name: Verify exact product SHA
         shell: bash
-        run: test "$(git rev-parse HEAD)" = f5785a404d85d06d15006aac28fcb3d44e9878e3
+        run: test "$(git rev-parse HEAD)" = ae5f253c013efe9e0e6464b0ed4d9734f2415aa4
       - name: Setup pinned tools
         uses: scarecrow173/actions/actions/setup-ci-toolchain@d6d1f54d19dac43678409b2626738dc922953ee1
         with:
