@@ -748,6 +748,9 @@ fn legacy_view_ids_stay_ui_only() {
 }
 
 #[cfg(feature = "gpui-test")]
+#[path = "dock_ops/composite.rs"]
+mod composite;
+#[cfg(feature = "gpui-test")]
 #[path = "dock_ops/mounted.rs"]
 mod mounted;
 

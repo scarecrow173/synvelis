@@ -1004,38 +1004,7 @@ impl ControlsUi {
         }
         v.attached = false;
         v.window = None;
-        // Every gesture the view owns is contractually cancelled under
-        // the dying epoch — not only the binding-marked one. Each gets
-        // a tracked cancel command + accepted receipt so a late
-        // receipt lands stale and the cancel is visible evidence.
-        let owned: Vec<(GestureId, LogicalTarget)> = self
-            .gestures
-            .iter()
-            .filter(|(_, owner)| owner.view == view)
-            .map(|(gesture_id, owner)| (gesture_id.clone(), owner.target.clone()))
-            .collect();
-        for (gesture_id, target) in owned {
-            let command_id = format!("detach-cancel:{gesture_id}");
-            let clock = self.clock_ms;
-            let mint_rev = self
-                .revisions
-                .get(Self::rev_key(&target))
-                .copied()
-                .unwrap_or(0);
-            if let Some(binding) = self.bindings.get_mut(&(view.to_owned(), target.clone())) {
-                binding.track(command_id.clone(), IntentKind::Cancel, clock, mint_rev);
-            }
-            self.cancel_gesture(session, &gesture_id, reason);
-            self.emit_receipt(
-                view,
-                &target,
-                command_id,
-                ReceiptStatus::Accepted,
-                None,
-                Some(format!("cancelled on detach: {}", reason.as_str())),
-            );
-            self.diagnostics.cancelled_on_detach += 1;
-        }
+        self.cancel_owned_view_gestures(session, view, reason, true);
         // Detach every binding: the generation bump kills late
         // commands/receipts/projections, and in-flight command state
         // clears per the upstream link contract — a remount re-minting
@@ -1055,6 +1024,59 @@ impl ControlsUi {
                 binding.tracked.clear();
                 binding.tracked_order.clear();
                 binding.head = None;
+            }
+        }
+    }
+
+    /// Retire the gestures of a hidden ordinary Dock tab without
+    /// detaching its logical view or changing its subscription generation.
+    /// The same cancellation reducer as actual detach discards previews,
+    /// never commits them or adds history.
+    pub fn cancel_hidden_view_gestures(&mut self, session: &mut ProjectSession, view: &str) {
+        self.cancel_owned_view_gestures(session, view, &GestureCancelReason::LostFocus, false);
+    }
+
+    fn cancel_owned_view_gestures(
+        &mut self,
+        session: &mut ProjectSession,
+        view: &str,
+        reason: &GestureCancelReason,
+        detaching: bool,
+    ) {
+        // Resolve all owned gestures, not just the binding's head.
+        let owned: Vec<(GestureId, LogicalTarget)> = self
+            .gestures
+            .iter()
+            .filter(|(_, owner)| owner.view == view)
+            .map(|(gesture_id, owner)| (gesture_id.clone(), owner.target.clone()))
+            .collect();
+        for (gesture_id, target) in owned {
+            let context = if detaching {
+                "detach"
+            } else {
+                "hidden-dock-tab"
+            };
+            let command_id = format!("{context}-cancel:{gesture_id}");
+            let clock = self.clock_ms;
+            let mint_rev = self
+                .revisions
+                .get(Self::rev_key(&target))
+                .copied()
+                .unwrap_or(0);
+            if let Some(binding) = self.bindings.get_mut(&(view.to_owned(), target.clone())) {
+                binding.track(command_id.clone(), IntentKind::Cancel, clock, mint_rev);
+            }
+            self.cancel_gesture(session, &gesture_id, reason);
+            self.emit_receipt(
+                view,
+                &target,
+                command_id,
+                ReceiptStatus::Accepted,
+                None,
+                Some(format!("cancelled on {context}: {}", reason.as_str())),
+            );
+            if detaching {
+                self.diagnostics.cancelled_on_detach += 1;
             }
         }
     }
