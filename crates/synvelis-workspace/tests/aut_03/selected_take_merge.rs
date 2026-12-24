@@ -786,7 +786,9 @@ fn multi_span_comp_fixture() -> (
             touch_span(&mut ws, written, first, last, x, y);
         }
         assert!(advance(&mut ws, 8).wrapped);
-        ws.session_mut().control_retain_automation_take(*id).unwrap();
+        ws.session_mut()
+            .control_retain_automation_take(*id)
+            .unwrap();
     }
     // Two point-only deliveries cannot establish complete gesture intervals.
     ids[4] = open_recording(&mut ws, target, lane, AutomationMode::Touch);
