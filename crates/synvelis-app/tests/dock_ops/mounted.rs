@@ -250,11 +250,31 @@ fn mounted_detach_button_uses_live_typed_origin_and_same_saga() {
     }
     // Invoke the drawn component via the production binding, not a
     // fixture which directly issues the lower-level dock op.
+    let prior_intents = gui.observer().intents().len();
     gui.observer()
-        .invoke(source, &"screen2.dock.detach".into())
+        .try_invoke(source, &"screen2.dock.detach".into())
         .unwrap();
-    settle(&mut gui, &product);
-    settle(&mut gui, &product);
+    // The first driver turn delivers the button Action; subsequent
+    // turns create/Ready the target and apply the commit's queued
+    // root updates. This differs from a direct IPC injected into the
+    // shell before the first turn. Wait on the actual observable
+    // mounted projection, not a sleep or an inferred model result.
+    for _ in 0..6 {
+        settle(&mut gui, &product);
+        if has(&gui, source, "workspace.vacated") {
+            break;
+        }
+    }
+    let emitted = gui.observer().intents();
+    let detach: Vec<_> = emitted[prior_intents..]
+        .iter()
+        .filter(|intent| {
+            intent.op == "rvf.ui.command.v1"
+                && intent.params["intent"]["target"] == "synvelis.window.dock"
+        })
+        .collect();
+    assert_eq!(detach.len(), 1);
+    assert_eq!(detach[0].params["intent"]["origin_view"], "view-2");
     let destination = assert_deck_moved(&gui, &product, main, source);
     assert!(has(&gui, destination, "screen2.dock.detach"));
     assert!(!has(&gui, source, "screen2.dock.detach"));
