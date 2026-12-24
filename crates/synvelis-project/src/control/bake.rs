@@ -21,8 +21,12 @@ pub const MAX_BAKE_PREVIEW_POINTS: usize = 65_536;
 /// One preview of a macro, step sequence, square LFO or authored `RandomHoldV1` assignment.
 ///
 /// Frames are relative to the project's media-time zero at the requested rate.
-/// The scope is internal, continuous, project-musical targets. The named
-/// assignment must be the only enabled assignment on the target; its current
+/// Authored preview supports internal, continuous project-musical,
+/// clip-local and note-local targets. A local window must be wholly inside
+/// the owner's musical domain; all returned frame and beat coordinates
+/// remain project-relative. Beat-based sources use the owner's local beat,
+/// while absolute-time sources retain their authored project-time grid.
+/// The named assignment must be the only enabled assignment on the target; its current
 /// Reference (base or automation) is read as-is, with no live gesture override.
 /// Authored previews may also use a project-owned depth driver with no
 /// automation and only direct project Macro inputs. Its ordinary resolved,
@@ -142,7 +146,7 @@ pub enum BakePreviewError {
     },
     /// Cancellation was observed before the complete preview was returned.
     Cancelled,
-    /// The target is not a continuous project-musical internal parameter.
+    /// The target has an unsupported scope, value kind or external capability.
     UnsupportedTarget,
     /// Not the sole enabled assignment, or its depth driver is unsupported.
     UnsupportedAssignment,
@@ -223,7 +227,7 @@ impl BakePreviewIntent {
     }
 
     /// Auditions a proposed fixed random signal *instead of* the existing
-    /// Macro/StepSeq signal, using the authored assignment transform, depth,
+    /// project-musical Macro/StepSeq signal, using the authored assignment transform, depth,
     /// reference and clamp. Uses absolute project frames, never rounded beats.
     /// Does not install a generator, write automation or change history.
     ///
@@ -304,7 +308,7 @@ impl BakePreviewIntent {
             if law.is_none()
                 && !exact_stepped_sample_matches(
                     source,
-                    beat,
+                    BeatPoint::from_beat(evaluation.position),
                     evaluation
                         .contributions
                         .first()
@@ -349,8 +353,9 @@ impl BakePreviewIntent {
             .get(&self.target)
             .ok_or_else(|| Error::NotFound(format!("param {}", self.target)))?;
         if target.kind != ValueKind::Continuous
-            || target.time_scope != AutomationTimeScope::ProjectMusical
             || target.capability.is_some()
+            || target.time_scope == AutomationTimeScope::ProjectAbsolute
+            || (audition && target.time_scope != AutomationTimeScope::ProjectMusical)
         {
             return Err(BakePreviewError::UnsupportedTarget);
         }
@@ -432,7 +437,7 @@ fn check_cancelled(cancelled: &mut impl FnMut() -> bool) -> Result<(), BakePrevi
     }
 }
 
-// Verify discontinuous signals against the exact project beat without
+// Verify discontinuous signals against the exact scope-resolved beat without
 // substituting new values into the control evaluator or inventing interpolation.
 fn exact_stepped_sample_matches(source: &SourceKind, beat: BeatPoint, actual: Option<f64>) -> bool {
     let expected = match source {
