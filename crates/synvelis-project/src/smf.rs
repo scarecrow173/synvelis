@@ -143,10 +143,19 @@ pub enum SmfEventKind {
         numerator: u8,
         /// Log2 of the beat unit denominator (raw SMF byte).
         denominator: u8,
-        /// 32nd notes per quarter note.
-        thirtyseconds: u8,
-        /// MIDI clocks per metronome click.
+        /// MIDI clocks per metronome click (SMF payload byte 3).
+        ///
+        /// The legacy snapshot wire key is `thirtyseconds`: preserve
+        /// its value and declaration order for existing JSON and SMF
+        /// provenance fingerprints (Synvelis #1444).
+        #[serde(rename = "thirtyseconds")]
         clocks: u8,
+        /// 32nd notes per MIDI quarter note (SMF payload byte 4).
+        ///
+        /// The legacy snapshot wire key is `clocks`. The Rust field
+        /// names and SMF payload use their standard meanings.
+        #[serde(rename = "clocks")]
+        thirtyseconds: u8,
     },
     /// Track name meta event (raw bytes — not necessarily UTF-8).
     TrackName {
@@ -1096,8 +1105,8 @@ fn decode_meta_event(data: &[u8], pos: &mut usize) -> Result<SmfEventKind, SmfEr
         0x58 if len == 4 => SmfEventKind::TimeSignature {
             numerator: payload[0],
             denominator: payload[1],
-            thirtyseconds: payload[2],
-            clocks: payload[3],
+            clocks: payload[2],
+            thirtyseconds: payload[3],
         },
         0x03 => SmfEventKind::TrackName {
             bytes: payload.to_vec(),
@@ -1783,8 +1792,8 @@ fn encode_event(out: &mut Vec<u8>, kind: &SmfEventKind) -> Result<(), SmfError> 
                 0x04,
                 *numerator,
                 *denominator,
-                *thirtyseconds,
                 *clocks,
+                *thirtyseconds,
             ]);
         }
         SmfEventKind::TrackName { bytes } => {
