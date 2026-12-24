@@ -942,9 +942,29 @@ mod tests {
             let changed_hash = seal_hash(&mut sealed, &cancel).unwrap();
             assert_eq!(changed_hash.0, certified.byte_len);
             assert_ne!(changed_hash.1, certified.wav_sha256);
-            assert!(check_freeze_snapshot(changed.clone(), &facts, &expected).is_err());
+            let changed_facts = FreezeWavFacts {
+                sample_rate: rate.get(),
+                channels: 1,
+                frames: 4,
+                byte_len: changed_hash.0,
+                wav_sha256: changed_hash.1,
+                pcm_sha256: certified.pcm_sha256,
+            };
+            assert!(
+                verify_freeze_wav(changed.clone(), changed_facts, Some(&expected), &cancel)
+                    .is_err()
+            );
             let changed_expected = vec![vec![0.5_f32, -0.5, 0.75, 0.125]];
-            check_freeze_snapshot(changed, &facts, &changed_expected).unwrap();
+            verify_freeze_wav(
+                changed,
+                FreezeWavFacts {
+                    pcm_sha256: pcm_digest(&facts, &changed_expected, &cancel).unwrap(),
+                    ..changed_facts
+                },
+                Some(&changed_expected),
+                &cancel,
+            )
+            .unwrap();
             assert!(matches!(
                 confirm_stage(&mut sealed, &certified, &cancel),
                 Err(FreezeStageError::Integrity)
