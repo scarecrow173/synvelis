@@ -166,6 +166,162 @@ fn fake_capture_stamp_fallback_records_verified_pcm() {
     assert_complete_normal(&rig, &report, &[ChannelMap::mono(0)], SEED, 5000);
 }
 
+fn handover_rig(name: &str, anchor_available: bool) -> (DeviceRig, Project) {
+    let root = tmp_dir(name);
+    let (p, lanes, epoch) = project_with_lanes(1);
+    let plan = plan_for(&p, &lanes, &[2], epoch, 200);
+    let device = FakeInputDevice::new(2, ClockDomainId::SAMPLE_CLOCK);
+    device.set_now_value(if anchor_available { 1_000_000_000 } else { -1 });
+    let spec = InputStreamSpec {
+        config: input_config(2),
+        clock_epoch: epoch,
+        max_block_frames: plan.max_block_frames,
+        callback_queue: 16,
+        taps: vec![tap(
+            &plan,
+            0,
+            ChannelMap::stereo(1, 0),
+            ArmState::On,
+            MonitorState::Off,
+        )],
+    };
+    let mut rig = DeviceRig::open_one(&root, session_id(1), plan, &device, &spec);
+    {
+        let mut stream = rig.streams[0].lock().unwrap();
+        stream.set_report_capture(true);
+        // A position-bearing callback must not seed the stamp from this
+        // unrelated timestamp, including when the adapter has no anchor.
+        stream.set_stamp_fixed_ticks(Some(1));
+    }
+    // Deliberately vary block length. Writer has 1,500 verified native frames
+    // before any valid stamp is observed.
+    rig.drive(500, 500);
+    rig.drive(300, 300);
+    rig.drive(700, 700);
+    assert!(!rig.session.fault().is_faulted());
+    (rig, p)
+}
+
+fn set_handover_stamp(rig: &DeviceRig, offset_frames: i64) {
+    // 48 kHz frame offset expressed in nanoseconds, rounded by existing
+    // map_stamp_to_frame's nearest-frame contract (error < 1 ns).
+    let ticks = 1_000_000_000 + offset_frames * 1_000_000_000 / 48_000;
+    let mut stream = rig.streams[0].lock().unwrap();
+    stream.set_report_position(false);
+    stream.set_stamp_fixed_ticks(None);
+    stream.set_stamp_epoch_ticks(u64::try_from(ticks).unwrap());
+}
+
+#[test]
+fn fake_position_to_first_stamp_preserves_exact_stereo_writer_pcm_within_tolerance() {
+    for offset in [-256_i64, -1, 0, 1, 256] {
+        let (mut rig, _) = handover_rig(&format!("stamp-handover-{offset}"), true);
+        set_handover_stamp(&rig, offset);
+        rig.drive(500, 500);
+        assert!(
+            !rig.session.fault().is_faulted(),
+            "first stamp offset {offset}"
+        );
+        // Returning to the aligned stamp also exercises the existing
+        // inclusive per-delta boundary (±256).
+        set_handover_stamp(&rig, 0);
+        rig.drive(300, 300);
+        assert!(
+            !rig.session.fault().is_faulted(),
+            "second stamp offset {offset}"
+        );
+        {
+            let mut stream = rig.streams[0].lock().unwrap();
+            stream.set_report_position(true);
+            stream.set_stamp_fixed_ticks(Some(1));
+        }
+        rig.drive(700, 700);
+        set_handover_stamp(&rig, 0);
+        rig.drive(2000, 500);
+        assert!(
+            !rig.session.fault().is_faulted(),
+            "round trip offset {offset}"
+        );
+        let report = rig.finish();
+        // Real StreamWriter media/journal and full sample oracle, including
+        // both reversed input channels, not just a simulated placement result.
+        assert_complete_normal(&rig, &report, &[ChannelMap::stereo(1, 0)], SEED, 5000);
+    }
+}
+
+#[test]
+fn fake_position_to_first_stamp_refuses_misalignment_or_missing_evidence_and_preserves_prefix() {
+    for (name, offset, gap, anchor_available, domain_changed, expected_fault) in [
+        (
+            "stamp-handover-late",
+            257,
+            0,
+            true,
+            false,
+            FAULT_INPUT_DISCONTINUITY,
+        ),
+        (
+            "stamp-handover-early",
+            -257,
+            0,
+            true,
+            false,
+            FAULT_INPUT_DISCONTINUITY,
+        ),
+        (
+            "stamp-handover-gap",
+            0,
+            777,
+            true,
+            false,
+            FAULT_INPUT_DISCONTINUITY,
+        ),
+        (
+            "stamp-handover-no-anchor",
+            0,
+            0,
+            false,
+            false,
+            FAULT_INPUT_DISCONTINUITY,
+        ),
+        (
+            "stamp-handover-domain",
+            0,
+            0,
+            true,
+            true,
+            FAULT_EPOCH_DISCONTINUITY,
+        ),
+    ] {
+        let (mut rig, project) = handover_rig(name, anchor_available);
+        set_handover_stamp(&rig, offset);
+        {
+            let mut stream = rig.streams[0].lock().unwrap();
+            stream.jump_to(1500 + gap);
+            if domain_changed {
+                stream.set_cb_domain(ClockDomainId::MONOTONIC);
+            }
+        }
+        rig.drive(500, 500);
+        assert_eq!(
+            rig.session.fault().bits() & expected_fault,
+            expected_fault,
+            "{name}"
+        );
+        // Later good data does not revive the stream or fabricate a continuous recording.
+        rig.drive(500, 500);
+        let report = rig.finish();
+        assert_eq!(report.refs.len(), 1);
+        let cap = assert_fail_stop_prefix(&rig, 0, &[1, 0], SEED);
+        assert_eq!(span_frame_total(&all_journal_spans(&cap)), 1500);
+        let (payload, recoverable) =
+            build_payload(&project, &rig.area, session_id(1), &mut || 0).unwrap();
+        assert_eq!(recoverable.len(), 1);
+        assert!(payload.streams.is_empty());
+        assert!(payload.passes.is_empty());
+    }
+}
+
 #[test]
 fn fake_two_track_one_stream_binds_channels_to_separate_streams() {
     // 1 stereo device を 2 mono tap が共有し、track ごとに別

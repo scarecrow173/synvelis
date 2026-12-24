@@ -674,12 +674,12 @@ const STAMP_ABS_TOLERANCE_FRAMES: u64 = 16_384;
 /// 行わない（timestamp jitter で非連続になるため — 実機実測済み）。
 #[derive(Default)]
 struct StampState {
-    /// seed 済みか（初回 stamp callback で `map_stamp_to_frame` の
-    /// 結果を初期位置として一度だけ較正する）。
+    /// Whether the first trusted capture stamp has been calibrated.
+    /// Exact positions do not seed the stamp history.
     seeded: bool,
-    /// 次の callback に期待される先頭 device input frame
-    /// （前 block の `first_input_frame + frames`）。
-    next_first_frame: u64,
+    /// Next exact position after any successfully placed block, including
+    /// position-only blocks received before the first trusted stamp.
+    next_first_frame: Option<u64>,
     /// 直前 callback の stamp tick（逆行検出用）。
     prev_stamp_ticks: u64,
     /// Last trusted stamp to next block start, including frame-position blocks.
@@ -692,8 +692,9 @@ struct StampState {
 /// counter を供給する将来経路）。stamp 経路では:
 ///
 /// 1. `capture_stamp()` → `map_stamp_to_frame` で domain/base/epoch
-///    を検証しつつ初回 seed を較正（配置値としては jitter を含む
-///    ため以後は使わない）。
+///    を検証しつつ初回 seed を較正。既に exact position があれば、
+///    同じ anchor 上の写像が既存 delta 許容内の場合にのみ時刻経路へ
+///    引き継ぎ、配置は既知の累積位置を維持する。
 /// 2. 以後は `next_first_frame`（累積 count）を配置に使い、stamp の
 ///    逆行・per-callback 進行乖離・累積乖離を `FAULT_*` へ写像する。
 ///
@@ -706,6 +707,7 @@ fn resolve_first_frame(
     state: &mut StampState,
 ) -> Result<u64, u32> {
     if let Some(position) = info.frame_position {
+        let next = position.checked_add(frames).ok_or(FAULT_ARITHMETIC)?;
         if state.seeded {
             // Position wins; its accompanying timestamp is not needed or trusted.
             // Keep the elapsed native frames for the next stamp-only callback.
@@ -713,8 +715,8 @@ fn resolve_first_frame(
                 .frames_since_stamp
                 .checked_add(frames)
                 .ok_or(FAULT_ARITHMETIC)?;
-            state.next_first_frame = position.checked_add(frames).ok_or(FAULT_ARITHMETIC)?;
         }
+        state.next_first_frame = Some(next);
         return Ok(position);
     }
     let Some(placement) = placement else {
@@ -736,11 +738,26 @@ fn resolve_first_frame(
     let mapped_frame = mapped.frame.frame();
 
     if !state.seeded {
+        // First trusted stamp after exact positions: their accumulated device
+        // frame coordinate is the authority. A timestamp is only an alignment
+        // check, not a new placement. Use the existing per-step tolerance,
+        // not the much wider accumulated-drift limit or a guessed offset.
+        // As for stamp-only capture, gaps below that tolerance are not
+        // distinguishable from jitter with timestamp evidence alone.
+        let first = if let Some(expected) = state.next_first_frame {
+            if mapped_frame.abs_diff(expected) > STAMP_DELTA_TOLERANCE_FRAMES {
+                return Err(FAULT_INPUT_DISCONTINUITY);
+            }
+            expected
+        } else {
+            mapped_frame
+        };
+        let next = first.checked_add(frames).ok_or(FAULT_ARITHMETIC)?;
         state.seeded = true;
-        state.next_first_frame = mapped_frame.checked_add(frames).ok_or(FAULT_ARITHMETIC)?;
+        state.next_first_frame = Some(next);
         state.prev_stamp_ticks = stamp.ticks;
         state.frames_since_stamp = frames;
-        return Ok(mapped_frame);
+        return Ok(first);
     }
 
     // stamp の逆行は capture 時刻の物理的不可逆性に反する。
@@ -758,12 +775,12 @@ fn resolve_first_frame(
     }
     // 累積乖離（anchor からの絶対ドリフト）。配置は累積 count の
     // まま — jitter 範囲内の絶対差は許容する。
-    if mapped_frame.abs_diff(state.next_first_frame) > STAMP_ABS_TOLERANCE_FRAMES {
+    let first = state.next_first_frame.ok_or(FAULT_CONTRACT)?;
+    if mapped_frame.abs_diff(first) > STAMP_ABS_TOLERANCE_FRAMES {
         return Err(FAULT_INPUT_DISCONTINUITY);
     }
 
-    let first = state.next_first_frame;
-    state.next_first_frame = first.checked_add(frames).ok_or(FAULT_ARITHMETIC)?;
+    state.next_first_frame = Some(first.checked_add(frames).ok_or(FAULT_ARITHMETIC)?);
     state.prev_stamp_ticks = stamp.ticks;
     state.frames_since_stamp = frames;
     Ok(first)
@@ -1168,7 +1185,8 @@ mod tests {
             &mut state,
         );
         assert_eq!(got, Ok(500));
-        assert!(!state.seeded, "position 経路は stamp 状態を更新しない");
+        assert!(!state.seeded, "position must not trust the optional stamp");
+        assert_eq!(state.next_first_frame, Some(1000));
     }
 
     #[test]
