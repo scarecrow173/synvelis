@@ -652,6 +652,26 @@ pub struct HeadlessDriver {
     param_observations: BTreeMap<ParameterTargetId, ParamValueObservation>,
 }
 
+// Pre-staging refusals must not consume attachments or disturb the last graph.
+fn admit_activation(lowered: &Lowered, attached: &[AttachedNode]) -> Result<(), ActivateError> {
+    for skip in &lowered.skipped {
+        if let crate::lowering::SkippedPlayback::FrozenUnavailable { track, reason, .. } = skip {
+            return Err(ActivateError::FrozenUnavailable {
+                track: *track,
+                reason: *reason,
+            });
+        }
+    }
+    let mut slots: std::collections::BTreeSet<NodeId> =
+        lowered.inserts.iter().map(|i| i.node_id).collect();
+    for node in attached {
+        if !slots.remove(&node.dispatch.node()) {
+            return Err(ActivateError::UnmatchedAttached(node.dispatch.node()));
+        }
+    }
+    Ok(())
+}
+
 impl HeadlessDriver {
     /// Creates an empty driver over `engine` geometry.
     #[must_use]
@@ -739,27 +759,12 @@ impl HeadlessDriver {
         prepared: Vec<PreparedClip>,
         attached: Vec<AttachedNode>,
     ) -> Result<u64, ActivateError> {
-        for skip in &lowered.skipped {
-            if let crate::lowering::SkippedPlayback::FrozenUnavailable { track, reason, .. } = skip
-            {
-                return Err(ActivateError::FrozenUnavailable {
-                    track: *track,
-                    reason: *reason,
-                });
-            }
-        }
-        let mut slots: std::collections::BTreeSet<NodeId> =
-            lowered.inserts.iter().map(|i| i.node_id).collect();
-        for node in &attached {
-            if !slots.remove(&node.dispatch.node()) {
-                return Err(ActivateError::UnmatchedAttached(node.dispatch.node()));
-            }
-        }
+        admit_activation(lowered, &attached)?;
         let mut pending: BTreeMap<NodeId, Box<dyn GraphProcessor>> = BTreeMap::new();
         let mut attached_dispatch = Vec::with_capacity(attached.len());
         for node in attached {
             let node_id = node.dispatch.node();
-            // `slots.remove` above already proved id uniqueness.
+            // Pre-staging admission already proved ID uniqueness.
             pending.insert(node_id, Box::new(node.node));
             // TIM-03: open the boundary session (when declared) and
             // stage the transport anchor *before* `prepare` — a

@@ -110,9 +110,7 @@ fn completed(outcome: ExportOutcome) -> Box<ExportReceipt> {
     }
 }
 
-#[test]
-#[allow(clippy::too_many_lines)] // One end-to-end lifecycle, with non-destructive refusals.
-fn freeze_adopts_verified_media_and_rejects_missing_original_restoration_without_edit() {
+fn selected_bundle(label: &str) -> (Scratch, PathBuf, SynvelisApp) {
     let root = Scratch(synvelis_test_support::test_tmp_dir().join(format!(
         "synvelis-verified-track-freeze-{}-{}",
         std::process::id(),
@@ -124,17 +122,23 @@ fn freeze_adopts_verified_media_and_rejects_missing_original_restoration_without
         "test",
         "headless".into(),
     ));
-    app.project_new(bundle.to_str().unwrap(), Some("freeze original"))
+    app.project_new(bundle.to_str().unwrap(), Some(label))
         .unwrap();
 
-    let media = bundle.join("media");
-    let bytes = wav_pcm16(2, 48_000, 32);
-    let digest = ContentDigest::sha256(&bytes).to_string();
+    (root, bundle, app)
+}
+
+fn register_fixture_source(
+    app: &mut SynvelisApp,
+    media: &std::path::Path,
+    bytes: &[u8],
+) -> (PathBuf, synvelis_project::SourceId) {
+    let digest = ContentDigest::sha256(bytes).to_string();
     let original = media
         .join("blobs/sha256")
         .join(digest.strip_prefix("sha256:").unwrap());
     fs::create_dir_all(original.parent().unwrap()).unwrap();
-    fs::write(&original, &bytes).unwrap();
+    fs::write(&original, bytes).unwrap();
     let session = app.workspace_mut().session_mut();
     op(
         session,
@@ -158,12 +162,19 @@ fn freeze_adopts_verified_media_and_rejects_missing_original_restoration_without
             state: SourceState::Verified,
         },
     );
-    op(
-        session,
-        ProjectOp::AddTrack {
-            name: "source".into(),
-        },
-    );
+    (original, source)
+}
+
+fn plain_track(
+    session: &mut ProjectSession,
+    name: &str,
+    source: synvelis_project::SourceId,
+) -> (
+    synvelis_project::TrackId,
+    synvelis_project::ClipId,
+    synvelis_project::ParameterTargetId,
+) {
+    op(session, ProjectOp::AddTrack { name: name.into() });
     let track = *session.project().tracks.keys().next_back().unwrap();
     if session.project().routing.strip_of_track(track).is_none() {
         op(session, ProjectOp::AddTrackStrip { track_id: track });
@@ -201,6 +212,17 @@ fn freeze_adopts_verified_media_and_rejects_missing_original_restoration_without
         })
         .unwrap()
         .id;
+    (track, clip, fader)
+}
+
+#[test]
+#[allow(clippy::too_many_lines)] // One end-to-end lifecycle, with non-destructive refusals.
+fn freeze_adopts_verified_media_and_rejects_missing_original_restoration_without_edit() {
+    let (root, bundle, mut app) = selected_bundle("freeze original");
+    let media = bundle.join("media");
+    let bytes = wav_pcm16(2, 48_000, 32);
+    let (original, source) = register_fixture_source(&mut app, &media, &bytes);
+    let (track, clip, fader) = plain_track(app.workspace_mut().session_mut(), "source", source);
     // Establish the unfrozen product's actual graph signal independently
     // of any freeze output. The existing fixture has nonzero samples in
     // both channels; the subsequent same cut must apply the fader once.
@@ -315,6 +337,28 @@ fn freeze_adopts_verified_media_and_rejects_missing_original_restoration_without
     assert_eq!(fs::read(&derived).unwrap(), artifact);
     assert!(session.redo().unwrap());
     assert_eq!(session.project().frozen_tracks[&track], binding);
+    // NotFound is the one admissible failure for an original. Neither
+    // mismatched bytes at the same path nor an absent derived blob qualify.
+    let mut wrong_original = bytes.clone();
+    *wrong_original.last_mut().unwrap() ^= 1;
+    fs::write(&original, &wrong_original).unwrap();
+    assert!(matches!(
+        prepare_frozen_playback(session.project(), &binding, &media, &job.cancel),
+        Err(synvelis_player::error::ResolveError::HashMismatch { .. })
+    ));
+    fs::write(&original, &bytes).unwrap();
+    fs::remove_file(&derived).unwrap();
+    assert!(matches!(
+        prepare_frozen_playback(session.project(), &binding, &media, &job.cancel),
+        Err(synvelis_player::error::ResolveError::MissingMedia { .. })
+    ));
+    let refuse = root.0.join("missing-derived.wav");
+    assert!(matches!(
+        export_master(session, &media, refuse.clone(), None),
+        ExportOutcome::Failed { .. }
+    ));
+    assert!(!refuse.exists());
+    fs::write(&derived, &artifact).unwrap();
     fs::remove_file(&original).unwrap();
     let verified =
         prepare_frozen_playback(session.project(), &binding, &media, &job.cancel).unwrap();
@@ -436,6 +480,17 @@ fn freeze_adopts_verified_media_and_rejects_missing_original_restoration_without
     ));
     assert!(reopened.verified.pcm_checked);
     assert_eq!(reopened.frozen_sources[0].missing_originals, [source]);
+    let last_good_engine = engine(media.clone());
+    app.attach_routing_engine(last_good_engine.clone());
+    op(
+        app.workspace_mut().session_mut(),
+        ProjectOp::SetProjectName {
+            name: "verified after reload".into(),
+        },
+    );
+    assert!(last_good_engine.last_prepare_error().is_none());
+    last_good_engine.run(1, PumpPolicy::Every(1)).unwrap();
+    let session = app.workspace().session();
     fs::write(&original, &bytes).unwrap();
     let mut corrupt = artifact.clone();
     *corrupt.last_mut().unwrap() ^= 1;
@@ -447,6 +502,23 @@ fn freeze_adopts_verified_media_and_rejects_missing_original_restoration_without
         ExportOutcome::Failed { .. }
     ));
     assert_eq!(fs::read(&output).unwrap(), existing);
+    // A failed rebuild must leave the old accepted graph keyed to its own
+    // revision. Corruption must not be reported as a new active generation.
+    let last_good = last_good_engine.source_map().unwrap();
+    let last_receipt = last_good_engine.receipt().unwrap();
+    op(
+        app.workspace_mut().session_mut(),
+        ProjectOp::SetProjectName {
+            name: "keep last good".into(),
+        },
+    );
+    assert!(last_good_engine.last_prepare_error().is_some());
+    assert_eq!(last_good_engine.source_map().unwrap(), last_good);
+    assert_eq!(last_good_engine.receipt().unwrap(), last_receipt);
+    assert_ne!(
+        last_good.project_revision,
+        app.workspace().session().revision()
+    );
     let unavailable = engine(media.clone());
     app.attach_routing_engine(unavailable.clone());
     op(
@@ -508,4 +580,114 @@ fn freeze_adopts_verified_media_and_rejects_missing_original_restoration_without
     job.cancel.cancel();
     assert!(app.freeze_track(track, ENGINE, &job).is_err());
     assert_eq!(app.workspace().session().project(), &project);
+}
+
+fn assert_two_track_mix(
+    receipt: &ExportReceipt,
+    expected: [PlaybackContentRef; 2],
+    frozen_count: usize,
+) {
+    assert!(receipt.verified.pcm_checked);
+    assert_eq!(receipt.frozen_sources.len(), frozen_count);
+    assert_eq!(receipt.source_map.playback_bindings.len(), expected.len());
+    for content in expected {
+        assert!(
+            receipt
+                .source_map
+                .playback_bindings
+                .iter()
+                .any(|entry| entry.content == content)
+        );
+    }
+}
+
+#[test]
+fn two_tracks_freeze_independently_share_verified_bytes_and_keep_the_other_mix() {
+    let (root, bundle, mut app) = selected_bundle("separate cuts");
+    let media = bundle.join("media");
+    let bytes = wav_pcm16(2, 48_000, 32);
+    let (original, source) = register_fixture_source(&mut app, &media, &bytes);
+    let session = app.workspace_mut().session_mut();
+    let (a, clip_a, fader_a) = plain_track(session, "first", source);
+    let (b, clip_b, fader_b) = plain_track(session, "second", source);
+    app.attach_routing_engine(engine(media.clone()));
+    let session = app.workspace_mut().session_mut();
+    for (target, value) in [(fader_a, 0.25), (fader_b, 0.5)] {
+        op(session, ProjectOp::SetParameterBase { target, value });
+    }
+    let oracle: Vec<Vec<f32>> = (0..2)
+        .map(|ch| (0..16).map(|f| fixture_sample_f32(ch, f) * 0.75).collect())
+        .collect();
+    let output = root.0.join("two-tracks.wav");
+    let job = ExportJob::new();
+    let first = app.freeze_track(a, ENGINE, &job).unwrap();
+    let session = app.workspace().session();
+    let one = completed(export_master(
+        session,
+        &media,
+        output.clone(),
+        Some(oracle.clone()),
+    ));
+    assert_two_track_mix(
+        &one,
+        [
+            PlaybackContentRef::FrozenTrack(a),
+            PlaybackContentRef::Clip(clip_b),
+        ],
+        1,
+    );
+    let second = app.freeze_track(b, ENGINE, &job).unwrap();
+    assert_ne!(first.source, second.source);
+    let session = app.workspace().session();
+    let artifact = session.project().frozen_tracks[&a].artifact_digest;
+    assert_eq!(
+        session.project().frozen_tracks[&b].artifact_digest,
+        artifact
+    );
+    let both = completed(export_master(
+        session,
+        &media,
+        output.clone(),
+        Some(oracle.clone()),
+    ));
+    assert_two_track_mix(
+        &both,
+        [
+            PlaybackContentRef::FrozenTrack(a),
+            PlaybackContentRef::FrozenTrack(b),
+        ],
+        2,
+    );
+    app.unfreeze_track(a, &job).unwrap();
+    let session = app.workspace_mut().session_mut();
+    assert!(session.undo().unwrap());
+    assert_eq!(session.project().frozen_tracks.len(), 2);
+    assert!(session.redo().unwrap());
+    assert_eq!(session.project().frozen_tracks.len(), 1);
+    let store = ImportStore::new(bundle.join("staging"), media.clone());
+    let snapshots = DirectoryBundleStore::create(&bundle).unwrap();
+    let gc = gc_orphans_scoped(&store, &bundle, &snapshots, session.controller_mut()).unwrap();
+    assert!(
+        gc.retained_blobs
+            .iter()
+            .any(|(id, _)| id == &artifact.to_string())
+    );
+    assert_eq!(fs::read(original).unwrap(), bytes);
+    app.project_save().unwrap();
+    app.project_reload().unwrap();
+    let session = app.workspace().session();
+    assert_eq!(
+        session.project().frozen_tracks[&b].artifact_digest,
+        artifact
+    );
+    assert!(!session.project().frozen_tracks.contains_key(&a));
+    let remaining = completed(export_master(session, &media, output, Some(oracle)));
+    assert_two_track_mix(
+        &remaining,
+        [
+            PlaybackContentRef::Clip(clip_a),
+            PlaybackContentRef::FrozenTrack(b),
+        ],
+        1,
+    );
 }
