@@ -241,3 +241,178 @@ fn gpui_library_ack_confirms_only_applied_spec_and_rejects_detached_generation()
 
     let _ = std::fs::remove_dir_all(lib_root.parent().unwrap());
 }
+
+struct MultiProduct {
+    shell: NativeShell,
+    mounts: Rc<RefCell<Vec<PendingMount>>>,
+}
+
+impl MultiProduct {
+    fn event(&mut self, event: DriverEvent, driver: &mut dyn WindowDriver) {
+        let ready_window = match &event {
+            DriverEvent::Windowed {
+                window,
+                event: WindowLifecycle::Ready,
+            } => Some(*window),
+            _ => None,
+        };
+        self.shell.handle(event, driver);
+        let mut mounts = self.mounts.borrow_mut();
+        let mut ready = Vec::new();
+        for (index, mount) in mounts.iter_mut().enumerate() {
+            if !mount.attached && Some(mount.window) == ready_window {
+                self.shell
+                    .attach_view(driver, mount.window, &mount.view_id, &mount.targets)
+                    .unwrap();
+                mount.attached = true;
+                ready.push(index);
+            }
+        }
+        self.shell
+            .refresh_library_mounts(&mut mounts, &ready, driver, |_, _| {
+                panic!("native Library refresh must stay pinned and acknowledged")
+            });
+    }
+}
+
+fn settle_multi(gui: &mut GpuiGuiTest, product: &Rc<RefCell<MultiProduct>>) {
+    for _ in 0..4 {
+        let app = Rc::clone(product);
+        gui.observer_mut().settle(move |event, driver| {
+            app.borrow_mut().event(event, driver);
+        });
+        product
+            .borrow_mut()
+            .event(DriverEvent::Tick, gui.observer_mut().driver_mut());
+    }
+}
+
+fn library_label(gui: &GpuiGuiTest, window: WindowId, key: &str) -> String {
+    let draw = gui.observer().drawn(window).expect("actual GPUI draw");
+    let plan = &draw
+        .components
+        .iter()
+        .find(|c| c.key.0 == key)
+        .unwrap()
+        .plan;
+    let DrawnPlan::Label { text } = plan else {
+        panic!("label expected for {key}");
+    };
+    text.clone()
+}
+
+#[test]
+fn gpui_library_button_opens_second_mounted_host_and_independent_provider() {
+    use super::{FakeProvider, Gate, PROVIDER_TAG_B, app_with_import_gate, entry, page};
+    let (mut app, dir) = app_with_import_gate(
+        "gpui-two-mounted-libraries",
+        Gate::new(),
+        vec![
+            FakeProvider::new(1, true, true, true).with_page(page(
+                vec![entry("a.wav", "loc-a", synvelis_library::EntryKind::Asset)],
+                synvelis_library::Coverage::Complete,
+                None,
+            )),
+            FakeProvider::new(2, true, true, true).with_page(page(
+                vec![entry("b.wav", "loc-b", synvelis_library::EntryKind::Asset)],
+                synvelis_library::Coverage::Complete,
+                None,
+            )),
+        ],
+    );
+    let view = open_view(&mut app);
+    let instance = instance_of(&view);
+    let initial: ViewSpec = serde_json::from_value(proj(&mut app, &view)["spec"].clone()).unwrap();
+    let state = app.main_screen_cell();
+    let vcs = app.vcs_screen_cell();
+    let automation = app.automation_screen_cell();
+    let host =
+        mount_library_view(&app.attach_epoch_allocator(), instance, initial.clone()).unwrap();
+    let (epoch, generation) = (host.attach_epoch(), host.generation());
+    let mut gui = GpuiGuiTest::new();
+    let first = gui
+        .observer_mut()
+        .driver_mut()
+        .create_mounted_window(&WindowSpec::default(), host)
+        .unwrap();
+    let mounts = Rc::new(RefCell::new(vec![PendingMount {
+        window: first,
+        view_id: view.clone(),
+        targets: Vec::new(),
+        spec_kind: MountSpec::Library(instance, Box::new(initial)),
+        attached: false,
+    }]));
+    let mut shell = NativeShell::new(app, Duration::from_millis(16)).unwrap();
+    shell.install_gpui_library_delivery(
+        gui.observer().driver().clone(),
+        [ViewMountPin::new(first, instance, epoch, generation)],
+    );
+    shell.install_runtime_mounts(Rc::clone(&mounts), state, vcs, automation);
+    let product = Rc::new(RefCell::new(MultiProduct { shell, mounts }));
+    settle_multi(&mut gui, &product);
+    gui.observer()
+        .invoke(first, &"library.window.open".into())
+        .unwrap();
+    settle_multi(&mut gui, &product);
+    let mounts = product.borrow().mounts.clone();
+    let (second, second_view) = {
+        let mounts = mounts.borrow();
+        assert_eq!(mounts.len(), 2);
+        let mount = mounts.iter().find(|m| m.window != first).unwrap();
+        assert!(mount.attached);
+        (mount.window, mount.view_id.clone())
+    };
+    assert_ne!(view, second_view);
+    assert_eq!(
+        product.borrow().shell.view_window(&second_view),
+        Some(second)
+    );
+    for (window, view, provider, locator) in [
+        (first, view.as_str(), PROVIDER_TAG, "loc-a"),
+        (second, second_view.as_str(), PROVIDER_TAG_B, "loc-b"),
+    ] {
+        for mut params in [
+            json!({"action":"provider.select","provider":provider}),
+            json!({"action":"browse.refresh"}),
+            json!({"action":"entry.select","locator":locator}),
+            json!({"action":"entry.pin","locator":locator}),
+        ] {
+            params["view_id"] = json!(view);
+            product.borrow_mut().event(
+                DriverEvent::Windowed {
+                    window,
+                    event: WindowLifecycle::Action(Intent::new(
+                        format!("{view}-{}", params["action"]),
+                        "syn.library.action",
+                        params,
+                    )),
+                },
+                gui.observer_mut().driver_mut(),
+            );
+            settle_multi(&mut gui, &product);
+        }
+    }
+    assert!(drawn_has(&gui, first, "a.wav"));
+    assert!(!drawn_has(&gui, first, "b.wav"));
+    assert!(drawn_has(&gui, second, "b.wav"));
+    assert!(!drawn_has(&gui, second, "a.wav"));
+    assert_eq!(
+        library_label(&gui, first, "library.detail.selected"),
+        "selected: loc-a"
+    );
+    assert_eq!(
+        library_label(&gui, second, "library.detail.selected"),
+        "selected: loc-b"
+    );
+    for window in [first, second] {
+        assert!(
+            library_label(&gui, window, "library.detail.pin").starts_with("pin: immutable-object")
+        );
+    }
+    gui.observer_mut().driver_mut().request_close(first);
+    settle_multi(&mut gui, &product);
+    assert_eq!(mounts.borrow().len(), 1);
+    assert_eq!(mounts.borrow()[0].window, second);
+    assert!(drawn_has(&gui, second, "b.wav"));
+    let _ = std::fs::remove_dir_all(dir);
+}

@@ -2656,6 +2656,12 @@ fn entries_table(model: &LibraryViewModel) -> ComponentSpec {
 pub fn library_spec(model: &LibraryViewModel, jobs: &[LibraryJobWire]) -> ViewSpec {
     let state = model.state();
     let mut children = vec![
+        button(
+            "library.window.open",
+            "Open another Library window",
+            "window.open",
+            serde_json::json!({}),
+        ),
         providers_panel(model),
         browse_panel(model),
         detail_panel(state),

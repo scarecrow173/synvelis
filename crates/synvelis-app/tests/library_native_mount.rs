@@ -2130,3 +2130,87 @@ fn two_windows_observe_same_job_and_cancel_cross_view() {
     gate.open();
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// An import is one project-owned job even if the dock window that
+/// submitted it disappears while publishing. Preview cancellation stays
+/// window-scoped; closing this origin must not cancel a committed import.
+#[test]
+fn project_import_survives_origin_window_close_with_one_receipt_and_job() {
+    let gate = Gate::new();
+    let (mut app, dir) = app_with_import_gate(
+        "project-job-origin-close",
+        gate.clone(),
+        vec![
+            FakeProvider::new(1, true, true, true)
+                .with_asset_bytes(b"one project-owned asset")
+                .with_page(page(
+                    vec![entry(
+                        "take.wav",
+                        "shared-locator",
+                        synvelis_library::EntryKind::Asset,
+                    )],
+                    synvelis_library::Coverage::Complete,
+                    None,
+                )),
+        ],
+    );
+    let a = open_view(&mut app);
+    let b = open_view(&mut app);
+    action(
+        &mut app,
+        &a,
+        json!({"action":"provider.select","provider":PROVIDER_TAG}),
+    );
+    action(&mut app, &a, json!({"action":"browse.refresh"}));
+    let ledger = shared_job_ledger(&app);
+    let (mut shell, mut driver) = shell_harness(app);
+    let wa = ready_window(&mut shell, &mut driver);
+    let wb = second_window(&mut shell, &mut driver);
+    shell.attach_view(&mut driver, wa, &a, &[]).unwrap();
+    shell.attach_view(&mut driver, wb, &b, &[]).unwrap();
+    let key = import_key(89);
+    let (ok, _) = dispatch_op(
+        &mut shell,
+        &mut driver,
+        wa,
+        "origin-import",
+        "syn.library.action",
+        json!({
+            "view_id":a,
+            "action":"import.submit",
+            "import_id":89,
+            "locator":"shared-locator",
+            "allow_full_object":true,
+        }),
+    );
+    assert!(ok);
+    let receipts = |window| {
+        driver
+            .events_for(window)
+            .iter()
+            .filter(|event| matches!(event, Event::Result { id, .. } if id == "origin-import"))
+            .count()
+    };
+    assert_eq!(receipts(wa), 1);
+    assert_eq!(receipts(wb), 0);
+    bounded_wait(
+        "project import entered publishing before origin closes",
+        || raw_job(&ledger, key.as_str()).filter(|j| j["stage"] == "materializing"),
+        || raw_job_timeout_diagnostic(&ledger, &key, "materializing"),
+    );
+    driver.destroy_window(wa).unwrap();
+    pump(&mut shell, &mut driver);
+    assert!(!driver.windows().contains(&wa));
+    assert_eq!(shell.view_window(&b), Some(wb));
+    assert!(shell.is_ready(wb));
+    gate.open();
+    let done = wait_job_on(&mut shell, &mut driver, wb, &ledger, &key);
+    assert_eq!(done["terminal"]["kind"], "committed-live", "{done}");
+    let jobs = jobs_on(&mut shell, &mut driver, wb, "one-project-job");
+    assert_eq!(jobs.iter().filter(|row| row["job_key"] == key).count(), 1);
+    assert_eq!(
+        proj_shell(&mut shell, &mut driver, wb, &b)["state"]["import"]["state"],
+        "idle"
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
