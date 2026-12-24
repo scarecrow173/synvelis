@@ -1876,6 +1876,107 @@ impl SignalComparisonProvider for NonFiniteSignal {
     }
 }
 
+/// Provider-declared status/alignment around the same finite metric.
+/// A result may carry diagnostic provenance but must not expose
+/// rejected rows as signal evidence.
+struct ClaimedSignal {
+    state: LayerState,
+    alignment: SignalAlignment,
+}
+
+impl SignalComparisonProvider for ClaimedSignal {
+    fn compare_signal(&self, request: &SignalCompareRequest<'_>) -> SignalProviderReport {
+        let mut report = MockSignal.compare_signal(request);
+        report.state = self.state.clone();
+        report.alignment = self.alignment;
+        report
+    }
+}
+
+#[test]
+fn cb11_e2e_04_provider_unaligned_or_unmapped_rows_are_not_available() {
+    let (c, ids) = take_fixture();
+    let mut g = Gate::new(c);
+    let scope = VariantScope::TakeUsage {
+        target: TakeUsageTarget {
+            take_group: ids.group,
+        },
+    };
+    let receipt = g.fork(&scope);
+    let session = g.cmp_session_for(&receipt, &SessionOptions::default(), Some(&AllPresentProbe));
+
+    for alignment in [SignalAlignment::Unaligned, SignalAlignment::Unavailable] {
+        let result = g.cmp_evaluate(
+            &session,
+            Some(&ClaimedSignal {
+                state: LayerState::Available,
+                alignment,
+            }),
+        );
+        assert_eq!(
+            result.signal.state,
+            LayerState::Unavailable {
+                reason: EvidenceReason::UnalignedInputs
+            }
+        );
+        assert_eq!(result.signal.metrics, []);
+        assert_eq!(result.signal.alignment, alignment);
+        assert!(result.semantic.state.is_available());
+    }
+
+    for alignment in [SignalAlignment::Aligned, SignalAlignment::Approximate] {
+        let result = g.cmp_evaluate(
+            &session,
+            Some(&ClaimedSignal {
+                state: LayerState::Available,
+                alignment,
+            }),
+        );
+        assert_eq!(result.signal.state, LayerState::Available);
+        assert_eq!(result.signal.alignment, alignment);
+        assert_eq!(result.signal.origin, Some(EvidenceOrigin::Mock));
+        assert_eq!(result.signal.metrics.len(), 1);
+        assert_eq!(result.signal.metrics[0].name, "pcm.rms");
+    }
+}
+
+#[test]
+fn cb11_e2e_04_rejected_provider_rows_do_not_escape_the_signal_layer() {
+    let (c, ids) = take_fixture();
+    let mut g = Gate::new(c);
+    let scope = VariantScope::TakeUsage {
+        target: TakeUsageTarget {
+            take_group: ids.group,
+        },
+    };
+    let receipt = g.fork(&scope);
+    let session = g.cmp_session_for(&receipt, &SessionOptions::default(), Some(&AllPresentProbe));
+
+    for state in [
+        LayerState::Unavailable {
+            reason: EvidenceReason::ProviderUnavailable,
+        },
+        LayerState::Unknown {
+            reason: EvidenceReason::EvidenceQuality,
+        },
+        LayerState::Unsupported {
+            reason: EvidenceReason::NoTimeMapping,
+        },
+    ] {
+        let result = g.cmp_evaluate(
+            &session,
+            Some(&ClaimedSignal {
+                state: state.clone(),
+                alignment: SignalAlignment::Aligned,
+            }),
+        );
+        assert_eq!(result.signal.state, state);
+        assert_eq!(result.signal.metrics, []);
+        assert_eq!(result.signal.alignment, SignalAlignment::Unavailable);
+        assert!(result.semantic.state.is_available());
+    }
+}
+
 /// Reports every probed digest as affirmatively absent — the
 /// probe-loss witness: snapshots degrade honestly instead of
 /// fabricating presence.
@@ -2150,6 +2251,9 @@ fn cb11_e2e_04_orchestrated_compare_unaligned_probe_loss_provider_honesty() {
         }
     );
 
+    assert_eq!(result.signal.metrics, []);
+    assert_eq!(result.signal.alignment, SignalAlignment::Unavailable);
+
     // gate_fixture carries plugin bindings — opaque plugin state is
     // Unknown headlessly, so provider evidence is downgraded and
     // never presented as measured-exact (non-deterministic plugin
@@ -2170,6 +2274,9 @@ fn cb11_e2e_04_orchestrated_compare_unaligned_probe_loss_provider_honesty() {
             reason: EvidenceReason::PluginStateUnknown
         }
     );
+
+    assert_eq!(result2.signal.metrics, []);
+    assert_eq!(result2.signal.alignment, SignalAlignment::Unavailable);
 
     // Probe loss on the asset-bearing gate fixture: affirmatively
     // absent blobs degrade both pinned views identically — the

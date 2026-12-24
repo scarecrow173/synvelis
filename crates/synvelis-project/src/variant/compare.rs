@@ -1046,7 +1046,7 @@ impl ComparisonOrchestrator {
 
     /// Resolves the signal layer for one evaluation: no provider →
     /// `Unavailable{NoProvider}`; `Unaligned` policy → refused; provider
-    /// report → gated on plugin-state knowledge and metric validity.
+    /// report → gated on plugin-state knowledge, alignment and metric validity.
     fn signal_layer(
         session: &ComparisonSession,
         provider: Option<&dyn SignalComparisonProvider>,
@@ -1089,6 +1089,16 @@ impl ComparisonOrchestrator {
                 reason: EvidenceReason::PluginStateUnknown,
             },
             LayerState::Available
+                if matches!(
+                    report.alignment,
+                    SignalAlignment::Unaligned | SignalAlignment::Unavailable
+                ) =>
+            {
+                LayerState::Unavailable {
+                    reason: EvidenceReason::UnalignedInputs,
+                }
+            }
+            LayerState::Available
                 if report.metrics.iter().any(|metric| {
                     !metric.before.is_finite()
                         || !metric.after.is_finite()
@@ -1102,11 +1112,24 @@ impl ComparisonOrchestrator {
             other => other,
         };
 
+        // A refused or unverified claim may retain provider provenance
+        // for diagnosis, but its rows are not measured signal evidence.
+        // In particular, the public result never leaks non-finite rows
+        // or an Aligned claim alongside rejected evidence.
+        let (alignment, metrics) = match &gated {
+            LayerState::Available => (report.alignment, report.metrics),
+            LayerState::Unavailable {
+                reason: EvidenceReason::UnalignedInputs,
+            } if report.alignment == SignalAlignment::Unaligned => {
+                (SignalAlignment::Unaligned, Vec::new())
+            }
+            _ => (SignalAlignment::Unavailable, Vec::new()),
+        };
         SignalLayerResult {
             state: gated,
             origin: Some(report.origin),
-            alignment: report.alignment,
-            metrics: report.metrics,
+            alignment,
+            metrics,
             provenance: report.provenance,
             stale,
         }
