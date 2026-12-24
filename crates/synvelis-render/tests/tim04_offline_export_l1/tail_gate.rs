@@ -206,7 +206,15 @@ impl Fixture {
         tail: TailPolicy,
     ) -> PluginHostProcessors {
         let subject = self.subject;
-        let scope = subject.scope();
+        let mut scope = subject.scope();
+        if matches!(tail, TailPolicy::Estimated(_)) {
+            // This test-owned scope is evaluated by the independent
+            // length/PCM oracle below, not old Known-tail TIM04 evidence.
+            scope.proof = Some((
+                "https://github.com/scarecrow173/synvelis/issues/1445",
+                "sv1445-explicit-limit-first-party-pcm-v1",
+            ));
+        }
         let launch = L1ArtifactLaunch::new(
             self.artifact.clone(),
             self.digest.clone(),

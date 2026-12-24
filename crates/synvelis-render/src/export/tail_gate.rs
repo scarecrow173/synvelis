@@ -4,7 +4,7 @@
 //! through the final synchronous readback and the stop/revalidation boundary.
 
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::mem;
 use std::rc::Rc;
@@ -357,22 +357,26 @@ impl TailGate {
             .map_err(|_| L1TailExportError::OwnerBusy)?;
         let mut owners = Vec::with_capacity(connections.len());
         let mut local = BTreeMap::new();
+        let mut seen_nodes = BTreeSet::new();
         for (node, connected) in connections {
             let captured = match &self.capture {
                 CaptureSource::Manual(manual) => manual.consume()?,
                 CaptureSource::Observed(observed) => observed.consume(connected.processor)?,
             };
             let kind = check_capture(&mut host, &captured, connected)?;
-            let frames = match (self.mode, kind) {
-                (_, PluginTailKind::Finite(frames)) => frames,
-                (TailGateMode::Strict, _) => return Err(L1TailExportError::NonFinite),
-                // Omit nonfinite declarations from the finite-part arithmetic
-                // used solely to check the supported graph shape. This is
-                // not a measured zero or a bound for Estimated output.
-                (TailGateMode::ExplicitLimit, _) => 0,
-            };
-            if local.insert(*node, frames).is_some() {
+            if !seen_nodes.insert(*node) {
                 return Err(L1TailExportError::ConflictingCapture);
+            }
+            match (self.mode, kind) {
+                (_, PluginTailKind::Finite(frames)) => {
+                    local.insert(*node, frames);
+                }
+                (TailGateMode::Strict, _) => return Err(L1TailExportError::NonFinite),
+                // Leave nonfinite declarations OUT of the known-part
+                // arithmetic. This traversal only checks the supported
+                // graph shape and overflow for an explicit limit; its
+                // numerical result cannot authorize Estimated output.
+                (TailGateMode::ExplicitLimit, _) => {}
             }
             owners.push(*captured);
         }
