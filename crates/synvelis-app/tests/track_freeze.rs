@@ -301,6 +301,20 @@ fn freeze_adopts_verified_media_and_rejects_missing_original_restoration_without
         }) if rejected == track
     ));
     assert!(legacy.published_revision().is_none());
+    // Different failures from a corrupt file: intact original and artifact
+    // must never rescue a forged command recipe or incompatible cut.
+    let mut wrong_cut = binding.clone();
+    wrong_cut.cut.lowering_version += 1;
+    let mut wrong_recipe = binding.clone();
+    wrong_recipe.recipe = ContentDigest::sha256(b"not the verified freeze recipe");
+    let mut wrong_geometry = binding.clone();
+    wrong_geometry.output.channels = 1;
+    for invalid in [wrong_cut, wrong_recipe, wrong_geometry] {
+        assert!(matches!(
+            prepare_frozen_playback(project, &invalid, &media, &job.cancel),
+            Err(synvelis_player::error::ResolveError::Corrupt { .. })
+        ));
+    }
     let address = binding.artifact_digest.to_string();
     let derived = media
         .join("blobs/sha256")
@@ -601,6 +615,49 @@ fn assert_two_track_mix(
     }
 }
 
+// Hard-left routing avoids platform-dependent transcendental rounding. The
+// second ordinary track still reaches both channels: reject a panned Master,
+// an untouched Frozen strip, or pan incorrectly baked into the shared WAV.
+fn assert_live_pan_after_freeze(
+    app: &mut SynvelisApp,
+    media: &std::path::Path,
+    out: PathBuf,
+    track: synvelis_project::TrackId,
+    other: synvelis_project::ClipId,
+) {
+    let live = engine(media.to_owned());
+    app.attach_routing_engine(live.clone());
+    let session = app.workspace_mut().session_mut();
+    let strip_id = session.project().routing.strip_of_track(track).unwrap().id;
+    op(session, ProjectOp::SetStripPan { strip_id, pan: 0.0 });
+    let expected: Vec<Vec<f32>> = [0.75, 0.5]
+        .into_iter()
+        .enumerate()
+        .map(|(ch, gain)| (0..16).map(|f| fixture_sample_f32(ch, f) * gain).collect())
+        .collect();
+    let actual = live.run(1, PumpPolicy::Every(1)).unwrap().pcm;
+    assert_eq!(actual.len(), expected.len());
+    for (plane, oracle) in actual.iter().zip(&expected) {
+        assert!(
+            plane[..16]
+                .iter()
+                .zip(oracle)
+                .all(|(a, b)| a.to_bits() == b.to_bits())
+        );
+        assert!(plane[16..].iter().all(|v| *v == 0.0));
+    }
+    let receipt = completed(export_master(session, media, out, Some(expected)));
+    assert_two_track_mix(
+        &receipt,
+        [
+            PlaybackContentRef::FrozenTrack(track),
+            PlaybackContentRef::Clip(other),
+        ],
+        1,
+    );
+    assert!(session.undo().unwrap());
+}
+
 #[test]
 fn two_tracks_freeze_independently_share_verified_bytes_and_keep_the_other_mix() {
     let (root, bundle, mut app) = selected_bundle("separate cuts");
@@ -636,6 +693,7 @@ fn two_tracks_freeze_independently_share_verified_bytes_and_keep_the_other_mix()
         ],
         1,
     );
+    assert_live_pan_after_freeze(&mut app, &media, root.0.join("pan.wav"), a, clip_b);
     let second = app.freeze_track(b, ENGINE, &job).unwrap();
     assert_ne!(first.source, second.source);
     let session = app.workspace().session();
