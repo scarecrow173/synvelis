@@ -1227,10 +1227,21 @@ pub fn drive_selection_plan(drive: PlanDrive<'_>) -> SelectionPlanDrive {
                 reconcile_receipt: Box::new(reconcile_receipt),
             }
         }
-        Ok(RoutingPrepare::Equivalent(equivalence)) => SelectionPlanDrive::Equivalent {
-            plan: Box::new(plan),
-            equivalence: Box::new(equivalence),
-        },
+        Ok(RoutingPrepare::Equivalent(equivalence)) => {
+            // The engine proved no rebuild is required. Refresh the
+            // reconciler's retained pins explicitly, so a previous
+            // stale refusal of an older selection cannot leave delivery
+            // blocked after a proven graph-equivalent revision move.
+            reconciler.reconcile(
+                live,
+                capabilities,
+                selection.receipt.render_index_generation,
+            );
+            SelectionPlanDrive::Equivalent {
+                plan: Box::new(plan),
+                equivalence: Box::new(equivalence),
+            }
+        }
         Ok(RoutingPrepare::Built(prepared)) => match engine.publish(*prepared, project, revision) {
             Ok(engine_receipt) => {
                 let reconcile_receipt = reconciler.publish(&plan, live, capabilities, Ok(()));
