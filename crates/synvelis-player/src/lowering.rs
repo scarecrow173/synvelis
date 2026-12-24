@@ -64,7 +64,7 @@ pub struct ClipWindow {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NodeContent {
     /// A verified derived pre-fader input for an explicitly frozen track.
-    /// There is deliberately no synthetic ClipId or LaneId.
+    /// There is deliberately no synthetic `ClipId` or `LaneId`.
     FrozenTrack(TrackId),
     /// A project clip.
     Clip(ClipId),
