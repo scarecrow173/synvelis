@@ -370,8 +370,11 @@ fn v26_preset_reference_survives_v27_freeze_history_and_reopen() {
         .unwrap();
     c.load(&store).unwrap();
     assert_eq!(c.live(), &legacy);
+    // Loading advances the controller generation even for unchanged content.
+    let reopened_revision = c.live_revision();
+    assert!(reopened_revision > revision);
     c.apply(Command {
-        expected_revision: revision,
+        expected_revision: reopened_revision,
         op: RecordFreeze(binding.clone()),
     })
     .unwrap();
