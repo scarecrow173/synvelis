@@ -22,11 +22,11 @@ jobs:
       - name: Checkout exact product
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: 98e14bee30006669dece6967e223bed290fadd21
+          ref: b1863a85d9bc6af9736442ad27ac5508148fed19
           persist-credentials: false
       - name: Verify product SHA
         shell: bash
-        run: test "$(git rev-parse HEAD)" = 98e14bee30006669dece6967e223bed290fadd21
+        run: test "$(git rev-parse HEAD)" = b1863a85d9bc6af9736442ad27ac5508148fed19
       - name: Setup pinned tools
         uses: scarecrow173/actions/actions/setup-ci-toolchain@d6d1f54d19dac43678409b2626738dc922953ee1
         with:
@@ -81,7 +81,7 @@ jobs:
       - name: Scoped strict clippy
         shell: bash
         run: |
-          cargo clippy --locked --profile ci -p synvelis-project -p synvelis-player -p synvelis-app --all-targets -- -D warnings
+          cargo clippy --locked --profile ci -p synvelis-project -p synvelis-player -p synvelis-app -p synvelis-render --all-targets -- -D warnings
       - name: Domain state history and reserved Player publication
         if: success() || failure()
         shell: bash
