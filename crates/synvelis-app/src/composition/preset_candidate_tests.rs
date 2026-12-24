@@ -404,3 +404,388 @@ fn real_vst3_distributed_candidate_isolated_and_stale_refused() {
         ]),
     );
 }
+
+// Native split callback / normal Processing capture are deliberately not
+// inferred from this manually owned, already stable boundary (#1461).
+const PRESET_BLOCK: usize = 256;
+const PRESET_LOOKAHEAD: usize = 2;
+const PRESET_SOURCE_FRAMES: usize = 65_536;
+
+fn apply_project(c: &mut synvelis_project::ProjectController, op: ProjectOp) {
+    c.apply(Command {
+        expected_revision: c.live_revision(),
+        op,
+    })
+    .unwrap();
+}
+
+fn add_pcm_track(
+    app: &mut SynvelisApp,
+    root: &std::path::Path,
+    entry: &PluginRegistryEntry,
+) -> (ProcessorId, PluginInstanceId) {
+    use synvelis_player::{
+        fixture::write_fixture,
+        import::{ImportRequest, import_local},
+    };
+    use synvelis_project::{
+        ClipExtent, ClipPlacement, ClipPlayback, MediaDuration, MediaTimeValue, PlaybackMapping,
+        SourceFrame, SourceRange, TimeAnchor,
+    };
+    let wav = root.join("source-fixture.wav");
+    write_fixture(&wav, 2, 48_000, PRESET_SOURCE_FRAMES).unwrap();
+    let controller = app.workspace_mut().session_mut().controller_mut();
+    let imported = import_local(
+        controller,
+        &ImportRequest {
+            path: wav,
+            staging_root: root.join("staging"),
+            media_root: root.join("project/media"),
+            resume: None,
+        },
+    )
+    .unwrap();
+    apply_project(
+        controller,
+        ProjectOp::AddTrack {
+            name: "preset audio".into(),
+        },
+    );
+    let track = *controller.live().tracks.keys().next_back().unwrap();
+    apply_project(controller, ProjectOp::AddTrackStrip { track_id: track });
+    apply_project(controller, ProjectOp::AddLane { track_id: track });
+    let lane = *controller.live().tracks[&track].lane_ids.last().unwrap();
+    let strip = controller.live().routing.strip_of_track(track).unwrap().id;
+    let frames = i64::try_from(PRESET_SOURCE_FRAMES).unwrap();
+    apply_project(
+        controller,
+        ProjectOp::AddClip {
+            lane_id: lane,
+            source_id: imported.commit.source_id,
+            placement: ClipPlacement {
+                anchor: TimeAnchor::Absolute(MediaTimeValue::new(0, 1, 48_000).unwrap()),
+                extent: ClipExtent::Absolute(MediaDuration::new(frames, 1, 48_000).unwrap()),
+            },
+            playback: ClipPlayback {
+                source_region: SourceRange::try_new(
+                    SourceFrame::new(0).unwrap(),
+                    SourceFrame::new(frames).unwrap(),
+                )
+                .unwrap(),
+                mapping: PlaybackMapping::Natural,
+            },
+        },
+    );
+    apply_project(
+        controller,
+        ProjectOp::InsertProcessor {
+            strip_id: strip,
+            index: 0,
+            name: entry.descriptor.name.into(),
+            binding: ProcessorBinding::Resolved(PluginRef {
+                descriptor: entry.descriptor.id.into(),
+                version: entry.descriptor.version.into(),
+                capability_revision: 0,
+            }),
+            sidechain_input: false,
+        },
+    );
+    let (&processor, identity) = controller
+        .live()
+        .plugin_instances
+        .instances
+        .iter()
+        .next()
+        .unwrap();
+    (processor, identity.id)
+}
+
+fn registered_policy(name: &str) -> (PluginRegistryEntry, ProductRoutingReattachPolicy) {
+    let (artifact, artifact_sha) = artifact_receipt("SYNVELIS_PRESET_VST3_ARTIFACT");
+    let (runner, _) = artifact_receipt("SYNVELIS_PRESET_VST3_RUNNER");
+    let registry = ExplicitPluginRegistry::load([ExplicitPluginArtifact {
+        format: PluginArtifactFormat::Vst3,
+        path: artifact.clone(),
+    }])
+    .unwrap();
+    let entry = registry
+        .entries()
+        .iter()
+        .find(|entry| entry.descriptor.name == name)
+        .unwrap()
+        .clone();
+    let launch = L1ArtifactLaunch::new(
+        artifact,
+        artifact_sha,
+        AdapterIdentity::new("vst3").unwrap(),
+    );
+    let mut spec = L1ArtifactLauncher::new(entry.descriptor, runner.into_os_string(), launch)
+        .out_of_process_spec();
+    spec.lookahead_blocks = u32::try_from(PRESET_LOOKAHEAD).unwrap();
+    let policy = ProductRoutingReattachPolicy::new(move || {
+        let mut exact_route = dedicated_preset_route(&spec);
+        exact_route.isolation = ruviform_plugin_host::OutOfProcessIsolation::Bundled;
+        Ok(ProductPluginComposition {
+            plugins: vec![],
+            out_of_process: vec![ProductOutOfProcessPlugin {
+                spec: exact_route,
+                params: Vec::new(),
+            }],
+            boundaries: vec![],
+        })
+    });
+    (entry, policy)
+}
+
+fn active_preset_endpoint(app: &SynvelisApp, processor: ProcessorId) -> (u64, PluginStateEndpoint) {
+    let engine = app.routing_engine.as_ref().unwrap();
+    let receipt = engine.receipt().unwrap();
+    let RoutingActivationState::Active { generation, .. } = receipt.state else {
+        panic!("actual activation: {receipt:?}");
+    };
+    let endpoints = engine.plugin_state_handles(generation);
+    assert_eq!(endpoints.len(), 1);
+    assert_eq!(endpoints[0].processor, processor);
+    assert_eq!(engine.control_generation(), Some(generation));
+    let report = engine.control_report().unwrap();
+    assert_eq!(report.controlled_processors, [processor]);
+    (generation, endpoints[0])
+}
+
+fn drive_new_generation_pcm(app: &SynvelisApp, processor: ProcessorId, gain: f32) -> PluginHandle {
+    let engine = app.routing_engine.as_ref().unwrap();
+    let mut pcm = [Vec::new(), Vec::new()];
+    for _ in 0..PRESET_LOOKAHEAD + 4 {
+        // The real child is asynchronous; pace the manual callback as
+        // the existing L1 tests do. A missing/late nonzero block fails
+        // the complete sample oracle below; no retry hides it.
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        let step = engine.run(1, PumpPolicy::Every(1)).unwrap();
+        assert_eq!(step.frames, PRESET_BLOCK as u64);
+        for (out, channel) in pcm.iter_mut().zip(step.pcm) {
+            out.extend(channel);
+        }
+    }
+    for (channel, plane) in pcm.iter().enumerate() {
+        assert_eq!(plane.len(), (PRESET_LOOKAHEAD + 4) * PRESET_BLOCK);
+        for (frame, actual) in plane.iter().enumerate() {
+            let expected = frame
+                .checked_sub(PRESET_LOOKAHEAD * PRESET_BLOCK)
+                .map_or(0.0, |source| {
+                    synvelis_player::fixture::fixture_sample_f32(channel, source) * gain
+                });
+            assert_eq!(
+                actual.to_bits(),
+                expected.to_bits(),
+                "ch {channel} frame {frame}"
+            );
+        }
+    }
+    let (_, endpoint) = active_preset_endpoint(app, processor);
+    endpoint.handle
+}
+
+fn stop_at_origin(app: &SynvelisApp) {
+    let engine = app.routing_engine.as_ref().unwrap();
+    // This is explicit test-owner manipulation of the manually pumped
+    // transport, performed before any attempt/qualification, not inside
+    // the transaction or an RT callback.
+    let _ = engine.control_drain_observations();
+    engine.with_probe_bridge(|bridge| {
+        bridge.engine_mut().seek(0);
+        bridge.engine_mut().stop();
+        assert_eq!(bridge.engine().cursor(), 0);
+        assert_eq!(
+            bridge.engine().state(),
+            synvelis_player::driver::DriverState::Stopped
+        );
+    });
+}
+
+fn saved_ref_digest(app: &SynvelisApp, processor: ProcessorId) -> ContentDigest {
+    app.workspace()
+        .session()
+        .project()
+        .plugin_instances
+        .instances[&processor]
+        .authored_state
+        .as_ref()
+        .unwrap()
+        .digest()
+}
+
+#[expect(clippy::too_many_lines)] // one real ABI lifecycle and full product Apply/Undo/Redo/reopen
+fn run_preset_transaction(name: &str, layout: PresetLayout, class: PresetClassId) {
+    struct Remove(std::path::PathBuf);
+    impl Drop for Remove {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+    let (entry, policy) = registered_policy(name);
+    let scratch =
+        synvelis_test_support::test_tmp_dir().join(format!("sv1440-{name}-{}", std::process::id()));
+    let _remove = Remove(scratch.clone());
+    std::fs::create_dir_all(&scratch).unwrap();
+    let bundle = scratch.join("project");
+    let path = bundle.to_str().unwrap();
+    let mut app = SynvelisApp::new(BackendReport::available("test", "sv1440".to_owned()));
+    app.project_new(path, Some("preset transaction")).unwrap();
+    let (processor, selected) = add_pcm_track(&mut app, &scratch, &entry);
+    compose_product_routing_with_policy(&mut app, Some(bundle.clone()), policy.clone()).unwrap();
+    let old = drive_new_generation_pcm(&app, processor, 1.0);
+    let (old_generation, endpoint) = active_preset_endpoint(&app, processor);
+    assert_eq!(endpoint.handle, old);
+    stop_at_origin(&app);
+
+    let original = app.workspace().session().project().clone();
+    let revision = app.workspace().session().revision();
+    let history = app
+        .workspace()
+        .session()
+        .controller()
+        .history_states()
+        .count();
+    let before = preset_blob(layout, 1.0);
+    let after = preset_blob(layout, 0.5);
+    let file = encode_v1(&after, class, layout).unwrap();
+    let preview = app
+        .inspect_selected_vst3_preset(selected, &entry, layout, file.as_slice())
+        .unwrap();
+    // Normal stop leaves ABI Processing. Reject instead of changing the
+    // old lifecycle or silently relabeling an AdHoc capture.
+    assert!(matches!(
+        app.apply_selected_vst3_preset(selected, &entry, &preview, file.as_slice()),
+        Err(crate::vstpreset::Vst3PresetApplyError::Candidate(
+            crate::vstpreset::Vst3PresetCandidateError::NotQuiescent
+        ))
+    ));
+    assert_eq!(app.workspace().session().project(), &original);
+    assert_eq!(active_preset_endpoint(&app, processor).1.handle, old);
+    let capture = app.plugin_state_capture.as_ref().unwrap();
+    let host = capture.preset_host();
+    host.borrow_mut()
+        .execute(HostCommand::StopProcessing { handle: old })
+        .unwrap();
+    assert_eq!(
+        host.borrow().lifecycle_state(old),
+        Some(LifecycleState::Activated)
+    );
+    assert!(
+        matches!(host.borrow_mut().execute(HostCommand::SaveState { handle: old }),
+        Ok(HostReply::State { bytes }) if bytes == before)
+    );
+    // Malformed candidate cannot change the already stable old state or
+    // issue a history step. The old actual host remains the same.
+    assert!(
+        app.apply_selected_vst3_preset(selected, &entry, &preview, b"different input".as_slice())
+            .is_err()
+    );
+    assert_eq!(app.workspace().session().revision(), revision);
+    assert_eq!(
+        app.workspace()
+            .session()
+            .controller()
+            .history_states()
+            .count(),
+        history
+    );
+    assert_eq!(active_preset_endpoint(&app, processor).0, old_generation);
+    let receipt = app
+        .apply_selected_vst3_preset(selected, &entry, &preview, file.as_slice())
+        .unwrap();
+    assert!(matches!(
+        receipt.graph.state,
+        RoutingActivationState::Published { .. }
+    ));
+    assert_eq!(receipt.previous_digest, ContentDigest::sha256(&before));
+    assert_eq!(receipt.adopted_digest, ContentDigest::sha256(&after));
+    assert_eq!(
+        app.workspace().session().revision(),
+        ProjectRevision(revision.0 + 1)
+    );
+    assert_eq!(
+        app.workspace()
+            .session()
+            .controller()
+            .history_states()
+            .count(),
+        history + 1
+    );
+    assert_eq!(saved_ref_digest(&app, processor), receipt.adopted_digest);
+    assert_ne!(drive_new_generation_pcm(&app, processor, 0.5), old);
+
+    // Undo and Redo use the real App command paths, not direct
+    // ProjectController history manipulation or the old generic rebuild.
+    stop_at_origin(&app);
+    let undone = app.op_project_undo().unwrap();
+    assert_eq!(
+        undone["preset_publication"]["digest"],
+        receipt.previous_digest.to_string()
+    );
+    assert_eq!(
+        app.workspace().session().revision(),
+        ProjectRevision(revision.0 + 2)
+    );
+    assert_eq!(saved_ref_digest(&app, processor), receipt.previous_digest);
+    drive_new_generation_pcm(&app, processor, 1.0);
+    stop_at_origin(&app);
+    let redone = app.op_project_redo().unwrap();
+    assert_eq!(
+        redone["preset_publication"]["digest"],
+        receipt.adopted_digest.to_string()
+    );
+    assert_eq!(
+        app.workspace().session().revision(),
+        ProjectRevision(revision.0 + 3)
+    );
+    assert_eq!(saved_ref_digest(&app, processor), receipt.adopted_digest);
+    assert_eq!(
+        app.workspace()
+            .session()
+            .controller()
+            .history_states()
+            .count(),
+        history + 1
+    );
+    drive_new_generation_pcm(&app, processor, 0.5);
+
+    app.project_save().unwrap();
+    drop(host);
+    drop(app);
+    let mut reopened =
+        SynvelisApp::new(BackendReport::available("test", "sv1440-reopen".to_owned()));
+    compose_product_routing_with_policy(&mut reopened, None, policy).unwrap();
+    reopened.project_open(path).unwrap();
+    assert_eq!(
+        saved_ref_digest(&reopened, processor),
+        receipt.adopted_digest
+    );
+    drive_new_generation_pcm(&reopened, processor, 0.5);
+}
+
+#[test]
+#[ignore = "requires actual same-lock VST3 generic L1 runner and selected stateful_single"]
+fn real_vst3_single_preset_transaction_apply_undo_redo_reopen() {
+    run_preset_transaction(
+        "test_stateful_single",
+        PresetLayout::Single,
+        PresetClassId([
+            0x7a, 0x3e, 0x5c, 0x91, 0x2d, 0x4f, 0x8b, 0x36, 0xe9, 0xa1, 0x6c, 0x42, 0xb5, 0xd8,
+            0x3f, 0x07,
+        ]),
+    );
+}
+
+#[test]
+#[ignore = "requires actual same-lock VST3 generic L1 runner and selected stateful distributed"]
+fn real_vst3_distributed_preset_transaction_apply_undo_redo_reopen() {
+    run_preset_transaction(
+        "test_stateful",
+        PresetLayout::Distributed,
+        PresetClassId([
+            0x8d, 0x2f, 0x6b, 0x94, 0xa1, 0xc5, 0x3e, 0x07, 0xf4, 0xb8, 0x9d, 0x26, 0xc7, 0xe3,
+            0x5a, 0x81,
+        ]),
+    );
+}

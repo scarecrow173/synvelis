@@ -30,7 +30,7 @@
 //!   surfaces that counter through `reconcile`, it does not
 //!   reinterpret it.
 //!
-//! [`RoutingFault`] covers the 18 Issue #106 §5 categories.
+//! [`RoutingFault`] covers Issue #106 §5 and transactional publication failures.
 
 use std::cell::{Ref, RefMut};
 use std::collections::{BTreeMap, BTreeSet};
@@ -39,9 +39,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use ruviform_audio::typed::probe::{ProbeConfig, ProbeCounts, ProbeEvent};
 use ruviform_audio::typed::{
-    CompileError, CompiledPlan, Compiler, CompilerConfig, FactoryError, GraphProcessor,
-    GraphRuntime, InstalledInfo, OfflineRenderSupport, PrepareOutcome, ProcessError, RtRuntime,
-    SharedStatusSnapshot, Slot,
+    ActivationError, CompileError, CompiledPlan, Compiler, CompilerConfig, FactoryError,
+    GraphProcessor, GraphRuntime, InstalledInfo, OfflineRenderSupport, PrecommitPublishError,
+    PrepareOutcome, ProcessError, RtRuntime, SharedStatusSnapshot, Slot,
 };
 use ruviform_audio::{
     TerminalNonFiniteBoundary, TerminalNonFiniteConfig, TerminalNonFiniteError,
@@ -83,6 +83,54 @@ use crate::routing_lower::{
     GainProcessor, LiveInputBinding, SemanticInput, SemanticLowered, SemanticNodeRole,
     StripProcessor, engine_format, lower_semantic_with_inputs,
 };
+
+/// Failure from the prospective publication path. External commit refusal
+/// is not stale Project input or a queue failure.
+#[derive(Debug)]
+pub enum RoutingPrecommitError<E> {
+    /// Semantic/build identity validation failed before the callback.
+    Routing(RoutingFault),
+    /// Ruviform refused the generation or complete command reservation.
+    Activation(ActivationError),
+    /// The caller rejected its external commit.
+    Precommit(E),
+}
+
+impl<E: std::fmt::Display> std::fmt::Display for RoutingPrecommitError<E> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Routing(fault) => write!(f, "routing publication rejected: {fault:?}"),
+            Self::Activation(error) => std::fmt::Display::fmt(error, f),
+            Self::Precommit(error) => write!(f, "project precommit rejected: {error}"),
+        }
+    }
+}
+
+impl<E: std::error::Error + 'static> std::error::Error for RoutingPrecommitError<E> {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Routing(_) => None,
+            Self::Activation(error) => Some(error),
+            Self::Precommit(error) => Some(error),
+        }
+    }
+}
+
+fn publication_fault(error: &ActivationError) -> RoutingFault {
+    match error {
+        ActivationError::CommandChannelFull | ActivationError::EventChannelFull => {
+            RoutingFault::PublishQueueFull
+        }
+        ActivationError::PreviousGenerationPending { .. } => {
+            RoutingFault::PreviousGenerationPending
+        }
+        ActivationError::GenerationNotFresh { .. } => RoutingFault::Superseded,
+        // The SDK's enum is non-exhaustive. Preserve the concrete SDK error
+        // in RoutingPrecommitError and fail closed if an unknown rejection
+        // appears; never claim it was an ordinary queue overflow.
+        _ => RoutingFault::InvalidRouting,
+    }
+}
 
 /// External inputs one build consumes — prepared clips in
 /// `SemanticLowered::playbacks` order, declared live audio inputs in
@@ -172,6 +220,8 @@ pub struct PreparedRouting {
     pub inputs: Vec<LiveInputBinding>,
     /// Generation assigned at compile time.
     pub generation: u64,
+    /// Published registry/allocator generation this candidate compiled against.
+    base_generation: u64,
     /// Staged prefetch producers (commit on publish).
     producers: Vec<PrefetchProducer>,
     /// Staged prefetch seek handles.
@@ -194,6 +244,28 @@ pub struct PreparedRouting {
     host_capability_generation: u64,
     /// Non-RT boundary handle for this generation's terminal-output event ring.
     nonfinite_boundary: Option<TerminalNonFiniteBoundary>,
+}
+
+impl PreparedRouting {
+    /// Whether this prepared candidate owns exactly one isolated plugin-state
+    /// endpoint for the expected semantic processor. No candidate handle is
+    /// vended before publication.
+    #[must_use]
+    pub fn has_isolated_preset_target(
+        &self,
+        processor: ProcessorId,
+        previous: ruviform_plugin_host::PluginHandle,
+    ) -> bool {
+        let [connection] = self.connections.as_slice() else {
+            return false;
+        };
+        connection.processor == processor
+            && connection.plugin.is_some()
+            && connection.control.is_some()
+            && connection
+                .state_handle
+                .is_some_and(|handle| handle != previous)
+    }
 }
 
 /// The outcome of [`RoutingEngine::prepare`]: either a freshly
@@ -315,6 +387,22 @@ struct Ledger {
     /// `PluginCapabilityChanged` instead of hiding behind the
     /// project fingerprint.
     published_host_capability_generation: Option<u64>,
+}
+
+/// One-use proof of the actual Active receipt before a prospective
+/// publication. It is bound to this engine and one candidate request;
+/// the ordinary prepare/publish receipts retain their existing meaning
+/// unless a caller explicitly revalidates a rejected transaction.
+#[derive(Debug)]
+pub struct ActivePublicationCheckpoint {
+    engine: std::sync::Weak<AtomicU64>,
+    candidate: RoutingBuildRequestId,
+    generation: u64,
+    receipt: RoutingActivationReceipt,
+    source_map: RoutingSourceMap,
+    planned_generation: Option<u64>,
+    host_capability_generation: u64,
+    processed_frames: u64,
 }
 
 /// One processed block's node-domain call window — the physical
@@ -763,6 +851,7 @@ impl RoutingEngine {
             playbacks,
             inputs,
             generation,
+            base_generation: self.graph.generation(),
             producers,
             handles,
             seek_nonces,
@@ -1121,13 +1210,208 @@ impl RoutingEngine {
         project: &Project,
         revision: ProjectRevision,
     ) -> Result<RoutingActivationReceipt, RoutingFault> {
+        self.publish_using(prepared, project, revision, |graph, compiled| {
+            graph
+                .publish(compiled)
+                .map_err(RoutingPrecommitError::<core::convert::Infallible>::Activation)
+        })
+        .map_err(|error| match error {
+            RoutingPrecommitError::Routing(fault) => fault,
+            RoutingPrecommitError::Activation(error) => publication_fault(&error),
+            RoutingPrecommitError::Precommit(never) => match never {},
+        })
+    }
+
+    /// Pin the *already-observed* old Active authority before staging
+    /// one prospective candidate on the attached manual, stopped engine.
+    /// Nothing is restored or recorded by this observation. A failed
+    /// candidate normally records its own milestone/fault; its caller may
+    /// use the returned one-use token to revalidate the old authority.
+    #[must_use]
+    pub fn checkpoint_active_publication(
+        &self,
+        expected_generation: u64,
+        candidate: RoutingBuildRequestId,
+    ) -> Option<ActivePublicationCheckpoint> {
+        let receipt = self.ledger.receipt.as_ref()?;
+        let source_map = self.source_map.as_ref()?;
+        let host_capability_generation = self.ledger.published_host_capability_generation?;
+        if !matches!(
+            receipt.state,
+            RoutingActivationState::Active { generation, project_revision, epoch }
+                if generation == expected_generation
+                    && project_revision == source_map.project_revision
+                    && epoch == self.epoch
+        ) || receipt.build_key.as_ref() != Some(&source_map.build_key)
+            || receipt.request_id != self.ledger.published_request_id
+            || receipt.request_id == Some(candidate)
+            || receipt.planned_generation != self.ledger.planned_generation
+            || receipt.published_generation != Some(expected_generation)
+            || receipt.observed_active_generation != Some(expected_generation)
+            || receipt.last_good_generation != Some(expected_generation)
+            || receipt.frames_observed != self.ledger.observed_frames
+            || receipt.fault.is_some()
+            || receipt.frames_observed == 0
+            || !self.matches_active_publication(expected_generation, host_capability_generation)
+        {
+            return None;
+        }
+        Some(ActivePublicationCheckpoint {
+            engine: Arc::downgrade(&self.clock),
+            candidate,
+            generation: expected_generation,
+            receipt: receipt.clone(),
+            source_map: source_map.clone(),
+            planned_generation: self.ledger.planned_generation,
+            host_capability_generation,
+            processed_frames: self.processed_frames.load(Ordering::Relaxed),
+        })
+    }
+
+    /// Restore only the old authority receipt and its planned-generation
+    /// ledger after an explicitly rejected prospective transaction.
+    ///
+    /// The original typed candidate rejection belongs to the caller.
+    /// This never rewinds attempt/generation allocation, recreates a plan,
+    /// restores old project data, or conceals a successful new publication.
+    /// A live runtime/host/canonical-source discrepancy leaves authority
+    /// unverified and returns false instead of reinstating a stale receipt.
+    #[must_use]
+    pub fn restore_active_publication(
+        &mut self,
+        checkpoint: ActivePublicationCheckpoint,
+        current: &Project,
+        revision: ProjectRevision,
+        engine_config_generation: u64,
+        source_format_generation: u64,
+    ) -> bool {
+        let candidate_only = self.ledger.receipt.as_ref().is_some_and(|receipt| {
+            *receipt == checkpoint.receipt
+                || (receipt.request_id == Some(checkpoint.candidate)
+                    && matches!(
+                        receipt.state,
+                        RoutingActivationState::Prepared { .. }
+                            | RoutingActivationState::Failed { .. }
+                            | RoutingActivationState::Blocked { .. }
+                    ))
+        });
+        if !candidate_only || !self.matches_checkpoint(&checkpoint) {
+            return false;
+        }
+        let report = self.reconcile(
+            current,
+            revision,
+            engine_config_generation,
+            source_format_generation,
+        );
+        if !report.mismatches.is_empty() || !self.matches_checkpoint(&checkpoint) {
+            return false;
+        }
+        self.ledger.planned_generation = checkpoint.planned_generation;
+        self.ledger.receipt = Some(checkpoint.receipt);
+        true
+    }
+
+    fn matches_active_publication(&self, generation: u64, host_generation: u64) -> bool {
+        generation != 0
+            && self.rt.is_some()
+            && self.state == DriverState::Stopped
+            && self.cursor == 0
+            && self.graph.generation() == generation
+            && self.graph.published_plan().generation == generation
+            && self.rt_status().active_generation == generation
+            && self.ledger.pending.is_none()
+            && self.ledger.published_generation == Some(generation)
+            && self.ledger.last_good_generation == Some(generation)
+            && self.ledger.published_host_capability_generation == Some(host_generation)
+            && self.host.capability_generation() == host_generation
+            && self
+                .source_map
+                .as_ref()
+                .is_some_and(|map| map.generation == generation)
+    }
+
+    fn matches_checkpoint(&self, checkpoint: &ActivePublicationCheckpoint) -> bool {
+        self.matches_active_publication(
+            checkpoint.generation,
+            checkpoint.host_capability_generation,
+        ) && checkpoint.engine.ptr_eq(&Arc::downgrade(&self.clock))
+            && self.source_map.as_ref() == Some(&checkpoint.source_map)
+            && self.ledger.published_request_id == checkpoint.receipt.request_id
+            && self.ledger.observed_frames == checkpoint.receipt.frames_observed
+            && self.processed_frames.load(Ordering::Relaxed) == checkpoint.processed_frames
+    }
+
+    /// Publishes a prospective snapshot only after an external non-RT
+    /// precommit succeeds, through Ruviform's complete-batch reservation.
+    ///
+    /// The current published generation must still equal the caller's pin
+    /// and the registry generation used at compile. The SDK additionally
+    /// proves that the prior generation is RT-active and admits the whole
+    /// delta before calling `precommit`. Candidate errors preserve the old
+    /// source map, processor leases, prefetch and published/active generation.
+    /// `project` is the prepared prospective image; the closure must
+    /// independently recheck and commit its external history or reject
+    /// without changing it. Successful return is only Published evidence.
+    ///
+    /// # Errors
+    /// [`RoutingPrecommitError`] preserves typed routing validation, SDK
+    /// admission failure and the caller's exact commit error separately.
+    pub fn publish_with_precommit<E>(
+        &mut self,
+        prepared: PreparedRouting,
+        project: &Project,
+        revision: ProjectRevision,
+        expected_previous_generation: u64,
+        precommit: impl FnOnce() -> Result<(), E>,
+    ) -> Result<RoutingActivationReceipt, RoutingPrecommitError<E>> {
+        if self.graph.generation() != expected_previous_generation
+            || prepared.base_generation != expected_previous_generation
+        {
+            return Err(RoutingPrecommitError::Routing(self.blocked(
+                prepared.request_id,
+                &prepared.key,
+                RoutingFault::Superseded,
+            )));
+        }
+        self.publish_using(prepared, project, revision, |graph, compiled| {
+            graph
+                .publish_with_precommit(compiled, precommit)
+                .map_err(|error| match error {
+                    PrecommitPublishError::Activation(error) => {
+                        RoutingPrecommitError::Activation(error)
+                    }
+                    PrecommitPublishError::Precommit(error) => {
+                        RoutingPrecommitError::Precommit(error)
+                    }
+                    _ => RoutingPrecommitError::Routing(RoutingFault::InvalidRouting),
+                })
+        })
+    }
+
+    #[expect(clippy::too_many_lines)] // validate, publish and install one coherent generation ledger
+    fn publish_using<E>(
+        &mut self,
+        prepared: PreparedRouting,
+        project: &Project,
+        revision: ProjectRevision,
+        publish: impl FnOnce(&mut GraphRuntime, CompiledPlan) -> Result<(), RoutingPrecommitError<E>>,
+    ) -> Result<RoutingActivationReceipt, RoutingPrecommitError<E>> {
         let request_id = prepared.request_id;
         let key = prepared.key.clone();
         if key.project_revision != revision || project.project_id != key.project_id {
-            return Err(self.blocked(request_id, &key, RoutingFault::StaleProjectSnapshot));
+            return Err(RoutingPrecommitError::Routing(self.blocked(
+                request_id,
+                &key,
+                RoutingFault::StaleProjectSnapshot,
+            )));
         }
         if routing_fingerprint(project) != key.routing_fingerprint {
-            return Err(self.blocked(request_id, &key, RoutingFault::SpeculativeMismatch));
+            return Err(RoutingPrecommitError::Routing(self.blocked(
+                request_id,
+                &key,
+                RoutingFault::SpeculativeMismatch,
+            )));
         }
         // Capability drift has two halves: the project-side port /
         // processor capability sum inside the build key, and the
@@ -1139,7 +1423,11 @@ impl RoutingEngine {
         if port_capability_generation(project) != key.capability_generation
             || prepared.host_capability_generation != self.host.capability_generation()
         {
-            return Err(self.blocked(request_id, &key, RoutingFault::PluginCapabilityChanged));
+            return Err(RoutingPrecommitError::Routing(self.blocked(
+                request_id,
+                &key,
+                RoutingFault::PluginCapabilityChanged,
+            )));
         }
 
         let generation = prepared.compiled.plan.generation;
@@ -1152,17 +1440,25 @@ impl RoutingEngine {
             || prepared.source_map.project_id != key.project_id
             || prepared.source_map.project_revision != key.project_revision
         {
-            return Err(self.blocked(request_id, &key, RoutingFault::BadSourceMap));
+            return Err(RoutingPrecommitError::Routing(self.blocked(
+                request_id,
+                &key,
+                RoutingFault::BadSourceMap,
+            )));
         }
         // Generations are monotonic: a plan that is not newer than the
         // last published one is superseded — it must never displace
         // the newer plan or rewind the generation counter.
         if generation <= self.graph.published_plan().generation {
-            return Err(self.blocked(request_id, &key, RoutingFault::Superseded));
+            return Err(RoutingPrecommitError::Routing(self.blocked(
+                request_id,
+                &key,
+                RoutingFault::Superseded,
+            )));
         }
 
         let nonfinite_boundary = prepared.nonfinite_boundary;
-        match self.graph.publish(prepared.compiled) {
+        match publish(&mut self.graph, prepared.compiled) {
             Ok(()) => {
                 self.bindings = prepared.playbacks;
                 self.stats = prepared.stats;
@@ -1236,15 +1532,23 @@ impl RoutingEngine {
                     },
                 ))
             }
-            Err(_) => Err(self.fail_receipt(
-                Some(request_id),
-                &key,
-                RoutingActivationState::Failed {
-                    fault: RoutingFault::PublishQueueFull,
-                    last_good_generation: self.ledger.last_good_generation,
-                },
-                RoutingFault::PublishQueueFull,
-            )),
+            Err(error) => {
+                let fault = match &error {
+                    RoutingPrecommitError::Routing(fault) => *fault,
+                    RoutingPrecommitError::Activation(error) => publication_fault(error),
+                    RoutingPrecommitError::Precommit(_) => RoutingFault::PrecommitRejected,
+                };
+                self.fail_receipt(
+                    Some(request_id),
+                    &key,
+                    RoutingActivationState::Failed {
+                        fault,
+                        last_good_generation: self.ledger.last_good_generation,
+                    },
+                    fault,
+                );
+                Err(error)
+            }
         }
     }
 

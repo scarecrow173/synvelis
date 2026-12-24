@@ -3,6 +3,9 @@
 
 use std::io::Read;
 
+mod apply;
+pub use apply::{Vst3PresetApplyError, Vst3PresetApplyReceipt};
+
 use ruviform_plugin_core::{
     LifecycleState, ParameterEnumerationStatus, ParameterSnapshot, PluginHandle,
 };
