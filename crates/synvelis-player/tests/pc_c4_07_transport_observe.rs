@@ -1209,29 +1209,20 @@ fn scheduled_hold_seek(
     }
 }
 
-/// A recipe edit changes evaluation without changing the graph generation.
-/// Refuse the old scheduled evaluator before its seek or plan can escape.
-/// Sync then delivers the same Project position on two different callbacks.
-#[test]
-fn scheduled_random_hold_refuses_stale_recipe_and_replays_exact_project_position() {
-    use synvelis_player::{binding::BindingError, routing_control::BoundaryStageError};
+fn edit_hold_recipe(
+    c: &mut ProjectController,
+    source: synvelis_project::ModulationSourceId,
+    width: u64,
+) {
     use synvelis_project::control::random_hold_recipe::{RandomHoldRecipe, SetRandomHoldRecipe};
-    let root = scratch("scheduled-hold-freshness");
-    let (mut c, _media, processor, target, mut eng, mut dispatch, instances) =
-        playing_surface(&root, true);
-    let source = install_random_hold(&mut c, target);
-    dispatch
-        .sync(&mut eng, 1, c.live(), &catalog(processor))
-        .unwrap();
     let capability = synvelis_project::routing_tx::port_capability_generation(c.live());
-    let revision = c.live_revision();
     c.apply(Command {
-        expected_revision: revision,
+        expected_revision: c.live_revision(),
         op: SetRandomHoldRecipe {
             source,
             recipe: RandomHoldRecipe {
                 seed: 0,
-                hold_frames: 64_u64.try_into().unwrap(),
+                hold_frames: width.try_into().unwrap(),
                 frames_per_second: 48_000_u32.try_into().unwrap(),
             },
         },
@@ -1241,11 +1232,71 @@ fn scheduled_random_hold_refuses_stale_recipe_and_replays_exact_project_position
         capability,
         synvelis_project::routing_tx::port_capability_generation(c.live())
     );
+}
+
+// Independent seed-zero V1 cell vectors also used by the offline/binding
+// numeric oracles, not calculated by the evaluator under test.
+const HOLD_CELL_0: u64 = 0x3fd4_50b3_9b93_839e;
+const HOLD_CELL_1: u64 = 0x3fd3_56f9_4c0a_ce30;
+
+fn assert_new_hold_delivery(
+    log: &Mutex<Vec<Delivered>>,
+    start: usize,
+    project_frame: u64,
+    want: u64,
+) {
+    let got: Vec<_> = log.lock().unwrap()[start..]
+        .iter()
+        .map(|d| (d.abs_frame, d.param_id, d.value.to_bits()))
+        .collect();
+    assert_eq!(got, [(project_frame, 7, want)]);
+}
+
+fn stage_hold_seek(
+    c: &ProjectController,
+    eng: &mut RoutingEngine,
+    dispatch: &mut RoutingControlDispatch,
+    processor: ProcessorId,
+    head: u64,
+) {
+    let receipt = dispatch
+        .boundary_stage_window_scheduled(
+            c.live(),
+            &scheduled_hold_seek(processor, head),
+            vec![],
+            active_generation(eng),
+        )
+        .unwrap();
+    assert_eq!((receipt.commands.len(), receipt.installs.len()), (1, 1));
+    run_and_observe(eng, dispatch, 1, head);
+}
+
+/// A recipe edit changes evaluation without changing the graph generation.
+/// Refuse the old scheduled evaluator before its seek or plan can escape.
+/// Sync then delivers the same Project position on two different callbacks.
+#[test]
+fn scheduled_random_hold_refuses_stale_recipe_and_replays_exact_project_position() {
+    use synvelis_player::{binding::BindingError, routing_control::BoundaryStageError};
+    let root = scratch("scheduled-hold-freshness");
+    let (mut c, _media, processor, target, mut eng, mut dispatch, instances) =
+        playing_surface(&root, true);
+    let source = install_random_hold(&mut c, target);
+    dispatch
+        .sync(&mut eng, 1, c.live(), &catalog(processor))
+        .unwrap();
+    let log = Arc::clone(&instances.lock().unwrap()[0]);
+    let count = log.lock().unwrap().len();
+    stage_hold_seek(&c, &mut eng, &mut dispatch, processor, 512);
+    // width128 seed-zero cell0 at project frame64 was valid before the edit.
+    assert_new_hold_delivery(&log, count, 64, HOLD_CELL_0);
+
+    edit_hold_recipe(&mut c, source, 64);
     let before = dispatch.scheduled_install_records(processor).unwrap();
+    let count = log.lock().unwrap().len();
     let err = dispatch
         .boundary_stage_window_scheduled(
             c.live(),
-            &scheduled_hold_seek(processor, 512),
+            &scheduled_hold_seek(processor, 768),
             vec![],
             active_generation(&eng),
         )
@@ -1258,21 +1309,19 @@ fn scheduled_random_hold_refuses_stale_recipe_and_replays_exact_project_position
         dispatch.scheduled_install_records(processor).unwrap(),
         before
     );
-    run_and_observe(&mut eng, &mut dispatch, 1, 512);
-    // The pre-existing playing surface advances to 256. The rejected seek
-    // must not re-anchor it to 64 or deliver anything there.
+    run_and_observe(&mut eng, &mut dispatch, 1, 768);
+    // The pre-existing playing surface advances from 64 to 320. The
+    // rejected seek must not re-anchor it to 64 or deliver anything there.
     assert_eq!(
         dispatch
             .last_observed_span(processor)
             .unwrap()
             .ctx
             .position_ticks,
-        256
+        320
     );
-    let log = Arc::clone(&instances.lock().unwrap()[0]);
     assert!(
-        log.lock()
-            .unwrap()
+        log.lock().unwrap()[count..]
             .iter()
             .all(|event| event.abs_frame != 64)
     );
@@ -1280,25 +1329,75 @@ fn scheduled_random_hold_refuses_stale_recipe_and_replays_exact_project_position
     dispatch
         .sync(&mut eng, 1, c.live(), &catalog(processor))
         .unwrap();
-    // Literal independent V1 seed-zero cell-1 oracle (width64 at frame64);
-    // the unrefreshed 128-frame recipe would return 0x3fd4_50b3_9b93_839e.
-    let want = 0x3fd3_56f9_4c0a_ce30;
-    for head in [768, 1024] {
+    // width64 at frame64 is cell1, independently of callback head.
+    for head in [1024, 1280] {
         let count = log.lock().unwrap().len();
-        let receipt = dispatch
-            .boundary_stage_window_scheduled(
-                c.live(),
-                &scheduled_hold_seek(processor, head),
-                vec![],
-                active_generation(&eng),
-            )
-            .unwrap();
-        assert_eq!((receipt.commands.len(), receipt.installs.len()), (1, 1));
-        run_and_observe(&mut eng, &mut dispatch, 1, head);
-        let got: Vec<_> = log.lock().unwrap()[count..]
-            .iter()
-            .map(|d| (d.abs_frame, d.param_id, d.value.to_bits()))
-            .collect();
-        assert_eq!(got, [(64, 7, want)], "seek at physical frame {head}");
+        stage_hold_seek(&c, &mut eng, &mut dispatch, processor, head);
+        assert_new_hold_delivery(&log, count, 64, HOLD_CELL_1);
     }
+}
+
+/// The scheduled guard applies only to groups consuming a frozen
+/// automation evaluator. Transport-only groups still execute; ordinary
+/// tick/fast dispatch retain their existing in-place refresh behavior.
+#[test]
+fn stale_random_hold_leaves_transport_and_ordinary_refresh_available() {
+    let root = scratch("hold-refresh-contrast");
+    let (mut c, _media, processor, target, mut eng, mut dispatch, instances) =
+        playing_surface(&root, true);
+    let source = install_random_hold(&mut c, target);
+    dispatch
+        .sync(&mut eng, 1, c.live(), &catalog(processor))
+        .unwrap();
+    let log = Arc::clone(&instances.lock().unwrap()[0]);
+    edit_hold_recipe(&mut c, source, 512);
+
+    let mut seek = scheduled_hold_seek(processor, 512);
+    seek.items.truncate(1);
+    let receipt = dispatch
+        .boundary_stage_window_scheduled(c.live(), &seek, vec![], active_generation(&eng))
+        .unwrap();
+    assert_eq!((receipt.commands.len(), receipt.installs.len()), (1, 0));
+    run_and_observe(&mut eng, &mut dispatch, 1, 512);
+    assert_eq!(
+        dispatch
+            .last_observed_span(processor)
+            .unwrap()
+            .ctx
+            .position_ticks,
+        64
+    );
+
+    let count = log.lock().unwrap().len();
+    let report = dispatch.tick(
+        c.live(),
+        BeatPoint::new(320, 24_000).unwrap(),
+        MediaTime::new(320, frame_base()),
+        active_generation(&eng),
+    );
+    assert!(!report.stale && !report.gated);
+    assert_eq!(
+        (report.events, report.nodes_dispatched, report.eval_skipped),
+        (1, 1, 0)
+    );
+    run_and_observe(&mut eng, &mut dispatch, 1, 768);
+    // width512 at 320 is cell0, not the previous width128 cell2.
+    assert_new_hold_delivery(&log, count, 320, HOLD_CELL_0);
+
+    edit_hold_recipe(&mut c, source, 64);
+    let count = log.lock().unwrap().len();
+    let result = dispatch.fast_control(
+        c.live(),
+        fast_write(target, 576, 0.4, c.live_revision()),
+        active_generation(&eng),
+    );
+    assert!(matches!(result, FastControlOutcome::Delivered));
+    run_and_observe(&mut eng, &mut dispatch, 1, 1024);
+    assert_new_hold_delivery(&log, count, 576, 0.4_f64.to_bits());
+
+    // Fast write refreshed without a sync; the group now uses the current
+    // width64 evaluator rather than failing closed or replaying width512.
+    let count = log.lock().unwrap().len();
+    stage_hold_seek(&c, &mut eng, &mut dispatch, processor, 1280);
+    assert_new_hold_delivery(&log, count, 64, HOLD_CELL_1);
 }
