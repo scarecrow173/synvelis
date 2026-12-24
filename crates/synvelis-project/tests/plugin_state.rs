@@ -641,7 +641,7 @@ fn bundle_plugin_state_read_view_is_lazy_and_sees_later_verified_publication() {
     let bytes = b"authored state";
     let digest = ContentDigest::sha256(bytes);
     assert!(matches!(
-        read.read_blob(&digest),
+        PluginStateStore::read_blob(&read, &digest),
         Err(PluginStateStoreError::NotFound)
     ));
     assert!(!root.join("plugin-state").exists());
