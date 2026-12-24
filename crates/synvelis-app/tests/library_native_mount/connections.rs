@@ -3,8 +3,12 @@ use super::*;
 use std::fs;
 use std::path::{Path, PathBuf};
 use synvelis_app::library_provider::settings::{LibraryConnection, LibraryConnections};
-use synvelis_library::{PrincipalId, ProviderId, ProviderRegistry};
-use synvelis_workspace::LibraryBackend;
+use synvelis_library::{
+    AssetProvider, ImportIntent, LocalFolderProvider, OpaqueLocator, PrincipalId, ProviderContext,
+    ProviderId, ProviderRegistry, RemoteAssetRef,
+};
+use synvelis_project::{ImportId, ProjectRevision};
+use synvelis_workspace::{LibraryBackend, LibraryJobBegin, LibraryJobKind, LibraryJobTerminal};
 
 #[path = "../../src/bin/synvelis-native/library_connections.rs"]
 mod connections;
@@ -164,6 +168,7 @@ fn mounted_saved_connection_editor_isolates_views_and_only_publishes_explicit_sa
     let mut app = app(&prefs);
     let left = open_view(&mut app);
     let right = open_view(&mut app);
+    let ledger = shared_job_ledger(&app);
     let (mut shell, mut driver) = shell_harness(app);
     let main = ready_window(&mut shell, &mut driver);
     let wl = second_window(&mut shell, &mut driver);
@@ -327,6 +332,65 @@ fn mounted_saved_connection_editor_isolates_views_and_only_publishes_explicit_sa
         current
     );
     mounted(&mut shell, &mut driver, wr, &right, "cancel", None, true);
+
+    // Put a concrete pinned import in the live ledger without starting a
+    // worker. This exercises the service's no-change boundary deterministically.
+    let id = ImportId::new(1417);
+    let source = LocalFolderProvider::new(aid, &a)
+        .unwrap()
+        .pin(
+            &RemoteAssetRef {
+                provider: aid,
+                locator: OpaqueLocator::new("take.wav").unwrap(),
+            },
+            &ProviderContext::new(PrincipalId::new("user").unwrap()),
+        )
+        .unwrap();
+    let job_key = LibraryJobLedger::import_key(id);
+    assert!(matches!(
+        ledger.lock().unwrap().begin(
+            job_key.clone(),
+            LibraryJobKind::ImportSubmit,
+            instance_of(&left),
+            Some(id.to_tagged()),
+            Some(ImportIntent {
+                import_id: id,
+                expected_project_revision: ProjectRevision(0),
+                source,
+                target: None
+            }),
+        ),
+        LibraryJobBegin::Spawn { .. }
+    ));
+    let before = fs::read(prefs.join("library-connections.json")).unwrap();
+    mounted(
+        &mut shell,
+        &mut driver,
+        wr,
+        &right,
+        &format!("remove.{}", aid.to_tagged()),
+        None,
+        false,
+    );
+    assert_eq!(
+        fs::read(prefs.join("library-connections.json")).unwrap(),
+        before
+    );
+    assert_eq!(
+        proj_shell(&mut shell, &mut driver, wl, &left)["state"]["pin"]["state"],
+        "pinned"
+    );
+    assert_eq!(
+        proj_shell(&mut shell, &mut driver, wr, &right)["state"],
+        right_before
+    );
+    ledger.lock().unwrap().finish(
+        &job_key,
+        LibraryJobTerminal::Cancelled {
+            resumable: false,
+            stage: None,
+        },
+    );
 
     // Remove one connection; only its selected view loses its source pin.
     mounted(

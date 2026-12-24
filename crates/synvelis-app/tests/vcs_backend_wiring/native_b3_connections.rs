@@ -119,6 +119,8 @@ fn native_saved_connection_editor_starts_empty_saves_and_reopens_git_default() {
     const OLD: &[u8] = b"B3 saved git earlier sample";
     const NEW: &[u8] = b"B3 saved git later sample";
     let (repo, rev) = remote_with_two_revisions(OLD, NEW);
+    let (other, other_rev) =
+        remote_with_two_revisions(b"other repository same path", b"other new revision");
     let f = TempTree::new("native-b3-settings");
     let mirror = f.join("mirror");
     let local = f.join("local");
@@ -132,6 +134,10 @@ fn native_saved_connection_editor_starts_empty_saves_and_reopens_git_default() {
     let git_id = native_git::GitSource::parse(repo.root.as_os_str(), Some(OsStr::new(&rev)))
         .unwrap()
         .id;
+    let other_id =
+        native_git::GitSource::parse(other.root.as_os_str(), Some(OsStr::new(&other_rev)))
+            .unwrap()
+            .id;
     let local_id = synvelis_app::provider_id_for_root(&local.canonicalize().unwrap());
 
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_synvelis-native"));
@@ -175,6 +181,21 @@ fn native_saved_connection_editor_starts_empty_saves_and_reopens_git_default() {
         (saved.connections.len() == 2 && saved.connections.iter().any(|row| row.id() == git_id))
             .then_some(())
     });
+    first.edit("new_git", json!({}));
+    first.edit("name", json!({"value":"Other Git samples"}));
+    first.edit("source", json!({"value":bundle_str(&other.root)}));
+    first.edit("mirror", json!({"value":bundle_str(&mirror)}));
+    first.edit("reference", json!({"value":other_rev}));
+    first.edit("save", json!({}));
+    wait_for(
+        "all three connections are saved from the empty editor",
+        || {
+            let saved = LibraryConnections::load(&prefs).ok()??;
+            (saved.connections.len() == 3
+                && saved.connections.iter().any(|row| row.id() == other_id))
+            .then_some(())
+        },
+    );
     first.edit("set_default", json!({"id":git_id}));
     wait_for("Git default saved", || {
         (LibraryConnections::load(&prefs).ok()??.selected_id() == Some(git_id)).then_some(())
@@ -191,15 +212,6 @@ fn native_saved_connection_editor_starts_empty_saves_and_reopens_git_default() {
                 .any(|row| row.id() == git_id && row.name() == "Renamed Git"))
         .then_some(())
     });
-    first.edit("remove", json!({"id":local_id}));
-    wait_for("removed Local row only", || {
-        let saved = LibraryConnections::load(&prefs).ok()??;
-        (saved.connections.len() == 1 && saved.connections[0].id() == git_id).then_some(())
-    });
-    assert_eq!(
-        fs::read(local.join("take.wav")).unwrap(),
-        b"wrong local bytes"
-    );
     let owned = mirror.join(format!("synvelis-git-{}", git_id.to_tagged()));
     assert!(
         !owned.join("repo.git").exists(),
@@ -238,8 +250,26 @@ fn native_saved_connection_editor_starts_empty_saves_and_reopens_git_default() {
         reopened.project_open(&project_name).ok()?;
         (reopened.workspace().session().project().assets.len() == 1).then_some(())
     });
+    second.edit("remove", json!({"id":local_id}));
+    wait_for("removed Local settings only", || {
+        let saved = LibraryConnections::load(&prefs).ok()??;
+        (saved.connections.len() == 2 && saved.selected_id() == Some(git_id)).then_some(())
+    });
+    assert_eq!(
+        fs::read(local.join("take.wav")).unwrap(),
+        b"wrong local bytes"
+    );
+    second.edit("remove", json!({"id":other_id}));
+    wait_for("removed unselected Git settings only", || {
+        let saved = LibraryConnections::load(&prefs).ok()??;
+        (saved.connections.len() == 1 && saved.connections[0].id() == git_id).then_some(())
+    });
+    let other_mirror = mirror.join(format!("synvelis-git-{}", other_id.to_tagged()));
+    assert!(other_mirror.join("owner-v1").is_file());
+    assert!(other.root.join("take.wav").is_file());
     second.stop();
     drop(repo);
+    drop(other);
     let mut reopened = product();
     reopened.project_open(&project_name).unwrap();
     assert_eq!(reopened.workspace().session().project().assets.len(), 1);
