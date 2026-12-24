@@ -2558,12 +2558,8 @@ fn finish_composition_with_live_inputs(
         host: mut processors,
         preset_candidate_routes,
     } = routed;
-    if let Some(store) = app
-        .store
-        .as_ref()
-        .and_then(|bundle| bundle.plugin_state_store().ok())
-    {
-        processors.set_preset_state_store(Rc::new(store));
+    if let Some(bundle) = app.store.as_ref() {
+        processors.set_preset_state_store(Rc::new(bundle.plugin_state_read_view()));
     }
     for (&processor, input) in &live_inputs {
         processors.register_input(processor, input.config());
@@ -2612,12 +2608,8 @@ fn finish_split_composition(
         host: mut processors,
         preset_candidate_routes,
     } = routed;
-    if let Some(store) = app
-        .store
-        .as_ref()
-        .and_then(|bundle| bundle.plugin_state_store().ok())
-    {
-        processors.set_preset_state_store(Rc::new(store));
+    if let Some(bundle) = app.store.as_ref() {
+        processors.set_preset_state_store(Rc::new(bundle.plugin_state_read_view()));
     }
     let geometry = config.engine;
     let certified_ranges = processors.certified_range_activations();

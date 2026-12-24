@@ -626,6 +626,35 @@ fn stores_enumerate_immutable_manifests_after_head_advances() {
 }
 
 #[test]
+fn bundle_plugin_state_read_view_is_lazy_and_sees_later_verified_publication() {
+    use synvelis_project::store::DirectoryBundleStore;
+
+    let root = synvelis_test_support::test_tmp_dir().join(format!(
+        "synvelis-plugin-state-read-view-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&root);
+    let bundle = DirectoryBundleStore::create(&root).unwrap();
+    let read = bundle.plugin_state_read_view();
+    assert!(!root.join("plugin-state").exists());
+
+    let bytes = b"authored state";
+    let digest = ContentDigest::sha256(bytes);
+    assert!(matches!(
+        read.read_blob(&digest),
+        Err(PluginStateStoreError::NotFound)
+    ));
+    assert!(!root.join("plugin-state").exists());
+
+    // The composition may keep this view for the process lifetime; it
+    // must see state written later by a separate trusted bundle writer.
+    let mut writer = bundle.plugin_state_store().unwrap();
+    writer.put_blob(&digest, bytes).unwrap();
+    assert_eq!(read.read_blob_bounded(&digest, bytes.len()).unwrap(), bytes);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
 fn standard_save_records_all_quality_classes_and_publishes() {
     let mut c = controller();
     let coord = add_processor(&mut c, "coord", resolved("coord"));
