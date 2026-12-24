@@ -122,10 +122,10 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: e083766631830a46324b21b5589ce27e2067fd8c
+          ref: 515267a9f4a7d6b2afa9560ce85839b3bc20ada7
           persist-credentials: false
       - name: Verify immutable product SHA
-        run: test "$(git rev-parse HEAD)" = e083766631830a46324b21b5589ce27e2067fd8c
+        run: test "$(git rev-parse HEAD)" = 515267a9f4a7d6b2afa9560ce85839b3bc20ada7
       - uses: scarecrow173/actions/actions/setup-ci-toolchain@d6d1f54d19dac43678409b2626738dc922953ee1
         with:
           tools: rust node sccache
@@ -152,11 +152,12 @@ jobs:
           export XDG_SESSION_TYPE=x11 LIBGL_ALWAYS_SOFTWARE=1
           export VK_ICD_FILENAMES="$(find /usr/share/vulkan/icd.d -name '*lvp*.json' -print -quit)"
           test -f "$VK_ICD_FILENAMES"
-          for test in composite::mounted_two_tab_scopes_preserve_state_and_reject_old_origin mounted::mounted_dock_saga_moves_the_actual_deck_projection_not_a_fixture mounted::mounted_detach_button_uses_live_typed_origin_and_same_saga; do
+          for test in composite::mounted_dock_projections_reach_both_bindings_and_retire_old_scope composite::mounted_two_tab_scopes_preserve_state_and_reject_old_origin mounted::mounted_dock_saga_moves_the_actual_deck_projection_not_a_fixture mounted::mounted_detach_button_uses_live_typed_origin_and_same_saga; do
             dbus-run-session -- xvfb-run -a -s '-screen 0 3000x1800x24' timeout 240 cargo test --locked -p synvelis-app --features gpui-test,uitest --test dock_ops "$test" -- --exact --nocapture | tee "$RUNNER_TEMP/probe.log"
             grep -F '1 passed; 0 failed; 0 ignored' "$RUNNER_TEMP/probe.log"
           done
       - name: Strict scoped Dock target lint
+        if: ${{ !cancelled() }}
         run: cargo clippy --locked -p synvelis-app --features gpui-test,uitest --test dock_ops -- -D warnings
       - name: Real product X11 composite pointer selection and previous visible Detach
         if: ${{ !cancelled() }}
