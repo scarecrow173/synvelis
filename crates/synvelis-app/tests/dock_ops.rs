@@ -746,3 +746,11 @@ fn legacy_view_ids_stay_ui_only() {
     );
     assert!(ok, "legacy detach failed: {err:?}");
 }
+
+#[cfg(feature = "gpui-test")]
+#[path = "dock_ops/mounted.rs"]
+mod mounted;
+
+#[cfg(all(feature = "uitest", target_os = "linux"))]
+#[path = "dock_ops/real_mounted.rs"]
+mod real_mounted;
