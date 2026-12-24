@@ -17,6 +17,7 @@ pub mod controller;
 pub mod cue;
 pub mod diff;
 pub mod error;
+pub mod freeze_wav;
 pub mod host_param;
 pub mod id;
 pub mod merge;
