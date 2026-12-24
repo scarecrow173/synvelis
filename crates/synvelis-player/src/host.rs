@@ -55,11 +55,6 @@ use synvelis_project::{
     Project, RoutingFault, SemanticPort,
 };
 
-mod preset_state;
-use preset_state::PreparedStateAttach;
-pub use preset_state::PresetStateConnectError;
-use synvelis_project::{plugin_state::PluginStateStore, preset_state::PluginPresetStateRef};
-
 use crate::process_boundary::{
     AttachDelivery, BoundarySessionSpec, CapabilityMatrix, CapabilityScope, DegradedConsent,
     ExecutionMode, ProcessBoundaryError, ProcessCapability, TimingPrecision,
@@ -234,8 +229,6 @@ pub enum ProcessorConnectError {
     /// certified [`TimingPrecision`] is not exact-class (TIM-03
     /// `ProcessBoundaryError::OfflineUncertified`).
     OfflineUncertified,
-    /// Authored state cannot be verified/restored by this fresh L1 connection.
-    PresetState(PresetStateConnectError),
 }
 
 impl ProcessorConnectError {
@@ -247,10 +240,9 @@ impl ProcessorConnectError {
     #[must_use]
     pub const fn fault(self) -> RoutingFault {
         match self {
-            Self::Unavailable
-            | Self::Lifecycle
-            | Self::CapabilityUnsupported
-            | Self::PresetState(_) => RoutingFault::PluginUnavailable,
+            Self::Unavailable | Self::Lifecycle | Self::CapabilityUnsupported => {
+                RoutingFault::PluginUnavailable
+            }
             Self::Incompatible => RoutingFault::UnsupportedFormatOrTimeMap,
             Self::Invalid => RoutingFault::InvalidRouting,
             Self::OfflineUncertified => RoutingFault::OfflineCapabilityMismatch,
@@ -557,39 +549,6 @@ pub trait ProcessorHost {
             })
     }
 
-    /// Connect with the revision-owned opaque preset state. Hosts that do
-    /// not implement the exact-restore path must refuse an attached ref,
-    /// not silently instantiate default state.
-    ///
-    /// # Errors
-    /// Same as `connect`; an unsupported/missing state route is a refusal.
-    fn connect_with_preset_state(
-        &mut self,
-        request: ProcessorConnectRequest,
-        state: Option<&PluginPresetStateRef>,
-    ) -> Result<ProcessorConnection, ProcessorConnectError> {
-        if state.is_some() {
-            return Err(PresetStateConnectError::UnsupportedRoute.into());
-        }
-        self.connect(request)
-    }
-
-    /// Offline attestation is obtained after any authored state is restored.
-    /// Default hosts refuse refs instead of dropping state authority.
-    ///
-    /// # Errors
-    /// Same as `connect_with_offline_attestation`, or state refusal.
-    fn connect_with_offline_attestation_and_preset_state(
-        &mut self,
-        request: ProcessorConnectRequest,
-        state: Option<&PluginPresetStateRef>,
-    ) -> Result<AttestedProcessorConnection, ProcessorConnectError> {
-        if state.is_some() {
-            return Err(PresetStateConnectError::UnsupportedRoute.into());
-        }
-        self.connect_with_offline_attestation(request)
-    }
-
     /// Vends a non-RT parameter endpoint for a retained instance.
     fn parameter_snapshot_endpoint(
         &self,
@@ -750,7 +709,6 @@ impl BoundaryDeclaration {
 pub struct PluginHostProcessors {
     host: Rc<RefCell<PluginHost>>,
     offline_attestation: Option<Box<OfflineAttestationSource>>,
-    preset_state_store: Option<Rc<dyn PluginStateStore>>,
     /// TIM-03 attach-time boundary declarations keyed by semantic
     /// [`ProcessorId`] — processors without a declaration keep the
     /// legacy `Exact` + default-budget attach.
@@ -797,7 +755,6 @@ impl PluginHostProcessors {
         Self {
             host: Rc::new(RefCell::new(host)),
             offline_attestation: None,
-            preset_state_store: None,
             boundaries: BTreeMap::new(),
             inputs: BTreeMap::new(),
             ranges: CertifiedRangeActivations::default(),
@@ -808,14 +765,6 @@ impl PluginHostProcessors {
             vendored: Rc::new(RefCell::new(BTreeMap::new())),
             registration_epoch: 0,
         }
-    }
-
-    /// Install the current Project bundle's trusted non-RT CAS resolver.
-    /// Existing no-reference connections are unaffected. Registration drift
-    /// invalidates outstanding prepared builds.
-    pub fn set_preset_state_store(&mut self, store: Rc<dyn PluginStateStore>) {
-        self.preset_state_store = Some(store);
-        self.registration_epoch = self.registration_epoch.saturating_add(1);
     }
 
     /// Installs a trusted, non-RT source of scoped offline attestations.
@@ -1213,26 +1162,6 @@ impl PluginHostProcessors {
     pub fn connect_observing_offline_attestation(
         &mut self,
         request: &ProcessorConnectRequest,
-        observe: impl FnMut(
-            &mut PluginHost,
-            PluginHandle,
-            &ProcessorConnectRequest,
-            &OfflineRenderAttestation,
-        ),
-    ) -> Result<AttestedProcessorConnection, ProcessorConnectError> {
-        self.connect_observing_offline_attestation_with_preset_state(request, None, observe)
-    }
-
-    /// Observe the attestation on the fresh owner AFTER exact authored
-    /// state restoration and before StartProcessing. Never restore an
-    /// old live instance on this connection path.
-    ///
-    /// # Errors
-    /// State verification, host lifecycle or scoped attestation refusal.
-    pub fn connect_observing_offline_attestation_with_preset_state(
-        &mut self,
-        request: &ProcessorConnectRequest,
-        state: Option<&PluginPresetStateRef>,
         mut observe: impl FnMut(
             &mut PluginHost,
             PluginHandle,
@@ -1240,18 +1169,18 @@ impl PluginHostProcessors {
             &OfflineRenderAttestation,
         ),
     ) -> Result<AttestedProcessorConnection, ProcessorConnectError> {
-        self.connect_core(request, state, Some(&mut observe)).map(
-            |(connection, offline_attestation)| AttestedProcessorConnection {
-                connection,
-                offline_attestation,
-            },
-        )
+        self.connect_core(request, Some(&mut observe))
+            .map(
+                |(connection, offline_attestation)| AttestedProcessorConnection {
+                    connection,
+                    offline_attestation,
+                },
+            )
     }
 
     fn connect_core(
         &mut self,
         request: &ProcessorConnectRequest,
-        state: Option<&PluginPresetStateRef>,
         observer: Option<&mut OfflineAttestationObserver<'_>>,
     ) -> Result<(ProcessorConnection, Option<OfflineRenderAttestation>), ProcessorConnectError>
     {
@@ -1276,23 +1205,8 @@ impl PluginHostProcessors {
         let frame_indexed_pcm = self
             .frame_indexed_pcm_routes
             .contains(plugin.descriptor.as_str());
-        let state = state
-            .map(|reference| {
-                PreparedStateAttach::read(request, reference, self.preset_state_store.as_deref())
-            })
-            .transpose()?;
         let mut host = self.host.borrow_mut();
-        let handle = if state.is_some() {
-            match host
-                .instantiate_dedicated(&plugin.descriptor)
-                .map_err(PresetStateConnectError::Isolation)?
-            {
-                HostReply::Instantiated { handle } => handle,
-                _ => return Err(PresetStateConnectError::Isolation(HostError::PluginFailed).into()),
-            }
-        } else {
-            instantiate(&mut host, plugin)?
-        };
+        let handle = instantiate(&mut host, plugin)?;
         let range_lease = match self.ranges.bind(
             request,
             &mut host,
@@ -1318,7 +1232,6 @@ impl PluginHostProcessors {
                 frame_indexed_pcm,
                 offline_attestation: self.offline_attestation.as_deref_mut(),
                 observer,
-                state,
             },
         );
         match result {
@@ -1402,7 +1315,7 @@ impl ProcessorHost for PluginHostProcessors {
         &mut self,
         request: ProcessorConnectRequest,
     ) -> Result<ProcessorConnection, ProcessorConnectError> {
-        self.connect_core(&request, None, None)
+        self.connect_core(&request, None)
             .map(|(connection, _)| connection)
     }
 
@@ -1410,30 +1323,7 @@ impl ProcessorHost for PluginHostProcessors {
         &mut self,
         request: ProcessorConnectRequest,
     ) -> Result<AttestedProcessorConnection, ProcessorConnectError> {
-        self.connect_core(&request, None, None)
-            .map(
-                |(connection, offline_attestation)| AttestedProcessorConnection {
-                    connection,
-                    offline_attestation,
-                },
-            )
-    }
-
-    fn connect_with_preset_state(
-        &mut self,
-        request: ProcessorConnectRequest,
-        state: Option<&PluginPresetStateRef>,
-    ) -> Result<ProcessorConnection, ProcessorConnectError> {
-        self.connect_core(&request, state, None)
-            .map(|(connection, _)| connection)
-    }
-
-    fn connect_with_offline_attestation_and_preset_state(
-        &mut self,
-        request: ProcessorConnectRequest,
-        state: Option<&PluginPresetStateRef>,
-    ) -> Result<AttestedProcessorConnection, ProcessorConnectError> {
-        self.connect_core(&request, state, None)
+        self.connect_core(&request, None)
             .map(
                 |(connection, offline_attestation)| AttestedProcessorConnection {
                     connection,
@@ -1508,7 +1398,6 @@ struct ConnectAttachmentInput<'a, 'o> {
     frame_indexed_pcm: bool,
     offline_attestation: Option<&'a mut OfflineAttestationSource>,
     observer: Option<&'a mut OfflineAttestationObserver<'o>>,
-    state: Option<PreparedStateAttach>,
 }
 
 fn connect_attached(
@@ -1524,7 +1413,6 @@ fn connect_attached(
         frame_indexed_pcm,
         offline_attestation,
         observer,
-        state,
     } = attachment;
     exec(host, HostCommand::Initialize { handle }).map_err(lifecycle)?;
     exec(
@@ -1535,9 +1423,6 @@ fn connect_attached(
         },
     )
     .map_err(lifecycle)?;
-    if let Some(state) = state {
-        state.restore(host, handle)?;
-    }
     let source = offline_attestation.filter(|_| request.mode == BuildMode::Offline);
     if source.is_none() {
         exec(host, HostCommand::StartProcessing { handle }).map_err(lifecycle)?;

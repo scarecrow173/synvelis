@@ -549,30 +549,6 @@ impl DispatchTraceAdapter {
         self.dispatch.last_plan_generation()
     }
 
-    /// Finite preset adoption cannot discard an event-bearing plan,
-    /// unacknowledged replacement, or still-prepared scheduled composition.
-    pub(crate) fn is_quiescent_for_preset(&self) -> bool {
-        self.pending_scheduled_plans.is_empty()
-            && !self.dispatch.has_pending_composition()
-            && self.dispatch.staged_midi().is_empty()
-            && self
-                .dispatch
-                .last_plan()
-                .is_none_or(|plan| plan.events.is_empty())
-            && self.dispatch.last_plan_generation() == self.dispatch.scheduler_plan_generation()
-            && self
-                .dispatch
-                .scheduled_install_records()
-                .iter()
-                .all(|record| {
-                    matches!(
-                        record.lifecycle,
-                        crate::dispatch::PlanInstallLifecycle::Applied
-                            | crate::dispatch::PlanInstallLifecycle::Rejected
-                    )
-                })
-    }
-
     /// The plan generation the node scheduler last reported live.
     #[must_use]
     pub(crate) const fn scheduler_plan_generation(&self) -> Option<PlanGeneration> {

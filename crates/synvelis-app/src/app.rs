@@ -1497,13 +1497,6 @@ impl SynvelisApp {
         self.last_plugin_state_restore = Some(receipt);
     }
 
-    // The transactional preset path already restored the candidate
-    // before publication; a legacy restore receipt would be stale.
-    pub(crate) fn clear_prior_plugin_state_restore(&mut self) {
-        self.last_plugin_state_restore = None;
-        self.last_plugin_state_undo_restore = None;
-    }
-
     /// Records the most recent undo/redo runtime continuity receipt.
     pub(crate) fn set_last_plugin_state_undo_restore(
         &mut self,

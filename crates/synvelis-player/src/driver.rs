@@ -287,15 +287,6 @@ impl TransportMirror {
         self.pending_generation.unwrap_or(self.transport_generation)
     }
 
-    /// Finite preset-adoption boundary: no playing transport, loop, pending
-    /// generation prediction or non-origin scheduler position.
-    pub(crate) fn is_quiescent_preset_origin(&self) -> bool {
-        self.status == TransportStatus::Stopped
-            && self.anchor_pos == 0
-            && self.loop_ticks.is_none()
-            && self.pending_generation.is_none()
-    }
-
     /// The scheduler's raw `pos_at`: `anchor_pos + (frame -
     /// anchor_frame)` while `Playing`, frozen otherwise — *no* loop
     /// fold (the scheduler folds only by re-anchoring at wrap

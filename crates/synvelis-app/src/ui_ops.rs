@@ -5690,21 +5690,6 @@ impl SynvelisApp {
                 "project undo is unavailable while a recorder session is active",
             ));
         }
-        if let Some(receipt) = self
-            .adopt_preset_history(synvelis_project::controller::PresetHistoryDirection::Undo)
-            .map_err(|error| invalid(format!("preset undo: {error:?}")))?
-        {
-            self.ui_pump();
-            return Ok(json!({
-                "undone": true,
-                "preset_publication": {
-                    "revision": receipt.revision.0,
-                    "generation": receipt.graph.published_generation,
-                    "state": "published",
-                    "digest": receipt.adopted_digest.to_string(),
-                },
-            }));
-        }
         let before_revision = self.workspace.session().revision();
         let before_runtime = crate::composition::observe_undo_redo_runtime(self);
         let session = self.workspace.session_mut();
@@ -5744,21 +5729,6 @@ impl SynvelisApp {
             return Err(invalid(
                 "project redo is unavailable while a recorder session is active",
             ));
-        }
-        if let Some(receipt) = self
-            .adopt_preset_history(synvelis_project::controller::PresetHistoryDirection::Redo)
-            .map_err(|error| invalid(format!("preset redo: {error:?}")))?
-        {
-            self.ui_pump();
-            return Ok(json!({
-                "redone": true,
-                "preset_publication": {
-                    "revision": receipt.revision.0,
-                    "generation": receipt.graph.published_generation,
-                    "state": "published",
-                    "digest": receipt.adopted_digest.to_string(),
-                },
-            }));
         }
         let before_revision = self.workspace.session().revision();
         let before_runtime = crate::composition::observe_undo_redo_runtime(self);

@@ -32,10 +32,7 @@ use crate::revision::sha256_hex;
 pub const MAX_VSTPRESET_BYTES: usize = 16 * 1024 * 1024;
 
 mod candidate;
-pub use candidate::{
-    Vst3PresetApplyError, Vst3PresetApplyReceipt, Vst3PresetCandidateError,
-    Vst3PresetCandidateReport,
-};
+pub use candidate::{Vst3PresetCandidateError, Vst3PresetCandidateReport};
 
 /// Product-side refusal before any live state is changed.
 #[derive(Debug)]
@@ -341,7 +338,22 @@ fn exact_target<'a>(
 }
 
 fn component_class(native_id: &str) -> Option<PresetClassId> {
-    PresetClassId::from_native_descriptor_id(native_id)
+    let bytes = native_id.as_bytes();
+    if bytes.len() != 32 {
+        return None;
+    }
+    let mut native = [0; 16];
+    for (slot, pair) in native.iter_mut().zip(bytes.as_chunks::<2>().0) {
+        let digit = |v: u8| u8::try_from(char::from(v).to_digit(16)?).ok();
+        *slot = (digit(pair[0])? << 4) | digit(pair[1])?;
+    }
+    // RF Vst3Library reports raw platform-order TUID. VST3 v1 files
+    // refer to the component's canonical display GUID.
+    Some(if cfg!(windows) {
+        PresetClassId::from_com(native)
+    } else {
+        PresetClassId(native)
+    })
 }
 
 fn inspect_input(

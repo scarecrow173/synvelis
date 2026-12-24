@@ -40,9 +40,6 @@ mod save_job;
 
 pub use save_job::{FrozenSaveInput, FrozenSaveSnapshot};
 
-mod preset_history;
-pub use preset_history::{PreparedPresetHistoryStep, PresetHistoryDirection};
-
 /// Record of the last successful save.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SavedState {
@@ -146,9 +143,6 @@ pub struct ProjectController {
 struct HistoryEntry {
     project: Project,
     provenance: HistoryContentProvenance,
-    // Marker on the history edge: this transition requires an engine
-    // precommit, not an ordinary Project-first undo/redo.
-    preset_processor: Option<crate::ProcessorId>,
 }
 
 impl ProjectController {
@@ -356,7 +350,6 @@ impl ProjectController {
         self.undo.push(HistoryEntry {
             project: previous,
             provenance: previous_provenance,
-            preset_processor: None,
         });
         self.redo.clear();
         self.live_revision = next_revision;
@@ -387,18 +380,8 @@ impl ProjectController {
     /// the same ID coexist on one revision).
     ///
     /// # Errors
-    /// `Ok(false)` reports an empty history. Preset history edges require
-    /// transactional engine adoption and cannot be moved by this call.
+    /// Never fails; `Ok(false)` reports an empty history.
     pub fn undo(&mut self) -> Result<bool, Error> {
-        if self
-            .undo
-            .last()
-            .is_some_and(|entry| entry.preset_processor.is_some())
-        {
-            return Err(Error::Validation(
-                "preset history requires transactional engine adoption".into(),
-            ));
-        }
         let Some(restored) = self.undo.pop() else {
             return Ok(false);
         };
@@ -408,7 +391,6 @@ impl ProjectController {
         self.redo.push(HistoryEntry {
             project: current,
             provenance: current_provenance,
-            preset_processor: None,
         });
         self.live_revision += 1;
         self.generator.reseed(self.live.id_watermark);
@@ -418,18 +400,8 @@ impl ProjectController {
     /// Re-applies the most recently undone content (new live revision).
     ///
     /// # Errors
-    /// `Ok(false)` reports an empty redo stack. Preset history edges require
-    /// transactional engine adoption and cannot be moved by this call.
+    /// Never fails; `Ok(false)` reports an empty redo stack.
     pub fn redo(&mut self) -> Result<bool, Error> {
-        if self
-            .redo
-            .last()
-            .is_some_and(|entry| entry.preset_processor.is_some())
-        {
-            return Err(Error::Validation(
-                "preset history requires transactional engine adoption".into(),
-            ));
-        }
         let Some(restored) = self.redo.pop() else {
             return Ok(false);
         };
@@ -439,7 +411,6 @@ impl ProjectController {
         self.undo.push(HistoryEntry {
             project: current,
             provenance: current_provenance,
-            preset_processor: None,
         });
         self.live_revision += 1;
         self.generator.reseed(self.live.id_watermark);

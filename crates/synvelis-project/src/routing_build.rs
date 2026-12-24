@@ -286,9 +286,10 @@ pub struct RoutingSourceMap {
     pub playback_bindings: Vec<RoutingPlaybackRef>,
 }
 
-/// Explicit build/activation failure taxonomy — Issue #106 §5 plus
-/// transactional publication admission and external commit failures.
-/// Distinct contract failures retain distinct categories.
+/// Explicit build/activation failure taxonomy — the 18 categories of
+/// Issue #106 §5, one variant each.
+/// No duplicate or catch-all classification exists: every fault
+/// path maps to exactly one variant.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum RoutingFault {
     /// The committed project revision (or project identity) moved past
@@ -321,11 +322,6 @@ pub enum RoutingFault {
     /// The runtime command/event channel could not hold the plan
     /// delta — nothing was published, last-good retained.
     PublishQueueFull,
-    /// The preceding published graph is still pending RT activation, so a
-    /// transactional candidate was not admitted or externally committed.
-    PreviousGenerationPending,
-    /// The externally owned Project/history precommit rejected publication.
-    PrecommitRejected,
     /// A published plan was processed but its generation was never
     /// observed active — activation evidence is overdue.
     ActivationNotObserved,

@@ -903,5 +903,3 @@ fn clap_stateful_full_export_matches_independent_pcm_oracle() {
 #[cfg(target_os = "linux")]
 #[path = "tim04_offline_export_l1/tail_gate.rs"]
 mod tail_gate;
-
-mod preset_attach;
