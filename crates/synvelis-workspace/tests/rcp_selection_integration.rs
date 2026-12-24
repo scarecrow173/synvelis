@@ -21,10 +21,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use ruviform_audio_core::AudioFormat;
 use ruviform_graph::{Direction, PortFormat, SignalDomain};
 use synvelis_player::rcp::{
-    AccessState, ArtifactEligibility, DeliveryDecision, EdgeKind, EditClass, EditKind, ExecutionIntent,
-    ExecutionSelection, ExecutionSelector, PlanContext, PlanReconciler, PluginEnvironment,
-    PluginFormat, PluginIdentity, PluginStateDecl, PluginVerdict, ReproducibilityClass,
-    SelectionVerdict, StateRestoreSupport, classify_edit,
+    AccessState, ArtifactEligibility, DeliveryDecision, EdgeKind, EditClass, EditKind,
+    ExecutionIntent, ExecutionSelection, ExecutionSelector, PlanContext, PlanReconciler,
+    PluginEnvironment, PluginFormat, PluginIdentity, PluginStateDecl, PluginVerdict,
+    ReproducibilityClass, SelectionVerdict, StateRestoreSupport, classify_edit,
 };
 use synvelis_player::routing_engine::{RoutingDeps, RoutingEngine};
 use synvelis_player::routing_lower::{GainProcessor, engine_format};
@@ -1147,7 +1147,12 @@ fn rcp_ex05_stale_selection_never_publishes() {
         &selection,
         mode_of(&intent),
     );
-    let SelectionPlanDrive::Published { plan, reconcile_receipt, .. } = published else {
+    let SelectionPlanDrive::Published {
+        plan,
+        reconcile_receipt,
+        ..
+    } = published
+    else {
         panic!("expected initial publication");
     };
     let first_generation = plan.generation;
@@ -1212,7 +1217,10 @@ fn rcp_ex05_stale_selection_never_publishes() {
             active_generation: Some(first_generation),
         }
     );
-    assert_eq!(reconciler.outcome().revision_mismatch, Some((revision, rev2)));
+    assert_eq!(
+        reconciler.outcome().revision_mismatch,
+        Some((revision, rev2))
+    );
 
     // Fresh selection at rev2 → publishes or proves equivalence.
     // Neither headless operation is an RT activation observation.
@@ -1250,8 +1258,19 @@ fn rcp_ex05_stale_selection_never_publishes() {
         // Equivalent is the honest NoRebuild outcome).
         SelectionPlanDrive::Equivalent { .. } => {
             assert!(reconciler.last_good().is_none());
-            assert_eq!(reconciler.delivery_gate(first_generation), DeliveryDecision::Allow);
-            assert_eq!(reconciler.active().unwrap().context.build_key.project_revision, rev2);
+            assert_eq!(
+                reconciler.delivery_gate(first_generation),
+                DeliveryDecision::Allow
+            );
+            assert_eq!(
+                reconciler
+                    .active()
+                    .unwrap()
+                    .context
+                    .build_key
+                    .project_revision,
+                rev2
+            );
         }
         SelectionPlanDrive::Failed { .. } => {
             panic!("expected Published or Equivalent")

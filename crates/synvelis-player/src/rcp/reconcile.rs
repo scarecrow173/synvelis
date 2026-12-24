@@ -371,7 +371,8 @@ impl PlanReconciler {
         capabilities: &super::model::PluginCapabilitySnapshot,
         live_render_index_generation: u64,
     ) -> ReconcileOutcome {
-        let mut outcome = self.compare_retained(live, capabilities, Some(live_render_index_generation));
+        let mut outcome =
+            self.compare_retained(live, capabilities, Some(live_render_index_generation));
         // Only the explicit reconciliation path may absorb a
         // graph-equivalent revision change. A refused publication
         // does not certify its replacement as equivalent.
@@ -453,10 +454,10 @@ impl PlanReconciler {
         }
         // publish() does not carry the latest render index. Preserve
         // a previously observed index drift when refreshing live pins.
-        outcome.render_index_moved = live_render_index_generation.map_or(
-            self.outcome.render_index_moved,
-            |generation| active.context.render_index_generation != generation,
-        );
+        outcome.render_index_moved = live_render_index_generation
+            .map_or(self.outcome.render_index_moved, |generation| {
+                active.context.render_index_generation != generation
+            });
 
         // Plugin degradation: any plugin node whose verdict left
         // Live since publish (restore failure, capability drift).
@@ -471,7 +472,6 @@ impl PlanReconciler {
                 .mismatches
                 .push(RoutingReconcileMismatch::CapabilityGeneration);
         }
-
 
         outcome
     }
