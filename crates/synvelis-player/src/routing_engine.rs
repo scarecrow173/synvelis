@@ -2730,9 +2730,17 @@ fn skipped_fault(skipped: &[SkippedPlayback]) -> Option<RoutingFault> {
     skipped.iter().find_map(|skip| match skip {
         SkippedPlayback::Muted { .. }
         | SkippedPlayback::SupersededByComp { .. }
+        | SkippedPlayback::ReplacedByFreeze { .. }
         | SkippedPlayback::CompSilence { .. }
         | SkippedPlayback::MidiClip { .. }
         | SkippedPlayback::UnsupportedSmpteSmf { .. } => None,
+        SkippedPlayback::FrozenUnavailable { track, reason, .. } => Some(
+            crate::routing_lower::SemanticLowerError::FrozenUnavailable {
+                track: *track,
+                reason: *reason,
+            }
+            .fault(),
+        ),
         SkippedPlayback::MissingSource { .. } => Some(RoutingFault::MissingSource),
         SkippedPlayback::RateMismatch { .. }
         | SkippedPlayback::UnresolvableAnchor { .. }

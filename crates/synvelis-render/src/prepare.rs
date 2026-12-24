@@ -9,6 +9,10 @@
 use std::collections::BTreeMap;
 
 use synvelis_player::blob::open_blob_verified;
+use synvelis_player::freeze_wav::{
+    FrozenPlaybackEvidence, FrozenPlaybackReady, prepare_frozen_playback,
+};
+use synvelis_player::lowering::frozen_lane_track;
 use synvelis_project::{Project, SourceId};
 
 use ruviform_audio_core::AudioFormat;
@@ -46,6 +50,15 @@ pub fn open_source(
     source_id: SourceId,
     media_root: &std::path::Path,
 ) -> Result<OpenedSource, ResolveError> {
+    if let Some(binding) = project
+        .frozen_tracks
+        .values()
+        .find(|binding| binding.artifact_source == source_id)
+    {
+        let ready =
+            prepare_frozen_playback(project, binding, media_root, &CancellationToken::new())?;
+        return open_frozen(ready);
+    }
     let source = project
         .sources
         .get(&source_id)
@@ -103,7 +116,21 @@ pub fn open_source(
     })
 }
 
-/// Opens every source the project's non-muted clips and active comp
+fn open_frozen(ready: FrozenPlaybackReady) -> Result<OpenedSource, ResolveError> {
+    let digest = ready.digest().to_string();
+    let reader = ready.into_reader()?;
+    let canonical = reader.metadata().canonical;
+    let declared_frames = reader.metadata().frame_count;
+    Ok(OpenedSource {
+        reader,
+        canonical,
+        codec: CodecId::Pcm,
+        declared_frames,
+        digest,
+    })
+}
+
+/// Opens every effective source the project's non-muted clips and active comp
 /// bindings reference — one reader per source, shared across nodes on
 /// that source. `cancel` is checked per source: prepare is the longest
 /// pre-render phase and must not wait for the first physical call to
@@ -117,10 +144,30 @@ pub fn open_sources(
     media_root: &std::path::Path,
     cancel: &CancellationToken,
 ) -> Result<BTreeMap<SourceId, OpenedSource>, ResolveError> {
+    open_sources_with_frozen_evidence(project, media_root, cancel).map(|(opened, _)| opened)
+}
+
+/// Open effective sources and explicitly report unavailable original inputs
+/// of independently verified frozen tracks. No original source on a frozen
+/// track is opened as an alternate playback signal.
+///
+/// # Errors
+/// Typed resolution, independent derived verification or cancellation failure.
+pub fn open_sources_with_frozen_evidence(
+    project: &Project,
+    media_root: &std::path::Path,
+    cancel: &CancellationToken,
+) -> Result<
+    (
+        BTreeMap<SourceId, OpenedSource>,
+        Vec<FrozenPlaybackEvidence>,
+    ),
+    ResolveError,
+> {
     let mut needed: Vec<SourceId> = project
         .clips
         .values()
-        .filter(|clip| !clip.muted)
+        .filter(|clip| !clip.muted && frozen_lane_track(project, clip.lane_id).is_none())
         .map(|clip| clip.source_id)
         .collect();
     // Comp bindings read the same verified sources through the same
@@ -128,6 +175,9 @@ pub fn open_sources(
     // fails at lowering, which reports it — prepare opens nothing for
     // it and the render refuses there.
     for group in project.comp.take_groups.values() {
+        if frozen_lane_track(project, group.owner_lane_id).is_some() {
+            continue;
+        }
         let Some(comp_id) = group.active_comp_id else {
             continue;
         };
@@ -150,6 +200,12 @@ pub fn open_sources(
         }
     }
     let mut opened = BTreeMap::new();
+    let mut frozen_evidence = Vec::with_capacity(project.frozen_tracks.len());
+    for binding in project.frozen_tracks.values() {
+        let ready = prepare_frozen_playback(project, binding, media_root, cancel)?;
+        frozen_evidence.push(ready.evidence().clone());
+        opened.insert(binding.artifact_source, open_frozen(ready)?);
+    }
     for source_id in needed {
         if cancel.is_cancelled() {
             return Err(ResolveError::Cancelled);
@@ -159,7 +215,7 @@ pub fn open_sources(
         }
         opened.insert(source_id, open_source(project, source_id, media_root)?);
     }
-    Ok(opened)
+    Ok((opened, frozen_evidence))
 }
 
 /// Decoded canonical PCM for the part of a clip window the render can

@@ -200,13 +200,13 @@ pub fn read_blob_snapshot(
 /// absent means `MissingMedia`, present-but-unreadable means `Io`.
 fn open_typed(path: &Path, digest: &str) -> Result<File, ResolveError> {
     File::open(path).map_err(|e| {
-        if path.exists() {
-            ResolveError::Io {
-                detail: e.to_string(),
-            }
-        } else {
+        if e.kind() == std::io::ErrorKind::NotFound {
             ResolveError::MissingMedia {
                 digest: digest.to_owned(),
+            }
+        } else {
+            ResolveError::Io {
+                detail: e.to_string(),
             }
         }
     })

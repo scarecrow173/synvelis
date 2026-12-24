@@ -541,6 +541,10 @@ pub struct Project {
     /// Optional reference-only picture lane, never lowered as audible clips.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub picture: Option<crate::picture::PictureEditV1>,
+    /// Explicit verified pre-fader derived bindings (schema v27). Empty
+    /// maps are omitted so older authored bytes retain their identity.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub frozen_tracks: BTreeMap<TrackId, crate::track_freeze::FrozenTrack>,
 }
 
 impl Project {
@@ -592,6 +596,7 @@ impl Project {
             render_policy: None,
             cues: BTreeMap::new(),
             picture: None,
+            frozen_tracks: BTreeMap::new(),
         }
     }
 
@@ -1055,6 +1060,7 @@ impl Project {
         // processor, none for `Unresolved`, ids inside the issued
         // watermark range, plugin refs verbatim.
         self.plugin_instances.validate_against(self)?;
+        crate::track_freeze::validate_registry(self)?;
         // -- creative branch variant sets (synvelis#278, v14) --------
         crate::variant::engine::validate_persisted(self)
     }

@@ -342,6 +342,7 @@ fn sf03_render_01_same_revision_across_consumers() {
                 (
                     match b.content {
                         PlaybackContentRef::Clip(id) => format!("clip:{id}"),
+                        PlaybackContentRef::FrozenTrack(track) => format!("frozen:{track}"),
                         PlaybackContentRef::CompSegment { comp_id, region_id } => {
                             format!("segment:{comp_id}:{region_id}")
                         }

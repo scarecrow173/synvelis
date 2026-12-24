@@ -45,8 +45,8 @@ use synvelis_project::{
 };
 
 use crate::lowering::{
-    EngineConfig, InsertBinding, NodeContent, PlaybackBinding, PlaybackPlan, SkippedPlayback,
-    plan_playbacks, playback_lane_id,
+    EngineConfig, FrozenSkipReason, InsertBinding, NodeContent, PlaybackBinding, PlaybackPlan,
+    SkippedPlayback, plan_playbacks, playback_track_id,
 };
 
 mod track_pre_fader;
@@ -83,6 +83,13 @@ pub enum SemanticLowerError {
         /// Affected processor.
         processor: ProcessorId,
     },
+    /// A required frozen track cannot provide its exclusive pre-fader input.
+    FrozenUnavailable {
+        /// The explicit track owner.
+        track: synvelis_project::TrackId,
+        /// The failure encountered during lowering.
+        reason: FrozenSkipReason,
+    },
     /// The project has no master bus/strip to terminate at.
     MasterMissing,
     /// A send references a gain target absent from the control model.
@@ -115,6 +122,13 @@ impl SemanticLowerError {
             }
             Self::PortUnresolved { .. } => RoutingFault::PortUnresolved,
             Self::PresetStateInvalid { .. } => RoutingFault::InvalidRouting,
+            Self::FrozenUnavailable { reason, .. } => match reason {
+                FrozenSkipReason::GeometryMismatch => RoutingFault::UnsupportedFormatOrTimeMap,
+                FrozenSkipReason::MissingOrInvalidArtifact => RoutingFault::MissingSource,
+                FrozenSkipReason::InvalidBinding
+                | FrozenSkipReason::LegacyGraphUnsupported
+                | FrozenSkipReason::LiveInputConflict => RoutingFault::InvalidRouting,
+            },
             Self::MissingStrip { .. } | Self::MasterMissing | Self::DanglingGainTarget { .. } => {
                 RoutingFault::InvalidRouting
             }
@@ -252,6 +266,8 @@ struct StripWiring {
     fader_node: NodeId,
     /// Semantic main-input resolution: chain head input or fader in.
     entry: GraphPortRef,
+    /// The explicit post-chain/pre-fader input for verified frozen audio.
+    fader_input: GraphPortRef,
     /// Semantic main-output resolution: fader post-out.
     main_out: GraphPortRef,
     /// Pre-fader tap resolution: fader pre-out.
@@ -674,6 +690,10 @@ impl<'a> Lower<'a> {
             StripWiring {
                 fader_node,
                 entry,
+                fader_input: GraphPortRef {
+                    node: fader_node,
+                    port: fader_in,
+                },
                 main_out: GraphPortRef {
                     node: fader_node,
                     port: post_out,
@@ -894,6 +914,14 @@ impl<'a> Lower<'a> {
         engine: &EngineConfig,
     ) -> Result<(Vec<PlaybackBinding>, Vec<SkippedPlayback>), SemanticLowerError> {
         let (plans, skipped) = plan_playbacks(self.project, canonical_of, engine);
+        for skip in &skipped {
+            if let SkippedPlayback::FrozenUnavailable { track, reason, .. } = skip {
+                return Err(SemanticLowerError::FrozenUnavailable {
+                    track: *track,
+                    reason: *reason,
+                });
+            }
+        }
         let mut playbacks = Vec::with_capacity(plans.len());
         for plan in &plans {
             playbacks.push(self.emit_playback(plan, playbacks.len())?);
@@ -914,6 +942,17 @@ impl<'a> Lower<'a> {
     ) -> Result<Vec<LiveInputBinding>, SemanticLowerError> {
         let mut bindings = Vec::with_capacity(inputs.len());
         for input in inputs {
+            if let Some(frozen) = self
+                .project
+                .frozen_tracks
+                .values()
+                .find(|frozen| frozen.cut.strip == input.strip)
+            {
+                return Err(SemanticLowerError::FrozenUnavailable {
+                    track: frozen.cut.track,
+                    reason: FrozenSkipReason::LiveInputConflict,
+                });
+            }
             let wiring = *self.strip_wiring.get(&input.strip).ok_or_else(|| {
                 SemanticLowerError::MissingStrip {
                     detail: format!("input strip {} not lowered", input.strip),
@@ -1278,23 +1317,17 @@ impl<'a> Lower<'a> {
         plan: &PlaybackPlan,
         ordinal: usize,
     ) -> Result<PlaybackBinding, SemanticLowerError> {
-        let lane_id = playback_lane_id(self.project, &plan.content).ok_or_else(|| {
+        let track = playback_track_id(self.project, &plan.content).ok_or_else(|| {
             SemanticLowerError::MissingStrip {
-                detail: format!("playback {:?} has no owning lane", plan.content),
+                detail: format!("playback {:?} has no owning track", plan.content),
             }
         })?;
-        let lane =
-            self.project
-                .lanes
-                .get(&lane_id)
+        let strip =
+            self.routing
+                .strip_of_track(track)
                 .ok_or_else(|| SemanticLowerError::MissingStrip {
-                    detail: format!("lane {lane_id} missing"),
+                    detail: format!("track {track} has no strip"),
                 })?;
-        let strip = self.routing.strip_of_track(lane.track_id).ok_or_else(|| {
-            SemanticLowerError::MissingStrip {
-                detail: format!("track {} has no strip", lane.track_id),
-            }
-        })?;
         let strip_id = strip.id;
         let wiring =
             *self
@@ -1345,7 +1378,11 @@ impl<'a> Lower<'a> {
                 node: node_id,
                 port: out_port,
             },
-            wiring.entry,
+            if matches!(plan.content, NodeContent::FrozenTrack(_)) {
+                wiring.fader_input
+            } else {
+                wiring.entry
+            },
             channel_map,
         );
         self.node_roles
@@ -1373,6 +1410,7 @@ impl<'a> Lower<'a> {
 fn playback_content_ref(content: NodeContent) -> PlaybackContentRef {
     match content {
         NodeContent::Clip(clip) => PlaybackContentRef::Clip(clip),
+        NodeContent::FrozenTrack(track) => PlaybackContentRef::FrozenTrack(track),
         NodeContent::CompSegment { comp_id, region_id } => {
             PlaybackContentRef::CompSegment { comp_id, region_id }
         }

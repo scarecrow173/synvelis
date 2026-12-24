@@ -22,6 +22,7 @@ use ruviform_media_reader::{
 
 use crate::blob::open_blob_verified;
 use crate::error::ResolveError;
+use crate::freeze_wav::{FrozenPlaybackReady, prepare_frozen_playback};
 
 /// A fully prepared clip playback path: reader inside the producer,
 /// consumer ready for the RT side, canonical format recorded.
@@ -55,6 +56,19 @@ pub fn open_verified(
     source_id: SourceId,
     media_root: &Path,
 ) -> Result<(SourceReader<'static>, AudioFormat, Fact<u64>, String), ResolveError> {
+    if let Some(binding) = project
+        .frozen_tracks
+        .values()
+        .find(|binding| binding.artifact_source == source_id)
+    {
+        let cancel = ruviform_exec::CancellationToken::new();
+        let ready = prepare_frozen_playback(project, binding, media_root, &cancel)?;
+        let digest = ready.digest().to_string();
+        let reader = ready.into_reader()?;
+        let canonical = reader.metadata().canonical;
+        let declared = reader.metadata().frame_count;
+        return Ok((reader, canonical, declared, digest));
+    }
     let source = project
         .sources
         .get(&source_id)
@@ -196,6 +210,32 @@ pub fn prepare(
     config: &PrefetchConfig,
 ) -> Result<PreparedClip, ResolveError> {
     let (reader, canonical, declared, digest) = open_verified(project, source_id, media_root)?;
+    prepare_opened(reader, canonical, declared, digest, config)
+}
+
+/// Consume already independently verified frozen output, opening exactly those
+/// immutable bytes without re-reading or substituting the original source.
+///
+/// # Errors
+/// Canonical decoder or prefetch preparation failure.
+pub fn prepare_frozen_clip(
+    ready: FrozenPlaybackReady,
+    config: &PrefetchConfig,
+) -> Result<PreparedClip, ResolveError> {
+    let digest = ready.digest().to_string();
+    let reader = ready.into_reader()?;
+    let canonical = reader.metadata().canonical;
+    let declared = reader.metadata().frame_count;
+    prepare_opened(reader, canonical, declared, digest, config)
+}
+
+fn prepare_opened(
+    reader: SourceReader<'static>,
+    canonical: AudioFormat,
+    declared: Fact<u64>,
+    digest: String,
+    config: &PrefetchConfig,
+) -> Result<PreparedClip, ResolveError> {
     let (handle, producer, consumer) =
         Prefetch::manual(reader, *config).map_err(|e| ResolveError::Io {
             detail: e.to_string(),

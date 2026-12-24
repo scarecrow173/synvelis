@@ -381,6 +381,19 @@ impl ProjectController {
             .map_err(crate::routing_tx::RoutingEditError::into_error)
     }
 
+    /// Read-only prospective content of the next undo. Session owners
+    /// can check external media admission without moving history.
+    #[must_use]
+    pub fn undo_candidate(&self) -> Option<&Project> {
+        self.undo.last().map(|entry| &entry.project)
+    }
+
+    /// Read-only prospective content of the next redo.
+    #[must_use]
+    pub fn redo_candidate(&self) -> Option<&Project> {
+        self.redo.last().map(|entry| &entry.project)
+    }
+
     /// Reverts the most recent command's content. Issues a *new* live
     /// revision and reseeds the ID generator from the restored snapshot's
     /// `id_watermark` (documented re-issue behavior; no two entities with

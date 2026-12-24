@@ -68,6 +68,13 @@ pub struct PlayReport {
 /// the previously published plan (if any) stays live.
 #[derive(Debug)]
 pub enum ActivateError {
+    /// The legacy graph cannot publish an authoritative frozen track as silence.
+    FrozenUnavailable {
+        /// Required track omitted by this lowering.
+        track: synvelis_project::TrackId,
+        /// Typed reason the required signal could not be included.
+        reason: crate::lowering::FrozenSkipReason,
+    },
     /// The complete loop period cannot be verified and cached.
     InvalidLoop(NodeId),
     /// `GraphProject::prepare` rejected the spec.
@@ -90,6 +97,12 @@ pub enum ActivateError {
 impl fmt::Display for ActivateError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::FrozenUnavailable { track, reason } => {
+                write!(
+                    f,
+                    "required frozen track {track:?} cannot be activated: {reason:?}"
+                )
+            }
             Self::InvalidLoop(id) => write!(f, "cannot prepare loop for node {id}"),
             Self::Validation(e) => write!(f, "graph validation failed: {e}"),
             Self::Compile(e) => write!(f, "graph compile failed: {e}"),
@@ -639,6 +652,26 @@ pub struct HeadlessDriver {
     param_observations: BTreeMap<ParameterTargetId, ParamValueObservation>,
 }
 
+// Pre-staging refusals must not consume attachments or disturb the last graph.
+fn admit_activation(lowered: &Lowered, attached: &[AttachedNode]) -> Result<(), ActivateError> {
+    for skip in &lowered.skipped {
+        if let crate::lowering::SkippedPlayback::FrozenUnavailable { track, reason, .. } = skip {
+            return Err(ActivateError::FrozenUnavailable {
+                track: *track,
+                reason: *reason,
+            });
+        }
+    }
+    let mut slots: std::collections::BTreeSet<NodeId> =
+        lowered.inserts.iter().map(|i| i.node_id).collect();
+    for node in attached {
+        if !slots.remove(&node.dispatch.node()) {
+            return Err(ActivateError::UnmatchedAttached(node.dispatch.node()));
+        }
+    }
+    Ok(())
+}
+
 impl HeadlessDriver {
     /// Creates an empty driver over `engine` geometry.
     #[must_use]
@@ -726,18 +759,12 @@ impl HeadlessDriver {
         prepared: Vec<PreparedClip>,
         attached: Vec<AttachedNode>,
     ) -> Result<u64, ActivateError> {
-        let mut slots: std::collections::BTreeSet<NodeId> =
-            lowered.inserts.iter().map(|i| i.node_id).collect();
-        for node in &attached {
-            if !slots.remove(&node.dispatch.node()) {
-                return Err(ActivateError::UnmatchedAttached(node.dispatch.node()));
-            }
-        }
+        admit_activation(lowered, &attached)?;
         let mut pending: BTreeMap<NodeId, Box<dyn GraphProcessor>> = BTreeMap::new();
         let mut attached_dispatch = Vec::with_capacity(attached.len());
         for node in attached {
             let node_id = node.dispatch.node();
-            // `slots.remove` above already proved id uniqueness.
+            // Pre-staging admission already proved ID uniqueness.
             pending.insert(node_id, Box::new(node.node));
             // TIM-03: open the boundary session (when declared) and
             // stage the transport anchor *before* `prepare` — a

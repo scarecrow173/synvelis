@@ -52,6 +52,7 @@ pub mod store;
 pub mod tempo;
 pub mod time;
 pub mod trace;
+pub mod track_freeze;
 pub mod variant;
 pub mod vcs;
 

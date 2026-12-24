@@ -63,6 +63,26 @@ pub trait EnginePort {
         self.on_project_revision(project, revision);
     }
 
+    /// Non-RT media admission before changing a frozen binding through history.
+    /// A port without a verified media root must reject this transition rather
+    /// than silently restoring an unavailable original or an unverified WAV.
+    ///
+    /// # Errors
+    /// The default port cannot authorize a changed frozen binding.
+    fn preflight_frozen_history(
+        &self,
+        current: &Project,
+        candidate: &Project,
+    ) -> Result<(), Error> {
+        if current.frozen_tracks == candidate.frozen_tracks {
+            Ok(())
+        } else {
+            Err(Error::IllegalTransition(
+                "frozen history requires a verified media root".into(),
+            ))
+        }
+    }
+
     /// Committed-revision notifications delivered so far — the
     /// WS-A "graph build" counter. This counts *notifications*, not
     /// activations: consult the engine's own receipt/source map for
@@ -664,6 +684,10 @@ impl ProjectSession {
     /// # Errors
     /// Propagates controller errors (none in practice).
     pub fn undo(&mut self) -> Result<bool, Error> {
+        if let Some(candidate) = self.controller.undo_candidate() {
+            self.engine
+                .preflight_frozen_history(self.controller.live(), candidate)?;
+        }
         if self.controller.undo()? {
             let revision = self.controller.live_revision();
             self.notify_engine_revision(revision);
@@ -680,6 +704,10 @@ impl ProjectSession {
     /// # Errors
     /// Propagates controller errors (none in practice).
     pub fn redo(&mut self) -> Result<bool, Error> {
+        if let Some(candidate) = self.controller.redo_candidate() {
+            self.engine
+                .preflight_frozen_history(self.controller.live(), candidate)?;
+        }
         if self.controller.redo()? {
             let revision = self.controller.live_revision();
             self.notify_engine_revision(revision);

@@ -769,6 +769,18 @@ impl<'a> Resolver<'a> {
             );
             return;
         };
+        if self.project.frozen_tracks.contains_key(&track_id) {
+            self.unknown(
+                UnknownCause::OpaqueDependency {
+                    locator: track_id.to_tagged(),
+                },
+                format!(
+                    "frozen track {} has no exact RCP dependency projection in this version",
+                    track_id.to_tagged()
+                ),
+            );
+            return;
+        }
         for lane_id in &track.lane_ids {
             let lref = self.node(ObjectKind::Lane, lane_id.to_tagged());
             self.edge(&lref, &track_ref, DependencyEdgeKind::Event, json!({}));
@@ -791,6 +803,19 @@ impl<'a> Resolver<'a> {
             );
             return;
         };
+        if let Some(track_id) = synvelis_player::lowering::frozen_lane_track(self.project, lane_id)
+        {
+            self.unknown(
+                UnknownCause::OpaqueDependency {
+                    locator: track_id.to_tagged(),
+                },
+                format!(
+                    "frozen track {} has no exact RCP dependency projection in this version",
+                    track_id.to_tagged()
+                ),
+            );
+            return;
+        }
         for clip_id in &self.project.lanes[&lane_id].clip_ids {
             let cref = self.node(ObjectKind::Clip, clip_id.to_tagged());
             self.edge(&cref, &lane_ref, DependencyEdgeKind::Event, json!({}));
@@ -832,6 +857,20 @@ impl<'a> Resolver<'a> {
             );
             return;
         };
+        if let Some(track_id) =
+            synvelis_player::lowering::frozen_lane_track(self.project, clip.lane_id)
+        {
+            self.unknown(
+                UnknownCause::OpaqueDependency {
+                    locator: track_id.to_tagged(),
+                },
+                format!(
+                    "frozen track {} has no exact RCP dependency projection in this version",
+                    track_id.to_tagged()
+                ),
+            );
+            return;
+        }
         if self.project.sources.contains_key(&clip.source_id) {
             let sref = self.node(ObjectKind::MediaSource, clip.source_id.to_tagged());
             self.edge(&sref, &clip_ref, DependencyEdgeKind::Event, json!({}));
