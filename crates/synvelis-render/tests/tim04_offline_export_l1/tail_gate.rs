@@ -18,8 +18,8 @@ use std::collections::BTreeMap;
 use synvelis_project::{ContentDigest, RoutingFault, RuntimeInstanceId};
 use synvelis_render::error::{ExportError, PreflightError};
 use synvelis_render::export::{
-    L1TailExportCapture, L1TailExportError, export_master_with_l1_tail,
-    export_master_with_observed_l1_tail,
+    L1TailExportCapture, L1TailExportError, export_master_with_explicit_l1_tail_limit,
+    export_master_with_l1_tail, export_master_with_observed_l1_tail,
 };
 use synvelis_render::job::ExportStage;
 use synvelis_render::plugin_tail::{L1PluginTailError, PluginTailBinding};
@@ -44,6 +44,7 @@ enum Case {
     MutateState,
     WrongGeneration,
     MissingAttestation,
+    KnownAttestation,
 }
 
 const CLAP_TAIL_MODULE: &str = "libruviform_plugin_test_clap.so";
@@ -202,6 +203,7 @@ impl Fixture {
         plans: BTreeMap<ProcessorId, Arc<TransportPlan<EventKind>>>,
         capture: Option<L1TailExportCapture>,
         case: Case,
+        tail: TailPolicy,
     ) -> PluginHostProcessors {
         let subject = self.subject;
         let scope = subject.scope();
@@ -266,21 +268,27 @@ impl Fixture {
                         )
                         .unwrap();
                 }
-                let runtime_digest = full_export_digest(
+                let runtime_digest = full_export_digest_with_tail(
                     req.processor.id,
                     source_id,
                     &source_digest,
                     cfg.frame_base,
                     plans[&req.processor.id].as_ref(),
-                    scope.span,
+                    scope.span.range_end,
+                    tail,
                 );
-                Some(fixture_attestation(
+                Some(fixture_attestation_with_tail(
                     scope,
                     cfg,
                     &artifact_sha,
                     &state,
                     &runtime_digest,
                     instance.token,
+                    match tail {
+                        TailPolicy::None => TailSpec::None,
+                        TailPolicy::Known(n) => TailSpec::Known(n),
+                        TailPolicy::Estimated(n) => TailSpec::Estimated(n),
+                    },
                 ))
             },
         )
@@ -295,6 +303,20 @@ impl Fixture {
     }
 
     fn render(&self, request: &ExportRequest, case: Case, job: &ExportJob) -> ExportOutcome {
+        self.render_mode(request, case, job, false)
+    }
+
+    fn render_limit(&self, request: &ExportRequest, case: Case, job: &ExportJob) -> ExportOutcome {
+        self.render_mode(request, case, job, true)
+    }
+
+    fn render_mode(
+        &self,
+        request: &ExportRequest,
+        case: Case,
+        job: &ExportJob,
+        limit: bool,
+    ) -> ExportOutcome {
         let mutation = if matches!(case, Case::MutateState) {
             Some(self.parallel.unwrap_or(self.processor))
         } else {
@@ -312,8 +334,21 @@ impl Fixture {
             })
             .collect::<Vec<_>>();
         let capture = matches!(case, Case::WrongGeneration).then(L1TailExportCapture::default);
-        let mut host = self.host(plans, capture.clone(), case);
-        if let Some(capture) = capture {
+        let tail = if limit && !matches!(case, Case::KnownAttestation) {
+            request.tail.unwrap_or(TailPolicy::None)
+        } else {
+            TailPolicy::Known(self.subject.scope().span.tail_frames)
+        };
+        let mut host = self.host(plans, capture.clone(), case, tail);
+        if limit {
+            export_master_with_explicit_l1_tail_limit(
+                &self.snapshot,
+                request,
+                &programs,
+                job,
+                &mut host,
+            )
+        } else if let Some(capture) = capture {
             export_master_with_l1_tail(&self.snapshot, request, &programs, capture, job, &mut host)
         } else {
             export_master_with_observed_l1_tail(&self.snapshot, request, &programs, job, &mut host)
@@ -341,6 +376,10 @@ fn tail_program(mutate: bool) -> Arc<TransportPlan<EventKind>> {
 }
 
 fn assert_independent_pcm(wav: &[u8]) {
+    assert_independent_pcm_frames(wav, OUTPUT_FRAMES);
+}
+
+fn assert_independent_pcm_frames(wav: &[u8], frames: usize) {
     assert_eq!(&wav[..4], b"RIFF");
     assert_eq!(&wav[8..12], b"WAVE");
     let mut rest = &wav[12..];
@@ -348,7 +387,7 @@ fn assert_independent_pcm(wav: &[u8]) {
         let len = u32::from_le_bytes(header[4..8].try_into().unwrap()) as usize;
         let data = &rest[8..][..len];
         if &header[..4] == b"data" {
-            assert_eq!(data.len(), OUTPUT_FRAMES * 2 * 4);
+            assert_eq!(data.len(), frames * 2 * 4);
             let (samples, _) = data.as_chunks::<4>();
             for (index, &encoded) in samples.iter().enumerate() {
                 let actual = u32::from_le_bytes(encoded);
@@ -526,4 +565,85 @@ fn live_tail_gate_keeps_last_good_when_stateful_clap_gain_changes() {
     let scratch = Scratch::new("guarded-clap-zero-mutated");
     let fixture = Fixture::new(&scratch.0, Subject::ClapZeroTail);
     require_last_good_on_state_change(&fixture, &scratch.0);
+}
+
+#[test]
+#[ignore = "requires exact pinned RF generic CLAP runner and test_stateful binary SHA receipts"]
+fn live_tail_gate_explicit_cap_keeps_missing_extension_estimated_and_rejects_state_drift() {
+    use ruviform_audio::render::TailEvidence;
+
+    let scratch = Scratch::new("guarded-clap-explicit-limit");
+    let fixture = Fixture::new(&scratch.0, Subject::ClapLegacy);
+    let mut request = fixture.request(&scratch.0);
+    request.replace_existing = true;
+    write_fixture(&request.destination, 2, RATE, 16).unwrap();
+    let original = fs::read(&request.destination).unwrap();
+    let before = directory_names(&scratch.0);
+
+    // Both entry points have an explicit policy boundary and refuse
+    // rather than silently convert a Known request into a truncation.
+    assert!(matches!(
+        fixture.render_limit(&request, Case::Unchanged, &ExportJob::new()),
+        ExportOutcome::Failed {
+            stage: ExportStage::Preflight,
+            error: ExportError::L1Tail(L1TailExportError::UnsupportedShape),
+        }
+    ));
+    request.tail = Some(TailPolicy::Estimated(TAIL));
+    assert!(matches!(
+        fixture.render(&request, Case::Unchanged, &ExportJob::new()),
+        ExportOutcome::Failed {
+            stage: ExportStage::Preflight,
+            error: ExportError::L1Tail(L1TailExportError::UnsupportedShape),
+        }
+    ));
+    // Same numeric span, different scope quality: no Known attestation
+    // may qualify an Estimated execution.
+    let wrong = fixture.render_limit(&request, Case::KnownAttestation, &ExportJob::new());
+    assert!(
+        matches!(
+            wrong,
+            ExportOutcome::Failed {
+                stage: ExportStage::Preflight,
+                error: ExportError::Preflight(PreflightError::OfflineAttestationScope { .. }),
+            }
+        ),
+        "{wrong:?}"
+    );
+    assert_eq!(fs::read(&request.destination).unwrap(), original);
+    assert_eq!(directory_names(&scratch.0), before);
+
+    // This is the actual missing-extension CLAP, not a fixture
+    // returning a synthetic zero or a finite declaration.
+    let frames = RANGE_END + TAIL / 2;
+    request.tail = Some(TailPolicy::Estimated(TAIL / 2));
+    let result = fixture.render_limit(&request, Case::Unchanged, &ExportJob::new());
+    let ExportOutcome::Completed { receipt } = result else {
+        panic!("explicit limit should complete only as Estimated: {result:?}");
+    };
+    assert_eq!(receipt.render.frames_emitted, frames);
+    assert_eq!(receipt.render.range_end_with_tail, frames);
+    assert_eq!(receipt.render.tail_evidence, TailEvidence::Estimated);
+    assert_eq!(receipt.capability.tail_evidence, TailEvidence::Estimated);
+    assert!(receipt.verified.reopened);
+    let accepted = fs::read(&request.destination).unwrap();
+    assert_independent_pcm_frames(&accepted, usize::try_from(frames).unwrap());
+
+    // The explicit cap no longer demands a finite tail, but does not relax
+    // owner, state, scope, or sealed publication/rollback checks.
+    let changed = fixture.render_limit(&request, Case::MutateState, &ExportJob::new());
+    assert!(
+        matches!(
+            changed,
+            ExportOutcome::Failed {
+                stage: ExportStage::Verify,
+                error: ExportError::L1Tail(L1TailExportError::Evidence(
+                    L1PluginTailError::StateMismatch
+                )),
+            }
+        ),
+        "{changed:?}"
+    );
+    assert_eq!(fs::read(&request.destination).unwrap(), accepted);
+    assert_eq!(directory_names(&scratch.0), before);
 }

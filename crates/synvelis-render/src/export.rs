@@ -292,6 +292,31 @@ pub fn export_master_with_observed_l1_tail(
     run_guarded_master(snapshot, request, event_programs, job, gate, &mut host)
 }
 
+/// Deliberately limit a master export's audible tail to an explicit
+/// `Estimated(n)` request. Unlike the strict Known-tail entry, this may
+/// truncate even an unbounded or unobservable extension. No fallback from
+/// the strict entry invokes this function. Its normal reopen-verified file
+/// receipt is explicitly Estimated, never proof of the entire tail or
+/// automatic Exact-cache eligibility. The independent offline attestation
+/// must cover the actual estimated span; same-owner/state and terminal
+/// freshness checks still apply.
+#[must_use]
+pub fn export_master_with_explicit_l1_tail_limit(
+    snapshot: &RenderSnapshot,
+    request: &ExportRequest,
+    event_programs: &[OfflineTransportEventProgram],
+    job: &ExportJob,
+    host: &mut PluginHostProcessors,
+) -> ExportOutcome {
+    let capture = ObservedTailCapture::default();
+    let gate = TailGate::observed_limit(capture.clone(), host.host());
+    let mut host = LiveTailHost {
+        inner: host,
+        capture,
+    };
+    run_guarded_master(snapshot, request, event_programs, job, gate, &mut host)
+}
+
 fn run_guarded_master(
     snapshot: &RenderSnapshot,
     request: &ExportRequest,
@@ -300,7 +325,7 @@ fn run_guarded_master(
     gate: TailGate,
     host: &mut dyn ProcessorHost,
 ) -> ExportOutcome {
-    if !matches!(request.tail, Some(TailPolicy::Known(_))) || !request.inserts.is_empty() {
+    if !gate.accepts_request(request.tail) || !request.inserts.is_empty() {
         return failed(
             ExportStage::Preflight,
             ExportError::L1Tail(L1TailExportError::UnsupportedShape),

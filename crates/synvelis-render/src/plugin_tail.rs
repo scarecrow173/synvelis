@@ -162,15 +162,7 @@ impl PluginTailProof {
         now: Instant,
         max_age: Duration,
     ) -> Result<FinitePluginTail, PluginTailError> {
-        if live != &self.binding {
-            return Err(PluginTailError::BindingChanged);
-        }
-        require_current_at(self.observed_at, now, max_age)?;
-        let snapshot = checked_snapshot(current, live.format.sample_rate)?;
-        if snapshot != self.declaration {
-            return Err(PluginTailError::DeclarationStale);
-        }
-        let frames = match self.observed_kind() {
+        let frames = match self.require_current_kind(live, current, now, max_age)? {
             PluginTailKind::Finite(n) => n,
             PluginTailKind::Infinite => return Err(PluginTailError::Infinite),
             PluginTailKind::Unavailable => return Err(PluginTailError::Unavailable),
@@ -179,6 +171,27 @@ impl PluginTailProof {
             frames,
             rate: live.format.sample_rate,
         })
+    }
+
+    // Compare the observation as a fact, without minting a usable bound.
+    // A missing extension is a valid description for an explicit limit
+    // receipt, but can never become FinitePluginTail.
+    pub(crate) fn require_current_kind(
+        &self,
+        live: &PluginTailBinding,
+        current: DeclaredTail,
+        now: Instant,
+        max_age: Duration,
+    ) -> Result<PluginTailKind, PluginTailError> {
+        if live != &self.binding {
+            return Err(PluginTailError::BindingChanged);
+        }
+        require_current_at(self.observed_at, now, max_age)?;
+        let snapshot = checked_snapshot(current, live.format.sample_rate)?;
+        if snapshot != self.declaration {
+            return Err(PluginTailError::DeclarationStale);
+        }
+        Ok(self.observed_kind())
     }
 }
 
