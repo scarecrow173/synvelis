@@ -1449,6 +1449,9 @@ impl NativeShell {
                 return;
             }
         };
+        if self.dispatch_dock_view_action(window, &view, &cmd, driver) {
+            return;
+        }
         if let CommandIntent::Action { target, action, .. } = &cmd.intent {
             if crate::picture_cut_surface::owns_target(target) {
                 self.dispatch_picture_cut_action(window, &view, &cmd, driver);
@@ -1497,16 +1500,7 @@ impl NativeShell {
             // are app-level surface commands, not control gestures —
             // they route to `syn.autx.action` like `project` routes to
             // its ops, never through `syn.control.dispatch`.
-            let surface_op = if crate::automation::is_autx_target(target) {
-                Some("syn.autx.action")
-            } else if is_script_editor_target(target) {
-                Some("syn.script-editor.action")
-            } else if target == crate::library_connection_form::TARGET {
-                Some(crate::library_connection_editor::OP)
-            } else {
-                None
-            };
-            if let Some(op) = surface_op {
+            if let Some(op) = surface_action_op(target) {
                 self.dispatch_surface_action(window, &view, op, &cmd, driver);
                 return;
             }
@@ -1570,6 +1564,67 @@ impl NativeShell {
                 ),
             }
         }
+    }
+
+    /// A rendered product command owns no geometry or lifetime. The
+    /// established new-window saga remains the only move authority.
+    fn dispatch_dock_view_action(
+        &mut self,
+        window: WindowId,
+        view: &str,
+        cmd: &ViewCommand,
+        driver: &mut dyn WindowDriver,
+    ) -> bool {
+        use crate::screens::{DOCK_DETACH_KEY, DOCK_TARGET, secondary_view_id};
+
+        let CommandIntent::Action {
+            target,
+            control_id,
+            action,
+            ..
+        } = &cmd.intent
+        else {
+            return false;
+        };
+        if target != DOCK_TARGET {
+            return false;
+        }
+        #[cfg(feature = "native")]
+        let mounted = self
+            .runtime_mounts
+            .as_ref()
+            .and_then(|runtime| runtime.source(view, window))
+            .is_some_and(|mount| matches!(mount.spec_kind, MountSpec::Secondary));
+        #[cfg(not(feature = "native"))]
+        let mounted = false;
+        if view != secondary_view_id()
+            || cmd.origin_view.as_deref() != Some(view)
+            || !cmd.expect_receipt
+            || !self.is_ready(window)
+            || !self.view_generation.contains_key(view)
+            || !mounted
+            || cmd.action_params.is_some()
+            || control_id != DOCK_DETACH_KEY
+            || action != "detach"
+        {
+            Self::reject_view_command(
+                driver,
+                window,
+                cmd.command_id.clone(),
+                "Detach requires the live, mounted Secondary view.".into(),
+            );
+            return true;
+        }
+        self.dispatch_window_action(
+            window,
+            ruviform_ui::ipc::Intent::new(
+                &cmd.command_id,
+                "syn.window.dock_prepare_new_window",
+                json!({"view_id":view,"title":"Synvelis — Detached Transport"}),
+            ),
+            driver,
+        );
+        true
     }
 
     fn dispatch_appearance_action(
@@ -2596,6 +2651,18 @@ impl NativeShell {
             }
             self.post_unrouted(event, driver);
         }
+    }
+}
+
+fn surface_action_op(target: &str) -> Option<&'static str> {
+    if crate::automation::is_autx_target(target) {
+        Some("syn.autx.action")
+    } else if is_script_editor_target(target) {
+        Some("syn.script-editor.action")
+    } else if target == crate::library_connection_form::TARGET {
+        Some(crate::library_connection_editor::OP)
+    } else {
+        None
     }
 }
 
