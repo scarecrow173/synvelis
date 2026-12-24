@@ -1215,7 +1215,7 @@ impl NativeShell {
         self.dispatch_dock_abort(view_id, detail, driver);
         #[cfg(feature = "native")]
         if let Some(transfer) = saga.and_then(|saga| saga.runtime_mount) {
-            self.abort_runtime_transfer(transfer, driver);
+            self.abort_runtime_transfer(&transfer, driver);
         }
         if let Err(e) = driver.destroy_window(window) {
             tracing::debug!(window = %window, error = %e, "saga orphan destroy failed");
@@ -2345,7 +2345,7 @@ impl NativeShell {
             self.dispatch_dock_abort(&saga.view_id, "destination window destroyed", driver);
             #[cfg(feature = "native")]
             if let Some(transfer) = saga.runtime_mount {
-                self.abort_runtime_transfer(transfer, driver);
+                self.abort_runtime_transfer(&transfer, driver);
             }
         }
 

@@ -295,7 +295,7 @@ impl NativeShell {
     /// live mount record.
     pub(super) fn abort_runtime_transfer(
         &mut self,
-        transfer: MountedTransfer,
+        transfer: &MountedTransfer,
         driver: &mut dyn WindowDriver,
     ) {
         if !transfer.source_cleared && transfer.old_library_pin.is_none() {
@@ -314,10 +314,10 @@ impl NativeShell {
         {
             let key = (pin.window, pin.view);
             if transfer.source_cleared
-                || !deliveries
+                || deliveries
                     .active
                     .get(&key)
-                    .is_some_and(|binding| binding.stamp.owner_generation == generation)
+                    .is_none_or(|binding| binding.stamp.owner_generation != generation)
             {
                 deliveries.reserve_runtime(pin);
                 deliveries.activate(key, generation);
