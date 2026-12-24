@@ -15,8 +15,8 @@ use synvelis_player::freeze_wav::prepare_frozen_playback;
 use synvelis_player::{EngineConfig, PumpPolicy};
 use synvelis_project::{
     ClipExtent, ClipPlacement, ClipPlayback, ContentDigest, ControlOwner, DirectoryBundleStore,
-    MediaDuration, MediaTimeValue, ParameterRole, PlaybackContentRef, PlaybackMapping,
-    ProjectOp, RoutingActivationState, SourceFrame, SourceRange, SourceState, TimeAnchor,
+    MediaDuration, MediaTimeValue, ParameterRole, PlaybackContentRef, PlaybackMapping, ProjectOp,
+    RoutingActivationState, SourceFrame, SourceRange, SourceState, TimeAnchor,
 };
 use synvelis_render::{
     ExportJob, ExportOutcome, ExportReceipt, ExportRequest, OfflineRenderSupport, OutputHooks,
@@ -287,13 +287,8 @@ fn freeze_adopts_verified_media_and_rejects_missing_original_restoration_without
     assert!(!session.project().frozen_tracks.contains_key(&track));
     let snapshots = DirectoryBundleStore::create(&root.0).unwrap();
     let import_store = ImportStore::new(root.0.join("staging"), media.clone());
-    let report = gc_orphans_scoped(
-        &import_store,
-        &root.0,
-        &snapshots,
-        session.controller_mut(),
-    )
-    .unwrap();
+    let report =
+        gc_orphans_scoped(&import_store, &root.0, &snapshots, session.controller_mut()).unwrap();
     assert!(report.retained_blobs.iter().any(|(identity, reason)| {
         *identity == address && *reason == BlobRetainReason::ReferencedByHistory
     }));
