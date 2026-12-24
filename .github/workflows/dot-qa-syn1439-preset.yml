@@ -1,0 +1,92 @@
+name: dot-qa-syn1439-preset
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
+permissions:
+  contents: read
+jobs:
+  real-preset:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    env:
+      MISE_ENV: ci
+      CARGO_INCREMENTAL: "0"
+      CARGO_BUILD_JOBS: "2"
+      RF_SHA: fce85c750903b2a14ae80e87d354e2cf3c8ede90
+    steps:
+      - name: Checkout exact product
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 4e5c78b7cd9b362374ce18f8b28381926b115376
+          persist-credentials: false
+      - name: Verify product SHA
+        shell: bash
+        run: test "$(git rev-parse HEAD)" = 4e5c78b7cd9b362374ce18f8b28381926b115376
+      - name: Setup pinned tools
+        uses: scarecrow173/actions/actions/setup-ci-toolchain@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          tools: rust sccache node
+          cache_save: "false"
+          mise_version: '2026.12.13'
+      - name: Verify public Ruviform dependency contract
+        uses: scarecrow173/actions/actions/ruviform-dep-access@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          verify_lockfile: 'true'
+      - name: Read-only compiler cache
+        uses: scarecrow173/actions/actions/compiler-cache@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          mode: read-only
+      - name: Linux prerequisites
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          sudo apt-get -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- update
+          sudo apt-get -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- install --yes --no-install-recommends libasound2-dev
+      - name: Verify RF lock and checkout
+        shell: bash
+        run: |
+          mise run check-ruviform-rev
+          node -e 'const fs=require("node:fs"), s=fs.readFileSync("Cargo.lock","utf8"), r=[...s.matchAll(/git\+https:\/\/github\.com\/scarecrow173\/ruviform\.git#([0-9a-f]{40})/g)].map(m=>m[1]); if(r.length!==45 || !r.every(h=>h===process.env.RF_SHA)) process.exit(1); console.log("RF:",r.length, r[0]);'
+          git clone --no-checkout --filter=blob:none https://github.com/scarecrow173/ruviform.git "$RUNNER_TEMP/rf"
+          git -C "$RUNNER_TEMP/rf" checkout --detach "$RF_SHA"
+          test "$(git -C "$RUNNER_TEMP/rf" rev-parse HEAD)" = "$RF_SHA"
+          test -z "$(git -C "$RUNNER_TEMP/rf" status --porcelain)"
+      - name: Build real VST3 runner and fixture from exact RF
+        shell: bash
+        run: |
+          export CARGO_TARGET_DIR="$RUNNER_TEMP/rf-preset-target"
+          (cd "$RUNNER_TEMP/rf" && cargo build --locked --profile ci -p ruviform-plugin-vst3 --features host --bin ruviform-plugin-vst3-artifact-runner --message-format=json-render-diagnostics) > "$RUNNER_TEMP/runner.jsonl"
+          (cd "$RUNNER_TEMP/rf" && cargo build --locked --profile ci -p ruviform-plugin-test-vst3 --no-default-features --lib --message-format=json-render-diagnostics) > "$RUNNER_TEMP/fixture.jsonl"
+          node <<'NODE'
+          const fs = require("node:fs"), path = require("node:path"), crypto = require("node:crypto");
+          const tmp = process.env.RUNNER_TEMP, win = process.platform === "win32";
+          function select(file, kind, target, basename, key) {
+            const records = fs.readFileSync(path.join(tmp,file),"utf8").split(/\r?\n/u).filter(Boolean).map(JSON.parse);
+            const found = records.filter(x => x.reason==="compiler-artifact" && x.target?.name===target &&
+              (kind==="bin" ? x.target.kind?.includes("bin") : x.target.crate_types?.includes("cdylib")))
+              .flatMap(x => (kind==="bin" ? [x.executable] : x.filenames).filter(y=>typeof y==="string"&&path.basename(y)===basename));
+            if(found.length!==1) throw Error("expected exactly one compiler artifact "+key+", got "+found.length);
+            const real = fs.realpathSync(found[0]), digest=crypto.createHash("sha256").update(fs.readFileSync(real)).digest("hex");
+            fs.appendFileSync(process.env.GITHUB_ENV, key+"="+real+"\n"+key+"_SHA256="+digest+"\n");
+            console.log(key+"="+real+" sha256="+digest);
+          }
+          select("runner.jsonl","bin","ruviform-plugin-vst3-artifact-runner","ruviform-plugin-vst3-artifact-runner"+(win?".exe":""),"SYNVELIS_PRESET_VST3_RUNNER");
+          select("fixture.jsonl","cdylib","ruviform_plugin_test_vst3",win?"ruviform_plugin_test_vst3.dll":"libruviform_plugin_test_vst3.so","SYNVELIS_PRESET_VST3_ARTIFACT");
+          NODE
+      - name: Existing preset input and bounded candidate gate
+        shell: bash
+        run: |
+          cargo test --locked --profile ci -p synvelis-app --test vstpreset_io -- --nocapture
+          cargo test --locked --profile ci -p synvelis-app --lib vstpreset:: -- --nocapture
+      - name: Actual Single and Distributed isolated candidate oracles
+        shell: bash
+        run: |
+          cargo test --locked --profile ci -p synvelis-app --lib candidate_isolated_and_stale_refused -- --ignored --list | tee "$RUNNER_TEMP/preset-list.txt"
+          test "$(grep -c 'real_vst3_.*_candidate_isolated_and_stale_refused: test' "$RUNNER_TEMP/preset-list.txt")" = 2
+          cargo test --locked --profile ci -p synvelis-app --lib candidate_isolated_and_stale_refused -- --ignored --nocapture --test-threads=1 | tee "$RUNNER_TEMP/preset-result.txt"
+          grep -F 'test result: ok. 2 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/preset-result.txt"
