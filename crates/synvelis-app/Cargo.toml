@@ -23,6 +23,7 @@ synvelis-workspace = { path = "../synvelis-workspace" }
 ruviform-audio.workspace = true
 ruviform-audio-core.workspace = true
 ruviform-audio-plugin-bridge.workspace = true
+ruviform-exec.workspace = true
 ruviform-media-core.workspace = true
 ruviform-media-reader.workspace = true
 ruviform-video-core = { git = "https://github.com/scarecrow173/ruviform.git" }

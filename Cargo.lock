@@ -6622,6 +6622,7 @@ dependencies = [
  "ruviform-audio-core",
  "ruviform-audio-plugin-bridge",
  "ruviform-audio-test",
+ "ruviform-exec",
  "ruviform-io-file",
  "ruviform-media-core",
  "ruviform-media-reader",
