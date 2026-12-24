@@ -131,7 +131,11 @@ fn require_real_vst3_block(endpoint: &mut PluginEndpoint) {
             // The source-built fixture starts at unit gain. Check the
             // nonzero stereo block itself, not just publication metadata.
             for (plane, expected) in [(&left, 0.25_f32), (&right, -0.25_f32)] {
-                assert!(plane.iter().all(|sample| sample.to_bits() == expected.to_bits()));
+                assert!(
+                    plane
+                        .iter()
+                        .all(|sample| sample.to_bits() == expected.to_bits())
+                );
             }
             return;
         }
