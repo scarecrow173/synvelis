@@ -144,6 +144,9 @@ pub(crate) enum PresetPublicationError {
     Clip(SessionEngineError),
     Control(synvelis_project::Error),
     Routing(RoutingPrecommitError<synvelis_project::Error>),
+    /// The candidate was rejected, but the old authority could not be
+    /// revalidated. Keep the original rejection and fail closed.
+    PriorAuthorityUnverified { cause: Box<Self> },
 }
 
 impl std::fmt::Display for PresetPublicationError {
@@ -153,11 +156,21 @@ impl std::fmt::Display for PresetPublicationError {
             Self::Clip(error) => std::fmt::Display::fmt(error, f),
             Self::Control(error) => write!(f, "preset control model rejected: {error}"),
             Self::Routing(error) => std::fmt::Display::fmt(error, f),
+            Self::PriorAuthorityUnverified { cause } => {
+                write!(f, "prior preset authority could not be revalidated: {cause}")
+            }
         }
     }
 }
 
-impl std::error::Error for PresetPublicationError {}
+impl std::error::Error for PresetPublicationError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::PriorAuthorityUnverified { cause } => Some(cause.as_ref()),
+            _ => None,
+        }
+    }
+}
 
 /// TIM-02 clip→node delivery outcome (synvelis#623) — the honest
 /// record of where one compiled clip's events landed on the
@@ -1235,6 +1248,13 @@ impl SessionRoutingEngine<ProbeTraceBridge> {
             .param_catalog
             .as_ref()
             .map(|cell| (Rc::clone(cell), cell.borrow().clone()));
+        let checkpoint = inner
+            .bridge
+            .engine()
+            .checkpoint_active_publication(prior_generation, request.request_id)
+            .ok_or(PresetPublicationError::Boundary(
+                "prior graph did not have a verified active publication receipt",
+            ))?;
         let publication = (|| {
             let prepared = match inner
                 .bridge
@@ -1272,6 +1292,29 @@ impl SessionRoutingEngine<ProbeTraceBridge> {
             Err(error) => {
                 if let Some((cell, prior)) = catalog_before {
                     *cell.borrow_mut() = prior;
+                }
+                let retained = inner.bridge.plugin_state_handles(prior_generation);
+                let target_unchanged = matches!(
+                    retained.as_slice(),
+                    [live] if live.processor == endpoint.processor && live.handle == endpoint.handle
+                );
+                let dispatch_unchanged = inner.last_control_error.is_none()
+                    && inner.dispatch.as_ref().is_some_and(|dispatch| {
+                        dispatch.is_quiescent_for_preset(prior_generation, processor)
+                    });
+                if !target_unchanged
+                    || !dispatch_unchanged
+                    || !inner.bridge.engine_mut().restore_active_publication(
+                        checkpoint,
+                        current,
+                        revision,
+                        inner.config.engine_config_generation,
+                        inner.source_format_generation,
+                    )
+                {
+                    return Err(PresetPublicationError::PriorAuthorityUnverified {
+                        cause: Box::new(error),
+                    });
                 }
                 return Err(error);
             }

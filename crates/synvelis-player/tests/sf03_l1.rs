@@ -941,6 +941,95 @@ fn prospective_routing_precommit_pending_reject_success_and_supersede() {
     eng.collect();
 }
 
+/// A failed prospective transaction must not erase a previously
+/// RT-observed owner receipt. The failure remains typed and the same old
+/// Project/map/PCM are available for a fresh retry. A successful new
+/// publication cannot subsequently be rolled back by a checkpoint.
+#[test]
+fn prospective_rejection_revalidates_old_active_receipt_and_retries() {
+    use synvelis_player::routing_engine::RoutingPrecommitError;
+
+    let root = scratch("preset-retry-authority");
+    let mut c = controller();
+    let imported = import_stereo(&mut c, &root, "a.wav", 4_800);
+    let (_, lane) = add_track_strip(&mut c);
+    let clip = add_clip(&mut c, lane, imported.commit.source_id, 0, 1_024, 0);
+    let media = root.join("media");
+    let current = c.live().clone();
+    let revision = c.live_revision();
+    let next_revision = ProjectRevision(revision.0 + 1);
+    let mut candidate = current.clone();
+    candidate.clips.get_mut(&clip).unwrap().playback = natural_playback(31, 1_024);
+    let mut engine = new_engine();
+    let first = engine
+        .prepare(&request(1, revision), &current, revision, deps_for(&current, &media))
+        .unwrap()
+        .expect_built();
+    engine.publish(first, &current, revision).unwrap();
+    let old_pcm = engine.run(1, PumpPolicy::Every(1)).unwrap().pcm;
+    engine.seek(0);
+    engine.stop();
+    engine.collect();
+    let old_receipt = engine.receipt().unwrap().clone();
+    let old_map = engine.source_map().unwrap().clone();
+    assert!(matches!(
+        old_receipt.state,
+        RoutingActivationState::Active { generation: 1, .. }
+    ));
+
+    let next = request(2, next_revision);
+    let checkpoint = engine.checkpoint_active_publication(1, next.request_id).unwrap();
+    let rejected = engine
+        .prepare(&next, &candidate, next_revision, deps_for(&candidate, &media))
+        .unwrap()
+        .expect_built();
+    let rejected_generation = rejected.generation;
+    assert!(matches!(
+        engine.publish_with_precommit(rejected, &candidate, next_revision, 1, || {
+            Err("CAS rejected")
+        }),
+        Err(RoutingPrecommitError::Precommit("CAS rejected"))
+    ));
+    assert_eq!(engine.receipt().unwrap().fault, Some(RoutingFault::PrecommitRejected));
+    assert!(engine.restore_active_publication(checkpoint, &current, revision, 1, 1));
+    assert_eq!(engine.receipt(), Some(&old_receipt));
+    assert_eq!(engine.source_map(), Some(&old_map));
+    assert_eq!(engine.rt_status().active_generation, 1);
+    assert_eq!(engine.run(1, PumpPolicy::Every(1)).unwrap().pcm, old_pcm);
+    engine.seek(0);
+    engine.stop();
+    engine.collect();
+
+    let retry = request(3, next_revision);
+    let checkpoint = engine.checkpoint_active_publication(1, retry.request_id).unwrap();
+    let prepared = engine
+        .prepare(&retry, &candidate, next_revision, deps_for(&candidate, &media))
+        .unwrap()
+        .expect_built();
+    let generation = prepared.generation;
+    assert!(generation > rejected_generation);
+    let receipt = engine
+        .publish_with_precommit(prepared, &candidate, next_revision, 1, || Ok::<(), ()>(()))
+        .unwrap();
+    assert!(matches!(
+        receipt.state,
+        RoutingActivationState::Published { generation: published, .. } if published == generation
+    ));
+    assert!(!engine.restore_active_publication(checkpoint, &current, revision, 1, 1));
+    assert_eq!(engine.receipt(), Some(&receipt));
+    assert_eq!(engine.source_map().unwrap().generation, generation);
+    let applied = engine.run(1, PumpPolicy::Every(1)).unwrap().pcm;
+    assert_eq!(engine.rt_status().active_generation, generation);
+    for (channel, samples) in applied.iter().enumerate() {
+        for (frame, sample) in samples.iter().enumerate() {
+            assert_eq!(
+                sample.to_bits(),
+                synvelis_player::fixture::fixture_sample_f32(channel, frame + 31).to_bits()
+            );
+        }
+    }
+}
+
 /// SF-ACT-04: prepare/compile/publish failures preserve last-good —
 /// the previous active plan keeps running and the receipt records
 /// the fault with `last_good_generation`.

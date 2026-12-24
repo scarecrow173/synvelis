@@ -388,6 +388,22 @@ struct Ledger {
     published_host_capability_generation: Option<u64>,
 }
 
+/// One-use proof of the actual Active receipt before a prospective
+/// publication. It is bound to this engine and one candidate request;
+/// the ordinary prepare/publish receipts retain their existing meaning
+/// unless a caller explicitly revalidates a rejected transaction.
+#[derive(Debug)]
+pub struct ActivePublicationCheckpoint {
+    engine: std::sync::Weak<AtomicU64>,
+    candidate: RoutingBuildRequestId,
+    generation: u64,
+    receipt: RoutingActivationReceipt,
+    source_map: RoutingSourceMap,
+    planned_generation: Option<u64>,
+    host_capability_generation: u64,
+    processed_frames: u64,
+}
+
 /// One processed block's node-domain call window — the physical
 /// frame-series input [`RoutingControlDispatch::observe_block_frames`]
 /// needs per successful `rt.process`: the generation whose plan ran the
@@ -1203,6 +1219,121 @@ impl RoutingEngine {
             RoutingPrecommitError::Activation(error) => publication_fault(&error),
             RoutingPrecommitError::Precommit(never) => match never {},
         })
+    }
+
+    /// Pin the *already-observed* old Active authority before staging
+    /// one prospective candidate on the attached manual, stopped engine.
+    /// Nothing is restored or recorded by this observation. A failed
+    /// candidate normally records its own milestone/fault; its caller may
+    /// use the returned one-use token to revalidate the old authority.
+    #[must_use]
+    pub fn checkpoint_active_publication(
+        &self,
+        expected_generation: u64,
+        candidate: RoutingBuildRequestId,
+    ) -> Option<ActivePublicationCheckpoint> {
+        let receipt = self.ledger.receipt.as_ref()?;
+        let source_map = self.source_map.as_ref()?;
+        let host_capability_generation = self.ledger.published_host_capability_generation?;
+        if !matches!(
+            receipt.state,
+            RoutingActivationState::Active { generation, project_revision, epoch }
+                if generation == expected_generation
+                    && project_revision == source_map.project_revision
+                    && epoch == self.epoch
+        ) || receipt.build_key.as_ref() != Some(&source_map.build_key)
+            || receipt.request_id != self.ledger.published_request_id
+            || receipt.request_id == Some(candidate)
+            || receipt.planned_generation != self.ledger.planned_generation
+            || receipt.published_generation != Some(expected_generation)
+            || receipt.observed_active_generation != Some(expected_generation)
+            || receipt.last_good_generation != Some(expected_generation)
+            || receipt.frames_observed != self.ledger.observed_frames
+            || receipt.fault.is_some()
+            || receipt.frames_observed == 0
+            || !self.matches_active_publication(expected_generation, host_capability_generation)
+        {
+            return None;
+        }
+        Some(ActivePublicationCheckpoint {
+            engine: Arc::downgrade(&self.clock),
+            candidate,
+            generation: expected_generation,
+            receipt: receipt.clone(),
+            source_map: source_map.clone(),
+            planned_generation: self.ledger.planned_generation,
+            host_capability_generation,
+            processed_frames: self.processed_frames.load(Ordering::Relaxed),
+        })
+    }
+
+    /// Restore only the old authority receipt and its planned-generation
+    /// ledger after an explicitly rejected prospective transaction.
+    ///
+    /// The original typed candidate rejection belongs to the caller.
+    /// This never rewinds attempt/generation allocation, recreates a plan,
+    /// restores old project data, or conceals a successful new publication.
+    /// A live runtime/host/canonical-source discrepancy leaves authority
+    /// unverified and returns false instead of reinstating a stale receipt.
+    #[must_use]
+    pub fn restore_active_publication(
+        &mut self,
+        checkpoint: ActivePublicationCheckpoint,
+        current: &Project,
+        revision: ProjectRevision,
+        engine_config_generation: u64,
+        source_format_generation: u64,
+    ) -> bool {
+        let candidate_only = self.ledger.receipt.as_ref().is_some_and(|receipt| {
+            *receipt == checkpoint.receipt
+                || (receipt.request_id == Some(checkpoint.candidate)
+                    && matches!(
+                        receipt.state,
+                        RoutingActivationState::Prepared { .. }
+                            | RoutingActivationState::Failed { .. }
+                            | RoutingActivationState::Blocked { .. }
+                    ))
+        });
+        if !candidate_only || !self.matches_checkpoint(&checkpoint) {
+            return false;
+        }
+        let report = self.reconcile(
+            current,
+            revision,
+            engine_config_generation,
+            source_format_generation,
+        );
+        if !report.mismatches.is_empty() || !self.matches_checkpoint(&checkpoint) {
+            return false;
+        }
+        self.ledger.planned_generation = checkpoint.planned_generation;
+        self.ledger.receipt = Some(checkpoint.receipt);
+        true
+    }
+
+    fn matches_active_publication(&self, generation: u64, host_generation: u64) -> bool {
+        generation != 0
+            && self.rt.is_some()
+            && self.state == DriverState::Stopped
+            && self.cursor == 0
+            && self.graph.generation() == generation
+            && self.graph.published_plan().generation == generation
+            && self.rt_status().active_generation == generation
+            && self.ledger.pending.is_none()
+            && self.ledger.published_generation == Some(generation)
+            && self.ledger.last_good_generation == Some(generation)
+            && self.ledger.published_host_capability_generation == Some(host_generation)
+            && self.host.capability_generation() == host_generation
+            && self.source_map.as_ref().is_some_and(|map| map.generation == generation)
+    }
+
+    fn matches_checkpoint(&self, checkpoint: &ActivePublicationCheckpoint) -> bool {
+        self.matches_active_publication(checkpoint.generation, checkpoint.host_capability_generation)
+            && checkpoint.engine.ptr_eq(&Arc::downgrade(&self.clock))
+            && self.source_map.as_ref() == Some(&checkpoint.source_map)
+            && self.ledger.published_request_id == checkpoint.receipt.request_id
+            && self.ledger.observed_frames == checkpoint.receipt.frames_observed
+            && self.processed_frames.load(Ordering::Relaxed) == checkpoint.processed_frames
     }
 
     /// Publishes a prospective snapshot only after an external non-RT
