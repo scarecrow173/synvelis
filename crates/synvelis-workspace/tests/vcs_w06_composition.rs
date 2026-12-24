@@ -381,6 +381,12 @@ fn vcsw_rcp_01_commit_render_contract_composition() {
     assert_eq!(git(repo, &["cat-file", "commit", head]), raw);
 }
 
+#[test]
+fn rcp_br06_late_commit_attach_keeps_fixed_git_authority() {
+    let integrated = integrate(false);
+    render_case::verify_late(&integrated);
+}
+
 mod rt_case {
     use std::alloc::System;
     use std::sync::atomic::{AtomicBool, Ordering};
@@ -696,6 +702,7 @@ mod render_case {
     struct Executor {
         fail: bool,
         runs: usize,
+        blob: Vec<u8>,
     }
 
     fn wav() -> Vec<u8> {
@@ -739,7 +746,7 @@ mod render_case {
                 };
             }
             RenderExecution::Output(Box::new(RenderedOutput {
-                blob: wav(),
+                blob: self.blob.clone(),
                 codec: CodecDescriptor {
                     container: "wav".into(),
                     codec: "pcm".into(),
@@ -770,6 +777,273 @@ mod render_case {
         }
     }
 
+    fn pinned(snapshot: &ImmutableSnapshot) -> PinnedSnapshot {
+        PinnedSnapshot {
+            identity: snapshot.identity.clone(),
+            project: snapshot.projection.project().clone(),
+        }
+    }
+
+    fn committed(locator: &str, snapshot: &ImmutableSnapshot) -> TriggerReport {
+        report(CommitEvent::Committed(Box::new(CommitReceipt {
+            commit_locator: locator.to_owned(),
+            snapshot: pinned(snapshot),
+        })))
+    }
+
+    // A real second commit moves HEAD while the first render is still
+    // queued. The master parameter forces different recipe identity.
+    fn advance_head(integrated: &super::Integrated) -> (String, ImmutableSnapshot) {
+        use synvelis_project::vcs::{
+            RevisionSelector, VcsCancel, VcsHistoryAdapter, VcsHistoryBackend, VcsReadProvider,
+        };
+        use synvelis_project::{
+            MASTER_FADER_RAW, ParameterTargetId, ProjectRevision, SCHEMA_VERSION, SnapshotCancel,
+            SnapshotEnvelope,
+        };
+
+        let repo = &integrated.repo;
+        let mut project = integrated.snapshot.projection.project().clone();
+        project
+            .control
+            .targets
+            .get_mut(&ParameterTargetId::new(MASTER_FADER_RAW))
+            .unwrap()
+            .base = 0.25;
+        project.validate_references().unwrap();
+        let bytes = serde_json::to_vec(&SnapshotEnvelope {
+            schema_version: SCHEMA_VERSION,
+            project_id: project.project_id,
+            revision: ProjectRevision(2),
+            project,
+        })
+        .unwrap();
+        super::fs::write(repo.join(super::FILE), &bytes).unwrap();
+        let provider = super::provider(repo);
+        let head = super::stage_and_commit(repo, &provider, ProjectRevision(2));
+        let fixed = provider
+            .resolve_fixed_revision(&RevisionSelector::Expr(head.clone()), &VcsCancel::new())
+            .unwrap();
+        let adapter =
+            VcsHistoryAdapter::new(super::provider(repo), &super::info(repo), super::FILE).unwrap();
+        let snapshot = adapter
+            .resolve_committed(&fixed, &SnapshotCancel::new())
+            .unwrap();
+        assert_eq!(snapshot.identity.digest, ContentDigest::sha256(&bytes));
+        assert_ne!(
+            snapshot.identity.digest,
+            integrated.snapshot.identity.digest
+        );
+        (head, snapshot)
+    }
+
+    fn assert_late_artifacts(
+        store: &mut InMemoryArtifactStore,
+        old: (
+            &str,
+            &ImmutableSnapshot,
+            synvelis_render::artifact::manifest::RenderArtifactId,
+        ),
+        new: (
+            &str,
+            &ImmutableSnapshot,
+            synvelis_render::artifact::manifest::RenderArtifactId,
+        ),
+        fixture_bytes: &[u8],
+    ) {
+        use synvelis_render::artifact::gc::{GcPolicy, sweep};
+        use synvelis_render::artifact::manifest::decode_manifest;
+        use synvelis_render::artifact::store::ArtifactReference;
+
+        let (c, c_pin, c_artifact) = old;
+        let (d, d_pin, d_artifact) = new;
+        assert_ne!(c_artifact, d_artifact);
+        for (head, snapshot, artifact, other) in
+            [(c, c_pin, c_artifact, d), (d, d_pin, d_artifact, c)]
+        {
+            let digest = snapshot.identity.digest;
+            let entries = store.external_manifests(head, &digest).unwrap();
+            assert_eq!(entries.len(), 1);
+            assert_eq!(entries[0].artifact, artifact);
+            assert_eq!(store.external_manifests(other, &digest).unwrap(), []);
+            let bytes = store.read_manifest(&artifact).unwrap().unwrap();
+            let manifest = decode_manifest(&bytes).unwrap();
+            assert_eq!(manifest.snapshot.as_ref(), Some(&snapshot.identity));
+            assert_eq!(
+                manifest.content_digest,
+                ContentDigest::sha256(fixture_bytes)
+            );
+            assert_eq!(
+                store.read_blob(&manifest.content_digest).unwrap().unwrap(),
+                fixture_bytes
+            );
+        }
+        let gc = GcPolicy { grace_ticks: 0 };
+        assert!(
+            sweep(store, &gc)
+                .unwrap()
+                .kept_reachable
+                .contains(&c_artifact)
+        );
+        let comparison = ArtifactReference::ComparisonSession {
+            session_id: "fixed-C-compare".into(),
+        };
+        let playback = ArtifactReference::PlaybackLease {
+            lease_id: "fixed-C-reader".into(),
+        };
+        store
+            .attach_reference(&c_artifact, comparison.clone())
+            .unwrap();
+        store
+            .attach_reference(&c_artifact, playback.clone())
+            .unwrap();
+        store.release_reference(&c_artifact, &comparison).unwrap();
+        store
+            .detach_external_manifest(c, &c_pin.identity.digest, &c_artifact)
+            .unwrap();
+        assert!(
+            sweep(store, &gc)
+                .unwrap()
+                .kept_reachable
+                .contains(&c_artifact)
+        );
+        store.release_reference(&c_artifact, &playback).unwrap();
+        let collected = sweep(store, &gc).unwrap();
+        assert!(collected.collected.contains(&c_artifact));
+        assert!(collected.kept_reachable.contains(&d_artifact));
+        assert!(store.read_manifest(&c_artifact).unwrap().is_none());
+        // Distinct recipes may point at equal bytes; collection of C
+        // must not delete D's still-reachable content-addressed blob.
+        assert_eq!(
+            store
+                .read_blob(&ContentDigest::sha256(fixture_bytes))
+                .unwrap()
+                .unwrap(),
+            fixture_bytes
+        );
+    }
+
+    #[allow(
+        clippy::too_many_lines,
+        reason = "single ordered C-to-D Git and render transaction oracle"
+    )]
+    pub(super) fn verify_late(integrated: &super::Integrated) {
+        use synvelis_render::policy::RoutedTrigger;
+        use synvelis_render::render_job::{DriveOutcome, SubmitOutcome};
+
+        let (repo, c, c_pin) = (&integrated.repo, &integrated.head, &integrated.snapshot);
+        let c_object = super::git(repo, &["cat-file", "commit", c]);
+        let c_file = super::git(repo, &["show", &format!("{c}:{}", super::FILE)]);
+        assert_eq!(c_pin.identity.digest, ContentDigest::sha256(&c_file));
+        // A real fixture file feeds the existing injected executor. This
+        // is artifact/attachment integration, not production DSP evidence.
+        let wav_file = integrated.temp.0.join("late-output.wav");
+        super::fs::write(&wav_file, wav()).unwrap();
+        let fixture_bytes = super::fs::read(&wav_file).unwrap();
+        let mut artifacts = InMemoryArtifactStore::new();
+        let mut executor = Executor {
+            fail: false,
+            runs: 0,
+            blob: fixture_bytes.clone(),
+        };
+        let mut job = JobOrchestrator::new(
+            &mut artifacts,
+            &mut executor,
+            &Ports,
+            &Ports,
+            &Ports,
+            None,
+            None,
+            None,
+            LocalGrants::cpu_only(),
+        );
+        let RoutedTrigger::Job(c_intent) = job.route(&committed(c, c_pin)) else {
+            panic!("Can queue fixed C");
+        };
+        let SubmitOutcome::Accepted {
+            key: c_key,
+            coalesced: false,
+        } = job.submit(&c_intent)
+        else {
+            panic!("C queued once");
+        };
+        assert_eq!(job.job(&c_key).unwrap().state, RenderJobState::Queue);
+
+        let (d, d_pin) = advance_head(integrated);
+        let d_object = super::git(repo, &["cat-file", "commit", &d]);
+        let d_index = super::fs::read(repo.join(".git/index")).unwrap();
+        let d_file = super::fs::read(repo.join(super::FILE)).unwrap();
+        assert_eq!(super::text(repo, &["rev-parse", "HEAD^"]), *c);
+        assert_ne!(d, *c);
+        for mismatched in [committed(&d, c_pin), committed(c, &d_pin)] {
+            assert!(matches!(
+                job.handle(&mismatched),
+                TriggerOutcome::Inert {
+                    reason: InertReason::NoLawfulPin
+                }
+            ));
+        }
+        assert_eq!(job.job_keys(), vec![c_key.clone()]);
+        let mut direct = c_intent.clone();
+        direct.external_manifests.push(d.clone());
+        assert!(matches!(
+            job.submit(&direct),
+            SubmitOutcome::Rejected {
+                reason: JobFailureReason::InvalidSelection,
+                ..
+            }
+        ));
+        assert_eq!(job.drive(&c_key), DriveOutcome::Terminal);
+        assert_eq!(job.job(&c_key).unwrap().state, RenderJobState::Published);
+        let c_artifact = *job.job(&c_key).unwrap().artifacts.iter().next().unwrap();
+        assert_eq!(job.job(&c_key).unwrap().artifacts.len(), 1);
+        // A late direct retry cannot smuggle a new locator into a
+        // terminal coalesced job. The same lawful receipt stays idempotent.
+        assert!(matches!(
+            job.submit(&direct),
+            SubmitOutcome::Rejected {
+                reason: JobFailureReason::InvalidSelection,
+                ..
+            }
+        ));
+        assert!(matches!(
+            job.handle(&committed(c, c_pin)),
+            TriggerOutcome::Job {
+                coalesced: true,
+                ..
+            }
+        ));
+        let TriggerOutcome::Job {
+            key: d_key,
+            coalesced: false,
+        } = job.handle(&committed(&d, &d_pin))
+        else {
+            panic!("D must render independently");
+        };
+        assert_ne!(c_key.recipe_keys, d_key.recipe_keys);
+        assert_eq!(job.job(&d_key).unwrap().state, RenderJobState::Published);
+        assert_eq!(job.job(&d_key).unwrap().artifacts.len(), 1);
+        let d_artifact = *job.job(&d_key).unwrap().artifacts.iter().next().unwrap();
+        drop(job);
+        assert_eq!(executor.runs, 2);
+        assert_late_artifacts(
+            &mut artifacts,
+            (c, c_pin, c_artifact),
+            (&d, &d_pin, d_artifact),
+            &fixture_bytes,
+        );
+        assert_eq!(super::git(repo, &["cat-file", "commit", c]), c_object);
+        assert_eq!(
+            super::git(repo, &["show", &format!("{c}:{}", super::FILE)]),
+            c_file
+        );
+        assert_eq!(super::git(repo, &["cat-file", "commit", &d]), d_object);
+        assert_eq!(super::text(repo, &["rev-parse", "HEAD"]), d);
+        assert_eq!(super::fs::read(repo.join(".git/index")).unwrap(), d_index);
+        assert_eq!(super::fs::read(repo.join(super::FILE)).unwrap(), d_file);
+        assert_eq!(super::fs::read(wav_file).unwrap(), fixture_bytes);
+    }
+
     pub(super) fn verify(head: &str, snapshot: &ImmutableSnapshot, push: SyncOutcome) {
         let pin = PinnedSnapshot {
             identity: snapshot.identity.clone(),
@@ -777,7 +1051,11 @@ mod render_case {
         };
         for fail in [false, true] {
             let mut artifacts = InMemoryArtifactStore::new();
-            let mut executor = Executor { fail, runs: 0 };
+            let mut executor = Executor {
+                fail,
+                runs: 0,
+                blob: wav(),
+            };
             let mut job = JobOrchestrator::new(
                 &mut artifacts,
                 &mut executor,

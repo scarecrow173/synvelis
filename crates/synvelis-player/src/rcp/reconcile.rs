@@ -20,8 +20,9 @@
 //! - publish requires a strictly newer generation than the last
 //!   published plan (`Superseded` otherwise) — rapid R1→R2→R3
 //!   edits cannot let an older prepare displace a newer plan;
-//! - every failure retains last-good and records a `Blocked`/
-//!   `Failed` receipt; project state is never rolled back;
+//! - every failure retains the last RT-observed good plan, updates
+//!   the retained plan's drift and records a `Blocked`/`Failed`
+//!   receipt; project state is never rolled back;
 //! - `reconcile` compares the active plan's pins against the live
 //!   snapshot + capability generation and reports drift as
 //!   [`ReconcileMismatch`]s — render-index staleness is tracked
@@ -232,8 +233,8 @@ impl PlanReconciler {
         self.active.as_ref()
     }
 
-    /// Last-good plan — retained on every failure; what playback
-    /// falls back to.
+    /// Latest plan confirmed by a matching RT activation observation.
+    /// A pending publication is not last-good evidence.
     #[must_use]
     pub fn last_good(&self) -> Option<&CommittedPlan> {
         self.last_good.as_ref()
@@ -307,16 +308,17 @@ impl PlanReconciler {
         // --- Pin revalidation (pre-publish stale rejection) ---
         let pin_fault = Self::check_pins(&prepared.context, live, capabilities);
         if let Some(fault) = pin_fault {
+            self.refresh_retained_after_refusal(live, capabilities);
             return self.record_blocked(&prepared.context.build_key, fault);
         }
         if prepared.generation <= self.last_published_generation {
+            self.refresh_retained_after_refusal(live, capabilities);
             return self.record_blocked(&prepared.context.build_key, RoutingFault::Superseded);
         }
 
         match publish_result {
             Ok(()) => {
                 self.last_published_generation = prepared.generation;
-                let old = self.active.take();
                 let plan = CommittedPlan {
                     generation: prepared.generation,
                     context: prepared.context.clone(),
@@ -326,9 +328,6 @@ impl PlanReconciler {
                     },
                 };
                 self.active = Some(plan);
-                if let Some(prev) = old {
-                    self.last_good = Some(prev);
-                }
                 // Successful publish clears any standing mismatch —
                 // the new plan is current by construction.
                 self.outcome = ReconcileOutcome::default();
@@ -351,7 +350,10 @@ impl PlanReconciler {
             Err(fault) => {
                 // QueueFull / RetireOverflow / any transport
                 // refusal: last-good retained, active untouched,
-                // receipt Failed — never a silent success.
+                // receipt Failed — never a silent success. Use the
+                // live pins already passed to this call, rather than
+                // waiting for another reconcile() to close delivery.
+                self.refresh_retained_after_refusal(live, capabilities);
                 self.record_failed(&prepared.context.build_key, fault)
             }
         }
@@ -369,8 +371,38 @@ impl PlanReconciler {
         capabilities: &super::model::PluginCapabilitySnapshot,
         live_render_index_generation: u64,
     ) -> ReconcileOutcome {
+        let mut outcome =
+            self.compare_retained(live, capabilities, Some(live_render_index_generation));
+        // Only the explicit reconciliation path may absorb a
+        // graph-equivalent revision change. A refused publication
+        // does not certify its replacement as equivalent.
+        if outcome.mismatches == [RoutingReconcileMismatch::ProjectRevision] {
+            if let Some(active) = &mut self.active {
+                active.context.build_key.project_revision = live.project_revision;
+            }
+            outcome.mismatches.clear();
+            outcome.revision_mismatch = None;
+        }
+
+        self.outcome = outcome.clone();
+        outcome
+    }
+
+    fn refresh_retained_after_refusal(
+        &mut self,
+        live: &ResolvedGraphSnapshot,
+        capabilities: &super::model::PluginCapabilitySnapshot,
+    ) {
+        self.outcome = self.compare_retained(live, capabilities, None);
+    }
+
+    fn compare_retained(
+        &self,
+        live: &ResolvedGraphSnapshot,
+        capabilities: &super::model::PluginCapabilitySnapshot,
+        live_render_index_generation: Option<u64>,
+    ) -> ReconcileOutcome {
         let Some(active) = &self.active else {
-            self.outcome = ReconcileOutcome::default();
             return ReconcileOutcome::default();
         };
         let mut outcome = ReconcileOutcome::default();
@@ -420,9 +452,12 @@ impl PlanReconciler {
                 .mismatches
                 .push(RoutingReconcileMismatch::DeviceEpoch);
         }
-        if active.context.render_index_generation != live_render_index_generation {
-            outcome.render_index_moved = true;
-        }
+        // publish() does not carry the latest render index. Preserve
+        // a previously observed index drift when refreshing live pins.
+        outcome.render_index_moved = live_render_index_generation
+            .map_or(self.outcome.render_index_moved, |generation| {
+                active.context.render_index_generation != generation
+            });
 
         // Plugin degradation: any plugin node whose verdict left
         // Live since publish (restore failure, capability drift).
@@ -438,23 +473,6 @@ impl PlanReconciler {
                 .push(RoutingReconcileMismatch::CapabilityGeneration);
         }
 
-        // A pure revision move with identical graph content is the
-        // `NoRebuild` case — update the active pin so subsequent
-        // reconciles don't re-report it, but keep evidence that a
-        // re-selection may still be needed for render pins.
-        if outcome.mismatches == [RoutingReconcileMismatch::ProjectRevision]
-            && key.routing_fingerprint.0 == live.structure_digest
-        {
-            if let Some(active) = &mut self.active {
-                active.context.build_key.project_revision = live.project_revision;
-            }
-            outcome
-                .mismatches
-                .retain(|m| *m != RoutingReconcileMismatch::ProjectRevision);
-            outcome.revision_mismatch = None;
-        }
-
-        self.outcome = outcome.clone();
         outcome
     }
 
@@ -478,6 +496,10 @@ impl PlanReconciler {
                 generation,
                 epoch,
             };
+            // Only a matching RT acknowledgement advances last-good.
+            // Publishing again before that point must not promote a
+            // merely pending plan over the already verified fallback.
+            self.last_good = Some(active.clone());
         }
     }
 
