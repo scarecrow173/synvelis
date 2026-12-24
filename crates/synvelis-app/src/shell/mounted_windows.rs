@@ -163,6 +163,22 @@ impl NativeShell {
         }
     }
 
+    /// Update through the same product adapter which created the content
+    /// window. Native and external-test compositions install the same
+    /// GPUI adapter; a neutral mounted driver serves simulated hosts.
+    fn update_product_mount_window(
+        &mut self,
+        driver: &mut dyn WindowDriver,
+        window: WindowId,
+        spec: ViewSpec,
+    ) -> Result<(), UiError> {
+        if let Some(adapter) = self.script_editor_host.as_mut() {
+            adapter.update(window, spec)
+        } else {
+            driver.update_mounted_window(window, spec)
+        }
+    }
+
     pub(super) fn reserve_runtime_transfer(
         &mut self,
         request: &WindowRequest,
@@ -244,15 +260,20 @@ impl NativeShell {
     ) -> Result<(), UiError> {
         let Some(transfer) = self
             .saga_windows
-            .get_mut(&destination)
-            .and_then(|saga| saga.runtime_mount.as_mut())
+            .get(&destination)
+            .and_then(|saga| saga.runtime_mount.as_ref())
         else {
             return Ok(());
         };
         let runtime = self.runtime_mounts.as_ref().expect("runtime installed");
         if !runtime.has_other_mount(&transfer.mount.view_id, transfer.source) {
-            driver.update_mounted_window(transfer.source, vacated_spec())?;
-            transfer.source_cleared = true;
+            let source = transfer.source;
+            self.update_product_mount_window(driver, source, vacated_spec())?;
+            self.saga_windows
+                .get_mut(&destination)
+                .and_then(|saga| saga.runtime_mount.as_mut())
+                .expect("reserved mounted transfer")
+                .source_cleared = true;
         }
         Ok(())
     }
@@ -280,7 +301,9 @@ impl NativeShell {
             // the new OS window was reaching Ready.
             match self.fresh_mount_spec(&runtime, &mut mount, driver) {
                 Ok(spec) => {
-                    if let Err(error) = driver.update_mounted_window(mount.window, spec) {
+                    if let Err(error) =
+                        self.update_product_mount_window(driver, mount.window, spec)
+                    {
                         tracing::warn!(%error, view = %mount.view_id, "dock destination refresh failed");
                     }
                 }
@@ -327,11 +350,52 @@ impl NativeShell {
         }
         match self.fresh_mount_spec(&runtime, &mut source, driver) {
             Ok(spec) => {
-                if let Err(error) = driver.update_mounted_window(source.window, spec) {
+                if let Err(error) = self.update_product_mount_window(driver, source.window, spec) {
                     tracing::warn!(%error, "dock source projection restore failed");
                 }
             }
             Err(error) => tracing::warn!(%error, "dock source projection unavailable"),
         }
+    }
+}
+
+// A consumed failed commit has already restored the app's source
+// binding; the shell still has the exception attach's destination.
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use ruviform_ui::{BackendReport, DriverEvent, WindowLifecycle, WindowSpec};
+    use ruviform_ui_test::FakeDriver;
+
+    use super::*;
+    use crate::SynvelisApp;
+    use crate::screens::{main_view_id, main_view_targets};
+
+    #[test]
+    fn consumed_commit_failure_reconciles_live_source_binding() {
+        let app = SynvelisApp::new(BackendReport::available("gpui", "test".into()));
+        let mut shell = NativeShell::new(app, Duration::from_millis(16)).unwrap();
+        let mut driver = FakeDriver::new();
+        let source = shell.open_main(&mut driver).unwrap();
+        driver.inject(DriverEvent::Windowed {
+            window: source,
+            event: WindowLifecycle::Ready,
+        });
+        driver.pump(&mut |event, driver| shell.handle(event, driver));
+        let view = main_view_id();
+        shell
+            .attach_view(&mut driver, source, &view, &main_view_targets())
+            .unwrap();
+        let generation = shell.view_generation[&view];
+        let orphan = driver.create_window(&WindowSpec::default()).unwrap();
+        // The genuine app view is still attached to the source, and
+        // there is no pending move. Recreate only the stale cache
+        // left by the failed commit for this regression.
+        shell.views.insert(view.clone(), orphan);
+        shell.view_generation.insert(view.clone(), generation + 1);
+        shell.dispatch_dock_abort(&view, "commit consumed pending move", &mut driver);
+        assert_eq!(shell.view_window(&view), Some(source));
+        assert_eq!(shell.view_generation[&view], generation);
     }
 }
