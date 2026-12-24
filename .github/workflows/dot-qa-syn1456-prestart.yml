@@ -23,11 +23,11 @@ jobs:
       - name: Checkout exact product
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: 7356f84b474579da569d4dcd37082832933221ae
+          ref: f982c881ba41952ae2de64b0787a1c0ccaa1b04b
           persist-credentials: false
       - name: Verify product SHA
         shell: bash
-        run: test "$(git rev-parse HEAD)" = 7356f84b474579da569d4dcd37082832933221ae
+        run: test "$(git rev-parse HEAD)" = f982c881ba41952ae2de64b0787a1c0ccaa1b04b
       - name: Setup pinned tools
         uses: scarecrow173/actions/actions/setup-ci-toolchain@d6d1f54d19dac43678409b2626738dc922953ee1
         with:
@@ -86,7 +86,7 @@ jobs:
           cargo test --locked --profile ci -p synvelis-player --test sf03_l1 authored_preset_state_cannot_fall_through_to_default_processor -- --nocapture
           cargo test --locked --profile ci -p synvelis-app --lib authored_prestart_state_does_not_hide_newer_exact_save_or_corruption -- --nocapture
           cargo check --locked --profile ci -p synvelis-app --all-targets
-      - name: Real VST3 pre-start state attach and offline PCM
+      - name: Real VST3 pre-start state attach and independent PCM
         shell: bash
         run: |
           cargo test --locked --profile ci -p synvelis-render --test tim04_offline_export_l1 authored_preset_ref_prestart -- --ignored --list | tee "$RUNNER_TEMP/preset-list.txt"
