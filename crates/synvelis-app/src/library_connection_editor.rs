@@ -209,7 +209,7 @@ impl Editor {
         app: &mut SynvelisApp,
         view: ViewInstanceId,
         action: &str,
-        params: Value,
+        params: &Value,
     ) -> Result<(), ErrorBody> {
         let result = self.apply_inner(app, view, action, params);
         if let Err(error) = &result {
@@ -223,7 +223,7 @@ impl Editor {
         app: &mut SynvelisApp,
         view: ViewInstanceId,
         action: &str,
-        params: Value,
+        params: &Value,
     ) -> Result<(), ErrorBody> {
         let empty = || params.as_object().is_some_and(serde_json::Map::is_empty);
         let require_empty = || {
@@ -275,24 +275,7 @@ impl Editor {
                 "Editing saved connection. Fields not entered remain unchanged."
             }
             "name" | "source" | "mirror" | "reference" => {
-                let field = serde_json::from_value::<Field>(params.clone())
-                    .map_err(|_| invalid("Invalid connection field."))?;
-                if field.value.len() > 4096 || field.value.chars().any(char::is_control) {
-                    return Err(invalid(
-                        "Use at most 4096 printable bytes in a connection field.",
-                    ));
-                }
-                let draft = self
-                    .drafts
-                    .get_mut(&view)
-                    .ok_or_else(|| invalid("Open a connection draft first."))?;
-                match action {
-                    "name" => draft.name = field.value,
-                    "source" => draft.source = field.value,
-                    "mirror" if draft.kind == DraftKind::Git => draft.mirror = field.value,
-                    "reference" if draft.kind == DraftKind::Git => draft.reference = field.value,
-                    _ => return Err(invalid("That field does not belong to this connection.")),
-                }
+                self.stage_field(view, action, params)?;
                 "Field staged in this view only; Save applies the draft."
             }
             "cancel" => {
@@ -302,24 +285,7 @@ impl Editor {
             }
             "save" => {
                 require_empty()?;
-                let draft = self
-                    .drafts
-                    .get(&view)
-                    .ok_or_else(|| invalid("No connection draft to save."))?;
-                let row = draft.row(self.identify.as_ref())?;
-                let mut next = saved.clone();
-                if let Some(baseline) = &draft.baseline {
-                    let index = next.connections.iter().position(|r| r.id()==baseline.id() && r==baseline)
-                        .ok_or_else(|| invalid("This connection changed in another view; cancel and reopen the edit."))?;
-                    if row.id() != baseline.id() && next.last_selected_id == Some(baseline.id()) {
-                        next.last_selected_id = None;
-                    }
-                    next.connections[index] = row;
-                } else {
-                    next.connections.push(row);
-                }
-                self.publish(app, &saved, next)?;
-                self.drafts.remove(&view);
+                self.save_draft(app, view, &saved)?;
                 "Saved connection applied."
             }
             "remove" | "set_default" | "clear_default" => {
@@ -356,6 +322,65 @@ impl Editor {
             _ => return Err(invalid("Unknown connection action.")),
         };
         self.feedback.insert(view, feedback.into());
+        Ok(())
+    }
+
+    fn stage_field(
+        &mut self,
+        view: ViewInstanceId,
+        action: &str,
+        params: &Value,
+    ) -> Result<(), ErrorBody> {
+        let field = serde_json::from_value::<Field>(params.clone())
+            .map_err(|_| invalid("Invalid connection field."))?;
+        if field.value.len() > 4096 || field.value.chars().any(char::is_control) {
+            return Err(invalid(
+                "Use at most 4096 printable bytes in a connection field.",
+            ));
+        }
+        let draft = self
+            .drafts
+            .get_mut(&view)
+            .ok_or_else(|| invalid("Open a connection draft first."))?;
+        match action {
+            "name" => draft.name = field.value,
+            "source" => draft.source = field.value,
+            "mirror" if draft.kind == DraftKind::Git => draft.mirror = field.value,
+            "reference" if draft.kind == DraftKind::Git => draft.reference = field.value,
+            _ => return Err(invalid("That field does not belong to this connection.")),
+        }
+        Ok(())
+    }
+
+    fn save_draft(
+        &mut self,
+        app: &mut SynvelisApp,
+        view: ViewInstanceId,
+        saved: &LibraryConnections,
+    ) -> Result<(), ErrorBody> {
+        let draft = self
+            .drafts
+            .get(&view)
+            .ok_or_else(|| invalid("No connection draft to save."))?;
+        let row = draft.row(self.identify.as_ref())?;
+        let mut next = saved.clone();
+        if let Some(baseline) = &draft.baseline {
+            let index = next
+                .connections
+                .iter()
+                .position(|r| r.id() == baseline.id() && r == baseline)
+                .ok_or_else(|| {
+                    invalid("This connection changed in another view; cancel and reopen the edit.")
+                })?;
+            if row.id() != baseline.id() && next.last_selected_id == Some(baseline.id()) {
+                next.last_selected_id = None;
+            }
+            next.connections[index] = row;
+        } else {
+            next.connections.push(row);
+        }
+        self.publish(app, saved, next)?;
+        self.drafts.remove(&view);
         Ok(())
     }
 
@@ -520,7 +545,7 @@ impl SynvelisApp {
         let Some(mut editor) = self.library_connection_editor.take() else {
             return Err(unavailable("Saved connection authority unavailable."));
         };
-        let result = editor.apply(self, view, &request.action, request.params);
+        let result = editor.apply(self, view, &request.action, &request.params);
         self.library_connection_editor = Some(editor);
         result.map(|()| json!({"status":"applied"}))
     }

@@ -113,6 +113,7 @@ impl Native {
 }
 
 #[test]
+#[allow(clippy::too_many_lines)] // ordered durable settings and process restart scenario
 #[ignore = "requires a real X11 native process; run under xvfb-run with the uitest feature"]
 fn native_saved_connection_editor_starts_empty_saves_and_reopens_git_default() {
     const OLD: &[u8] = b"B3 saved git earlier sample";

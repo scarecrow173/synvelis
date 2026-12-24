@@ -1351,6 +1351,8 @@ impl NativeShell {
                 Some("syn.autx.action")
             } else if is_script_editor_target(target) {
                 Some("syn.script-editor.action")
+            } else if target == crate::library_connection_form::TARGET {
+                Some(crate::library_connection_editor::OP)
             } else {
                 None
             };
@@ -1362,17 +1364,6 @@ impl NativeShell {
             // address `synvelis.library` — app-level surface commands
             // routed to `syn.library.action` like `autx.*` routes to
             // `syn.autx.action`, never through `syn.control.dispatch`.
-            if target == crate::library_connection_form::TARGET {
-                self.dispatch_surface_action(
-                    window,
-                    &view,
-                    crate::library_connection_editor::OP,
-                    &cmd,
-                    driver,
-                );
-                self.library_dirty = true;
-                return;
-            }
             if target == LIBRARY_TARGET || listing_target(target) {
                 self.dispatch_library_action(window, &view, &cmd, driver);
                 return;
@@ -1885,6 +1876,9 @@ impl NativeShell {
         for re in self.rt.dispatch_window_intent(window, intent) {
             self.observe_result(&re);
             self.post_routed(&re, driver);
+        }
+        if op == crate::library_connection_editor::OP {
+            self.library_dirty = true;
         }
     }
 

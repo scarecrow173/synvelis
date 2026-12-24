@@ -147,6 +147,7 @@ fn select_pin(
 }
 
 #[test]
+#[allow(clippy::too_many_lines)] // sequential two-window settings transaction scenario
 fn mounted_saved_connection_editor_isolates_views_and_only_publishes_explicit_saves() {
     let files = Files::new();
     let prefs = files.join("prefs");
