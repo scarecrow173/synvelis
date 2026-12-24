@@ -1954,7 +1954,9 @@ impl RoutingControlDispatch {
                                 first
                                     .filter(|binding| {
                                         matches.next().is_none()
-                                            && node.report_targets.contains(&binding.synvelis_target)
+                                            && node
+                                                .report_targets
+                                                .contains(&binding.synvelis_target)
                                     })
                                     .map(|binding| binding.synvelis_target)
                             };

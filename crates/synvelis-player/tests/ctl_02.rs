@@ -400,10 +400,8 @@ impl PluginProcessor for RecPlugin {
                     value: pe.value.get(),
                 });
                 if self.fail_scan.is_some() {
-                    self.pending_reports.push(Event::new(
-                        ev.frame_offset(),
-                        EventKind::ParamValue(pe),
-                    ));
+                    self.pending_reports
+                        .push(Event::new(ev.frame_offset(), EventKind::ParamValue(pe)));
                 }
             }
         }
