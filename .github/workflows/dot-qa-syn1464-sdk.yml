@@ -22,11 +22,11 @@ jobs:
       - name: Checkout exact product
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: 425288b2ece0d574a0e674ea34247555122db68c
+          ref: 29984bdf864dfc15f4702bee5c9845458ed99ca9
           persist-credentials: false
       - name: Verify product SHA
         shell: bash
-        run: test "$(git rev-parse HEAD)" = 425288b2ece0d574a0e674ea34247555122db68c
+        run: test "$(git rev-parse HEAD)" = 29984bdf864dfc15f4702bee5c9845458ed99ca9
       - name: Setup pinned tools
         uses: scarecrow173/actions/actions/setup-ci-toolchain@d6d1f54d19dac43678409b2626738dc922953ee1
         with:
@@ -65,4 +65,4 @@ jobs:
         run: |
           mise run test-plugin-tail-current-lock "$RUNNER_TEMP/rf" 2>&1 | tee "$RUNNER_TEMP/tail.log"
           grep -F 'test result: ok. 2 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/tail.log"
-          grep -F 'test result: ok. 7 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/tail.log"
+          grep -F 'test result: ok. 8 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/tail.log"
