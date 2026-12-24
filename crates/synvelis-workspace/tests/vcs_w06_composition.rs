@@ -865,7 +865,7 @@ mod render_case {
             let entries = store.external_manifests(head, &digest).unwrap();
             assert_eq!(entries.len(), 1);
             assert_eq!(entries[0].artifact, artifact);
-            assert!(store.external_manifests(other, &digest).unwrap().is_empty());
+            assert_eq!(store.external_manifests(other, &digest).unwrap(), []);
             let bytes = store.read_manifest(&artifact).unwrap().unwrap();
             let manifest = decode_manifest(&bytes).unwrap();
             assert_eq!(manifest.snapshot.as_ref(), Some(&snapshot.identity));
