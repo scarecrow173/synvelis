@@ -667,16 +667,16 @@ fn dispatch(
     // An unsupported codec is a *preflight* refusal — the codec is a
     // known source fact the request cannot satisfy — not a prepare
     // corruption. `Cancelled` is an outcome, not a failure.
-    let (mut opened, frozen_sources) = open_sources_with_frozen_evidence(&snapshot.project, &snapshot.media_root, &job.cancel).map_err(
-        |e| match e {
-            ResolveError::Cancelled => RunStop::Cancelled { phase: "prepare" },
-            ResolveError::UnsupportedCodec { source_id, detail } => failed(
-                ExportStage::Preflight,
-                PreflightError::UnsupportedCodec { source_id, detail },
-            ),
-            e => failed(ExportStage::Prepare, e),
-        },
-    )?;
+    let (mut opened, frozen_sources) =
+        open_sources_with_frozen_evidence(&snapshot.project, &snapshot.media_root, &job.cancel)
+            .map_err(|e| match e {
+                ResolveError::Cancelled => RunStop::Cancelled { phase: "prepare" },
+                ResolveError::UnsupportedCodec { source_id, detail } => failed(
+                    ExportStage::Preflight,
+                    PreflightError::UnsupportedCodec { source_id, detail },
+                ),
+                e => failed(ExportStage::Prepare, e),
+            })?;
     preflight_canonical(snapshot, request, &opened)
         .map_err(|e| failed(ExportStage::Preflight, e))?;
 
@@ -781,13 +781,15 @@ fn dispatch(
             | SkippedPlayback::CompSilence { .. }
             | SkippedPlayback::SupersededByComp { .. }
             | SkippedPlayback::ReplacedByFreeze { .. } => {}
-            SkippedPlayback::FrozenUnavailable { .. } => return Err(failed(
-                ExportStage::Preflight,
-                PreflightError::RoutingLowering {
-                    fault: RoutingFault::MissingSource,
-                    detail: format!("{skipped:?}"),
-                },
-            )),
+            SkippedPlayback::FrozenUnavailable { .. } => {
+                return Err(failed(
+                    ExportStage::Preflight,
+                    PreflightError::RoutingLowering {
+                        fault: RoutingFault::MissingSource,
+                        detail: format!("{skipped:?}"),
+                    },
+                ));
+            }
             SkippedPlayback::RateMismatch { clip_id, .. }
             | SkippedPlayback::UnresolvableAnchor { clip_id }
             | SkippedPlayback::MissingSource { clip_id, .. }
@@ -1084,7 +1086,10 @@ fn dispatch(
                 },
                 NodeContent::FrozenTrack(track) => PreflightError::RoutingLowering {
                     fault: RoutingFault::MissingSource,
-                    detail: format!("frozen track {track} references missing source {}", binding.source_id),
+                    detail: format!(
+                        "frozen track {track} references missing source {}",
+                        binding.source_id
+                    ),
                 },
                 content => PreflightError::UnrenderableComp {
                     comp_id: content.comp_id().expect("comp content carries a comp id"),
@@ -1475,8 +1480,16 @@ fn dispatch(
     } = match mode {
         Target::Master(setup) => *setup,
         Target::Stems(set) => {
-            return stems::deliver(set, prepared, &spec, &tap_ports, request, job, frozen_sources)
-                .map(Completed::Stems);
+            return stems::deliver(
+                set,
+                prepared,
+                &spec,
+                &tap_ports,
+                request,
+                job,
+                frozen_sources,
+            )
+            .map(Completed::Stems);
         }
         Target::Bounce(tap) => {
             // Test-local DSP is not an exact-restored hosted plugin. Exercise this same

@@ -164,10 +164,20 @@ impl FreezeWavSnapshot {
     ///
     /// # Errors
     /// The selected closed cut or original authored identity changed.
-    pub fn validate_authoring(&self, project: &synvelis_project::Project) -> Result<(), synvelis_project::Error> {
-        let (authoring, recipe) = freeze_cut_identity(project, &self.cut, &self.receipt.output_facts(), &self.inputs)?;
+    pub fn validate_authoring(
+        &self,
+        project: &synvelis_project::Project,
+    ) -> Result<(), synvelis_project::Error> {
+        let (authoring, recipe) = freeze_cut_identity(
+            project,
+            &self.cut,
+            &self.receipt.output_facts(),
+            &self.inputs,
+        )?;
         if authoring != self.authoring || recipe != self.receipt.recipe.digest() {
-            return Err(synvelis_project::Error::Validation("frozen authored cut changed".into()));
+            return Err(synvelis_project::Error::Validation(
+                "frozen authored cut changed".into(),
+            ));
         }
         Ok(())
     }
@@ -270,8 +280,18 @@ impl VerifiedFreezeWav<'_> {
             .captured_inputs
             .iter()
             .map(|(&id, &digest)| {
-                let pin = self.intent.sources.get(&id).ok_or(FreezeStageError::Integrity)?;
-                Ok((id, FreezeInputPin { digest, frames: pin.frames }))
+                let pin = self
+                    .intent
+                    .sources
+                    .get(&id)
+                    .ok_or(FreezeStageError::Integrity)?;
+                Ok((
+                    id,
+                    FreezeInputPin {
+                        digest,
+                        frames: pin.frames,
+                    },
+                ))
             })
             .collect::<Result<BTreeMap<_, _>, FreezeStageError>>()?;
         let (authoring, recipe) = freeze_cut_identity(

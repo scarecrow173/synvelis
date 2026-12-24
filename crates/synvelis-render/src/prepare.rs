@@ -9,7 +9,9 @@
 use std::collections::BTreeMap;
 
 use synvelis_player::blob::open_blob_verified;
-use synvelis_player::freeze_wav::{FrozenPlaybackEvidence, FrozenPlaybackReady, prepare_frozen_playback};
+use synvelis_player::freeze_wav::{
+    FrozenPlaybackEvidence, FrozenPlaybackReady, prepare_frozen_playback,
+};
 use synvelis_player::lowering::frozen_lane_track;
 use synvelis_project::{Project, SourceId};
 
@@ -49,10 +51,12 @@ pub fn open_source(
     media_root: &std::path::Path,
 ) -> Result<OpenedSource, ResolveError> {
     if let Some(binding) = project
-        .frozen_tracks.values()
+        .frozen_tracks
+        .values()
         .find(|binding| binding.artifact_source == source_id)
     {
-        let ready = prepare_frozen_playback(project, binding, media_root, &CancellationToken::new())?;
+        let ready =
+            prepare_frozen_playback(project, binding, media_root, &CancellationToken::new())?;
         return open_frozen(ready);
     }
     let source = project
@@ -153,7 +157,13 @@ pub fn open_sources_with_frozen_evidence(
     project: &Project,
     media_root: &std::path::Path,
     cancel: &CancellationToken,
-) -> Result<(BTreeMap<SourceId, OpenedSource>, Vec<FrozenPlaybackEvidence>), ResolveError> {
+) -> Result<
+    (
+        BTreeMap<SourceId, OpenedSource>,
+        Vec<FrozenPlaybackEvidence>,
+    ),
+    ResolveError,
+> {
     let mut needed: Vec<SourceId> = project
         .clips
         .values()

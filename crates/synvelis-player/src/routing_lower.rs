@@ -126,7 +126,9 @@ impl SemanticLowerError {
             Self::FrozenUnavailable { reason, .. } => match reason {
                 FrozenSkipReason::GeometryMismatch => RoutingFault::UnsupportedFormatOrTimeMap,
                 FrozenSkipReason::MissingOrInvalidArtifact => RoutingFault::MissingSource,
-                FrozenSkipReason::InvalidBinding | FrozenSkipReason::LegacyGraphUnsupported | FrozenSkipReason::LiveInputConflict => RoutingFault::InvalidRouting,
+                FrozenSkipReason::InvalidBinding
+                | FrozenSkipReason::LegacyGraphUnsupported
+                | FrozenSkipReason::LiveInputConflict => RoutingFault::InvalidRouting,
             },
             Self::MissingStrip { .. } | Self::MasterMissing | Self::DanglingGainTarget { .. } => {
                 RoutingFault::InvalidRouting
@@ -915,7 +917,10 @@ impl<'a> Lower<'a> {
         let (plans, skipped) = plan_playbacks(self.project, canonical_of, engine);
         for skip in &skipped {
             if let SkippedPlayback::FrozenUnavailable { track, reason, .. } = skip {
-                return Err(SemanticLowerError::FrozenUnavailable { track: *track, reason: *reason });
+                return Err(SemanticLowerError::FrozenUnavailable {
+                    track: *track,
+                    reason: *reason,
+                });
             }
         }
         let mut playbacks = Vec::with_capacity(plans.len());
@@ -938,7 +943,12 @@ impl<'a> Lower<'a> {
     ) -> Result<Vec<LiveInputBinding>, SemanticLowerError> {
         let mut bindings = Vec::with_capacity(inputs.len());
         for input in inputs {
-            if let Some(frozen) = self.project.frozen_tracks.values().find(|frozen| frozen.cut.strip == input.strip) {
+            if let Some(frozen) = self
+                .project
+                .frozen_tracks
+                .values()
+                .find(|frozen| frozen.cut.strip == input.strip)
+            {
                 return Err(SemanticLowerError::FrozenUnavailable {
                     track: frozen.cut.track,
                     reason: FrozenSkipReason::LiveInputConflict,
@@ -1312,11 +1322,12 @@ impl<'a> Lower<'a> {
                 detail: format!("playback {:?} has no owning track", plan.content),
             }
         })?;
-        let strip = self.routing.strip_of_track(track).ok_or_else(|| {
-            SemanticLowerError::MissingStrip {
-                detail: format!("track {track} has no strip"),
-            }
-        })?;
+        let strip =
+            self.routing
+                .strip_of_track(track)
+                .ok_or_else(|| SemanticLowerError::MissingStrip {
+                    detail: format!("track {track} has no strip"),
+                })?;
         let strip_id = strip.id;
         let wiring =
             *self

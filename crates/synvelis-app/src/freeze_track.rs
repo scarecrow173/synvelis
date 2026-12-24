@@ -10,23 +10,25 @@ use ruviform_io_file::{
     rooted::{FollowMode, RelativePath, RootedDir},
 };
 use synvelis_library::{
-    BlobPublishError, CanonicalPublication, DirectorySync, DigestAlgorithm, ImportStore,
+    BlobPublishError, CanonicalPublication, DigestAlgorithm, DirectorySync, ImportStore,
     PrincipalId, ProviderContext, PublishDurability, StagedBlobPublisher,
 };
 use synvelis_player::EngineConfig;
 use synvelis_player::blob::{BlobSnapshotError, read_blob_snapshot};
 use synvelis_player::error::ResolveError;
 use synvelis_player::freeze_wav::verify_frozen_originals;
-use synvelis_project::{
-    AssetId, ContentDigest, Error, IdGenerator, Operation, Project, ProjectOp,
-    ProjectRevision, SourceId, SourceState, TrackId,
-};
 use synvelis_project::track_freeze::FrozenTrack;
+use synvelis_project::{
+    AssetId, ContentDigest, Error, IdGenerator, Operation, Project, ProjectOp, ProjectRevision,
+    SourceId, SourceState, TrackId,
+};
 use synvelis_render::ExportJob;
-use synvelis_render::track_freeze::{FreezeError, FreezeIntent, FreezeStageError, FreezeWavSnapshot};
+use synvelis_render::track_freeze::{
+    FreezeError, FreezeIntent, FreezeStageError, FreezeWavSnapshot,
+};
 
-use crate::app::{LibraryImportBinding, project_mutation_gate};
 use crate::SynvelisApp;
+use crate::app::{LibraryImportBinding, project_mutation_gate};
 
 /// One accepted authoring edit, distinct from engine activation or a saved
 /// revision. The optional publication fact describes only a newly written
@@ -112,10 +114,30 @@ impl Operation for Adopt<'_> {
     fn apply(&self, project: &mut Project, ids: &mut dyn IdGenerator) -> Result<(), Error> {
         let digest = ContentDigest::sha256(self.snapshot.as_bytes()).to_string();
         let asset = AssetId::new(ids.peek());
-        apply_step(project, ids, &ProjectOp::RegisterAsset { digest: digest.clone() })?;
+        apply_step(
+            project,
+            ids,
+            &ProjectOp::RegisterAsset {
+                digest: digest.clone(),
+            },
+        )?;
         let source = SourceId::new(ids.peek());
-        apply_step(project, ids, &ProjectOp::RegisterSource { asset_id: asset, content_digest: digest })?;
-        apply_step(project, ids, &ProjectOp::SetSourceState { source_id: source, state: SourceState::Verified })?;
+        apply_step(
+            project,
+            ids,
+            &ProjectOp::RegisterSource {
+                asset_id: asset,
+                content_digest: digest,
+            },
+        )?;
+        apply_step(
+            project,
+            ids,
+            &ProjectOp::SetSourceState {
+                source_id: source,
+                state: SourceState::Verified,
+            },
+        )?;
         let binding = self.snapshot.frozen_binding(source);
         binding.validate_for(project)?;
         project.frozen_tracks.insert(binding.cut.track, binding);
@@ -124,7 +146,11 @@ impl Operation for Adopt<'_> {
     }
 }
 
-fn apply_step(project: &mut Project, ids: &mut dyn IdGenerator, op: &ProjectOp) -> Result<(), Error> {
+fn apply_step(
+    project: &mut Project,
+    ids: &mut dyn IdGenerator,
+    op: &ProjectOp,
+) -> Result<(), Error> {
     op.validate(project)?;
     op.apply(project, ids)
 }
@@ -136,7 +162,9 @@ struct Release {
 impl Operation for Release {
     fn validate(&self, project: &Project) -> Result<(), Error> {
         if project.frozen_tracks.get(&self.binding.cut.track) != Some(&self.binding) {
-            return Err(Error::Validation("frozen binding changed before restoration".into()));
+            return Err(Error::Validation(
+                "frozen binding changed before restoration".into(),
+            ));
         }
         self.binding.validate_for(project)
     }
@@ -252,7 +280,10 @@ impl SynvelisApp {
         let LibraryImportBinding::LocalBundle(Some(ports)) = &self.library_import else {
             return Err(FreezeApplyError::NoLocalBundle);
         };
-        let root = self.bundle_path.as_deref().ok_or(FreezeApplyError::NoLocalBundle)?;
+        let root = self
+            .bundle_path
+            .as_deref()
+            .ok_or(FreezeApplyError::NoLocalBundle)?;
         Ok(Bundle {
             selected: PathBuf::from(root),
             store: ports.store.clone(),
@@ -274,13 +305,17 @@ impl SynvelisApp {
         engine: EngineConfig,
         job: &ExportJob,
     ) -> Result<FreezeApplied, FreezeApplyError> {
+        if self.recorder.active() {
+            return Err(FreezeApplyError::MutationUnavailable);
+        }
         project_mutation_gate(self.workspace.session(), "freezing a track")
             .map_err(|_| FreezeApplyError::MutationUnavailable)?;
         let bundle = self.freeze_bundle()?;
         let controller = self.workspace.session().controller();
         let media = bundle.store.media_root();
-        let intent = FreezeIntent::prepare(controller, media.to_path_buf(), track, engine, &job.cancel)
-            .map_err(FreezeApplyError::Prepare)?;
+        let intent =
+            FreezeIntent::prepare(controller, media.to_path_buf(), track, engine, &job.cancel)
+                .map_err(FreezeApplyError::Prepare)?;
         let root = RootedDir::open(&bundle.selected)?;
         let expected_media = root.open_dir(&RelativePath::new("media")?, FollowMode::NoFollow)?;
         if RootedDir::open(media)?.dir_identity()? != expected_media.dir_identity()? {
@@ -289,14 +324,20 @@ impl SynvelisApp {
         let existing_sha = sha_namespace(&expected_media)?;
         std::fs::create_dir_all(bundle.store.staging_root())
             .map_err(|error| FreezeApplyError::MediaIo(error.to_string()))?;
-        let mut stage = intent.stage_wav(&bundle.store.staging_root().join("track-freeze.wav"), &job.cancel)
+        let mut stage = intent
+            .stage_wav(
+                &bundle.store.staging_root().join("track-freeze.wav"),
+                &job.cancel,
+            )
             .map_err(FreezeApplyError::Stage)?;
-        let snapshot = stage.detach_for(controller, u64::MAX, &job.cancel)
+        let snapshot = stage
+            .detach_for(controller, u64::MAX, &job.cancel)
             .map_err(FreezeApplyError::Stage)?;
         let digest = ContentDigest::sha256(snapshot.as_bytes());
 
         let (publication_guard, publication) = publish_snapshot(&bundle, &snapshot, job)?;
-        stage.verify_for(self.workspace.session().controller(), &job.cancel)
+        stage
+            .verify_for(self.workspace.session().controller(), &job.cancel)
             .map_err(FreezeApplyError::Stage)?;
         let current_root = RootedDir::open(&bundle.selected)?;
         if current_root.dir_identity()? != root.dir_identity()?
@@ -312,11 +353,17 @@ impl SynvelisApp {
         {
             return Err(FreezeApplyError::StaleBundle);
         }
-        if RootedDir::open(&bundle.store.blob_dir().join("sha256"))?.dir_identity()? != final_identity {
+        if RootedDir::open(&bundle.store.blob_dir().join("sha256"))?.dir_identity()?
+            != final_identity
+        {
             return Err(FreezeApplyError::StaleBundle);
         }
         readback_snapshot(media, digest, snapshot.as_bytes(), job)?;
-        if sha_namespace(&expected_media)?.ok_or(FreezeApplyError::StaleBundle)?.dir_identity()? != final_identity {
+        if sha_namespace(&expected_media)?
+            .ok_or(FreezeApplyError::StaleBundle)?
+            .dir_identity()?
+            != final_identity
+        {
             return Err(FreezeApplyError::StaleBundle);
         }
         project_mutation_gate(self.workspace.session(), "adopting a freeze")
@@ -325,13 +372,29 @@ impl SynvelisApp {
             return Err(FreezeApplyError::Cancelled);
         }
         let ids = Cell::new(None);
-        let revision = self.workspace.session_mut()
-            .apply(Adopt { snapshot: &snapshot, ids: &ids }, intent.revision())
+        let revision = self
+            .workspace
+            .session_mut()
+            .apply(
+                Adopt {
+                    snapshot: &snapshot,
+                    ids: &ids,
+                },
+                intent.revision(),
+            )
             .map_err(FreezeApplyError::Project)?;
-        let (asset, source) = ids.get().expect("successful freeze adoption records both IDs");
+        let (asset, source) = ids
+            .get()
+            .expect("successful freeze adoption records both IDs");
         // Keep the guard across project publication and engine notification.
         drop(publication_guard);
-        Ok(FreezeApplied { track, asset, source, revision, publication })
+        Ok(FreezeApplied {
+            track,
+            asset,
+            source,
+            revision,
+            publication,
+        })
     }
 
     /// Explicitly restore the original authored playback only after the
@@ -347,22 +410,35 @@ impl SynvelisApp {
         track: TrackId,
         job: &ExportJob,
     ) -> Result<ProjectRevision, FreezeApplyError> {
+        if self.recorder.active() {
+            return Err(FreezeApplyError::MutationUnavailable);
+        }
         project_mutation_gate(self.workspace.session(), "restoring a frozen track")
             .map_err(|_| FreezeApplyError::MutationUnavailable)?;
         let bundle = self.freeze_bundle()?;
         let session = self.workspace.session();
-        let binding = session.project().frozen_tracks.get(&track)
-            .ok_or(FreezeApplyError::NotFrozen)?.clone();
+        let binding = session
+            .project()
+            .frozen_tracks
+            .get(&track)
+            .ok_or(FreezeApplyError::NotFrozen)?
+            .clone();
         let revision = session.revision();
-        let missing = verify_frozen_originals(session.project(), &binding, bundle.store.media_root(), &job.cancel)
-            .map_err(FreezeApplyError::Original)?;
+        let missing = verify_frozen_originals(
+            session.project(),
+            &binding,
+            bundle.store.media_root(),
+            &job.cancel,
+        )
+        .map_err(FreezeApplyError::Original)?;
         if !missing.is_empty() {
             return Err(FreezeApplyError::OriginalOffline(missing));
         }
         if job.cancel.is_cancelled() {
             return Err(FreezeApplyError::Cancelled);
         }
-        self.workspace.session_mut()
+        self.workspace
+            .session_mut()
             .apply(Release { binding }, revision)
             .map_err(FreezeApplyError::Project)
     }

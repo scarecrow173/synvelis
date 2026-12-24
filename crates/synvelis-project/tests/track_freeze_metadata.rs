@@ -4,34 +4,55 @@
 
 use std::collections::BTreeMap;
 
-use synvelis_project::{
-    AssetId, ClipExtent, ClipPlacement, ClipPlayback, Command, ContentDigest,
-    CounterIdGenerator, MediaDuration, MediaTimeValue, PlaybackMapping, Project,
-    ProjectController, ProjectId, ProjectOp, SourceFrame, SourceId, SourceRange,
-    SourceState, TrackId, TimeAnchor,
-};
 use synvelis_project::diff::{
-    ComparisonDomain, ComparisonDomains, ComparisonEquality, ComparisonIssue, ComparisonSpec, ObjectKind, compare_snapshots,
+    ComparisonDomain, ComparisonDomains, ComparisonEquality, ComparisonIssue, ComparisonSpec,
+    ObjectKind, compare_snapshots,
 };
 use synvelis_project::freeze_wav::FreezeWavFacts;
 use synvelis_project::merge::{MergeBudget, MergeInput, MergeOverall, plan_merge};
 use synvelis_project::snapshot::{BlobProbe, BlobRead, SnapshotCancel, SnapshotResolver};
 use synvelis_project::store::{InMemoryStore, ProjectStore, SCHEMA_VERSION, SnapshotEnvelope};
-use synvelis_project::track_freeze::{FreezeCutV1, FreezeInputPin, FrozenTrack, freeze_cut_identity};
+use synvelis_project::track_freeze::{
+    FreezeCutV1, FreezeInputPin, FrozenTrack, freeze_cut_identity,
+};
+use synvelis_project::{
+    AssetId, ClipExtent, ClipPlacement, ClipPlayback, Command, ContentDigest, CounterIdGenerator,
+    MediaDuration, MediaTimeValue, PlaybackMapping, Project, ProjectController, ProjectId,
+    ProjectOp, SourceFrame, SourceId, SourceRange, SourceState, TimeAnchor, TrackId,
+};
 
 fn apply(controller: &mut ProjectController, op: ProjectOp) {
-    controller.apply(Command {
-        expected_revision: controller.live_revision(),
-        op,
-    }).unwrap();
+    controller
+        .apply(Command {
+            expected_revision: controller.live_revision(),
+            op,
+        })
+        .unwrap();
 }
 
 fn source(controller: &mut ProjectController, digest: ContentDigest) -> SourceId {
     let asset: AssetId = AssetId::new(controller.peek_raw_id());
-    apply(controller, ProjectOp::RegisterAsset { digest: digest.to_string() });
+    apply(
+        controller,
+        ProjectOp::RegisterAsset {
+            digest: digest.to_string(),
+        },
+    );
     let source = SourceId::new(controller.peek_raw_id());
-    apply(controller, ProjectOp::RegisterSource { asset_id: asset, content_digest: digest.to_string() });
-    apply(controller, ProjectOp::SetSourceState { source_id: source, state: SourceState::Verified });
+    apply(
+        controller,
+        ProjectOp::RegisterSource {
+            asset_id: asset,
+            content_digest: digest.to_string(),
+        },
+    );
+    apply(
+        controller,
+        ProjectOp::SetSourceState {
+            source_id: source,
+            state: SourceState::Verified,
+        },
+    );
     source
 }
 
@@ -44,30 +65,51 @@ fn projects() -> (Project, Project, TrackId) {
     let original_source = source(&mut c, original_digest);
     let derived_digest = ContentDigest::sha256(b"metadata-only derived");
     let derived_source = source(&mut c, derived_digest);
-    apply(&mut c, ProjectOp::AddTrack { name: "source".into() });
+    apply(
+        &mut c,
+        ProjectOp::AddTrack {
+            name: "source".into(),
+        },
+    );
     let track = *c.live().tracks.keys().next_back().unwrap();
     if c.live().routing.strip_of_track(track).is_none() {
         apply(&mut c, ProjectOp::AddTrackStrip { track_id: track });
     }
     apply(&mut c, ProjectOp::AddLane { track_id: track });
     let lane = *c.live().tracks[&track].lane_ids.last().unwrap();
-    apply(&mut c, ProjectOp::AddClip {
-        lane_id: lane,
-        source_id: original_source,
-        placement: ClipPlacement {
-            anchor: TimeAnchor::Absolute(MediaTimeValue::new(0, 1, 48_000).unwrap()),
-            extent: ClipExtent::Absolute(MediaDuration::new(16, 1, 48_000).unwrap()),
+    apply(
+        &mut c,
+        ProjectOp::AddClip {
+            lane_id: lane,
+            source_id: original_source,
+            placement: ClipPlacement {
+                anchor: TimeAnchor::Absolute(MediaTimeValue::new(0, 1, 48_000).unwrap()),
+                extent: ClipExtent::Absolute(MediaDuration::new(16, 1, 48_000).unwrap()),
+            },
+            playback: ClipPlayback {
+                mapping: PlaybackMapping::Natural,
+                source_region: SourceRange::try_new(
+                    SourceFrame::new(0).unwrap(),
+                    SourceFrame::new(16).unwrap(),
+                )
+                .unwrap(),
+            },
         },
-        playback: ClipPlayback {
-            mapping: PlaybackMapping::Natural,
-            source_region: SourceRange::try_new(SourceFrame::new(0).unwrap(), SourceFrame::new(16).unwrap()).unwrap(),
-        },
-    });
+    );
     let unfrozen = c.live().clone();
     let strip = unfrozen.routing.strip_of_track(track).unwrap().id;
-    let main = unfrozen.routing.connections.values().find(|link| {
-        unfrozen.routing.strip_of_port(&unfrozen.routing.ports[&link.source]) == Some(strip)
-    }).unwrap().id;
+    let main = unfrozen
+        .routing
+        .connections
+        .values()
+        .find(|link| {
+            unfrozen
+                .routing
+                .strip_of_port(&unfrozen.routing.ports[&link.source])
+                == Some(strip)
+        })
+        .unwrap()
+        .id;
     let cut = FreezeCutV1 {
         project: unfrozen.project_id,
         track,
@@ -77,7 +119,13 @@ fn projects() -> (Project, Project, TrackId) {
         lowering_version: 1,
         block_frames: 64,
     };
-    let inputs = BTreeMap::from([(original_source, FreezeInputPin { digest: original_digest, frames: 32 })]);
+    let inputs = BTreeMap::from([(
+        original_source,
+        FreezeInputPin {
+            digest: original_digest,
+            frames: 32,
+        },
+    )]);
     let output = FreezeWavFacts {
         sample_rate: 48_000,
         channels: 2,
@@ -88,7 +136,18 @@ fn projects() -> (Project, Project, TrackId) {
     };
     let (authoring, recipe) = freeze_cut_identity(&unfrozen, &cut, &output, &inputs).unwrap();
     let mut frozen = unfrozen.clone();
-    frozen.frozen_tracks.insert(track, FrozenTrack { cut, authoring, recipe, inputs, artifact_source: derived_source, output, artifact_digest: derived_digest });
+    frozen.frozen_tracks.insert(
+        track,
+        FrozenTrack {
+            cut,
+            authoring,
+            recipe,
+            inputs,
+            artifact_source: derived_source,
+            output,
+            artifact_digest: derived_digest,
+        },
+    );
     frozen.validate_references().unwrap();
     (unfrozen, frozen, track)
 }
@@ -102,7 +161,11 @@ fn controller(project: Project) -> ProjectController {
 fn schema27_preserves_empty_legacy_bytes_and_refuses_a_legacy_binding() {
     let (old, frozen, _) = projects();
     let raw = serde_json::to_vec(&old).unwrap();
-    assert!(!String::from_utf8(raw.clone()).unwrap().contains("frozen_tracks"));
+    assert!(
+        !String::from_utf8(raw.clone())
+            .unwrap()
+            .contains("frozen_tracks")
+    );
     let mut current = controller(old.clone());
     let envelope = |schema_version, project: Project| SnapshotEnvelope {
         schema_version,
@@ -111,28 +174,47 @@ fn schema27_preserves_empty_legacy_bytes_and_refuses_a_legacy_binding() {
         project,
     };
     let mut store = InMemoryStore::new();
-    store.save("old", current.live_revision(), &serde_json::to_vec(&envelope(26, old.clone())).unwrap()).unwrap();
+    store
+        .save(
+            "old",
+            current.live_revision(),
+            &serde_json::to_vec(&envelope(26, old.clone())).unwrap(),
+        )
+        .unwrap();
     current.load(&store).unwrap();
     assert_eq!(serde_json::to_vec(current.live()).unwrap(), raw);
     assert_eq!(SCHEMA_VERSION, 27);
     let revision = current.live_revision();
     let mut bad = InMemoryStore::new();
-    bad.save("forged", revision, &serde_json::to_vec(&SnapshotEnvelope {
-        schema_version: 26,
-        project_id: frozen.project_id,
+    bad.save(
+        "forged",
         revision,
-        project: frozen.clone(),
-    }).unwrap()).unwrap();
+        &serde_json::to_vec(&SnapshotEnvelope {
+            schema_version: 26,
+            project_id: frozen.project_id,
+            revision,
+            project: frozen.clone(),
+        })
+        .unwrap(),
+    )
+    .unwrap();
     assert!(current.load(&bad).is_err());
     assert_eq!(current.live_revision(), revision);
     assert_eq!(current.live(), &old);
     let mut valid = InMemoryStore::new();
-    valid.save("v27", revision, &serde_json::to_vec(&SnapshotEnvelope {
-        schema_version: SCHEMA_VERSION,
-        project_id: frozen.project_id,
-        revision,
-        project: frozen.clone(),
-    }).unwrap()).unwrap();
+    valid
+        .save(
+            "v27",
+            revision,
+            &serde_json::to_vec(&SnapshotEnvelope {
+                schema_version: SCHEMA_VERSION,
+                project_id: frozen.project_id,
+                revision,
+                project: frozen.clone(),
+            })
+            .unwrap(),
+        )
+        .unwrap();
     current.load(&valid).unwrap();
     assert_eq!(current.live(), &frozen);
 }
@@ -151,12 +233,14 @@ fn frozen_binding_change_is_semantic_and_unimplemented_merge_is_not_clean() {
     ours.name = "unrelated rename".into();
     let snapshots = [unfrozen, ours, frozen].map(|project| {
         let controller = controller(project);
-        SnapshotResolver::new().capture_live(
-            &controller,
-            controller.live_revision(),
-            &SnapshotCancel::new(),
-            Some(&AllPresent),
-        ).unwrap()
+        SnapshotResolver::new()
+            .capture_live(
+                &controller,
+                controller.live_revision(),
+                &SnapshotCancel::new(),
+                Some(&AllPresent),
+            )
+            .unwrap()
     });
     let [base, ours, theirs] = &snapshots;
     let result = compare_snapshots(
@@ -164,11 +248,16 @@ fn frozen_binding_change_is_semantic_and_unimplemented_merge_is_not_clean() {
         theirs,
         &ComparisonSpec::new(base.identity.clone(), theirs.identity.clone()),
         &SnapshotCancel::new(),
-    ).unwrap();
+    )
+    .unwrap();
     assert_eq!(result.overall, ComparisonEquality::Different);
     assert!(result.changes.iter().any(|change| {
         change.object.kind == ObjectKind::Project
-            && change.evidence.fields.iter().any(|field| field.field.starts_with("frozen_tracks"))
+            && change
+                .evidence
+                .fields
+                .iter()
+                .any(|field| field.field.starts_with("frozen_tracks"))
     }));
     let plan = plan_merge(&MergeInput {
         base,
@@ -176,7 +265,8 @@ fn frozen_binding_change_is_semantic_and_unimplemented_merge_is_not_clean() {
         theirs,
         domains: ComparisonDomains([ComparisonDomain::Project].into_iter().collect()),
         budget: MergeBudget::default(),
-    }).unwrap();
+    })
+    .unwrap();
     assert_ne!(plan.overall(), MergeOverall::Clean);
     assert!(plan.unresolved().iter().any(|issue| matches!(
         &issue.issue,

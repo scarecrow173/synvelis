@@ -1,27 +1,27 @@
 //! Real selected-bundle freeze stage, CAS publication and explicit edit.
+use std::fs;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::fs;
 
+use ruviform_audio_core::SampleFormat;
 use ruviform_io_file::DurabilityEvidence;
 use ruviform_ui::BackendReport;
+use synvelis_app::engine::FrozenReadiness;
 use synvelis_app::freeze_track::FreezeApplyError;
 use synvelis_app::{SessionEngineConfig, SessionRoutingEngine, SynvelisApp};
-use synvelis_app::engine::FrozenReadiness;
 use synvelis_library::DirectorySync;
-use synvelis_player::{EngineConfig, PumpPolicy};
 use synvelis_player::fixture::{fixture_sample_f32, wav_pcm16};
 use synvelis_player::freeze_wav::prepare_frozen_playback;
+use synvelis_player::{EngineConfig, PumpPolicy};
 use synvelis_project::{
     ClipExtent, ClipPlacement, ClipPlayback, ContentDigest, ControlOwner, MediaDuration,
-    MediaTimeValue, ParameterRole, PlaybackMapping, ProjectOp, SourceFrame, SourceRange,
-    SourceState, TimeAnchor, PlaybackContentRef, RoutingActivationState,
+    MediaTimeValue, ParameterRole, PlaybackContentRef, PlaybackMapping, ProjectOp,
+    RoutingActivationState, SourceFrame, SourceRange, SourceState, TimeAnchor,
 };
 use synvelis_render::{
-    ExportJob, ExportOutcome, ExportRequest, ExportReceipt, OfflineRenderSupport,
-    OutputHooks, RenderSnapshot, TailPolicy, export,
+    ExportJob, ExportOutcome, ExportReceipt, ExportRequest, OfflineRenderSupport, OutputHooks,
+    RenderSnapshot, TailPolicy, export,
 };
-use ruviform_audio_core::SampleFormat;
 use synvelis_workspace::ProjectSession;
 
 const ENGINE: EngineConfig = EngineConfig {
@@ -91,7 +91,10 @@ fn export_master(
                 planes.len() == expected.len()
                     && planes.iter().zip(&expected).all(|(got, want)| {
                         got.len() == want.len()
-                            && got.iter().zip(want).all(|(a, b)| a.to_bits() == b.to_bits())
+                            && got
+                                .iter()
+                                .zip(want)
+                                .all(|(a, b)| a.to_bits() == b.to_bits())
                     })
             }) as synvelis_render::PcmExpect
         }),
@@ -125,16 +128,40 @@ fn freeze_adopts_verified_media_and_rejects_missing_original_restoration_without
     let media = root.0.join("media");
     let bytes = wav_pcm16(2, 48_000, 32);
     let digest = ContentDigest::sha256(&bytes).to_string();
-    let original = media.join("blobs/sha256").join(digest.strip_prefix("sha256:").unwrap());
+    let original = media
+        .join("blobs/sha256")
+        .join(digest.strip_prefix("sha256:").unwrap());
     fs::create_dir_all(original.parent().unwrap()).unwrap();
     fs::write(&original, &bytes).unwrap();
     let session = app.workspace_mut().session_mut();
-    op(session, ProjectOp::RegisterAsset { digest: digest.clone() });
+    op(
+        session,
+        ProjectOp::RegisterAsset {
+            digest: digest.clone(),
+        },
+    );
     let asset = *session.project().assets.keys().next_back().unwrap();
-    op(session, ProjectOp::RegisterSource { asset_id: asset, content_digest: digest });
+    op(
+        session,
+        ProjectOp::RegisterSource {
+            asset_id: asset,
+            content_digest: digest,
+        },
+    );
     let source = *session.project().sources.keys().next_back().unwrap();
-    op(session, ProjectOp::SetSourceState { source_id: source, state: SourceState::Verified });
-    op(session, ProjectOp::AddTrack { name: "source".into() });
+    op(
+        session,
+        ProjectOp::SetSourceState {
+            source_id: source,
+            state: SourceState::Verified,
+        },
+    );
+    op(
+        session,
+        ProjectOp::AddTrack {
+            name: "source".into(),
+        },
+    );
     let track = *session.project().tracks.keys().next_back().unwrap();
     if session.project().routing.strip_of_track(track).is_none() {
         op(session, ProjectOp::AddTrackStrip { track_id: track });
@@ -152,15 +179,26 @@ fn freeze_adopts_verified_media_and_rejects_missing_original_restoration_without
             },
             playback: ClipPlayback {
                 mapping: PlaybackMapping::Natural,
-                source_region: SourceRange::try_new(SourceFrame::new(0).unwrap(), SourceFrame::new(16).unwrap()).unwrap(),
+                source_region: SourceRange::try_new(
+                    SourceFrame::new(0).unwrap(),
+                    SourceFrame::new(16).unwrap(),
+                )
+                .unwrap(),
             },
         },
     );
     let clip = *session.project().clips.keys().next_back().unwrap();
     let strip = session.project().routing.strip_of_track(track).unwrap().id;
-    let fader = session.project().control.targets.values()
-        .find(|target| target.owner == ControlOwner::Strip(strip) && target.role == ParameterRole::Fader)
-        .unwrap().id;
+    let fader = session
+        .project()
+        .control
+        .targets
+        .values()
+        .find(|target| {
+            target.owner == ControlOwner::Strip(strip) && target.role == ParameterRole::Fader
+        })
+        .unwrap()
+        .id;
     let expected = session.project().clone();
 
     // Establish the unfrozen product's actual graph signal independently
@@ -168,17 +206,32 @@ fn freeze_adopts_verified_media_and_rejects_missing_original_restoration_without
     // both channels; the subsequent same cut must apply the fader once.
     let original_engine = engine(media.clone());
     app.attach_routing_engine(original_engine.clone());
-    op(app.workspace_mut().session_mut(), ProjectOp::SetProjectName { name: "before freeze".into() });
+    op(
+        app.workspace_mut().session_mut(),
+        ProjectOp::SetProjectName {
+            name: "before freeze".into(),
+        },
+    );
     let plain = original_engine.run(1, PumpPolicy::Every(1)).unwrap().pcm;
     assert_eq!(plain.len(), 2);
-    assert!(plain.iter().all(|plane| plane[..16].iter().any(|&x| x != 0.0)));
+    assert!(
+        plain
+            .iter()
+            .all(|plane| plane[..16].iter().any(|&x| x != 0.0))
+    );
     let plain_cut: Vec<Vec<f32>> = plain.iter().map(|plane| plane[..16].to_vec()).collect();
     let plain_receipt = completed(export_master(
-        app.workspace().session(), &media, root.0.join("plain.wav"), Some(plain_cut.clone())
+        app.workspace().session(),
+        &media,
+        root.0.join("plain.wav"),
+        Some(plain_cut.clone()),
     ));
     assert!(plain_receipt.verified.pcm_checked);
     assert!(plain_receipt.frozen_sources.is_empty());
-    let half_cut: Vec<Vec<f32>> = plain_cut.iter().map(|plane| plane.iter().map(|sample| sample * 0.5).collect()).collect();
+    let half_cut: Vec<Vec<f32>> = plain_cut
+        .iter()
+        .map(|plane| plane.iter().map(|sample| sample * 0.5).collect())
+        .collect();
     let revision = app.workspace().session().revision();
 
     let job = ExportJob::new();
@@ -186,43 +239,81 @@ fn freeze_adopts_verified_media_and_rejects_missing_original_restoration_without
     assert_eq!(applied.revision.0, revision.0 + 1);
     assert!(applied.publication.is_some_and(|evidence| matches!(
         (evidence.durability, evidence.directory_sync),
-        (DurabilityEvidence::FileAndDirectorySynced, DirectorySync::Supported)
-            | (DurabilityEvidence::FileSynced, DirectorySync::Unsupported)
+        (
+            DurabilityEvidence::FileAndDirectorySynced,
+            DirectorySync::Supported
+        ) | (DurabilityEvidence::FileSynced, DirectorySync::Unsupported)
     )));
     let session = app.workspace().session();
     assert_eq!(session.project().clips, expected.clips);
     assert_eq!(session.project().routing, expected.routing);
-    assert_eq!(session.project().sources[&source], expected.sources[&source]);
+    assert_eq!(
+        session.project().sources[&source],
+        expected.sources[&source]
+    );
     let binding = session.project().frozen_tracks[&track].clone();
     assert_eq!(binding.artifact_source, applied.source);
-    assert_eq!(binding.inputs[&source].digest, ContentDigest::sha256(&bytes));
+    assert_eq!(
+        binding.inputs[&source].digest,
+        ContentDigest::sha256(&bytes)
+    );
     let address = binding.artifact_digest.to_string();
-    let derived = media.join("blobs/sha256").join(address.strip_prefix("sha256:").unwrap());
+    let derived = media
+        .join("blobs/sha256")
+        .join(address.strip_prefix("sha256:").unwrap());
     let artifact = fs::read(&derived).unwrap();
     assert_eq!(ContentDigest::sha256(&artifact), binding.artifact_digest);
     assert_eq!(fs::read(&original).unwrap(), bytes);
 
-    assert_eq!(original_engine.source_map().unwrap().playback_bindings.len(), 1);
-    assert_eq!(original_engine.source_map().unwrap().playback_bindings[0].content, PlaybackContentRef::FrozenTrack(track));
+    assert_eq!(
+        original_engine
+            .source_map()
+            .unwrap()
+            .playback_bindings
+            .len(),
+        1
+    );
+    assert_eq!(
+        original_engine.source_map().unwrap().playback_bindings[0].content,
+        PlaybackContentRef::FrozenTrack(track)
+    );
     fs::remove_file(&original).unwrap();
-    let verified = prepare_frozen_playback(session.project(), &binding, &media, &job.cancel).unwrap();
+    let verified =
+        prepare_frozen_playback(session.project(), &binding, &media, &job.cancel).unwrap();
     assert_eq!(verified.missing_originals(), &[source]);
     let mut reader = verified.into_reader().unwrap();
     let mut left = [0.0f32; 16];
     let mut right = [0.0f32; 16];
-    let read = reader.read_planar(&mut [&mut left, &mut right], 16).unwrap();
+    let read = reader
+        .read_planar(&mut [&mut left, &mut right], 16)
+        .unwrap();
     assert_eq!(read.frames, 16);
     for (channel, plane) in [&left, &right].into_iter().enumerate() {
         for (frame, sample) in plane.iter().enumerate() {
-            assert_eq!(sample.to_bits(), fixture_sample_f32(channel, frame).to_bits());
+            assert_eq!(
+                sample.to_bits(),
+                fixture_sample_f32(channel, frame).to_bits()
+            );
         }
     }
 
     let before = app.workspace().session().project().clone();
     let revision = app.workspace().session().revision();
-    assert!(matches!(app.unfreeze_track(track, &job), Err(FreezeApplyError::OriginalOffline(ids)) if ids == [source]));
+    assert!(
+        matches!(app.unfreeze_track(track, &job), Err(FreezeApplyError::OriginalOffline(ids)) if ids == [source])
+    );
     let session = app.workspace_mut().session_mut();
-    assert!(session.apply(ProjectOp::SetClipMuted { clip_id: clip, muted: true }, revision).is_err());
+    assert!(
+        session
+            .apply(
+                ProjectOp::SetClipMuted {
+                    clip_id: clip,
+                    muted: true
+                },
+                revision
+            )
+            .is_err()
+    );
     assert_eq!(session.revision(), revision);
     assert_eq!(session.project(), &before);
     // The latest history entry is Freeze itself. Undo must not expose
@@ -236,18 +327,37 @@ fn freeze_adopts_verified_media_and_rejects_missing_original_restoration_without
     let frozen_engine = engine(media.clone());
     app.attach_routing_engine(frozen_engine.clone());
     let session = app.workspace_mut().session_mut();
-    op(session, ProjectOp::SetParameterBase { target: fader, value: 0.5 });
+    op(
+        session,
+        ProjectOp::SetParameterBase {
+            target: fader,
+            value: 0.5,
+        },
+    );
     assert_eq!(session.project().frozen_tracks[&track], binding);
     assert!(frozen_engine.last_prepare_error().is_none());
-    assert!(matches!(frozen_engine.frozen_readiness().get(&track), Some(FrozenReadiness::Verified(evidence))
-        if evidence.missing_originals == [source] && evidence.source_id == applied.source));
+    assert!(
+        matches!(frozen_engine.frozen_readiness().get(&track), Some(FrozenReadiness::Verified(evidence))
+        if evidence.missing_originals == [source] && evidence.source_id == applied.source)
+    );
     let pcm = frozen_engine.run(1, PumpPolicy::Every(1)).unwrap().pcm;
-    assert!(matches!(frozen_engine.receipt().unwrap().state, RoutingActivationState::Active { .. }));
-    assert_eq!(frozen_engine.source_map().unwrap().playback_bindings.len(), 1);
-    assert_eq!(frozen_engine.source_map().unwrap().playback_bindings[0].content, PlaybackContentRef::FrozenTrack(track));
+    assert!(matches!(
+        frozen_engine.receipt().unwrap().state,
+        RoutingActivationState::Active { .. }
+    ));
+    assert_eq!(
+        frozen_engine.source_map().unwrap().playback_bindings.len(),
+        1
+    );
+    assert_eq!(
+        frozen_engine.source_map().unwrap().playback_bindings[0].content,
+        PlaybackContentRef::FrozenTrack(track)
+    );
     for (got, expected) in pcm.iter().zip(&half_cut) {
-        assert_eq!(got[..16].iter().map(|x| x.to_bits()).collect::<Vec<_>>(),
-            expected.iter().map(|x| x.to_bits()).collect::<Vec<_>>());
+        assert_eq!(
+            got[..16].iter().map(|x| x.to_bits()).collect::<Vec<_>>(),
+            expected.iter().map(|x| x.to_bits()).collect::<Vec<_>>()
+        );
         assert!(got[16..].iter().all(|&x| x == 0.0));
     }
     // Fader history is not a restoration of originals.
@@ -255,19 +365,37 @@ fn freeze_adopts_verified_media_and_rejects_missing_original_restoration_without
     assert_eq!(session.project().frozen_tracks[&track], binding);
     assert!(session.redo().unwrap());
     let output = root.0.join("frozen.wav");
-    let receipt = completed(export_master(session, &media, output.clone(), Some(half_cut.clone())));
+    let receipt = completed(export_master(
+        session,
+        &media,
+        output.clone(),
+        Some(half_cut.clone()),
+    ));
     assert!(receipt.verified.reopened && receipt.verified.pcm_checked);
     assert_eq!(receipt.frozen_sources.len(), 1);
     assert_eq!(receipt.frozen_sources[0].missing_originals, [source]);
     assert_eq!(receipt.source_map.playback_bindings.len(), 1);
-    assert_eq!(receipt.source_map.playback_bindings[0].content, PlaybackContentRef::FrozenTrack(track));
+    assert_eq!(
+        receipt.source_map.playback_bindings[0].content,
+        PlaybackContentRef::FrozenTrack(track)
+    );
 
     app.project_save().unwrap();
     app.project_reload().unwrap();
     let session = app.workspace().session();
     let binding = session.project().frozen_tracks[&track].clone();
-    assert_eq!(prepare_frozen_playback(session.project(), &binding, &media, &job.cancel).unwrap().missing_originals(), &[source]);
-    let reopened = completed(export_master(session, &media, root.0.join("reopened.wav"), Some(half_cut)));
+    assert_eq!(
+        prepare_frozen_playback(session.project(), &binding, &media, &job.cancel)
+            .unwrap()
+            .missing_originals(),
+        &[source]
+    );
+    let reopened = completed(export_master(
+        session,
+        &media,
+        root.0.join("reopened.wav"),
+        Some(half_cut),
+    ));
     assert!(reopened.verified.pcm_checked);
     assert_eq!(reopened.frozen_sources[0].missing_originals, [source]);
     fs::write(&original, &bytes).unwrap();
@@ -276,23 +404,43 @@ fn freeze_adopts_verified_media_and_rejects_missing_original_restoration_without
     fs::write(&derived, &corrupt).unwrap();
     assert!(prepare_frozen_playback(session.project(), &binding, &media, &job.cancel).is_err());
     let existing = fs::read(&output).unwrap();
-    assert!(matches!(export_master(session, &media, output.clone(), None), ExportOutcome::Failed { .. }));
+    assert!(matches!(
+        export_master(session, &media, output.clone(), None),
+        ExportOutcome::Failed { .. }
+    ));
     assert_eq!(fs::read(&output).unwrap(), existing);
     let unavailable = engine(media.clone());
     app.attach_routing_engine(unavailable.clone());
-    op(app.workspace_mut().session_mut(), ProjectOp::SetProjectName { name: "corrupt frozen".into() });
+    op(
+        app.workspace_mut().session_mut(),
+        ProjectOp::SetProjectName {
+            name: "corrupt frozen".into(),
+        },
+    );
     assert!(unavailable.last_prepare_error().is_some());
     assert!(unavailable.source_map().is_none());
-    assert!(matches!(unavailable.frozen_readiness().get(&track), Some(FrozenReadiness::Unavailable { .. })));
+    assert!(matches!(
+        unavailable.frozen_readiness().get(&track),
+        Some(FrozenReadiness::Unavailable { .. })
+    ));
     // An invalid *derived* artifact must not trap a restored exact original.
     let before_release = app.workspace().session().revision();
     let restored = app.unfreeze_track(track, &job).unwrap();
     assert_eq!(restored.0, before_release.0 + 1);
-    assert!(!app.workspace().session().project().frozen_tracks.contains_key(&track));
+    assert!(
+        !app.workspace()
+            .session()
+            .project()
+            .frozen_tracks
+            .contains_key(&track)
+    );
     assert_eq!(app.workspace().session().project().clips, expected.clips);
     assert_eq!(fs::read(&original).unwrap(), bytes);
 
-    assert_eq!(unavailable.source_map().unwrap().playback_bindings[0].content, PlaybackContentRef::Clip(clip));
+    assert_eq!(
+        unavailable.source_map().unwrap().playback_bindings[0].content,
+        PlaybackContentRef::Clip(clip)
+    );
     let session = app.workspace_mut().session_mut();
     assert!(session.undo().is_err()); // cannot re-enter the corrupt Frozen binding
     assert_eq!(session.revision(), restored);
@@ -312,7 +460,10 @@ fn freeze_adopts_verified_media_and_rejects_missing_original_restoration_without
     // Existing corrupt target is never replaced, and a failed Freeze
     // leaves no Project source / binding / revision change.
     let project = app.workspace().session().project().clone();
-    assert!(matches!(app.freeze_track(track, ENGINE, &job), Err(FreezeApplyError::Derived(_))));
+    assert!(matches!(
+        app.freeze_track(track, ENGINE, &job),
+        Err(FreezeApplyError::Derived(_))
+    ));
     assert_eq!(app.workspace().session().revision(), restored);
     assert_eq!(app.workspace().session().project(), &project);
     assert_eq!(fs::read(&derived).unwrap(), corrupt);

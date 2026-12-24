@@ -69,11 +69,17 @@ pub trait EnginePort {
     ///
     /// # Errors
     /// The default port cannot authorize a changed frozen binding.
-    fn preflight_frozen_history(&self, current: &Project, candidate: &Project) -> Result<(), Error> {
+    fn preflight_frozen_history(
+        &self,
+        current: &Project,
+        candidate: &Project,
+    ) -> Result<(), Error> {
         if current.frozen_tracks == candidate.frozen_tracks {
             Ok(())
         } else {
-            Err(Error::IllegalTransition("frozen history requires a verified media root".into()))
+            Err(Error::IllegalTransition(
+                "frozen history requires a verified media root".into(),
+            ))
         }
     }
 
@@ -645,7 +651,8 @@ impl ProjectSession {
     /// Propagates controller errors (none in practice).
     pub fn undo(&mut self) -> Result<bool, Error> {
         if let Some(candidate) = self.controller.undo_candidate() {
-            self.engine.preflight_frozen_history(self.controller.live(), candidate)?;
+            self.engine
+                .preflight_frozen_history(self.controller.live(), candidate)?;
         }
         if self.controller.undo()? {
             let revision = self.controller.live_revision();
@@ -664,7 +671,8 @@ impl ProjectSession {
     /// Propagates controller errors (none in practice).
     pub fn redo(&mut self) -> Result<bool, Error> {
         if let Some(candidate) = self.controller.redo_candidate() {
-            self.engine.preflight_frozen_history(self.controller.live(), candidate)?;
+            self.engine
+                .preflight_frozen_history(self.controller.live(), candidate)?;
         }
         if self.controller.redo()? {
             let revision = self.controller.live_revision();

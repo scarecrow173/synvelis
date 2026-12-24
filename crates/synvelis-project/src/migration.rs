@@ -145,7 +145,9 @@ pub(crate) fn migrate_to_current(version: u32, mut project: Project) -> Result<P
         ));
     }
     if version < 27 && !project.frozen_tracks.is_empty() {
-        return Err(Error::Validation("authored frozen track requires schema v27".into()));
+        return Err(Error::Validation(
+            "authored frozen track requires schema v27".into(),
+        ));
     }
     let mut version = version;
     while version != SCHEMA_VERSION {

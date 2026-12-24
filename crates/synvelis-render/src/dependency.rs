@@ -774,7 +774,10 @@ impl<'a> Resolver<'a> {
                 UnknownCause::OpaqueDependency {
                     locator: track_id.to_tagged(),
                 },
-                format!("frozen track {} has no exact RCP dependency projection in this version", track_id.to_tagged()),
+                format!(
+                    "frozen track {} has no exact RCP dependency projection in this version",
+                    track_id.to_tagged()
+                ),
             );
             return;
         }
@@ -800,12 +803,16 @@ impl<'a> Resolver<'a> {
             );
             return;
         };
-        if let Some(track_id) = synvelis_player::lowering::frozen_lane_track(self.project, lane_id) {
+        if let Some(track_id) = synvelis_player::lowering::frozen_lane_track(self.project, lane_id)
+        {
             self.unknown(
                 UnknownCause::OpaqueDependency {
                     locator: track_id.to_tagged(),
                 },
-                format!("frozen track {} has no exact RCP dependency projection in this version", track_id.to_tagged()),
+                format!(
+                    "frozen track {} has no exact RCP dependency projection in this version",
+                    track_id.to_tagged()
+                ),
             );
             return;
         }
@@ -850,12 +857,17 @@ impl<'a> Resolver<'a> {
             );
             return;
         };
-        if let Some(track_id) = synvelis_player::lowering::frozen_lane_track(self.project, clip.lane_id) {
+        if let Some(track_id) =
+            synvelis_player::lowering::frozen_lane_track(self.project, clip.lane_id)
+        {
             self.unknown(
                 UnknownCause::OpaqueDependency {
                     locator: track_id.to_tagged(),
                 },
-                format!("frozen track {} has no exact RCP dependency projection in this version", track_id.to_tagged()),
+                format!(
+                    "frozen track {} has no exact RCP dependency projection in this version",
+                    track_id.to_tagged()
+                ),
             );
             return;
         }

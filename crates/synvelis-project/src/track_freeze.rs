@@ -7,14 +7,17 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
+use crate::controller::ProjectRevision;
 use crate::error::Error;
 use crate::freeze_wav::{FREEZE_WAV_MAX_BYTES, FREEZE_WAV_MAX_FRAMES, FreezeWavFacts};
 use crate::id::{AssetId, ProjectId, RoutingConnectionId, SourceId, StripId, TrackId};
 use crate::placement::PlaybackMapping;
 use crate::project::{AssetDigest, Clip, DigestKind, Lane, Project, SourceState};
-use crate::routing::{ChannelStrip, ConnectionKind, PortDirection, PortOwner, PortRole, RoutingConnection, SemanticPort};
+use crate::routing::{
+    ChannelStrip, ConnectionKind, PortDirection, PortOwner, PortRole, RoutingConnection,
+    SemanticPort,
+};
 use crate::snapshot::ContentDigest;
-use crate::controller::ProjectRevision;
 use crate::tempo::TickTimeMapping;
 
 /// Maximum active natural clips in a version-one freeze.
@@ -178,12 +181,10 @@ struct Window {
     source_len: u64,
 }
 
-fn natural_window(
-    clip: &Clip,
-    mapping: &TickTimeMapping,
-    rate: u32,
-) -> Result<Window, Error> {
-    let resolved = clip.placement.resolve(&clip.playback, Some(mapping), rate)?;
+fn natural_window(clip: &Clip, mapping: &TickTimeMapping, rate: u32) -> Result<Window, Error> {
+    let resolved = clip
+        .placement
+        .resolve(&clip.playback, Some(mapping), rate)?;
     if resolved.mapping != PlaybackMapping::Natural {
         return Err(invalid("frozen v1 track requires natural media playback"));
     }
@@ -268,15 +269,29 @@ pub fn freeze_cut_identity(
         .get(&cut.track)
         .ok_or_else(|| invalid("frozen track absent"))?;
     let closed = closed_cut(project, cut, u32::from(output.channels))?;
-    let lanes: Vec<_> = project.lanes.values().filter(|lane| lane.track_id == cut.track).collect();
+    let lanes: Vec<_> = project
+        .lanes
+        .values()
+        .filter(|lane| lane.track_id == cut.track)
+        .collect();
     let lane_ids: BTreeSet<_> = lanes.iter().map(|lane| lane.id).collect();
-    if project.comp.take_groups.values().any(|group| {
-        group.active_comp_id.is_some() && lane_ids.contains(&group.owner_lane_id)
-    }) || project.smpte_smf_clips.values().any(|clip| lane_ids.contains(&clip.lane_id))
+    if project
+        .comp
+        .take_groups
+        .values()
+        .any(|group| group.active_comp_id.is_some() && lane_ids.contains(&group.owner_lane_id))
+        || project
+            .smpte_smf_clips
+            .values()
+            .any(|clip| lane_ids.contains(&clip.lane_id))
     {
         return Err(invalid("frozen v1 track cannot gain a comp or SMPTE clip"));
     }
-    let clips: Vec<_> = project.clips.values().filter(|clip| lane_ids.contains(&clip.lane_id)).collect();
+    let clips: Vec<_> = project
+        .clips
+        .values()
+        .filter(|clip| lane_ids.contains(&clip.lane_id))
+        .collect();
     let active: Vec<_> = clips.iter().copied().filter(|clip| !clip.muted).collect();
     if active.is_empty() || active.len() > FREEZE_MAX_CLIPS {
         return Err(invalid("frozen v1 active clip budget changed"));
@@ -317,7 +332,12 @@ fn recipe_windows(
     active: &[&Clip],
 ) -> Result<(Vec<(crate::id::ClipId, Window)>, ContentDigest), Error> {
     let mut recipe = b"synvelis/track-freeze/wav/v1\0".to_vec();
-    for id in [cut.project.raw(), cut.track.raw(), cut.strip.raw(), cut.main.raw()] {
+    for id in [
+        cut.project.raw(),
+        cut.track.raw(),
+        cut.strip.raw(),
+        cut.main.raw(),
+    ] {
         recipe.extend_from_slice(&id.to_le_bytes());
     }
     recipe.extend_from_slice(&cut.lowering_version.to_le_bytes());
@@ -332,16 +352,31 @@ fn recipe_windows(
     let mut covered = 0u64;
     let mut samples = 0u64;
     for &clip in active {
-        let pin = inputs.get(&clip.source_id).ok_or_else(|| invalid("frozen original pin absent"))?;
+        let pin = inputs
+            .get(&clip.source_id)
+            .ok_or_else(|| invalid("frozen original pin absent"))?;
         let window = natural_window(clip, &mapping, output.sample_rate)?;
         if pin.frames == 0
-            || window.source_start.checked_add(window.source_len).is_none_or(|end| end > pin.frames)
+            || window
+                .source_start
+                .checked_add(window.source_len)
+                .is_none_or(|end| end > pin.frames)
         {
             return Err(invalid("frozen original frame bounds changed"));
         }
-        covered = covered.max(window.engine_start.checked_add(window.engine_len).ok_or(Error::Overflow)?);
+        covered = covered.max(
+            window
+                .engine_start
+                .checked_add(window.engine_len)
+                .ok_or(Error::Overflow)?,
+        );
         samples = samples
-            .checked_add(window.source_len.checked_mul(u64::from(output.channels)).ok_or(Error::Overflow)?)
+            .checked_add(
+                window
+                    .source_len
+                    .checked_mul(u64::from(output.channels))
+                    .ok_or(Error::Overflow)?,
+            )
             .ok_or(Error::Overflow)?;
         if samples > FREEZE_MAX_INPUT_SAMPLES {
             return Err(invalid("frozen original sample budget changed"));
@@ -349,7 +384,13 @@ fn recipe_windows(
         recipe.extend_from_slice(&clip.id.raw().to_le_bytes());
         recipe.extend_from_slice(&clip.source_id.raw().to_le_bytes());
         recipe.extend_from_slice(pin.digest.as_bytes());
-        for value in [pin.frames, window.engine_start, window.engine_len, window.source_start, window.source_len] {
+        for value in [
+            pin.frames,
+            window.engine_start,
+            window.engine_len,
+            window.source_start,
+            window.source_len,
+        ] {
             recipe.extend_from_slice(&value.to_le_bytes());
         }
         windows.push((clip.id, window));
@@ -369,22 +410,39 @@ fn input_identities<'a>(
     inputs
         .iter()
         .map(|(&id, pin)| {
-            let source = project.sources.get(&id).filter(|source| source.state >= SourceState::Verified)
+            let source = project
+                .sources
+                .get(&id)
+                .filter(|source| source.state >= SourceState::Verified)
                 .ok_or_else(|| invalid("frozen original source absent or unverified"))?;
-            let asset = project.assets.get(&source.asset_id)
+            let asset = project
+                .assets
+                .get(&source.asset_id)
                 .ok_or_else(|| invalid("frozen original asset absent"))?;
             match AssetDigest::parse(&source.content_digest).kind() {
                 DigestKind::Sha256 => {
-                    let strong = source.content_digest.to_ascii_lowercase().parse::<ContentDigest>()
+                    let strong = source
+                        .content_digest
+                        .to_ascii_lowercase()
+                        .parse::<ContentDigest>()
                         .map_err(Error::Validation)?;
                     if strong != pin.digest {
                         return Err(invalid("frozen original strong content identity changed"));
                     }
                 }
                 DigestKind::Crc32Fold => (),
-                DigestKind::Opaque => return Err(invalid("frozen original content identity is not resolvable")),
+                DigestKind::Opaque => {
+                    return Err(invalid(
+                        "frozen original content identity is not resolvable",
+                    ));
+                }
             }
-            Ok((id, source.asset_id, source.content_digest.as_str(), asset.digest.as_str()))
+            Ok((
+                id,
+                source.asset_id,
+                source.content_digest.as_str(),
+                asset.digest.as_str(),
+            ))
         })
         .collect::<Result<_, Error>>()
 }
@@ -398,12 +456,18 @@ impl FrozenTrack {
     /// metadata. A matching record alone does not authorize playback.
     pub fn validate_for(&self, project: &Project) -> Result<(), Error> {
         if self.inputs.contains_key(&self.artifact_source) {
-            return Err(invalid("frozen track artifact cannot be its original input"));
+            return Err(invalid(
+                "frozen track artifact cannot be its original input",
+            ));
         }
-        let source = project.sources.get(&self.artifact_source)
+        let source = project
+            .sources
+            .get(&self.artifact_source)
             .filter(|source| source.state >= SourceState::Verified)
             .ok_or_else(|| invalid("frozen derived source absent or unverified"))?;
-        let asset = project.assets.get(&source.asset_id)
+        let asset = project
+            .assets
+            .get(&source.asset_id)
             .ok_or_else(|| invalid("frozen derived asset absent"))?;
         let address = self.artifact_digest.to_string();
         if source.content_digest != address
@@ -415,7 +479,9 @@ impl FrozenTrack {
         let (authoring, recipe) =
             freeze_cut_identity(project, &self.cut, &self.output, &self.inputs)?;
         if authoring != self.authoring || recipe != self.recipe {
-            return Err(invalid("frozen authored cut or recipe identity changed; unfreeze first"));
+            return Err(invalid(
+                "frozen authored cut or recipe identity changed; unfreeze first",
+            ));
         }
         Ok(())
     }
@@ -427,15 +493,26 @@ pub(crate) fn validate_registry(project: &Project) -> Result<(), Error> {
     for (&track, state) in &project.frozen_tracks {
         if track != state.cut.track
             || !sources.insert(state.artifact_source)
-            || project.clips.values().any(|clip| clip.source_id == state.artifact_source)
-            || project.comp.regions.values().any(|region| matches!(
-                &region.candidate,
-                crate::comp::CompCandidateRef::ExistingSource { source_id, .. }
-                    if *source_id == state.artifact_source
-            ))
-            || project.recording.takes.values().any(|take| take.source_id == state.artifact_source)
+            || project
+                .clips
+                .values()
+                .any(|clip| clip.source_id == state.artifact_source)
+            || project.comp.regions.values().any(|region| {
+                matches!(
+                    &region.candidate,
+                    crate::comp::CompCandidateRef::ExistingSource { source_id, .. }
+                        if *source_id == state.artifact_source
+                )
+            })
+            || project
+                .recording
+                .takes
+                .values()
+                .any(|take| take.source_id == state.artifact_source)
         {
-            return Err(invalid("frozen track owner or exclusive derived source identity mismatch"));
+            return Err(invalid(
+                "frozen track owner or exclusive derived source identity mismatch",
+            ));
         }
         state.validate_for(project)?;
     }

@@ -118,10 +118,12 @@ fn preflight_profile(
     // The active frozen binding, not its muted/replaced clips, owns the
     // signal. The immutable derived bytes are verified during prepare.
     for binding in snapshot.project.frozen_tracks.values() {
-        binding.validate_for(&snapshot.project).map_err(|e| PreflightError::RoutingLowering {
-            fault: synvelis_project::RoutingFault::InvalidRouting,
-            detail: e.to_string(),
-        })?;
+        binding
+            .validate_for(&snapshot.project)
+            .map_err(|e| PreflightError::RoutingLowering {
+                fault: synvelis_project::RoutingFault::InvalidRouting,
+                detail: e.to_string(),
+            })?;
     }
     // Source registration + verification gates — Missing Source and
     // Unverified Source are preflight failures, never silent skips.

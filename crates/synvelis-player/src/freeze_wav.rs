@@ -12,10 +12,10 @@ use ruviform_media_io::{CodecFormat, CodecId, ContainerFormat, DecodeMode, Demux
 use ruviform_media_reader::SourceReader;
 use sha2::{Digest, Sha256};
 use synvelis_project::freeze_wav::{FREEZE_WAV_MAX_BYTES, FREEZE_WAV_MAX_FRAMES, FreezeWavFacts};
+use synvelis_project::snapshot::ContentDigest;
 use synvelis_project::track_freeze::{
     FREEZE_SOURCE_MAX_BYTES, FREEZE_SOURCE_TOTAL_MAX_BYTES, FrozenTrack,
 };
-use synvelis_project::snapshot::ContentDigest;
 use synvelis_project::{Project, SourceId, TrackId};
 
 use crate::blob::{BlobSnapshotError, read_blob_snapshot};
@@ -191,7 +191,11 @@ pub fn verify_freeze_wav(
         checkpoint(cancel)?;
         Ok(canonical)
     })?;
-    Ok(VerifiedFreezeWavBytes { bytes, facts, canonical })
+    Ok(VerifiedFreezeWavBytes {
+        bytes,
+        facts,
+        canonical,
+    })
 }
 
 fn checked_snapshot_error(error: BlobSnapshotError) -> ResolveError {
@@ -326,12 +330,13 @@ pub fn prepare_frozen_playback(
     cancel: &CancellationToken,
 ) -> Result<FrozenPlaybackReady, ResolveError> {
     let missing_originals = verify_frozen_originals(project, binding, media_root, cancel)?;
-    let source = project
-        .sources
-        .get(&binding.artifact_source)
-        .ok_or(ResolveError::UnresolvedSource {
-            source_id: binding.artifact_source,
-        })?;
+    let source =
+        project
+            .sources
+            .get(&binding.artifact_source)
+            .ok_or(ResolveError::UnresolvedSource {
+                source_id: binding.artifact_source,
+            })?;
     let cap = usize::try_from(binding.output.byte_len).map_err(corrupt)?;
     let (bytes, strong) = read_blob_snapshot(media_root, &source.content_digest, cap, &|| {
         cancel.is_cancelled()
@@ -372,7 +377,9 @@ pub fn verify_frozen_history_transition(
         if candidate.frozen_tracks.get(track) != Some(binding) {
             let missing = verify_frozen_originals(current, binding, media_root, cancel)?;
             if !missing.is_empty() {
-                return Err(corrupt(format!("frozen track {track} cannot restore absent originals {missing:?}")));
+                return Err(corrupt(format!(
+                    "frozen track {track} cannot restore absent originals {missing:?}"
+                )));
             }
         }
     }

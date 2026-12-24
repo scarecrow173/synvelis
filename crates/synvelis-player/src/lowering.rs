@@ -973,14 +973,20 @@ pub fn plan_playbacks(
     let mut skipped = Vec::new();
     for clip in env.project.clips.values() {
         if let Some(track) = frozen_lane_track(project, clip.lane_id) {
-            skipped.push(SkippedPlayback::ReplacedByFreeze { clip_id: clip.id, track });
+            skipped.push(SkippedPlayback::ReplacedByFreeze {
+                clip_id: clip.id,
+                track,
+            });
         } else {
             plan_clip(&env, clip, &zones, tempo.as_ref(), &mut plans, &mut skipped);
         }
     }
     skipped.extend(env.project.smpte_smf_clips.values().map(|clip| {
         if let Some(track) = frozen_lane_track(project, clip.lane_id) {
-            SkippedPlayback::ReplacedByFreeze { clip_id: clip.id, track }
+            SkippedPlayback::ReplacedByFreeze {
+                clip_id: clip.id,
+                track,
+            }
         } else {
             SkippedPlayback::UnsupportedSmpteSmf { clip_id: clip.id }
         }
@@ -1019,8 +1025,8 @@ fn frozen_plan(
     if output.sample_rate != engine.sample_rate || output.channels != engine.channels {
         return Err(FrozenSkipReason::GeometryMismatch);
     }
-    let canonical = canonical_of(frozen.artifact_source)
-        .ok_or(FrozenSkipReason::MissingOrInvalidArtifact)?;
+    let canonical =
+        canonical_of(frozen.artifact_source).ok_or(FrozenSkipReason::MissingOrInvalidArtifact)?;
     if canonical.sample_rate.get() != output.sample_rate
         || canonical.layout.channels() != u32::from(output.channels)
         || canonical.sample_format != ruviform_audio_core::SampleFormat::F32
@@ -1300,7 +1306,10 @@ pub fn plan_midi_clips(
     for clip in project.clips.values() {
         if project.midi_sources.contains_key(&clip.source_id) {
             if let Some(track) = frozen_lane_track(project, clip.lane_id) {
-                skipped.push(SkippedPlayback::ReplacedByFreeze { clip_id: clip.id, track });
+                skipped.push(SkippedPlayback::ReplacedByFreeze {
+                    clip_id: clip.id,
+                    track,
+                });
                 continue;
             }
             plan_midi_clip(

@@ -45,7 +45,10 @@ use ruviform_media_core::{
 use ruviform_media_reader::PrefetchConfig;
 
 use synvelis_player::driver::{PlayReport, PumpPolicy};
-use synvelis_player::freeze_wav::{FrozenPlaybackEvidence, FrozenPlaybackReady, prepare_frozen_playback, verify_frozen_history_transition};
+use synvelis_player::freeze_wav::{
+    FrozenPlaybackEvidence, FrozenPlaybackReady, prepare_frozen_playback,
+    verify_frozen_history_transition,
+};
 use synvelis_player::host::ProcessorHost;
 use synvelis_player::lowering::{EngineConfig, NodeContent, plan_midi_clips, plan_playbacks};
 use synvelis_player::plugin_state::PluginStateEndpoint;
@@ -1048,7 +1051,7 @@ impl SessionRoutingEngine<ProbeTraceBridge> {
                 source_formats: BTreeMap::new(),
                 source_format_generation: 0,
                 last_prepare_error: None,
-        frozen_readiness: BTreeMap::new(),
+                frozen_readiness: BTreeMap::new(),
                 dispatch: None,
                 last_control_error: None,
                 param_catalog: None,
@@ -2167,7 +2170,11 @@ impl<B: SessionRoutingBackend + ProbeTracePort> EnginePort for SessionRoutingEng
         rebuild(&mut self.inner.borrow_mut(), project, revision, Some(owner));
     }
 
-    fn preflight_frozen_history(&self, current: &Project, candidate: &Project) -> Result<(), synvelis_project::Error> {
+    fn preflight_frozen_history(
+        &self,
+        current: &Project,
+        candidate: &Project,
+    ) -> Result<(), synvelis_project::Error> {
         let inner = self.inner.borrow();
         verify_frozen_history_transition(
             current,
@@ -2220,13 +2227,12 @@ fn rebuild<B: SessionRoutingBackend + ProbeTracePort>(
     let cache: RefCell<BTreeMap<SourceId, Option<AudioFormat>>> = RefCell::new(BTreeMap::new());
     let canonical_of = |source_id: SourceId| -> Option<AudioFormat> {
         let mut cache = cache.borrow_mut();
-        *cache
-            .entry(source_id)
-            .or_insert_with(|| {
-                frozen_formats.get(&source_id).copied().or_else(|| {
-                    resolver::canonical_format(project, source_id, &media_root).ok()
-                })
-            })
+        *cache.entry(source_id).or_insert_with(|| {
+            frozen_formats
+                .get(&source_id)
+                .copied()
+                .or_else(|| resolver::canonical_format(project, source_id, &media_root).ok())
+        })
     };
     let canonical_of: &dyn Fn(SourceId) -> Option<AudioFormat> = &canonical_of;
 
@@ -2250,9 +2256,12 @@ fn rebuild<B: SessionRoutingBackend + ProbeTracePort>(
     let mut clips: Vec<PreparedClip> = Vec::with_capacity(plans.len());
     for plan in &plans {
         let prepared = if matches!(plan.content, NodeContent::FrozenTrack(_)) {
-            frozen.remove(&plan.source_id).ok_or(synvelis_player::error::ResolveError::UnresolvedSource {
-                source_id: plan.source_id,
-            }).and_then(|ready| resolver::prepare_frozen_clip(ready, &inner.config.prefetch))
+            frozen
+                .remove(&plan.source_id)
+                .ok_or(synvelis_player::error::ResolveError::UnresolvedSource {
+                    source_id: plan.source_id,
+                })
+                .and_then(|ready| resolver::prepare_frozen_clip(ready, &inner.config.prefetch))
         } else {
             resolver::prepare(project, plan.source_id, &media_root, &inner.config.prefetch)
         };
@@ -2349,17 +2358,23 @@ fn prepare_frozen_inputs<B>(
             });
         match result {
             Ok(frozen) => {
-                inner.frozen_readiness.insert(track, FrozenReadiness::Verified(frozen.evidence().clone()));
+                inner
+                    .frozen_readiness
+                    .insert(track, FrozenReadiness::Verified(frozen.evidence().clone()));
                 ready.insert(source_id, frozen);
             }
             Err(error) => {
                 let error = error.to_string();
-                inner.frozen_readiness.insert(track, FrozenReadiness::Unavailable {
-                    source_id,
-                    error: error.clone(),
-                });
+                inner.frozen_readiness.insert(
+                    track,
+                    FrozenReadiness::Unavailable {
+                        source_id,
+                        error: error.clone(),
+                    },
+                );
                 if inner.last_prepare_error.is_none() {
-                    inner.last_prepare_error = Some(SessionEngineError::ClipResolve { source_id, error });
+                    inner.last_prepare_error =
+                        Some(SessionEngineError::ClipResolve { source_id, error });
                 }
             }
         }
