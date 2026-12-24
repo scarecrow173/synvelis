@@ -122,10 +122,10 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: 1d28eb3bd400766845f213ca7c25be127c5e65f3
+          ref: 463047cbfe6ddbaddd9b8a253059316610b36af1
           persist-credentials: false
       - name: Verify immutable product SHA
-        run: test "$(git rev-parse HEAD)" = 1d28eb3bd400766845f213ca7c25be127c5e65f3
+        run: test "$(git rev-parse HEAD)" = 463047cbfe6ddbaddd9b8a253059316610b36af1
       - uses: scarecrow173/actions/actions/setup-ci-toolchain@d6d1f54d19dac43678409b2626738dc922953ee1
         with:
           tools: rust node sccache
@@ -137,7 +137,7 @@ jobs:
       - uses: scarecrow173/actions/actions/setup-gpui-linux-deps@d6d1f54d19dac43678409b2626738dc922953ee1
         with:
           profile: headless
-      - run: sudo apt-get install --yes --no-install-recommends libasound2-dev dbus-x11 xvfb xauth xdotool
+      - run: sudo apt-get install --yes --no-install-recommends libasound2-dev dbus-x11 xvfb xauth xdotool x11-utils imagemagick
       - uses: scarecrow173/actions/actions/compiler-cache@d6d1f54d19dac43678409b2626738dc922953ee1
         with:
           namespace: synvelis-v1-Linux
