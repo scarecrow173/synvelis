@@ -513,6 +513,15 @@ pub fn ports_tile_channels(ports: &[ArtifactPort], total_channels: u32) -> bool 
     expected == total_channels
 }
 
+/// Verified manifest ports must be canonical, uniquely identified and tile
+/// the actual channel space. A valid channel tiling alone cannot establish
+/// which semantic signal a channel belongs to.
+pub(super) fn manifest_ports_consistent(ports: &[ArtifactPort], total_channels: u32) -> bool {
+    !ports.is_empty()
+        && ports.windows(2).all(|pair| pair[0].port < pair[1].port)
+        && ports_tile_channels(ports, total_channels)
+}
+
 /// Checks the decoded length against the declared render-output frame interval.
 ///
 /// For an untrimmed artifact the decoder must cover the complete interval.

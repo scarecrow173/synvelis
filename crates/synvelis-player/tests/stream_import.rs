@@ -12,6 +12,9 @@ use synvelis_project::{
     Command, CounterIdGenerator, ImportId, Project, ProjectController, ProjectId, ProjectOp,
 };
 
+#[path = "../../synvelis-test-support/fixtures/native_cut_mkv.rs"]
+mod native_cut_mkv;
+
 struct Temp(PathBuf);
 
 impl Temp {
@@ -101,11 +104,20 @@ fn conflicting_existing_blob_never_replaced_and_recovery_preserves_pin() {
     fs::write(&request.path, &bytes).unwrap();
     let out = import_local(&mut c, &request).unwrap();
     assert_eq!(out.blob.materialized, BlobMaterialization::Created);
+    assert_pcm_facts(&out.media, 65_537, bytes.len() as u64);
     assert_eq!(fs::read(&path).unwrap(), bytes);
+    assert_eq!(fs::read(&request.path).unwrap(), bytes);
     fs::write(tmp.staged(), b"changed after publish").unwrap();
+    fs::remove_file(&request.path).unwrap();
     assert_eq!(fs::read(&path).unwrap(), bytes);
-    assert!(import_local(&mut c, &request).unwrap().reused);
     let rev = c.live_revision();
+    let replay = import_local(&mut c, &request).unwrap();
+    assert!(replay.reused);
+    assert_pcm_facts(&replay.media, 65_537, bytes.len() as u64);
+    assert_eq!(replay.media.digest, out.media.digest);
+    assert_eq!(replay.media.durability, "replayed");
+    assert_eq!(replay.commit.source_id, out.commit.source_id);
+    assert_eq!(c.live_revision(), rev);
     fs::write(&path, &bad).unwrap();
     assert!(matches!(
         import_local(&mut c, &request),
@@ -114,6 +126,90 @@ fn conflicting_existing_blob_never_replaced_and_recovery_preserves_pin() {
     assert_eq!(c.live_revision(), rev);
     assert_eq!(fs::read(&path).unwrap(), bad);
     assert_eq!(c.live().sources.len(), 1);
+}
+
+fn assert_pcm_facts(media: &synvelis_player::import::VerifiedMedia, frames: u64, bytes: u64) {
+    assert_eq!(media.frames, frames);
+    assert_eq!(media.declared_frames, Some(frames));
+    assert_eq!(media.byte_len, bytes);
+    assert_eq!(media.channels, 2);
+    assert_eq!(media.sample_rate, 48_000);
+    assert_eq!(media.container, "wav");
+    assert_eq!(media.codec, "pcm");
+}
+
+#[test]
+fn fresh_pcm_and_blob_only_replay_preserve_media_facts() {
+    let tmp = Temp::new("metadata");
+    let mut request = tmp.request();
+    let bytes = write_fixture(&request.path, 2, 48_000, 17).unwrap();
+    let mut c = controller();
+    let first = import_local(&mut c, &request).unwrap();
+    assert_pcm_facts(&first.media, 17, bytes.len() as u64);
+    assert_eq!(first.media.digest, content_digest(&bytes));
+    assert_eq!(fs::read(&first.blob.path).unwrap(), bytes);
+    assert_eq!(fs::read(&request.path).unwrap(), bytes);
+    let revision = c.live_revision();
+
+    // Neither the original nor the staged payload exists. The manifest
+    // and verified blob are the only recovery inputs.
+    fs::remove_file(&request.path).unwrap();
+    fs::remove_file(tmp.staged()).unwrap();
+    request.resume = Some(first.commit.import_id);
+    let replay = import_local(&mut c, &request).unwrap();
+    assert!(replay.reused);
+    assert_pcm_facts(&replay.media, 17, bytes.len() as u64);
+    assert_eq!(replay.media.digest, first.media.digest);
+    assert_eq!(replay.commit.source_id, first.commit.source_id);
+    assert_eq!(replay.commit.asset_id, first.commit.asset_id);
+    assert_eq!(c.live_revision(), revision);
+    assert_eq!(fs::read(&first.blob.path).unwrap(), bytes);
+    assert_eq!(c.live().sources.len(), 1);
+
+    let manifest = tmp.staged().with_file_name("import-manifest.json");
+    let mut saved: serde_json::Value =
+        serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
+    saved["channels"] = serde_json::json!(1);
+    fs::write(&manifest, serde_json::to_vec(&saved).unwrap()).unwrap();
+    assert!(matches!(
+        import_local(&mut c, &request),
+        Err(ImportError::Corrupt { .. })
+    ));
+    assert_eq!(c.live_revision(), revision);
+    assert_eq!(fs::read(&first.blob.path).unwrap(), bytes);
+}
+
+#[test]
+fn pcm_matroska_replay_preserves_unknown_duration_and_actual_container() {
+    // Existing synthetic fixture: 1 mono PCM frame and 2 video tracks.
+    // The container has no duration declaration; do not invent one or
+    // relabel it WAV on replay.
+    let tmp = Temp::new("mkv-metadata");
+    let mut request = tmp.request();
+    request.path = tmp.0.join("source.mkv");
+    let bytes = native_cut_mkv::mixed_native_mkv();
+    fs::write(&request.path, &bytes).unwrap();
+    let mut c = controller();
+    let first = import_local(&mut c, &request).unwrap();
+    let revision = c.live_revision();
+    fs::remove_file(&request.path).unwrap();
+    fs::remove_file(tmp.staged()).unwrap();
+    request.resume = Some(first.commit.import_id);
+    let replay = import_local(&mut c, &request).unwrap();
+    assert!(replay.reused);
+    for media in [&first.media, &replay.media] {
+        assert_eq!(media.frames, 1);
+        assert_eq!(media.declared_frames, None);
+        assert_eq!(media.container, "matroska");
+        assert_eq!(media.channels, 1);
+        assert_eq!(media.sample_rate, 48_000);
+        assert_eq!(media.codec, "pcm");
+        assert_eq!(media.byte_len, bytes.len() as u64);
+        assert_eq!(media.digest, content_digest(&bytes));
+    }
+    assert_eq!(replay.commit.source_id, first.commit.source_id);
+    assert_eq!(fs::read(&first.blob.path).unwrap(), bytes);
+    assert_eq!(c.live_revision(), revision);
 }
 
 #[test]

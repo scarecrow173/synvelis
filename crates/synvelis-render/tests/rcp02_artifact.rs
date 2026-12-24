@@ -24,11 +24,11 @@ use synvelis_render::artifact::lookup::{
 };
 use synvelis_render::artifact::manifest::{
     AccessClass, ArtifactManifest, ArtifactPortSpec, ArtifactProvenance, ArtifactReproducibility,
-    ArtifactTrust, CodecClass, CodecDescriptor, RenderArtifactId, VerificationReceipt,
-    verify_manifest,
+    ArtifactTrust, CodecClass, CodecDescriptor, RenderArtifactId, VerificationReceipt, port_digest,
+    ports_tile_channels, verify_manifest,
 };
 use synvelis_render::artifact::publish::{
-    ArtifactDraft, PublishExpectation, PublishOutcome, PublishStage, publish_artifact,
+    ArtifactDraft, PublishExpectation, PublishOutcome, PublishStage, decode_blob, publish_artifact,
 };
 use synvelis_render::artifact::share::{
     ExternalManifestRef, RemoteArtifact, ShareRegistration, ShareRejection,
@@ -1449,6 +1449,206 @@ fn rcp_store_04_06_legacy_and_remote_frame_coverage_contradictions_are_rejected(
             sink.read_blob(&manifest.content_digest).unwrap().unwrap(),
             blob
         );
+    }
+}
+
+// The existing stereo fixture has two different channel signals. Use two
+// distinct one-channel semantic ports to test identity independently of
+// media integrity and the purely geometric channel-tiling helper.
+fn two_mono_port_draft(key: RecipeKey) -> ArtifactDraft {
+    let mut draft = shared_draft(key);
+    let left = port();
+    let right = SemanticPortId::new(0xA12);
+    draft.target.boundary = RenderBoundary::new(vec![left, right]);
+    // Intentionally out of ID order: local draft normalization is lawful.
+    draft.ports = vec![
+        ArtifactPortSpec {
+            port: right,
+            channels: 1,
+            channel_offset: 1,
+            format: PcmFormat::F32,
+        },
+        ArtifactPortSpec {
+            port: left,
+            channels: 1,
+            channel_offset: 0,
+            format: PcmFormat::F32,
+        },
+    ];
+    draft
+}
+
+#[test]
+fn rcp_store_01_distinct_mono_ports_are_canonical_and_duplicate_draft_is_refused() {
+    let key = recipe_key(0x34);
+    let blob = coverage_blob();
+    // The input has genuinely different PCM16 bytes in L/R.
+    assert_ne!(&blob[44..46], &blob[46..48]);
+    let decoded = decode_blob(&blob).unwrap();
+    assert_eq!(decoded.frames, FRAMES);
+    assert_eq!(decoded.channels, CHANNELS);
+    assert_ne!(
+        decoded.planes[0][0].to_bits(),
+        decoded.planes[1][0].to_bits()
+    );
+
+    let mut origin = InMemoryArtifactStore::new();
+    let mut draft = two_mono_port_draft(key);
+    let PublishOutcome::Published { artifact, manifest } = publish_artifact(
+        &mut origin,
+        &draft,
+        &blob,
+        &expect(FRAMES),
+        None,
+        None,
+        None,
+    ) else {
+        panic!("two distinct mono ports covering stereo must publish");
+    };
+    let left = port();
+    let right = SemanticPortId::new(0xA12);
+    let entries: Vec<_> = manifest
+        .ports
+        .iter()
+        .map(|port| (port.port, port.channel_offset, port.channels))
+        .collect();
+    assert_eq!(entries, [(left, 0, 1), (right, 1, 1)]);
+    assert!(ports_tile_channels(&manifest.ports, CHANNELS));
+    for (channel, port) in manifest.ports.iter().enumerate() {
+        assert_eq!(
+            port.digest,
+            port_digest(&decoded.planes, u32::try_from(channel).unwrap(), 1)
+        );
+    }
+    assert_ne!(manifest.ports[0].digest, manifest.ports[1].digest);
+    let mut request = query(key);
+    request.required_ports = vec![
+        OutputPortContract {
+            port: left,
+            channels: 1,
+            format: PcmFormat::F32,
+        },
+        OutputPortContract {
+            port: right,
+            channels: 1,
+            format: PcmFormat::F32,
+        },
+    ];
+    assert!(matches!(
+        lookup(&origin, &request, &resolved(key)).unwrap().outcome,
+        LookupOutcome::EligibleExact { artifact: selected } if selected == artifact
+    ));
+    let mut sink = InMemoryArtifactStore::new();
+    let remote = remote_of(&origin, &artifact, &blob);
+    assert!(matches!(
+        register_remote(&mut sink, &remote).unwrap(),
+        ShareRegistration::Registered { artifact: registered } if registered == artifact
+    ));
+    assert!(matches!(
+        register_remote(&mut sink, &remote).unwrap(),
+        ShareRegistration::AlreadyPresent { .. }
+    ));
+    assert_eq!(sink.index_entries(&key).unwrap(), [artifact]);
+
+    // Two different channel offsets do not make the same ID two signals.
+    draft.ports[0].port = left;
+    assert!(matches!(
+        publish_artifact(
+            &mut origin,
+            &draft,
+            &blob,
+            &expect(FRAMES),
+            None,
+            None,
+            None
+        ),
+        PublishOutcome::Failed {
+            stage: PublishStage::Verify,
+            ..
+        }
+    ));
+    assert_eq!(origin.index_entries(&key).unwrap(), [artifact]);
+    assert_eq!(origin.staging_count(), 0);
+    assert_eq!(
+        origin.read_manifest(&artifact).unwrap().unwrap(),
+        remote.manifest_bytes
+    );
+    assert_eq!(
+        origin.read_blob(&manifest.content_digest).unwrap().unwrap(),
+        blob
+    );
+}
+
+#[test]
+fn rcp_store_04_06_reject_noncanonical_or_duplicate_mono_port_identity() {
+    let key = recipe_key(0x35);
+    let blob = coverage_blob();
+    let mut origin = InMemoryArtifactStore::new();
+    let draft = two_mono_port_draft(key);
+    let PublishOutcome::Published {
+        artifact: good_id,
+        manifest,
+    } = publish_artifact(
+        &mut origin,
+        &draft,
+        &blob,
+        &expect(FRAMES),
+        None,
+        None,
+        None,
+    )
+    else {
+        panic!("valid two-port declaration must publish");
+    };
+    let mut sink = InMemoryArtifactStore::new();
+    let good = remote_of(&origin, &good_id, &blob);
+    assert!(matches!(
+        register_remote(&mut sink, &good).unwrap(),
+        ShareRegistration::Registered { artifact } if artifact == good_id
+    ));
+    let left = port();
+    let right = SemanticPortId::new(0xA12);
+    for [first, second] in [[left, left], [right, left]] {
+        // This local fixture models an inconsistent earlier manifest.
+        // Change only the two semantic IDs, not measured PCM, frame receipt,
+        // channel ranges, hashes or codec facts. Geometric tiling remains true.
+        let mut inconsistent = (*manifest).clone();
+        inconsistent.ports[0].port = first;
+        inconsistent.ports[1].port = second;
+        assert!(ports_tile_channels(&inconsistent.ports, CHANNELS));
+        let mut old = InMemoryArtifactStore::new();
+        let bad_id = commit_manifest(&mut old, &inconsistent, &blob);
+        for intended_use in [IntendedUse::Exact, IntendedUse::Preview] {
+            let mut q = query(key);
+            // Request a single matching mono output, so a missing required
+            // port cannot explain the refusal of ambiguous/unsorted identity.
+            q.required_ports = vec![OutputPortContract {
+                port: first,
+                channels: 1,
+                format: PcmFormat::F32,
+            }];
+            q.intended_use = intended_use;
+            let result = lookup(&old, &q, &resolved(key)).unwrap();
+            assert!(matches!(result.outcome, LookupOutcome::Corrupt));
+            assert_eq!(result.candidates[0].artifact, bad_id);
+            assert_eq!(
+                result.candidates[0].eligibility,
+                ArtifactEligibility::Corrupt
+            );
+        }
+        let remote = remote_bytes(bad_id, inconsistent.canonical_bytes().unwrap(), &blob);
+        assert_share_rejected(&mut sink, &remote, &ShareRejection::BlobInvalid);
+        assert_eq!(sink.index_entries(&key).unwrap(), [good_id]);
+        assert!(sink.read_manifest(&bad_id).unwrap().is_none());
+        assert_eq!(
+            sink.read_manifest(&good_id).unwrap().unwrap(),
+            good.manifest_bytes
+        );
+        assert_eq!(
+            sink.read_blob(&manifest.content_digest).unwrap().unwrap(),
+            blob
+        );
+        assert_eq!(sink.staging_count(), 0);
     }
 }
 

@@ -7,6 +7,7 @@
 mod stream;
 
 use std::fs::{self, File};
+use std::io::Seek;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -316,23 +317,12 @@ pub fn import_local(
             });
         }
         let path = blob_path(&request.media_root, &manifest.digest);
-        stream::verify(
-            &mut File::open(&path).map_err(stream::io_error)?,
-            &manifest,
-            &mut vec![0; stream::CHUNK],
-        )?;
+        let mut file = File::open(&path).map_err(stream::io_error)?;
+        stream::verify(&mut file, &manifest, &mut vec![0; stream::CHUNK])?;
+        let mut media = recover_media(&file, &manifest)?;
+        media.durability = "replayed".into();
         return Ok(ImportOutcome {
-            media: VerifiedMedia {
-                digest: manifest.digest.clone(),
-                byte_len: manifest.byte_len,
-                frames: manifest.frames,
-                channels: manifest.channels,
-                sample_rate: manifest.sample_rate,
-                declared_frames: None,
-                container: "wav".into(),
-                codec: "pcm".into(),
-                durability: "replayed".into(),
-            },
+            media,
             blob: BlobReceipt {
                 digest: manifest.digest.clone(),
                 path,
@@ -373,40 +363,8 @@ pub fn import_local(
 
     // ---- stage: verify (container/codec/frame/channel) ----------------
     let media = if manifest.stage == ImportStage::Staged {
-        let demuxer =
-            ruviform_io_symphonia::open_demuxer(file.try_clone().map_err(stream::io_error)?)
-                .map_err(|e| ImportError::Corrupt {
-                    detail: e.to_string(),
-                })?;
-        let stream = demuxer
-            .streams()
-            .iter()
-            .find(|s| s.stream.kind == StreamKind::Audio)
-            .ok_or_else(|| ImportError::UnsupportedCodec {
-                detail: "no audio stream".into(),
-            })?
-            .clone();
-        if stream.codec.codec != CodecId::Pcm {
-            return Err(ImportError::UnsupportedCodec {
-                detail: format!("codec {:?} is not PCM", stream.codec.codec),
-            });
-        }
-        if stream.facts.decodable != Fact::known(()) {
-            return Err(ImportError::UnsupportedCodec {
-                detail: format!("decodable {:?}", stream.facts.decodable),
-            });
-        }
-        let stream_id = stream.stream.id;
-        let mut reader = SourceReader::open(Box::new(demuxer), stream_id, DecodeMode::Canonical)
-            .map_err(|e| ImportError::Corrupt {
-                detail: e.to_string(),
-            })?;
-        let canonical = reader.metadata().canonical;
-        let declared = match reader.metadata().frame_count {
-            Fact::Known(frames) => Some(frames),
-            _ => None,
-        };
-        let channels = canonical.layout.channels() as usize;
+        let mut reader = open_pcm_reader(&file)?;
+        let channels = reader.metadata().canonical.layout.channels() as usize;
         let mut bufs: Vec<Vec<f32>> = vec![vec![0.0; 4096]; channels];
         let mut frames = 0_u64;
         loop {
@@ -430,22 +388,7 @@ pub fn import_local(
                 break;
             }
         }
-        let CodecFormat::Audio(_) = stream.codec.format else {
-            return Err(ImportError::UnsupportedCodec {
-                detail: "decoded format is not audio".into(),
-            });
-        };
-        let media = VerifiedMedia {
-            digest: manifest.digest.clone(),
-            byte_len: manifest.byte_len,
-            frames,
-            channels: canonical.layout.channels(),
-            sample_rate: canonical.sample_rate.get(),
-            declared_frames: declared,
-            container: demuxer_container_label(&reader),
-            codec: "pcm".into(),
-            durability: String::new(),
-        };
+        let media = media_facts(&manifest, &reader, frames);
         manifest.frames = frames;
         manifest.channels = media.channels;
         manifest.sample_rate = media.sample_rate;
@@ -453,17 +396,7 @@ pub fn import_local(
         write_manifest(&stage_dir, &manifest)?;
         media
     } else {
-        VerifiedMedia {
-            digest: manifest.digest.clone(),
-            byte_len: manifest.byte_len,
-            frames: manifest.frames,
-            channels: manifest.channels,
-            sample_rate: manifest.sample_rate,
-            declared_frames: None,
-            container: "wav".into(),
-            codec: "pcm".into(),
-            durability: String::new(),
-        }
+        recover_media(&file, &manifest)?
     };
 
     // ---- stage: measured OS durability --------------------------------
@@ -539,6 +472,73 @@ pub fn import_local(
     })
 }
 
-fn demuxer_container_label(reader: &SourceReader<'_>) -> String {
-    reader.metadata().container.format.name().to_owned()
+// Open the same digest-checked file, never re-open its path. Clones
+// share a seek offset, so both initial verification and recovery rewind
+// before probing; the materializer rewinds separately before copying.
+fn open_pcm_reader(file: &File) -> Result<SourceReader<'static>, ImportError> {
+    let mut input = file.try_clone().map_err(stream::io_error)?;
+    input.rewind().map_err(stream::io_error)?;
+    let demuxer = ruviform_io_symphonia::open_demuxer(input).map_err(|e| ImportError::Corrupt {
+        detail: e.to_string(),
+    })?;
+    let stream = demuxer
+        .streams()
+        .iter()
+        .find(|s| s.stream.kind == StreamKind::Audio)
+        .ok_or_else(|| ImportError::UnsupportedCodec {
+            detail: "no audio stream".into(),
+        })?;
+    if stream.codec.codec != CodecId::Pcm {
+        return Err(ImportError::UnsupportedCodec {
+            detail: format!("codec {:?} is not PCM", stream.codec.codec),
+        });
+    }
+    if stream.facts.decodable != Fact::known(()) {
+        return Err(ImportError::UnsupportedCodec {
+            detail: format!("decodable {:?}", stream.facts.decodable),
+        });
+    }
+    if !matches!(&stream.codec.format, CodecFormat::Audio(_)) {
+        return Err(ImportError::UnsupportedCodec {
+            detail: "decoded format is not audio".into(),
+        });
+    }
+    let stream_id = stream.stream.id;
+    SourceReader::open(Box::new(demuxer), stream_id, DecodeMode::Canonical).map_err(|e| {
+        ImportError::Corrupt {
+            detail: e.to_string(),
+        }
+    })
+}
+
+fn media_facts(manifest: &ImportManifest, reader: &SourceReader<'_>, frames: u64) -> VerifiedMedia {
+    let meta = reader.metadata();
+    VerifiedMedia {
+        digest: manifest.digest.clone(),
+        byte_len: manifest.byte_len,
+        frames,
+        channels: meta.canonical.layout.channels(),
+        sample_rate: meta.canonical.sample_rate.get(),
+        declared_frames: match meta.frame_count {
+            Fact::Known(declared) => Some(declared),
+            _ => None,
+        },
+        container: meta.container.format.name().to_owned(),
+        codec: "pcm".into(),
+        durability: String::new(),
+    }
+}
+
+// The manifest's decoded frame count is already measured against these
+// exact pinned bytes. Re-probe only the header facts omitted by historical
+// manifests; do not substitute the declaration for the measured count.
+fn recover_media(file: &File, manifest: &ImportManifest) -> Result<VerifiedMedia, ImportError> {
+    let reader = open_pcm_reader(file)?;
+    let media = media_facts(manifest, &reader, manifest.frames);
+    if media.channels != manifest.channels || media.sample_rate != manifest.sample_rate {
+        return Err(ImportError::Corrupt {
+            detail: "recovered PCM format differs from verified manifest".into(),
+        });
+    }
+    Ok(media)
 }
