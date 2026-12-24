@@ -1379,80 +1379,28 @@ impl HoldDepth {
         controller: &mut ProjectController,
     ) -> synvelis_project::ParameterTargetId {
         use synvelis_project::{
-            AutomationPoint, AutomationRegion, AutomationTimeScope, BeatPoint, ConflictPolicy,
-            ControlOwner, Interpolation, ParamMapping, ParameterRole, Polarity, Range, SourceKind,
-            Transform, ValueKind,
-        };
-        let add = |controller: &mut ProjectController, name: &str, kind: ValueKind, base: f64| {
-            apply(
-                controller,
-                ProjectOp::AddParameterTarget {
-                    name: name.into(),
-                    owner: ControlOwner::Project,
-                    role: ParameterRole::Generic,
-                    time_scope: AutomationTimeScope::ProjectMusical,
-                    kind,
-                    mapping: ParamMapping::Linear,
-                    capability: None,
-                    base,
-                },
-            );
-            controller
-                .live()
-                .control
-                .targets
-                .values()
-                .find(|t| t.name == name)
-                .unwrap()
-                .id
-        };
-        let assign = |controller: &mut ProjectController, target, kind, depth_source, enabled| {
-            apply(
-                controller,
-                ProjectOp::AddModulationSource {
-                    owner: ControlOwner::Project,
-                    kind,
-                },
-            );
-            let source = *controller
-                .live()
-                .control
-                .sources
-                .keys()
-                .next_back()
-                .unwrap();
-            apply(
-                controller,
-                ProjectOp::AddModulationAssignment {
-                    source,
-                    target,
-                    depth: 1.0,
-                    depth_source,
-                    polarity: Polarity::Bipolar,
-                    transform: Transform::Identity,
-                    enabled,
-                },
-            );
+            AutomationPoint, AutomationRegion, BeatPoint, ConflictPolicy, Interpolation, Range,
+            SourceKind, ValueKind,
         };
         // Leaf base 3/8 quantizes to 1/2. First and second layers
         // are 1/8 + 1/4 * 1/2 = 1/4 and 1/8 + 1/2 * 1/4 = 1/4.
         // The outer driver receives -1 * 1/4, leaving exact depth 1/4.
-        let leaf = add(
+        let leaf = add_nested_target(
             controller,
             "Nested leaf",
             ValueKind::Stepped { steps: 3 },
             0.375,
         );
-        let inner = add(controller, "Nested inner", ValueKind::Continuous, 0.125);
-        let middle = add(controller, "Nested middle", ValueKind::Continuous, 0.125);
-        assign(
+        let inner = add_nested_target(controller, "Nested inner", ValueKind::Continuous, 0.125);
+        let middle = add_nested_target(controller, "Nested middle", ValueKind::Continuous, 0.125);
+        assign_nested_source(
             controller,
             inner,
             SourceKind::Macro { value: 0.25 },
             Some(leaf),
             true,
         );
-        assign(
+        assign_nested_source(
             controller,
             middle,
             SourceKind::Macro { value: 0.5 },
@@ -1461,7 +1409,7 @@ impl HoldDepth {
         );
         // A disabled dynamic source must not poison a proven static chain.
         // The enabled version must propagate lack of proof through both hops.
-        assign(
+        assign_nested_source(
             controller,
             inner,
             SourceKind::StepSeq {
@@ -1473,13 +1421,7 @@ impl HoldDepth {
         );
         if matches!(self, Self::NestedAutomated) {
             apply(controller, ProjectOp::AddAutomationLane { target: inner });
-            let lane = *controller
-                .live()
-                .control
-                .lanes
-                .keys()
-                .next_back()
-                .unwrap();
+            let lane = *controller.live().control.lanes.keys().next_back().unwrap();
             apply(
                 controller,
                 ProjectOp::WriteAutomationRegion {
@@ -1499,6 +1441,72 @@ impl HoldDepth {
         }
         middle
     }
+}
+
+fn add_nested_target(
+    controller: &mut ProjectController,
+    name: &str,
+    kind: synvelis_project::ValueKind,
+    base: f64,
+) -> synvelis_project::ParameterTargetId {
+    use synvelis_project::{AutomationTimeScope, ControlOwner, ParamMapping, ParameterRole};
+    apply(
+        controller,
+        ProjectOp::AddParameterTarget {
+            name: name.into(),
+            owner: ControlOwner::Project,
+            role: ParameterRole::Generic,
+            time_scope: AutomationTimeScope::ProjectMusical,
+            kind,
+            mapping: ParamMapping::Linear,
+            capability: None,
+            base,
+        },
+    );
+    controller
+        .live()
+        .control
+        .targets
+        .values()
+        .find(|t| t.name == name)
+        .unwrap()
+        .id
+}
+
+fn assign_nested_source(
+    controller: &mut ProjectController,
+    target: synvelis_project::ParameterTargetId,
+    kind: synvelis_project::SourceKind,
+    depth_source: Option<synvelis_project::ParameterTargetId>,
+    enabled: bool,
+) {
+    use synvelis_project::{ControlOwner, Polarity, Transform};
+    apply(
+        controller,
+        ProjectOp::AddModulationSource {
+            owner: ControlOwner::Project,
+            kind,
+        },
+    );
+    let source = *controller
+        .live()
+        .control
+        .sources
+        .keys()
+        .next_back()
+        .unwrap();
+    apply(
+        controller,
+        ProjectOp::AddModulationAssignment {
+            source,
+            target,
+            depth: 1.0,
+            depth_source,
+            polarity: Polarity::Bipolar,
+            transform: Transform::Identity,
+            enabled,
+        },
+    );
 }
 
 #[expect(

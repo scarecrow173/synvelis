@@ -296,7 +296,9 @@ fn frozen_depths(
                     control.sources.get(&link.source).is_some_and(|source| {
                         source.owner == ControlOwner::Project
                             && matches!(source.kind, SourceKind::Macro { .. })
-                    }) && link.depth_source.is_none_or(|depth| frozen.contains(&depth))
+                    }) && link
+                        .depth_source
+                        .is_none_or(|depth| frozen.contains(&depth))
                 })
             })
         {
