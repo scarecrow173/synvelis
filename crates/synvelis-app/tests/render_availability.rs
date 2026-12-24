@@ -448,18 +448,16 @@ fn unresolved_names(screen: &RefCell<MainScreenState>) -> Vec<String> {
         .children
         .iter()
         .find_map(|child| match child {
-            ComponentSpec::Table(table) if table.key.0 == "signal_flow.render.unresolved" => {
-                Some(
-                    table
-                        .rows
-                        .iter()
-                        .map(|row| match &row[1] {
-                            Some(CellValue::Text(name)) => name.clone(),
-                            _ => panic!("missing unresolved processor name"),
-                        })
-                        .collect(),
-                )
-            }
+            ComponentSpec::Table(table) if table.key.0 == "signal_flow.render.unresolved" => Some(
+                table
+                    .rows
+                    .iter()
+                    .map(|row| match &row[1] {
+                        Some(CellValue::Text(name)) => name.clone(),
+                        _ => panic!("missing unresolved processor name"),
+                    })
+                    .collect(),
+            ),
             _ => None,
         })
         .unwrap_or_default()
@@ -495,7 +493,10 @@ fn resolved_prefix_cannot_hide_later_missing_binding_or_last_good_diagnostic() {
     engine.run(1, PumpPolicy::Every(1)).unwrap();
     assert_eq!(engine.rt_status().active_generation, generation);
     app.ui_pump();
-    assert_eq!(unresolved_names(&screen), ["Missing after resolved prefix".to_owned()]);
+    assert_eq!(
+        unresolved_names(&screen),
+        ["Missing after resolved prefix".to_owned()]
+    );
     let readout = projection(&screen);
     assert!(readout.contains(&format!("Configured revision {}", configured.0)));
     assert!(readout.contains(&format!(
