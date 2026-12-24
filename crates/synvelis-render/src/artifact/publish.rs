@@ -30,8 +30,8 @@ use crate::artifact::manifest::{
     ARTIFACT_MANIFEST_VERSION, ArtifactManifest, ArtifactPort, ArtifactPortSpec,
     ArtifactProvenance, ArtifactReproducibility, ArtifactTrust, CodecDescriptor, DecodeReceipt,
     MAX_ARTIFACT_FRAMES, MAX_ARTIFACT_PORTS, RenderArtifactId, STAGE_CHUNK_BYTES,
-    VerificationReceipt, codec_class_consistent, frame_coverage_consistent, port_digest,
-    ports_tile_channels,
+    VerificationReceipt, codec_class_consistent, frame_coverage_consistent,
+    manifest_ports_consistent, port_digest,
 };
 use crate::artifact::store::{
     ArtifactReference, ArtifactStore, PublishCommit, StagingId, StoreError,
@@ -471,10 +471,10 @@ fn check_decoded(
             "decoded frame count contradicts declared coverage",
         ));
     }
-    if !ports_tile_channels(ports, decoded.channels) {
+    if !manifest_ports_consistent(ports, decoded.channels) {
         return Err(verify_fail(
             stage,
-            "output ports do not tile decoded channels",
+            "output ports do not form a canonical tiling of decoded channels",
         ));
     }
     if let Some(expect_fn) = expect_pcm
