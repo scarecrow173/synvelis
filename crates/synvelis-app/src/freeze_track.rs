@@ -195,7 +195,7 @@ fn sha_namespace(media: &RootedDir) -> Result<Option<RootedDir>, FreezeApplyErro
 }
 
 fn checked_publication(
-    receipt: synvelis_library::BlobPublishReceipt,
+    receipt: &synvelis_library::BlobPublishReceipt,
 ) -> Result<FreezePublication, FreezeApplyError> {
     match (receipt.durability, receipt.directory_sync) {
         (DurabilityEvidence::FileAndDirectorySynced, DirectorySync::Supported)
@@ -265,7 +265,7 @@ fn publish_snapshot(
                     &context,
                 )
                 .map_err(FreezeApplyError::Publication)?;
-            Some(checked_publication(receipt)?)
+            Some(checked_publication(&receipt)?)
         }
         result => {
             result?;
@@ -299,6 +299,10 @@ impl SynvelisApp {
     /// cancellation, changed bundle, failed publication or stale
     /// revision. No Project edit on refusal; a published but unadopted blob
     /// can remain for normal orphan collection.
+    ///
+    /// # Panics
+    /// Internal invariant only: if the session reports a successful commit
+    /// without executing the adoption operation that records both minted IDs.
     pub fn freeze_track(
         &mut self,
         track: TrackId,
