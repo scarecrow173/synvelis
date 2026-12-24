@@ -3952,6 +3952,7 @@ mod tests {
             PluginInstanceIdentity {
                 id: PluginInstanceId::new(stable_id),
                 plugin,
+                authored_state: None,
             },
         );
     }

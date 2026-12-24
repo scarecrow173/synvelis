@@ -251,6 +251,7 @@ fn identity(raw: u64, plugin: PluginRef) -> PluginInstanceIdentity {
     PluginInstanceIdentity {
         id: PluginInstanceId::new(raw),
         plugin,
+        authored_state: None,
     }
 }
 
