@@ -1192,6 +1192,32 @@ fn rcp_ex05_stale_selection_never_publishes() {
         &selection,
         mode_of(&intent),
     );
+    assert_stale_drive(stale_drive, &reconciler, first_generation, revision, rev2);
+    assert_eq!(engine.receipt().cloned(), initial_engine_receipt);
+
+    // Fresh selection at rev2 → publishes or proves equivalence.
+    // Neither headless operation is an RT activation observation.
+    let fresh_selection = select(&live_resolution, &intent);
+    assert_eq!(fresh_selection.verdict, SelectionVerdict::Exact);
+    let fresh_drive = drive(
+        &mut engine,
+        &mut reconciler,
+        &renamed,
+        rev2,
+        &live_resolution,
+        &fresh_selection,
+        mode_of(&intent),
+    );
+    assert_fresh_drive(fresh_drive, &reconciler, first_generation, rev2);
+}
+
+fn assert_stale_drive(
+    stale_drive: SelectionPlanDrive,
+    reconciler: &PlanReconciler,
+    first_generation: u64,
+    before: ProjectRevision,
+    after: ProjectRevision,
+) {
     let SelectionPlanDrive::Failed {
         fault,
         reconcile_receipt,
@@ -1209,7 +1235,6 @@ fn rcp_ex05_stale_selection_never_publishes() {
         }
     ));
 
-    assert_eq!(engine.receipt().cloned(), initial_engine_receipt);
     assert_eq!(reconcile_receipt.last_good_generation, None);
     assert_eq!(
         reconciler.delivery_gate(first_generation),
@@ -1219,22 +1244,16 @@ fn rcp_ex05_stale_selection_never_publishes() {
     );
     assert_eq!(
         reconciler.outcome().revision_mismatch,
-        Some((revision, rev2))
+        Some((before, after))
     );
+}
 
-    // Fresh selection at rev2 → publishes or proves equivalence.
-    // Neither headless operation is an RT activation observation.
-    let fresh_selection = select(&live_resolution, &intent);
-    assert_eq!(fresh_selection.verdict, SelectionVerdict::Exact);
-    let fresh_drive = drive(
-        &mut engine,
-        &mut reconciler,
-        &renamed,
-        rev2,
-        &live_resolution,
-        &fresh_selection,
-        mode_of(&intent),
-    );
+fn assert_fresh_drive(
+    fresh_drive: SelectionPlanDrive,
+    reconciler: &PlanReconciler,
+    first_generation: u64,
+    revision: ProjectRevision,
+) {
     match fresh_drive {
         SelectionPlanDrive::Published {
             reconcile_receipt, ..
@@ -1252,7 +1271,7 @@ fn rcp_ex05_stale_selection_never_publishes() {
         }
         // Equivalent is also acceptable here only if the engine saw
         // identical semantics — but revision moved so a fresh
-        // selection at rev2 still builds (revision is part of the
+        // selection at revision still builds (revision is part of the
         // key's semantic_eq-exempt field; equivalence requires the
         // *live published* revision to differ — it does, so
         // Equivalent is the honest NoRebuild outcome).
@@ -1269,7 +1288,7 @@ fn rcp_ex05_stale_selection_never_publishes() {
                     .context
                     .build_key
                     .project_revision,
-                rev2
+                revision
             );
         }
         SelectionPlanDrive::Failed { .. } => {
