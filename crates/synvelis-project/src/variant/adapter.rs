@@ -1286,6 +1286,31 @@ pub(crate) fn edit_scoped_project_op_with_removal(
     Operation::apply(op, candidate, ids)?;
     candidate.validate_references()?;
 
+    // Strip send teardown and gain-target release can cascade into
+    // modulation assignments excluded by the field mask. Check actual
+    // removed assignments against the pre-edit ownership oracle, not
+    // just scope-owned removals, before persisting the branch payload.
+    if matches!(scope, VariantScope::StripFields { .. }) {
+        for id in &before_ids.modulation_assignments {
+            if candidate.control.assignments.contains_key(id) {
+                continue;
+            }
+            let object = SemanticObjectRef {
+                project_id: candidate.project_id,
+                kind: ObjectKind::ModulationAssignment,
+                stable_id: id.to_tagged(),
+                lineage: None,
+            };
+            if !before_objects.contains(&object) {
+                return Err(VariantError::ScopeViolation {
+                    detail: format!(
+                        "edit removes modulation assignment {id} outside the declared strip mask"
+                    ),
+                });
+            }
+        }
+    }
+
     let after_objects = scope_objects(candidate, scope)?;
     let removed: BTreeSet<SemanticObjectRef> =
         before_objects.difference(&after_objects).cloned().collect();
