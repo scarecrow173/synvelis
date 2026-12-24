@@ -115,6 +115,10 @@ const STEPS: &[MigrationStep] = &[
         from: 24,
         migrate: migrate_v24_solo_policy,
     },
+    MigrationStep {
+        from: 25,
+        migrate: migrate_v25_preset_state,
+    },
 ];
 
 /// Runs the ordered ladder from `version` to [`SCHEMA_VERSION`].
@@ -123,6 +127,19 @@ const STEPS: &[MigrationStep] = &[
 /// [`Error::UnsupportedSchema`] when no step exists for `version`;
 /// any error a step's projection raises.
 pub(crate) fn migrate_to_current(version: u32, mut project: Project) -> Result<Project, Error> {
+    // Never accept a new state authority smuggled into a legacy envelope
+    // before any earlier migration can normalize or replace its owner.
+    if version < 26
+        && project
+            .plugin_instances
+            .preset_state_digests()
+            .next()
+            .is_some()
+    {
+        return Err(Error::Validation(
+            "authored preset state requires schema v26".into(),
+        ));
+    }
     let mut version = version;
     while version != SCHEMA_VERSION {
         let step = STEPS
@@ -657,5 +674,12 @@ fn migrate_v23_smf_clip_velocities(project: Project) -> Result<Project, Error> {
 #[allow(clippy::unnecessary_wraps)] // uniform migration registry signature
 fn migrate_v24_solo_policy(mut project: Project) -> Result<Project, Error> {
     project.routing.solo_policy = crate::routing::SoloRoutingPolicy::LegacyStripSet;
+    Ok(project)
+}
+
+// Old projects have no authored preset ref. The pre-ladder check rejects
+// a future field in their envelope; migration is otherwise byte-faithful.
+#[allow(clippy::unnecessary_wraps)] // uniform migration registry signature
+fn migrate_v25_preset_state(project: Project) -> Result<Project, Error> {
     Ok(project)
 }
