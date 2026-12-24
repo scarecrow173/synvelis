@@ -21,10 +21,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use ruviform_audio_core::AudioFormat;
 use ruviform_graph::{Direction, PortFormat, SignalDomain};
 use synvelis_player::rcp::{
-    AccessState, ArtifactEligibility, EdgeKind, EditClass, EditKind, ExecutionIntent,
-    ExecutionSelection, ExecutionSelector, PlanContext, PlanReconciler, PluginEnvironment,
-    PluginFormat, PluginIdentity, PluginStateDecl, PluginVerdict, ReproducibilityClass,
-    SelectionVerdict, StateRestoreSupport, classify_edit,
+    AccessState, ArtifactEligibility, DeliveryDecision, EdgeKind, EditClass, EditKind,
+    ExecutionIntent, ExecutionSelection, ExecutionSelector, PlanContext, PlanReconciler,
+    PluginEnvironment, PluginFormat, PluginIdentity, PluginStateDecl, PluginVerdict,
+    ReproducibilityClass, SelectionVerdict, StateRestoreSupport, classify_edit,
 };
 use synvelis_player::routing_engine::{RoutingDeps, RoutingEngine};
 use synvelis_player::routing_lower::{GainProcessor, engine_format};
@@ -1134,7 +1134,8 @@ fn rcp_ex05_stale_selection_never_publishes() {
     let selection = select(&resolution, &intent);
     assert_eq!(selection.verdict, SelectionVerdict::Exact);
 
-    // Publish a good plan first — last-good exists.
+    // Publish first, but do not run any RT callback: no last-good has
+    // been observed yet.
     let mut engine = engine_with_host(&project);
     let mut reconciler = PlanReconciler::new();
     let published = drive(
@@ -1146,7 +1147,18 @@ fn rcp_ex05_stale_selection_never_publishes() {
         &selection,
         mode_of(&intent),
     );
-    assert!(matches!(published, SelectionPlanDrive::Published { .. }));
+    let SelectionPlanDrive::Published {
+        plan,
+        reconcile_receipt,
+        ..
+    } = published
+    else {
+        panic!("expected initial publication");
+    };
+    let first_generation = plan.generation;
+    assert_eq!(reconcile_receipt.last_good_generation, None);
+    assert!(reconciler.last_good().is_none());
+    let initial_engine_receipt = engine.receipt().cloned();
 
     // Rename commits → revision moves, graph identical.
     apply(
@@ -1180,6 +1192,32 @@ fn rcp_ex05_stale_selection_never_publishes() {
         &selection,
         mode_of(&intent),
     );
+    assert_stale_drive(stale_drive, &reconciler, first_generation, revision, rev2);
+    assert_eq!(engine.receipt().cloned(), initial_engine_receipt);
+
+    // Fresh selection at rev2 → publishes or proves equivalence.
+    // Neither headless operation is an RT activation observation.
+    let fresh_selection = select(&live_resolution, &intent);
+    assert_eq!(fresh_selection.verdict, SelectionVerdict::Exact);
+    let fresh_drive = drive(
+        &mut engine,
+        &mut reconciler,
+        &renamed,
+        rev2,
+        &live_resolution,
+        &fresh_selection,
+        mode_of(&intent),
+    );
+    assert_fresh_drive(fresh_drive, &reconciler, first_generation, rev2);
+}
+
+fn assert_stale_drive(
+    stale_drive: SelectionPlanDrive,
+    reconciler: &PlanReconciler,
+    first_generation: u64,
+    before: ProjectRevision,
+    after: ProjectRevision,
+) {
     let SelectionPlanDrive::Failed {
         fault,
         reconcile_receipt,
@@ -1197,19 +1235,25 @@ fn rcp_ex05_stale_selection_never_publishes() {
         }
     ));
 
-    // Fresh selection at rev2 → publishes normally; last-good chain
-    // intact (active plan advances, previous becomes last-good).
-    let fresh_selection = select(&live_resolution, &intent);
-    assert_eq!(fresh_selection.verdict, SelectionVerdict::Exact);
-    let fresh_drive = drive(
-        &mut engine,
-        &mut reconciler,
-        &renamed,
-        rev2,
-        &live_resolution,
-        &fresh_selection,
-        mode_of(&intent),
+    assert_eq!(reconcile_receipt.last_good_generation, None);
+    assert_eq!(
+        reconciler.delivery_gate(first_generation),
+        DeliveryDecision::BlockStaleGeneration {
+            active_generation: Some(first_generation),
+        }
     );
+    assert_eq!(
+        reconciler.outcome().revision_mismatch,
+        Some((before, after))
+    );
+}
+
+fn assert_fresh_drive(
+    fresh_drive: SelectionPlanDrive,
+    reconciler: &PlanReconciler,
+    first_generation: u64,
+    revision: ProjectRevision,
+) {
     match fresh_drive {
         SelectionPlanDrive::Published {
             reconcile_receipt, ..
@@ -1218,19 +1262,35 @@ fn rcp_ex05_stale_selection_never_publishes() {
                 reconcile_receipt.state,
                 RoutingActivationState::Published { .. }
             ));
-            // The superseded plan is retained as last-good evidence.
-            assert!(
-                reconcile_receipt.last_good_generation.is_some()
-                    || reconciler.last_good().is_some()
+            assert_eq!(reconcile_receipt.last_good_generation, None);
+            assert!(reconciler.last_good().is_none());
+            assert_eq!(
+                reconciler.delivery_gate(reconciler.active().unwrap().generation),
+                DeliveryDecision::Allow
             );
         }
         // Equivalent is also acceptable here only if the engine saw
         // identical semantics — but revision moved so a fresh
-        // selection at rev2 still builds (revision is part of the
+        // selection at revision still builds (revision is part of the
         // key's semantic_eq-exempt field; equivalence requires the
         // *live published* revision to differ — it does, so
         // Equivalent is the honest NoRebuild outcome).
-        SelectionPlanDrive::Equivalent { .. } => {}
+        SelectionPlanDrive::Equivalent { .. } => {
+            assert!(reconciler.last_good().is_none());
+            assert_eq!(
+                reconciler.delivery_gate(first_generation),
+                DeliveryDecision::Allow
+            );
+            assert_eq!(
+                reconciler
+                    .active()
+                    .unwrap()
+                    .context
+                    .build_key
+                    .project_revision,
+                revision
+            );
+        }
         SelectionPlanDrive::Failed { .. } => {
             panic!("expected Published or Equivalent")
         }

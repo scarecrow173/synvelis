@@ -1360,6 +1360,7 @@ fn ex05_rapid_edits_never_activate_stale_plan() {
     let r = rec.publish(&p1, &snap_r1, &caps_all(), Ok(()));
     assert!(matches!(r.state, RoutingActivationState::Published { .. }));
     assert_eq!(rec.active().unwrap().generation, p1.generation);
+    rec.observe_active(p1.generation, snap_r1.clock_epoch);
 
     // R2 prepared, but publish attempt lands after R3 committed.
     let snap_r2 = live_snapshot(11);
@@ -1578,6 +1579,154 @@ fn ex05_active_requires_matching_generation_and_epoch() {
         rec2.active().unwrap().state,
         RoutingActivationState::Published { .. }
     ));
+}
+
+#[test]
+fn ex05_refused_publish_closes_stale_delivery_without_touching_retained_plan() {
+    let mut rec = PlanReconciler::new();
+    let caps = caps_all();
+    let first = live_snapshot(10);
+    let select = |snap| {
+        ExecutionSelector::select(
+            snap,
+            &ExecutionIntent::MainPlayback,
+            &caps,
+            &RenderCandidateIndex::default(),
+        )
+    };
+    let initial = rec.prepare(&select(&first).receipt);
+    rec.publish(&initial, &first, &caps, Ok(()));
+    rec.observe_active(initial.generation, first.clock_epoch);
+    assert_eq!(
+        rec.delivery_gate(initial.generation),
+        DeliveryDecision::Allow
+    );
+
+    let mut current = live_snapshot(11);
+    current.nodes.insert(RcpNodeId(9), builtin_node(9));
+    current.structure_digest = current.compute_structure_digest();
+    let stale = rec.prepare(&select(&first).receipt);
+    let blocked = rec.publish(&stale, &current, &caps, Ok(()));
+    assert_eq!(blocked.fault, Some(RoutingFault::StaleProjectSnapshot));
+    let check_retained = |rec: &PlanReconciler| {
+        // No separate reconcile() is called after either failure:
+        // publish already received the authoritative new snapshot.
+        assert_eq!(
+            rec.delivery_gate(initial.generation),
+            DeliveryDecision::BlockStaleGeneration {
+                active_generation: Some(initial.generation),
+            }
+        );
+        assert_eq!(
+            rec.outcome().revision_mismatch,
+            Some((ProjectRevision(10), ProjectRevision(11)))
+        );
+        assert!(
+            rec.outcome()
+                .mismatches
+                .contains(&synvelis_project::RoutingReconcileMismatch::RoutingFingerprint)
+        );
+        assert_eq!(rec.active().unwrap().context, initial.context);
+        assert_eq!(rec.last_good().unwrap().generation, initial.generation);
+    };
+    check_retained(&rec);
+    assert_eq!(blocked.last_good_generation, Some(initial.generation));
+
+    let replacement = rec.prepare(&select(&current).receipt);
+    for fault in [RoutingFault::PublishQueueFull, RoutingFault::RetireOverflow] {
+        let failed = rec.publish(&replacement, &current, &caps, Err(fault));
+        check_retained(&rec);
+        assert_eq!(failed.fault, Some(fault));
+        assert_eq!(failed.published_generation, None);
+    }
+    let receipt = rec.publish(&replacement, &current, &caps, Ok(()));
+    assert!(matches!(
+        receipt.state,
+        RoutingActivationState::Published { .. }
+    ));
+    assert_eq!(
+        rec.delivery_gate(replacement.generation),
+        DeliveryDecision::Allow
+    );
+    assert_eq!(rec.last_good().unwrap().generation, initial.generation);
+
+    // A late rejected preparation for an older revision must not
+    // poison the already-current replacement.
+    let stale_reply = rec.publish(&stale, &current, &caps, Ok(()));
+    assert_eq!(stale_reply.fault, Some(RoutingFault::StaleProjectSnapshot));
+    assert_eq!(
+        rec.delivery_gate(replacement.generation),
+        DeliveryDecision::Allow
+    );
+    assert_eq!(rec.outcome().mismatches, []);
+
+    // Equal revision and fingerprint do not authorize control delivery
+    // across a clock-epoch change, even without an explicit reconcile.
+    let mut shifted = current.clone();
+    shifted.clock_epoch = synvelis_project::RuntimeClockEpochRef(2);
+    let pending = rec.prepare(&select(&current).receipt);
+    let failed = rec.publish(&pending, &shifted, &caps, Ok(()));
+    assert_eq!(failed.fault, Some(RoutingFault::DeviceEpochChanged));
+    assert!(
+        rec.outcome()
+            .mismatches
+            .contains(&synvelis_project::RoutingReconcileMismatch::DeviceEpoch)
+    );
+    assert_eq!(
+        rec.delivery_gate(replacement.generation),
+        DeliveryDecision::BlockStaleGeneration {
+            active_generation: Some(replacement.generation),
+        }
+    );
+    assert_eq!(rec.last_good().unwrap().generation, initial.generation);
+}
+
+#[test]
+fn ex05_last_good_requires_observed_activation_and_survives_pending_publish() {
+    let mut rec = PlanReconciler::new();
+    let snap = live_snapshot(10);
+    let caps = caps_all();
+    let sel = ExecutionSelector::select(
+        &snap,
+        &ExecutionIntent::MainPlayback,
+        &caps,
+        &RenderCandidateIndex::default(),
+    );
+    let p1 = rec.prepare(&sel.receipt);
+    let p2 = rec.prepare(&sel.receipt);
+    let p3 = rec.prepare(&sel.receipt);
+    let p4 = rec.prepare(&sel.receipt);
+    rec.publish(&p1, &snap, &caps, Ok(()));
+    let p2_receipt = rec.publish(&p2, &snap, &caps, Ok(()));
+    assert_eq!(p2_receipt.last_good_generation, None);
+    assert!(
+        rec.last_good().is_none(),
+        "Published alone is not last-good"
+    );
+    rec.observe_active(p1.generation, snap.clock_epoch);
+    rec.observe_active(p2.generation, synvelis_project::RuntimeClockEpochRef(9));
+    assert!(rec.last_good().is_none());
+
+    rec.observe_active(p2.generation, snap.clock_epoch);
+    let observed = rec.last_good().unwrap();
+    assert_eq!(observed.generation, p2.generation);
+    assert!(matches!(
+        observed.state,
+        RoutingActivationState::Active { .. }
+    ));
+    let failure = rec.publish(&p3, &snap, &caps, Err(RoutingFault::PublishQueueFull));
+    assert_eq!(failure.last_good_generation, Some(p2.generation));
+
+    rec.publish(&p3, &snap, &caps, Ok(()));
+    assert!(matches!(
+        rec.active().unwrap().state,
+        RoutingActivationState::Published { .. }
+    ));
+    let failure = rec.publish(&p4, &snap, &caps, Err(RoutingFault::RetireOverflow));
+    assert_eq!(failure.last_good_generation, Some(p2.generation));
+    assert_eq!(rec.last_good().unwrap().generation, p2.generation);
+    rec.observe_active(p3.generation, snap.clock_epoch);
+    assert_eq!(rec.last_good().unwrap().generation, p3.generation);
 }
 
 #[test]
