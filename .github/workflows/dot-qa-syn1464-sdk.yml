@@ -1,0 +1,68 @@
+name: dot-qa-syn1464-sdk
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
+permissions:
+  contents: read
+jobs:
+  real-tail-limit:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    env:
+      MISE_ENV: ci
+      CARGO_INCREMENTAL: "0"
+      CARGO_BUILD_JOBS: "2"
+      RF_SHA: aafd83e6e52ae2ee0fe872c627e481c63e95471a
+    steps:
+      - name: Checkout exact product
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 425288b2ece0d574a0e674ea34247555122db68c
+          persist-credentials: false
+      - name: Verify product SHA
+        shell: bash
+        run: test "$(git rev-parse HEAD)" = 425288b2ece0d574a0e674ea34247555122db68c
+      - name: Setup pinned tools
+        uses: scarecrow173/actions/actions/setup-ci-toolchain@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          tools: rust sccache node
+          cache_save: "false"
+          mise_version: '2026.12.13'
+      - name: Verify public Ruviform dependency contract
+        uses: scarecrow173/actions/actions/ruviform-dep-access@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          verify_lockfile: 'true'
+      - name: Read-only compiler cache
+        uses: scarecrow173/actions/actions/compiler-cache@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          mode: read-only
+      - name: Linux prerequisites
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          sudo apt-get -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- update
+          sudo apt-get -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- install --yes --no-install-recommends libasound2-dev
+      - name: Verify RF lock and checkout
+        shell: bash
+        run: |
+          mise run check-ruviform-rev
+          node -e 'const fs=require("node:fs"), s=fs.readFileSync("Cargo.lock","utf8"), r=[...s.matchAll(/git\+https:\/\/github\.com\/scarecrow173\/ruviform\.git#([0-9a-f]{40})/g)].map(m=>m[1]); if(r.length!==45 || !r.every(h=>h===process.env.RF_SHA)) process.exit(1); console.log("RF:",r.length, r[0]);'
+          git clone --no-checkout --filter=blob:none https://github.com/scarecrow173/ruviform.git "$RUNNER_TEMP/rf"
+          git -C "$RUNNER_TEMP/rf" checkout --detach "$RF_SHA"
+          test "$(git -C "$RUNNER_TEMP/rf" rev-parse HEAD)" = "$RF_SHA"
+          test -z "$(git -C "$RUNNER_TEMP/rf" status --porcelain)"
+      - name: Exact existing plugin ABI and offline PCM counted lanes
+        shell: bash
+        run: mise run test-tim04-ci-counted
+      - name: Same-lock real tail ABI on Linux
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          mise run test-plugin-tail-current-lock "$RUNNER_TEMP/rf" 2>&1 | tee "$RUNNER_TEMP/tail.log"
+          grep -F 'test result: ok. 2 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/tail.log"
+          grep -F 'test result: ok. 7 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/tail.log"
