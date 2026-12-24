@@ -230,15 +230,16 @@ fn freeze_adopts_verified_media_and_rejects_missing_original_restoration_without
         .iter()
         .map(|plane| plane.iter().map(|sample| sample * 0.5).collect())
         .collect();
-    // Persist originals only: the derived artifact created later must be
-    // retained by reachable redo history, not by an accidental saved HEAD.
-    app.project_save().unwrap();
+    // The single initial HEAD predates this freeze. Avoid creating
+    // non-HEAD saved history (which deliberately blocks complete orphan GC).
+    // The derived artifact must be retained by reachable redo history.
     let expected = app.workspace().session().project().clone();
     let revision = app.workspace().session().revision();
 
     let job = ExportJob::new();
     let applied = app.freeze_track(track, ENGINE, &job).unwrap();
     assert_eq!(applied.revision.0, revision.0 + 1);
+    println!("freeze publication evidence: {:?}", applied.publication);
     assert!(applied.publication.is_some_and(|evidence| matches!(
         (evidence.durability, evidence.directory_sync),
         (
