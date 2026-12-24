@@ -21,7 +21,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use ruviform_audio_core::AudioFormat;
 use ruviform_graph::{Direction, PortFormat, SignalDomain};
 use synvelis_player::rcp::{
-    AccessState, ArtifactEligibility, EdgeKind, EditClass, EditKind, ExecutionIntent,
+    AccessState, ArtifactEligibility, DeliveryDecision, EdgeKind, EditClass, EditKind, ExecutionIntent,
     ExecutionSelection, ExecutionSelector, PlanContext, PlanReconciler, PluginEnvironment,
     PluginFormat, PluginIdentity, PluginStateDecl, PluginVerdict, ReproducibilityClass,
     SelectionVerdict, StateRestoreSupport, classify_edit,
@@ -1134,7 +1134,8 @@ fn rcp_ex05_stale_selection_never_publishes() {
     let selection = select(&resolution, &intent);
     assert_eq!(selection.verdict, SelectionVerdict::Exact);
 
-    // Publish a good plan first — last-good exists.
+    // Publish first, but do not run any RT callback: no last-good has
+    // been observed yet.
     let mut engine = engine_with_host(&project);
     let mut reconciler = PlanReconciler::new();
     let published = drive(
@@ -1146,7 +1147,13 @@ fn rcp_ex05_stale_selection_never_publishes() {
         &selection,
         mode_of(&intent),
     );
-    assert!(matches!(published, SelectionPlanDrive::Published { .. }));
+    let SelectionPlanDrive::Published { plan, reconcile_receipt, .. } = published else {
+        panic!("expected initial publication");
+    };
+    let first_generation = plan.generation;
+    assert_eq!(reconcile_receipt.last_good_generation, None);
+    assert!(reconciler.last_good().is_none());
+    let initial_engine_receipt = engine.receipt().cloned();
 
     // Rename commits → revision moves, graph identical.
     apply(
@@ -1197,8 +1204,18 @@ fn rcp_ex05_stale_selection_never_publishes() {
         }
     ));
 
-    // Fresh selection at rev2 → publishes normally; last-good chain
-    // intact (active plan advances, previous becomes last-good).
+    assert_eq!(engine.receipt().cloned(), initial_engine_receipt);
+    assert_eq!(reconcile_receipt.last_good_generation, None);
+    assert_eq!(
+        reconciler.delivery_gate(first_generation),
+        DeliveryDecision::BlockStaleGeneration {
+            active_generation: Some(first_generation),
+        }
+    );
+    assert_eq!(reconciler.outcome().revision_mismatch, Some((revision, rev2)));
+
+    // Fresh selection at rev2 → publishes or proves equivalence.
+    // Neither headless operation is an RT activation observation.
     let fresh_selection = select(&live_resolution, &intent);
     assert_eq!(fresh_selection.verdict, SelectionVerdict::Exact);
     let fresh_drive = drive(
@@ -1218,10 +1235,11 @@ fn rcp_ex05_stale_selection_never_publishes() {
                 reconcile_receipt.state,
                 RoutingActivationState::Published { .. }
             ));
-            // The superseded plan is retained as last-good evidence.
-            assert!(
-                reconcile_receipt.last_good_generation.is_some()
-                    || reconciler.last_good().is_some()
+            assert_eq!(reconcile_receipt.last_good_generation, None);
+            assert!(reconciler.last_good().is_none());
+            assert_eq!(
+                reconciler.delivery_gate(reconciler.active().unwrap().generation),
+                DeliveryDecision::Allow
             );
         }
         // Equivalent is also acceptable here only if the engine saw
@@ -1230,7 +1248,11 @@ fn rcp_ex05_stale_selection_never_publishes() {
         // key's semantic_eq-exempt field; equivalence requires the
         // *live published* revision to differ — it does, so
         // Equivalent is the honest NoRebuild outcome).
-        SelectionPlanDrive::Equivalent { .. } => {}
+        SelectionPlanDrive::Equivalent { .. } => {
+            assert!(reconciler.last_good().is_none());
+            assert_eq!(reconciler.delivery_gate(first_generation), DeliveryDecision::Allow);
+            assert_eq!(reconciler.active().unwrap().context.build_key.project_revision, rev2);
+        }
         SelectionPlanDrive::Failed { .. } => {
             panic!("expected Published or Equivalent")
         }
