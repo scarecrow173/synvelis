@@ -1932,7 +1932,12 @@ impl RoutingControlDispatch {
                     Ok(_) => report.failed += 1,
                     Err(error) => {
                         report.errors.push((endpoint.processor, error));
-                        if matches!(error, HostError::InvalidHandle | HostError::Failed) {
+                        if matches!(
+                            error,
+                            HostError::InvalidHandle
+                                | HostError::Failed
+                                | HostError::CommandTimeout
+                        ) {
                             report.unavailable += 1;
                             node.dispatch.mark_reporting_unavailable();
                         } else {
@@ -2028,7 +2033,12 @@ impl RoutingControlDispatch {
                     Ok(_) => report.failed += 1,
                     Err(error) => {
                         report.errors.push((endpoint.processor, error));
-                        if matches!(error, HostError::InvalidHandle | HostError::Failed) {
+                        if matches!(
+                            error,
+                            HostError::InvalidHandle
+                                | HostError::Failed
+                                | HostError::CommandTimeout
+                        ) {
                             report.unavailable += 1;
                         } else {
                             report.failed += 1;
