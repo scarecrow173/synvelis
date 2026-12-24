@@ -272,6 +272,19 @@ impl ProjectController {
             .chain(self.redo.iter().map(|entry| &entry.project))
     }
 
+    /// Opaque preset state CAS roots in the current live and all reachable
+    /// in-memory undo/redo Project images. Saved snapshot/branch roots still
+    /// have to be included by a future store GC; this method deletes nothing.
+    #[must_use]
+    pub fn retained_preset_state_digests(
+        &self,
+    ) -> std::collections::BTreeSet<crate::ContentDigest> {
+        std::iter::once(self.live())
+            .chain(self.history_states())
+            .flat_map(|project| project.plugin_instances.preset_state_digests())
+            .collect()
+    }
+
     /// The ID-generator watermark a save *would* stamp right now.
     ///
     /// Read-only counterpart of the `id_watermark` assignment inside

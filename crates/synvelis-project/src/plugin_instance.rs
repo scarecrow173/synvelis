@@ -31,6 +31,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     error::Error,
     id::ProcessorId,
+    preset_state::PluginPresetStateRef,
     project::Project,
     routing::{PluginRef, Processor, ProcessorBinding},
 };
@@ -66,6 +67,9 @@ pub struct PluginInstanceIdentity {
     pub id: PluginInstanceId,
     /// The authored plugin identity this id is pinned to.
     pub plugin: PluginRef,
+    /// Optional authored opaque state (v26); absent in legacy projects.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub authored_state: Option<PluginPresetStateRef>,
 }
 
 /// The persisted plugin-instance identity store — schema v13's
@@ -119,6 +123,7 @@ impl PluginInstanceIdentities {
             PluginInstanceIdentity {
                 id,
                 plugin: plugin.clone(),
+                authored_state: None,
             },
         );
         Ok(id)
@@ -187,6 +192,16 @@ impl PluginInstanceIdentities {
         Some(entry.id)
     }
 
+    /// Opaque CAS addresses owned by this Project image.
+    pub fn preset_state_digests(&self) -> impl Iterator<Item = crate::ContentDigest> + '_ {
+        self.instances.values().filter_map(|owner| {
+            owner
+                .authored_state
+                .as_ref()
+                .map(PluginPresetStateRef::digest)
+        })
+    }
+
     /// The load/apply oracle: the store must be a total, consistent
     /// projection of `project.routing.processors`.
     ///
@@ -226,6 +241,9 @@ impl PluginInstanceIdentities {
                 .ok_or_else(|| {
                     Error::NotFound(format!("processor {processor_id} (plugin instance)"))
                 })?;
+            if let Some(state) = &entry.authored_state {
+                state.validate_owner(*processor_id, entry)?;
+            }
             match &processor.binding {
                 ProcessorBinding::Resolved(plugin) => {
                     if entry.plugin != *plugin {

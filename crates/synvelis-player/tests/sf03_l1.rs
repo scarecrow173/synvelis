@@ -1214,3 +1214,65 @@ fn split_loop_callback_is_allocation_free_and_does_not_need_a_worker() {
         );
     }
 }
+
+#[test]
+fn authored_preset_state_cannot_fall_through_to_default_processor() {
+    use synvelis_project::preset_state::{
+        PluginPresetStateRef, Vst3PresetStateLayout, Vst3PresetStateTarget,
+    };
+    let mut c = controller();
+    let (track, _) = add_track_strip(&mut c);
+    let binding = synvelis_project::PluginRef {
+        descriptor: "fixture-state".into(),
+        version: "1".into(),
+        capability_revision: 1,
+    };
+    let strip = strip_of_track(c.live(), track);
+    apply(
+        &mut c,
+        ProjectOp::InsertProcessor {
+            strip_id: strip,
+            index: 0,
+            name: "fx".into(),
+            binding: synvelis_project::ProcessorBinding::Resolved(binding.clone()),
+            sidechain_input: false,
+        },
+    );
+    let (&processor, owner) = c.live().plugin_instances.instances.iter().next().unwrap();
+    let mut store = synvelis_project::plugin_state::InMemoryPluginStateStore::new();
+    let state = PluginPresetStateRef::stage(
+        &mut store,
+        Vst3PresetStateTarget {
+            processor,
+            instance: owner.id,
+            plugin: binding,
+            artifact_digest: synvelis_project::ContentDigest::sha256(b"real artifact pin"),
+            class_id: [1; 16],
+            layout: Vst3PresetStateLayout::Single,
+        },
+        b"opaque state",
+    )
+    .unwrap();
+    let mut candidate = c.live().clone();
+    candidate
+        .plugin_instances
+        .instances
+        .get_mut(&processor)
+        .unwrap()
+        .authored_state = Some(state);
+    let revision = c.live_revision();
+    let lower = |project: &Project| {
+        lower_semantic(
+            project,
+            &|_| Some(canonical_format()),
+            &engine(),
+            &build_key(project, revision),
+            1,
+            &test_budget(),
+        )
+    };
+    assert!(lower(c.live()).is_ok());
+    assert!(matches!(lower(&candidate),
+        Err(synvelis_player::routing_lower::SemanticLowerError::PresetStateNotConnected { processor: actual })
+        if actual == processor));
+}

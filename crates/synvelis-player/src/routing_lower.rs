@@ -78,6 +78,12 @@ pub enum SemanticLowerError {
         /// What could not be resolved.
         detail: String,
     },
+    /// Authored opaque preset state cannot yet be restored by the
+    /// prepared graph connection path. Never lower its default state.
+    PresetStateNotConnected {
+        /// Processor whose state needs verified pre-start adoption.
+        processor: ProcessorId,
+    },
     /// The project has no master bus/strip to terminate at.
     MasterMissing,
     /// A send references a gain target absent from the control model.
@@ -109,6 +115,7 @@ impl SemanticLowerError {
                 RoutingFault::UnsupportedFormatOrTimeMap
             }
             Self::PortUnresolved { .. } => RoutingFault::PortUnresolved,
+            Self::PresetStateNotConnected { .. } => RoutingFault::PluginUnavailable,
             Self::MissingStrip { .. } | Self::MasterMissing | Self::DanglingGainTarget { .. } => {
                 RoutingFault::InvalidRouting
             }
@@ -1010,6 +1017,17 @@ impl<'a> Lower<'a> {
         &mut self,
         processor: &Processor,
     ) -> Result<(NodeId, Vec<PortId>), SemanticLowerError> {
+        if self
+            .project
+            .plugin_instances
+            .instances
+            .get(&processor.id)
+            .is_some_and(|owner| owner.authored_state.is_some())
+        {
+            return Err(SemanticLowerError::PresetStateNotConnected {
+                processor: processor.id,
+            });
+        }
         let mut defs = Vec::with_capacity(processor.port_ids.len());
         for port_id in &processor.port_ids {
             let port = self

@@ -812,6 +812,20 @@ fn write_plugin_instance(
     let processor =
         ProcessorId::from_tagged(&object.stable_id).map_err(|e| Error::InvalidId(e.to_string()))?;
     let identity: PluginInstanceIdentity = from_value(payload, "plugin instance identity")?;
+    let prior_state = project
+        .plugin_instances
+        .instances
+        .get(&processor)
+        .and_then(|owner| owner.authored_state.as_ref());
+    if prior_state != identity.authored_state.as_ref() {
+        // Semantic diff sees the authored state ref, but an ordinary VCS
+        // entity write has neither verified blob transfer nor a prepared
+        // execution adoption receipt. Refuse the whole candidate rather
+        // than loading default state or committing an unavailable pointer.
+        return Err(Error::Validation(
+            "preset state transfer requires transactional state adoption".into(),
+        ));
+    }
     project
         .plugin_instances
         .instances
