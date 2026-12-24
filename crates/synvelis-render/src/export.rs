@@ -875,16 +875,25 @@ fn dispatch(
                     };
                     ports.push(port.clone());
                 }
+                let state = snapshot
+                    .project
+                    .plugin_instances
+                    .instances
+                    .get(processor)
+                    .and_then(|owner| owner.authored_state.as_ref());
                 let attested = host
-                    .connect_with_offline_attestation(ProcessorConnectRequest {
-                        processor: semantic.clone(),
-                        ports,
-                        mode: BuildMode::Offline,
-                        generation: OFFLINE_GENERATION,
-                        node: *node,
-                        port_format: graph_format,
-                        max_frames: block,
-                    })
+                    .connect_with_offline_attestation_and_preset_state(
+                        ProcessorConnectRequest {
+                            processor: semantic.clone(),
+                            ports,
+                            mode: BuildMode::Offline,
+                            generation: OFFLINE_GENERATION,
+                            node: *node,
+                            port_format: graph_format,
+                            max_frames: block,
+                        },
+                        state,
+                    )
                     .map_err(|e| {
                         failed(
                             ExportStage::Preflight,
