@@ -12,8 +12,9 @@ use ruviform_ui::{
 use ruviform_ui_gpui::GpuiGuiTest;
 use serde_json::json;
 use synvelis_app::{
-    MountSpec, NativeShell, PendingMount, SynvelisApp, main_view_id, main_view_targets,
-    mount_main_view, mount_secondary_view, secondary_view_id, secondary_view_targets,
+    MainScreenState, MountSpec, NativeShell, PendingMount, SynvelisApp, main_view_id,
+    main_view_targets, mount_main_view, mount_secondary_view, secondary_view_id,
+    secondary_view_targets,
 };
 
 struct Product {
@@ -61,8 +62,15 @@ fn has(gui: &GpuiGuiTest, window: WindowId, key: &str) -> bool {
         .any(|item| item.key.0 == key)
 }
 
-#[test]
-fn mounted_dock_saga_moves_the_actual_deck_projection_not_a_fixture() {
+struct DockHarness {
+    gui: GpuiGuiTest,
+    product: Rc<RefCell<Product>>,
+    main: WindowId,
+    source: WindowId,
+    state: Rc<RefCell<MainScreenState>>,
+}
+
+fn mounted_dock() -> DockHarness {
     let app = SynvelisApp::new(BackendReport::available("gpui", "mounted-test".into()));
     let state = app.main_screen_cell();
     let vcs = app.vcs_screen_cell();
@@ -101,26 +109,28 @@ fn mounted_dock_saga_moves_the_actual_deck_projection_not_a_fixture() {
     settle(&mut gui, &product);
     assert!(has(&gui, source, "transport2.play"));
     assert_eq!(product.borrow().shell.view_window("view-2"), Some(source));
-    product.borrow_mut().event(
-        DriverEvent::Windowed {
-            window: source,
-            event: WindowLifecycle::Action(Intent::new(
-                "dock-new",
-                "syn.window.dock_prepare_new_window",
-                json!({"view_id":"view-2","title":"Docked deck"}),
-            )),
-        },
-        gui.observer_mut().driver_mut(),
-    );
-    settle(&mut gui, &product);
-    settle(&mut gui, &product);
+    DockHarness {
+        gui,
+        product,
+        main,
+        source,
+        state,
+    }
+}
+
+fn assert_deck_moved(
+    gui: &GpuiGuiTest,
+    product: &Rc<RefCell<Product>>,
+    main: WindowId,
+    source: WindowId,
+) -> WindowId {
     let destination = product.borrow().shell.view_window("view-2").unwrap();
     assert_ne!(destination, source);
     assert_ne!(destination, main);
-    assert!(has(&gui, destination, "transport2.play"));
-    assert!(has(&gui, destination, "transport2.stop"));
-    assert!(!has(&gui, source, "transport2.play"));
-    assert!(has(&gui, source, "workspace.vacated"));
+    assert!(has(gui, destination, "transport2.play"));
+    assert!(has(gui, destination, "transport2.stop"));
+    assert!(!has(gui, source, "transport2.play"));
+    assert!(has(gui, source, "workspace.vacated"));
     let mounts = product.borrow().mounts.clone();
     assert_eq!(
         mounts
@@ -137,6 +147,33 @@ fn mounted_dock_saga_moves_the_actual_deck_projection_not_a_fixture() {
             .any(|m| m.window == destination && m.attached)
     );
     assert!(!mounts.borrow().iter().any(|m| m.window == source));
+    destination
+}
+
+#[test]
+fn mounted_dock_saga_moves_the_actual_deck_projection_not_a_fixture() {
+    let DockHarness {
+        mut gui,
+        product,
+        main,
+        source,
+        state,
+    } = mounted_dock();
+    product.borrow_mut().event(
+        DriverEvent::Windowed {
+            window: source,
+            event: WindowLifecycle::Action(Intent::new(
+                "dock-new",
+                "syn.window.dock_prepare_new_window",
+                json!({"view_id":"view-2","title":"Docked deck"}),
+            )),
+        },
+        gui.observer_mut().driver_mut(),
+    );
+    settle(&mut gui, &product);
+    settle(&mut gui, &product);
+    let destination = assert_deck_moved(&gui, &product, main, source);
+    let mounts = product.borrow().mounts.clone();
     // A later state refresh must follow the catalog's new owner, not
     // restore the old projection into the vacated source window.
     for mount in mounts.borrow().iter().filter(|m| m.attached) {
@@ -150,4 +187,93 @@ fn mounted_dock_saga_moves_the_actual_deck_projection_not_a_fixture() {
     settle(&mut gui, &product);
     assert!(has(&gui, destination, "transport2.play"));
     assert!(!has(&gui, source, "transport2.play"));
+}
+
+fn forged_detach(view: Option<&str>, action: &str, control: &str) -> Intent {
+    Intent::new(
+        "bad-detach",
+        "rvf.ui.command.v1",
+        json!({
+            "command_id":"bad-detach",
+            "expect_receipt":true,
+            "intent":{
+                "kind":"action",
+                "target":"synvelis.window.dock",
+                "control_id":control,
+                "sequence":1,
+                "origin_view":view,
+                "action":action,
+            }
+        }),
+    )
+}
+
+#[test]
+fn mounted_detach_button_uses_live_typed_origin_and_same_saga() {
+    let DockHarness {
+        mut gui,
+        product,
+        main,
+        source,
+        ..
+    } = mounted_dock();
+    // Only the mounted Secondary view offers this product action.
+    let before = gui.observer().driver().windows();
+    assert!(has(&gui, source, "screen2.dock.detach"));
+    assert!(!has(&gui, main, "screen2.dock.detach"));
+    for (window, command) in [
+        (
+            main,
+            forged_detach(Some("view-1"), "detach", "screen2.dock.detach"),
+        ),
+        (
+            main,
+            forged_detach(Some("view-2"), "detach", "screen2.dock.detach"),
+        ),
+        (source, forged_detach(None, "detach", "screen2.dock.detach")),
+        (
+            source,
+            forged_detach(Some("view-2"), "unknown", "screen2.dock.detach"),
+        ),
+        (source, forged_detach(Some("view-2"), "detach", "wrong")),
+    ] {
+        product.borrow_mut().event(
+            DriverEvent::Windowed {
+                window,
+                event: WindowLifecycle::Action(command),
+            },
+            gui.observer_mut().driver_mut(),
+        );
+        settle(&mut gui, &product);
+        assert_eq!(gui.observer().driver().windows(), before);
+        assert_eq!(product.borrow().shell.view_window("view-2"), Some(source));
+    }
+    // Invoke the drawn component via the production binding, not a
+    // fixture which directly issues the lower-level dock op.
+    gui.observer()
+        .invoke(source, &"screen2.dock.detach".into())
+        .unwrap();
+    settle(&mut gui, &product);
+    settle(&mut gui, &product);
+    let destination = assert_deck_moved(&gui, &product, main, source);
+    assert!(has(&gui, destination, "screen2.dock.detach"));
+    assert!(!has(&gui, source, "screen2.dock.detach"));
+    let after = gui.observer().driver().windows();
+    product.borrow_mut().event(
+        DriverEvent::Windowed {
+            window: source,
+            event: WindowLifecycle::Action(forged_detach(
+                Some("view-2"),
+                "detach",
+                "screen2.dock.detach",
+            )),
+        },
+        gui.observer_mut().driver_mut(),
+    );
+    settle(&mut gui, &product);
+    assert_eq!(gui.observer().driver().windows(), after);
+    assert_eq!(
+        product.borrow().shell.view_window("view-2"),
+        Some(destination)
+    );
 }

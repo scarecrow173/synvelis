@@ -3,13 +3,14 @@
 //! but its old deck projection must be gone after the move.
 
 use std::fs;
+use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use ruviform_ui_test::golden::RgbaImage;
-use ruviform_ui_test::{ShutdownMode, TestDriver};
+use ruviform_ui_test::{Direction, ShutdownMode, TestDriver};
 use serde_json::{Value, json};
 
 #[path = "../common/native_x11.rs"]
@@ -82,6 +83,76 @@ fn capture(window: &str) -> Option<RgbaImage> {
     RgbaImage::from_png(&output.stdout).ok()
 }
 
+/// Resolve the actually painted button through independent OCR of the
+/// X11 client. No semantic element bounds or fixed guessed coordinates
+/// substitute for the rendered control; magnification is undone before
+/// sending a real XTEST mouse action.
+fn detach_center(window: &str) -> Option<(u32, u32)> {
+    const SCALE: u32 = 3;
+    let input = Command::new("import")
+        .args([
+            "-window",
+            window,
+            "-resize",
+            "300%",
+            "-colorspace",
+            "gray",
+            "png:-",
+        ])
+        .output()
+        .expect("ImageMagick required by actual X11 pixel lane");
+    if !input.status.success() {
+        return None;
+    }
+    let mut process = Command::new("tesseract")
+        .args(["stdin", "stdout", "--psm", "11", "tsv"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("Tesseract required to resolve actual rendered button");
+    process.stdin.take()?.write_all(&input.stdout).ok()?;
+    let output = process.wait_with_output().ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&output.stdout);
+    let hits: Vec<_> = text
+        .lines()
+        .filter_map(|line| {
+            let columns: Vec<_> = line.split('\t').collect();
+            if columns.len() != 12
+                || columns[0] != "5"
+                || !columns[11].eq_ignore_ascii_case("Detach")
+                || columns[10].parse::<f32>().ok()? < 40.0
+            {
+                return None;
+            }
+            let x = columns[6].parse::<u32>().ok()?;
+            let y = columns[7].parse::<u32>().ok()?;
+            let width = columns[8].parse::<u32>().ok()?;
+            let height = columns[9].parse::<u32>().ok()?;
+            Some(((x + width / 2) / SCALE, (y + height / 2) / SCALE))
+        })
+        .collect();
+    (hits.len() == 1).then(|| hits[0])
+}
+
+#[derive(Clone, Copy)]
+enum DockTrigger {
+    Ipc,
+    Pointer,
+}
+
+impl DockTrigger {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Ipc => "ipc",
+            Self::Pointer => "pointer",
+        }
+    }
+}
+
 /// Count visibly different RGB pixels; ignore alpha and tiny rounding
 /// differences. The same-screen pre-move capture is the reference.
 fn changed(a: &RgbaImage, b: &RgbaImage) -> Option<usize> {
@@ -97,13 +168,12 @@ fn changed(a: &RgbaImage, b: &RgbaImage) -> Option<usize> {
     )
 }
 
-#[test]
-#[ignore = "requires real X11, xvfb 3000x1800, xwininfo/xdotool/import, and uitest"]
-fn native_dock_new_window_transfers_rendered_deck() {
-    let root = RunDir(
-        synvelis_test_support::test_tmp_dir()
-            .join(format!("dock-native-mounted-{}", std::process::id())),
-    );
+fn exercise_native_dock(trigger: DockTrigger) {
+    let root = RunDir(synvelis_test_support::test_tmp_dir().join(format!(
+        "dock-native-mounted-{}-{}",
+        std::process::id(),
+        trigger.label()
+    )));
     let _ = fs::remove_dir_all(&root.0);
     let logs = root.0.join("logs");
     fs::create_dir_all(&logs).unwrap();
@@ -146,14 +216,34 @@ fn native_dock_new_window_transfers_rendered_deck() {
             .collect();
         (colors.len() > 32).then_some(image)
     });
-    let body = json!({
-        "v":1,"kind":"intent","id":"dock-new","op":"syn.window.dock_prepare_new_window",
-        "params":{"view_id":"view-2","title":"Mounted Dock Demo"}
-    })
-    .to_string();
-    driver
-        .prepare_fixture("ipc_emit", None, json!({"window":source,"body":body}))
-        .unwrap();
+    let cursor = driver.observe_receipts(0, 1024).unwrap().next_since;
+    match trigger {
+        DockTrigger::Ipc => {
+            let body = json!({
+                "v":1,"kind":"intent","id":"dock-new","op":"syn.window.dock_prepare_new_window",
+                "params":{"view_id":"view-2","title":"Mounted Dock Demo"}
+            })
+            .to_string();
+            driver
+                .prepare_fixture("ipc_emit", None, json!({"window":source,"body":body}))
+                .unwrap();
+        }
+        DockTrigger::Pointer => {
+            let (x, y) = wait_for("rendered Detach button OCR", || detach_center(&source_x));
+            assert!(x < before.width() && y < before.height());
+            eprintln!("actual X11 Detach control at client ({x},{y})");
+            xdo(&["windowraise", &source_x]);
+            xdo(&[
+                "mousemove",
+                "--window",
+                &source_x,
+                &x.to_string(),
+                &y.to_string(),
+                "click",
+                "1",
+            ]);
+        }
+    }
     let destination = wait_for("real new-window saga committed", || {
         log_window(&logs, "dock move committed")
     });
@@ -193,6 +283,37 @@ fn native_dock_new_window_transfers_rendered_deck() {
     eprintln!(
         "native dock actual X11 ids {source_x} -> {destination_x}; pixel changes: source {source_delta}, destination {destination_delta}"
     );
+    if matches!(trigger, DockTrigger::Pointer) {
+        // The bounded journal contains direction/window/kind, not
+        // message payloads. Check one real inbound control message
+        // and outward delivery to the source separately from paint.
+        let page = driver.observe_receipts(cursor, 1024).unwrap();
+        assert!(!page.truncated);
+        assert_eq!(
+            page.entries
+                .iter()
+                .filter(|r| r.direction == Direction::In
+                    && r.window == Some(source)
+                    && r.kind == "message")
+                .count(),
+            1
+        );
+        assert!(page.entries.iter().any(|r| r.direction == Direction::Out
+            && r.window == Some(source)
+            && r.kind == "post_event"));
+    }
     driver.shutdown(ShutdownMode::Graceful).unwrap();
     assert!(driver.wait_exit(Duration::from_secs(15)).unwrap().success());
+}
+
+#[test]
+#[ignore = "requires real X11, xvfb 3000x1800, xwininfo/xdotool/import, and uitest"]
+fn native_dock_new_window_transfers_rendered_deck() {
+    exercise_native_dock(DockTrigger::Ipc);
+}
+
+#[test]
+#[ignore = "requires real X11, xvfb 3000x1800, xwininfo/xdotool/import/tesseract, and uitest"]
+fn native_detach_pointer_activates_rendered_button() {
+    exercise_native_dock(DockTrigger::Pointer);
 }
