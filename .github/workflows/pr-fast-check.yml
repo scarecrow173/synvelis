@@ -122,10 +122,10 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: 571692024d2c4302cdf0275f9b45becc33f19b47
+          ref: 2811244d02e5342b1cce189c05bcb2c4b46815b1
           persist-credentials: false
       - name: Verify immutable product SHA
-        run: test "$(git rev-parse HEAD)" = 571692024d2c4302cdf0275f9b45becc33f19b47
+        run: test "$(git rev-parse HEAD)" = 2811244d02e5342b1cce189c05bcb2c4b46815b1
       - uses: scarecrow173/actions/actions/setup-ci-toolchain@d6d1f54d19dac43678409b2626738dc922953ee1
         with:
           tools: rust node sccache
@@ -137,15 +137,19 @@ jobs:
       - uses: scarecrow173/actions/actions/setup-gpui-linux-deps@d6d1f54d19dac43678409b2626738dc922953ee1
         with:
           profile: headless
-      - run: sudo apt-get install --yes --no-install-recommends libasound2-dev dbus-x11 xvfb xauth xdotool x11-utils
+      - run: sudo apt-get install --yes --no-install-recommends libasound2-dev dbus-x11 xvfb xauth xdotool x11-utils imagemagick
       - uses: scarecrow173/actions/actions/compiler-cache@d6d1f54d19dac43678409b2626738dc922953ee1
         with:
           namespace: synvelis-v1-Linux
           mode: read-only
       - name: Build actual product and both test harnesses
-        run: cargo test --locked -p synvelis-app --features gpui-test,uitest --test library_native_mount --test vcs_backend_wiring --no-run
+        run: cargo test --locked -p synvelis-app --features gpui-test,uitest --test library_native_mount --test vcs_backend_wiring --test dock_ops --no-run
       - name: Gated project import lifetime and single receipt
-        run: cargo test --locked -p synvelis-app --features gpui-test,uitest --test library_native_mount project_import_survives_origin_window_close_with_one_receipt_and_job -- --exact --nocapture
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --locked -p synvelis-app --features gpui-test,uitest --test library_native_mount project_import_survives_origin_window_close_with_one_receipt_and_job -- --exact --nocapture | tee "$RUNNER_TEMP/syn89-receipt.log"
+          grep -F '1 passed; 0 failed; 0 ignored' "$RUNNER_TEMP/syn89-receipt.log"
       - name: GPUI button invocation and simultaneous native X11 Git windows
         shell: bash
         run: |
@@ -158,4 +162,12 @@ jobs:
           grep -F '1 passed; 0 failed; 0 ignored' "$RUNNER_TEMP/syn89-headless.log"
           dbus-run-session -- xvfb-run -a -s '-screen 0 3000x1800x24' timeout 240 cargo test --locked -p synvelis-app --features gpui-test,uitest --test vcs_backend_wiring git_asset_library::native_git_process::native_two_library_windows_keep_distinct_pins_and_one_project -- --exact --ignored --nocapture | tee "$RUNNER_TEMP/syn89-real.log"
           grep -F '1 passed; 0 failed; 0 ignored' "$RUNNER_TEMP/syn89-real.log"
+          dbus-run-session -- xvfb-run -a -s '-screen 0 3000x1800x24' timeout 240 cargo test --locked -p synvelis-app --features gpui-test,uitest --test dock_ops mounted::mounted_dock_saga_moves_the_actual_deck_projection_not_a_fixture -- --exact --nocapture | tee "$RUNNER_TEMP/syn1427-gpui.log"
+          grep -F '1 passed; 0 failed; 0 ignored' "$RUNNER_TEMP/syn1427-gpui.log"
+          dbus-run-session -- xvfb-run -a -s '-screen 0 3000x1800x24' timeout 240 cargo test --locked -p synvelis-app --features gpui-test,uitest --test dock_ops real_mounted::native_dock_new_window_transfers_rendered_deck -- --exact --ignored --nocapture | tee "$RUNNER_TEMP/syn1427-real.log"
+          grep -F '1 passed; 0 failed; 0 ignored' "$RUNNER_TEMP/syn1427-real.log"
+          dbus-run-session -- xvfb-run -a -s '-screen 0 1440x900x24' timeout 240 cargo test --locked -p synvelis-app --features gpui-test,uitest --test library_native_mount connections::mounted_saved_connection_editor_isolates_views_and_only_publishes_explicit_saves -- --exact --nocapture | tee "$RUNNER_TEMP/syn1417-gpui.log"
+          grep -F '1 passed; 0 failed; 0 ignored' "$RUNNER_TEMP/syn1417-gpui.log"
+          dbus-run-session -- xvfb-run -a -s '-screen 0 1440x900x24' timeout 240 cargo test --locked -p synvelis-app --features gpui-test,uitest --test vcs_backend_wiring git_asset_library::native_b3_connections::native_saved_connection_editor_starts_empty_saves_and_reopens_git_default -- --exact --ignored --nocapture | tee "$RUNNER_TEMP/syn1417-real.log"
+          grep -F '1 passed; 0 failed; 0 ignored' "$RUNNER_TEMP/syn1417-real.log"
           git diff --exit-code -- Cargo.lock
