@@ -1,0 +1,74 @@
+name: dot-qa-syn123-mixed-layout
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize]
+permissions:
+  contents: read
+concurrency:
+  group: syn123-layout-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  qualify:
+    if: ${{ github.event.pull_request.draft && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'dot-qa/syn123-mixed-layout' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      MISE_ENV: ci
+      CARGO_INCREMENTAL: "0"
+      CARGO_BUILD_JOBS: "2"
+      PRODUCT_SHA: 64267e488c01a24a475a36286532f63378313a41
+      EXPECT_RED: "1"
+    steps:
+      - name: Checkout exact product or regression baseline
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ env.PRODUCT_SHA }}
+          persist-credentials: false
+      - shell: bash
+        run: test "$(git rev-parse HEAD)" = "$PRODUCT_SHA"
+      - name: Setup pinned tools
+        uses: scarecrow173/actions/actions/setup-ci-toolchain@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          tools: rust sccache node
+          cache_save: "false"
+          mise_version: '2026.12.13'
+      - uses: scarecrow173/actions/actions/ruviform-dep-access@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          verify_lockfile: 'true'
+      - uses: scarecrow173/actions/actions/compiler-cache@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          mode: read-only
+      - name: Linux prerequisites
+        shell: bash
+        run: |
+          sudo apt-get -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- update
+          sudo apt-get -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- install --yes --no-install-recommends libasound2-dev
+      - name: Exercise both exact failure oracles
+        shell: bash
+        run: |
+          set -euo pipefail
+          for name in conversion_probe_rejects_mono_stereo_pair_that_would_close_cycle; do
+            listed="$(cargo test --locked --profile ci -p synvelis-app --test sf05_signal_flow "$name" -- --exact --list)"
+            test "$(grep -c "^$name: test$" <<< "$listed")" = 1
+            set +e
+            cargo test --locked --profile ci -p synvelis-app --test sf05_signal_flow "$name" -- --exact --nocapture |& tee "$RUNNER_TEMP/$name.log"
+            status=${PIPESTATUS[0]}
+            set -e
+            if [[ "$EXPECT_RED" == 1 ]]; then
+              test "$status" = 101
+              grep -F "test $name ... FAILED" "$RUNNER_TEMP/$name.log"
+              grep -F "test result: FAILED. 0 passed; 1 failed" "$RUNNER_TEMP/$name.log"
+              grep -F 'channel-map consent cannot legalize a cycle' "$RUNNER_TEMP/$name.log"
+            else
+              test "$status" = 0
+              grep -F "test $name ... ok" "$RUNNER_TEMP/$name.log"
+            fi
+          done
+      - name: Signal Flow routing and conversion preview regression
+        if: env.EXPECT_RED == '0'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo clippy --locked --profile ci -p synvelis-app --test sf05_signal_flow -- -D warnings
+          cargo test --locked --profile ci -p synvelis-app --test sf05_signal_flow -- --nocapture
