@@ -1276,14 +1276,22 @@ fn parse_content_range(value: &str) -> Option<(u64, u64)> {
     if !unit.eq_ignore_ascii_case("bytes") {
         return None;
     }
-    let (range, _total) = spec.split_once('/')?;
+    let (range, total) = spec.split_once('/')?;
     let (start, end) = range.split_once('-')?;
-    let start: u64 = start.trim().parse().ok()?;
-    let end: u64 = end.trim().parse().ok()?;
-    if end < start {
+    let decimal = |s: &str| {
+        if !s.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        s.parse::<u64>().ok()
+    };
+    let start = decimal(start)?;
+    let end = decimal(end)?;
+    // RFC 9110 §14.4: the inclusive last position must precede a known
+    // complete length. An unknown length is explicitly written as '*'.
+    if total != "*" && end >= decimal(total)? {
         return None;
     }
-    Some((start, end - start + 1))
+    Some((start, end.checked_sub(start)?.checked_add(1)?))
 }
 
 /// Discards `count` bytes from `reader` with per-chunk interrupt
