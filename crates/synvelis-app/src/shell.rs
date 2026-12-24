@@ -1437,6 +1437,8 @@ impl NativeShell {
                 Some("syn.autx.action")
             } else if is_script_editor_target(target) {
                 Some("syn.script-editor.action")
+            } else if target == crate::library_connection_form::TARGET {
+                Some(crate::library_connection_editor::OP)
             } else {
                 None
             };
@@ -1960,6 +1962,9 @@ impl NativeShell {
         for re in self.rt.dispatch_window_intent(window, intent) {
             self.observe_result(&re);
             self.post_routed(&re, driver);
+        }
+        if op == crate::library_connection_editor::OP {
+            self.library_dirty = true;
         }
     }
 

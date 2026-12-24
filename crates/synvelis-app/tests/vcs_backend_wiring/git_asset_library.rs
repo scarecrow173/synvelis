@@ -261,3 +261,7 @@ fn native_git_config_is_opt_in_non_secret_and_never_owns_the_supplied_directory(
 #[cfg(all(feature = "uitest", target_os = "linux"))]
 #[path = "native_git_process.rs"]
 mod native_git_process;
+
+#[cfg(all(feature = "uitest", target_os = "linux"))]
+#[path = "native_b3_connections.rs"]
+mod native_b3_connections;
