@@ -181,10 +181,9 @@ impl TestApp for SynvelisTestApp {
                     eprintln!("synvelis-native: view attach failed: {e}");
                     tracing::error!(error = %e, view_id = %m.view_id, "view attach failed");
                     continue;
-                } else {
-                    m.attached = true;
-                    tracing::info!(view_id = %m.view_id, window = %m.window, "view attached");
                 }
+                m.attached = true;
+                tracing::info!(view_id = %m.view_id, window = %m.window, "view attached");
                 m.window
             };
             if matches!(mounts[i].spec_kind, MountSpec::Library(..)) {

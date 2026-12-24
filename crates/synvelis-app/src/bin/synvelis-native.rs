@@ -471,7 +471,10 @@ fn compose_library_backend(app: &mut SynvelisApp) -> Result<(), &'static str> {
         (registry, None)
     };
     let count = registry.list().len();
-    if count == 0 && !has_settings {
+    // A usable native preferences directory also authorizes the empty
+    // configuration to expose Add first connection. Startup does not
+    // create library-connections.json or discover providers.
+    if count == 0 && !has_settings && config_dir.is_none() {
         return Ok(());
     }
     let cache = std::env::var_os("SYNVELIS_LIBRARY_CACHE_DIR").and_then(|cache_dir| {
@@ -498,6 +501,27 @@ fn compose_library_backend(app: &mut SynvelisApp) -> Result<(), &'static str> {
         cache,
     });
     app.set_library_startup_preferences(initial, warning);
+    if let Some(directory) = config_dir {
+        app.install_library_connection_editor(
+            directory,
+            library_connections::identify,
+            move |saved, current_project| {
+                // Retain only explicitly configured session overrides.
+                // The current opened bundle takes precedence over its
+                // startup path when protecting mirror directories.
+                library_connections::assemble(
+                    saved,
+                    &library_connections::Startup {
+                        local: local.as_deref(),
+                        project: current_project.or(project.as_deref()),
+                        remote: remote.as_deref(),
+                        mirror: mirror.as_deref(),
+                        reference: reference.as_deref(),
+                    },
+                )
+            },
+        );
+    }
     tracing::info!(providers = count, cached, "library provider backend bound");
     Ok(())
 }

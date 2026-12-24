@@ -1166,6 +1166,19 @@ impl NativeShell {
         {
             return false;
         }
+        if intent.params["view_id"]
+            .as_str()
+            .and_then(|view| self.view_window(view))
+            != Some(window)
+        {
+            Self::reject_view_command(
+                driver,
+                window,
+                intent.id.clone(),
+                "import origin is not the live owner of this Library view".into(),
+            );
+            return true;
+        }
         for event in self
             .rt
             .dispatch_op(&intent.id, &intent.op, intent.params.clone())
@@ -1282,6 +1295,7 @@ impl NativeShell {
     fn dispatch_dock_abort(&mut self, view_id: &str, detail: &str, driver: &mut dyn WindowDriver) {
         self.teardown_seq += 1;
         let id = format!("shell-dock-abort-{}", self.teardown_seq);
+        let mut restored = false;
         for event in self.rt.dispatch_op(
             id,
             "syn.window.dock_abort",
@@ -1293,25 +1307,53 @@ impl NativeShell {
                 ..
             } = &event
             {
-                match d["owner"].as_str().and_then(parse_window_id_str) {
-                    Some(owner) => {
-                        self.views.insert(view_id.to_string(), owner);
-                    }
-                    None => {
-                        self.views.remove(view_id);
-                    }
-                }
-                match d["generation"].as_u64() {
-                    Some(g) => {
-                        self.view_generation
-                            .insert(view_id.to_string(), u32::try_from(g).unwrap_or(u32::MAX));
-                    }
-                    None => {
-                        self.view_generation.remove(view_id);
-                    }
-                }
+                restored = true;
+                self.sync_view_binding(view_id, &d["owner"], &d["generation"]);
             }
             self.post_unrouted(&event, driver);
+        }
+        if !restored {
+            // A failed commit can have consumed the pending transaction
+            // after restoring its app-side binding. Never restore the
+            // old pixels from the shell's stale destination bookkeeping.
+            self.reconcile_view_binding(view_id);
+        }
+    }
+
+    fn sync_view_binding(&mut self, view_id: &str, owner: &Value, generation: &Value) {
+        if let Some(owner) = owner.as_str().and_then(parse_window_id_str) {
+            self.views.insert(view_id.to_string(), owner);
+        } else {
+            self.views.remove(view_id);
+        }
+        if let Some(generation) = generation.as_u64() {
+            self.view_generation.insert(
+                view_id.to_string(),
+                u32::try_from(generation).unwrap_or(u32::MAX),
+            );
+        } else {
+            self.view_generation.remove(view_id);
+        }
+    }
+
+    fn reconcile_view_binding(&mut self, view_id: &str) {
+        self.teardown_seq += 1;
+        let id = format!("shell-dock-reconcile-{}", self.teardown_seq);
+        for event in self.rt.dispatch_op(id, "syn.view.list", json!({})) {
+            if let Event::Result {
+                ok: true,
+                data: Some(data),
+                ..
+            } = event
+                && let Some(views) = data["views"].as_array()
+            {
+                if let Some(row) = views.iter().find(|row| row["view_id"] == view_id) {
+                    self.sync_view_binding(view_id, &row["window_id"], &row["generation"]);
+                } else {
+                    self.views.remove(view_id);
+                    self.view_generation.remove(view_id);
+                }
+            }
         }
     }
 
@@ -1459,6 +1501,8 @@ impl NativeShell {
                 Some("syn.autx.action")
             } else if is_script_editor_target(target) {
                 Some("syn.script-editor.action")
+            } else if target == crate::library_connection_form::TARGET {
+                Some(crate::library_connection_editor::OP)
             } else {
                 None
             };
@@ -1982,6 +2026,9 @@ impl NativeShell {
         for re in self.rt.dispatch_window_intent(window, intent) {
             self.observe_result(&re);
             self.post_routed(&re, driver);
+        }
+        if op == crate::library_connection_editor::OP {
+            self.library_dirty = true;
         }
     }
 

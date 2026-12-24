@@ -21,6 +21,8 @@
 //! (synvelis#114); nothing here asserts it.
 
 mod common;
+#[path = "library_native_mount/connections.rs"]
+mod connections;
 #[cfg(all(feature = "gpui-test", feature = "uitest"))]
 #[path = "library_native_mount/gpui_delivery.rs"]
 mod gpui_delivery;
@@ -2168,6 +2170,27 @@ fn project_import_survives_origin_window_close_with_one_receipt_and_job() {
     let wb = second_window(&mut shell, &mut driver);
     shell.attach_view(&mut driver, wa, &a, &[]).unwrap();
     shell.attach_view(&mut driver, wb, &b, &[]).unwrap();
+    let submit_params = |id| {
+        json!({
+            "view_id":a,
+            "action":"import.submit",
+            "import_id":id,
+            "locator":"shared-locator",
+            "allow_full_object":true,
+        })
+    };
+    // Project-owned lifetime does not permit a sibling window to
+    // impersonate another live view's import origin.
+    let (ok, _) = dispatch_op(
+        &mut shell,
+        &mut driver,
+        wb,
+        "foreign-origin",
+        "syn.library.action",
+        submit_params(88_u64),
+    );
+    assert!(!ok);
+    assert!(raw_job(&ledger, import_key(88).as_str()).is_none());
     let key = import_key(89);
     let (ok, _) = dispatch_op(
         &mut shell,
@@ -2175,13 +2198,7 @@ fn project_import_survives_origin_window_close_with_one_receipt_and_job() {
         wa,
         "origin-import",
         "syn.library.action",
-        json!({
-            "view_id":a,
-            "action":"import.submit",
-            "import_id":89,
-            "locator":"shared-locator",
-            "allow_full_object":true,
-        }),
+        submit_params(89),
     );
     assert!(ok);
     let receipts = |window| {

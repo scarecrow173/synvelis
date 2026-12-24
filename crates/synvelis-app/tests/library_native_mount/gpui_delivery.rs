@@ -409,7 +409,17 @@ fn gpui_library_button_opens_second_mounted_host_and_independent_provider() {
             library_label(&gui, window, "library.detail.pin").starts_with("pin: immutable-object")
         );
     }
-    gui.observer_mut().driver_mut().request_close(first);
+    product.borrow_mut().event(
+        DriverEvent::Windowed {
+            window: first,
+            event: WindowLifecycle::Action(Intent::new(
+                "explicit-close",
+                "syn.library.visual",
+                json!({"action":"close","view_id":view}),
+            )),
+        },
+        gui.observer_mut().driver_mut(),
+    );
     settle_multi(&mut gui, &product);
     assert_eq!(mounts.borrow().len(), 1);
     assert_eq!(mounts.borrow()[0].window, second);

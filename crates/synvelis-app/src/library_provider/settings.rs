@@ -161,7 +161,7 @@ impl LibraryConnections {
             .filter(|id| self.connections.iter().any(|r| r.id() == *id))
     }
 
-    fn validate(&self) -> Result<(), SettingsError> {
+    pub(crate) fn validate(&self) -> Result<(), SettingsError> {
         let mut ids = BTreeSet::new();
         let mut names = BTreeSet::new();
         for (i, row) in self.connections.iter().enumerate() {

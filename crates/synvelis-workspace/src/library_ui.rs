@@ -1060,6 +1060,28 @@ impl LibraryViewModel {
         self.state.preview = PreviewUiState::Idle;
     }
 
+    // A provider switch or removal invalidates all view-local source
+    // projections. The committed receipt remains project truth.
+    fn clear_provider_projection(&mut self) {
+        self.invalidate_listing();
+        self.state.entries.clear();
+        self.state.next_cursor = None;
+        self.state.coverage = None;
+        self.state.search_text = None;
+        self.state.selected_locator = None;
+        self.state.stat = None;
+        self.pin_locator = None;
+        self.displayed_pin = None;
+        self.state.pin = PinUiState::Idle;
+        self.reset_preview();
+        self.state.drag = DragUiState::Idle;
+        self.state.scope_locator = None;
+        self.pending_import = None;
+        if !matches!(self.state.import, ImportUiState::CommittedLive { .. }) {
+            self.state.import = ImportUiState::Idle;
+        }
+    }
+
     fn provider_select(&mut self, provider: &str) {
         match ProviderId::from_tagged(provider) {
             Ok(id) => {
@@ -1072,29 +1094,7 @@ impl LibraryViewModel {
                     return;
                 }
                 self.state.provider = Some(provider.to_string());
-                // Provider switch invalidates browse/selection/preview
-                // surfaces — cursors and pins are provider-bound.
-                self.invalidate_listing();
-                self.state.entries.clear();
-                self.state.next_cursor = None;
-                self.state.coverage = None;
-                self.state.search_text = None;
-                self.state.selected_locator = None;
-                self.state.stat = None;
-                self.pin_locator = None;
-                self.displayed_pin = None;
-                self.state.pin = PinUiState::Idle;
-                self.reset_preview();
-                self.state.drag = DragUiState::Idle;
-                self.state.scope_locator = None;
-                // The pending intent's pin belongs to the old provider
-                // — retry under the new one can only fail typed. A
-                // `CommittedLive` receipt is project truth and stays;
-                // attempt states (stale/failed) die with the intent.
-                self.pending_import = None;
-                if !matches!(self.state.import, ImportUiState::CommittedLive { .. }) {
-                    self.state.import = ImportUiState::Idle;
-                }
+                self.clear_provider_projection();
             }
             Err(e) => {
                 self.state.fault = Some(LibraryFault::new(
@@ -3231,6 +3231,55 @@ impl LibraryViews {
     /// they were built with — rebind then re-open views, or remove
     /// stale models explicitly.
     pub fn set_backend(&mut self, backend: LibraryBackend) {
+        self.backend = Some(backend);
+    }
+
+    /// Whether a non-terminal import still owns one of these provider
+    /// connections. A settings edit cannot invalidate the registry lookup
+    /// for a worker whose commit is still owed. A poisoned ledger fails
+    /// closed rather than guessing that it contains no active jobs.
+    #[must_use]
+    pub fn has_active_import_for(&self, ids: &std::collections::BTreeSet<ProviderId>) -> bool {
+        if ids.is_empty() {
+            return false;
+        }
+        self.jobs.lock().map_or(true, |ledger| {
+            ledger.entries.values().any(|job| {
+                job.state != LibraryJobState::Done
+                    && job
+                        .intent
+                        .as_ref()
+                        .is_some_and(|intent| ids.contains(&intent.source.asset.provider))
+            })
+        })
+    }
+
+    /// Publish a validated replacement registry to all materialized models.
+    /// Preserve unaffected selections, pins, listing revisions and jobs;
+    /// a removed or materially changed connection instead becomes unselected.
+    /// The caller has already excluded edits to connections with live imports.
+    pub fn replace_connection_backend(
+        &mut self,
+        backend: LibraryBackend,
+        changed: &std::collections::BTreeSet<ProviderId>,
+    ) {
+        for model in self.models.values_mut() {
+            let affected = model.provider_id().is_some_and(|id| {
+                changed.contains(&id) || backend.registry.descriptor(&id).is_none()
+            });
+            model.registry = Arc::clone(&backend.registry);
+            model.principal = backend.principal.clone();
+            model.set_cache(backend.cache.clone());
+            if affected {
+                model.state.provider = None;
+                model.clear_provider_projection();
+                model.set_fault(LibraryFault::new(
+                    LibraryReason::UnknownProvider,
+                    None,
+                    "The selected connection changed or was removed. Select a connection again.",
+                ));
+            }
+        }
         self.backend = Some(backend);
     }
 
@@ -5924,6 +5973,36 @@ mod tests {
                 target: None,
             },
         )
+    }
+
+    #[test]
+    fn connection_changes_are_blocked_only_for_the_active_import_provider() {
+        let views = LibraryViews::new();
+        let view = ruviform_ui::dock::ViewInstanceId::new(3).unwrap();
+        let (id, intent) = restore_intent(9, 4);
+        let key = LibraryJobLedger::import_key(id);
+        assert!(matches!(
+            views.jobs().lock().unwrap().begin(
+                key.clone(),
+                LibraryJobKind::ImportSubmit,
+                view,
+                Some(id.to_tagged()),
+                Some(intent),
+            ),
+            LibraryJobBegin::Spawn { .. }
+        ));
+        let a = std::collections::BTreeSet::from([ProviderId::new(1)]);
+        let b = std::collections::BTreeSet::from([ProviderId::new(2)]);
+        assert!(views.has_active_import_for(&a));
+        assert!(!views.has_active_import_for(&b));
+        views.jobs().lock().unwrap().finish(
+            &key,
+            LibraryJobTerminal::Cancelled {
+                resumable: false,
+                stage: None,
+            },
+        );
+        assert!(!views.has_active_import_for(&a));
     }
 
     #[test]
