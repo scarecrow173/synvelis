@@ -31,7 +31,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use ruviform_exec::CancellationToken;
 
 use synvelis_project::render_input::{ResolvedRenderProject, resolve_render_project};
-use synvelis_project::snapshot::ContentDigest;
+use synvelis_project::snapshot::{ContentDigest, FixedSnapshotLocator, SnapshotOrigin};
 use synvelis_project::{ProjectId, ProjectRevision, RENDER_INPUT_SCHEMA_VERSION, SCHEMA_VERSION};
 
 use crate::artifact::lookup::{CacheLookup, IntendedUse, LookupOutcome, TrustScope, lookup};
@@ -65,6 +65,25 @@ use crate::render_job::model::{
     JobFailureReason, JobPurpose, JobReceipt, PinnedSnapshot, ReceiptKind, RenderDemand,
     RenderJobKey, RenderJobState, RenderSelection, ShareGateVerdict,
 };
+
+// A named commit and a concrete fixed VCS capture are two claims
+// about the same immutable revision. Recipe equality cannot give a
+// commit receipt authority to attach to another locator. Other
+// provider-generic capture families retain their existing contract.
+fn external_locator_matches_pin(snapshot: &PinnedSnapshot, locator: &str) -> bool {
+    let identity = &snapshot.identity;
+    if identity.project_id != snapshot.project.project_id {
+        return false;
+    }
+    match (&identity.locator, identity.source) {
+        (
+            FixedSnapshotLocator::VcsCommitted { fixed_revision, .. },
+            SnapshotOrigin::VcsCommitted,
+        ) => fixed_revision == locator,
+        (FixedSnapshotLocator::VcsCommitted { .. }, _) | (_, SnapshotOrigin::VcsCommitted) => false,
+        _ => true,
+    }
+}
 
 // ---------------------------------------------------------------------------
 // executor + settings ports
@@ -729,6 +748,11 @@ impl<'a> JobOrchestrator<'a> {
                         reason: InertReason::TriggerDisabled,
                     };
                 }
+                if !external_locator_matches_pin(&receipt.snapshot, &receipt.commit_locator) {
+                    return RoutedTrigger::Inert {
+                        reason: InertReason::NoLawfulPin,
+                    };
+                }
                 let purpose = JobPurpose::Scoped {
                     scope: policy.policy.scope,
                 };
@@ -832,6 +856,20 @@ impl<'a> JobOrchestrator<'a> {
                     "demand interval [{}, {}) is empty or inverted",
                     d.interval.start, d.interval.end
                 ),
+            );
+        }
+        // Direct intents may bypass trigger routing. Reject a mismatched
+        // external attachment before recipe resolution or coalescing,
+        // even if all the other fields match an existing terminal job.
+        if intent
+            .external_manifests
+            .iter()
+            .any(|locator| !external_locator_matches_pin(&intent.selection.snapshot, locator))
+        {
+            return self.reject(
+                intent,
+                JobFailureReason::InvalidSelection,
+                "external manifest locator does not match its pinned snapshot".to_owned(),
             );
         }
         // 1. Resolve the pinned project view.
