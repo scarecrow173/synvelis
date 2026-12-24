@@ -111,7 +111,7 @@ pub struct Take {
     pub lane_id: LaneId,
     /// Media source it reads from.
     pub source_id: SourceId,
-    /// Segments composing it (non-empty, all in the same session).
+    /// Non-empty segments from this take's stream, pass and source.
     pub segment_ids: Vec<CaptureSegmentId>,
     /// Verification state.
     pub state: TakeState,
