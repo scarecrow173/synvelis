@@ -1,4 +1,4 @@
-//! Mounted ViewHost buttons/inputs exercise the real B3 shell/service route.
+//! Mounted `ViewHost` buttons/inputs exercise the real B3 shell/service route.
 use super::*;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -10,10 +10,10 @@ use synvelis_library::{
 use synvelis_project::{ImportId, ProjectRevision};
 use synvelis_workspace::{LibraryBackend, LibraryJobBegin, LibraryJobKind, LibraryJobTerminal};
 
-#[path = "../../src/bin/synvelis-native/library_connections.rs"]
-mod connections;
 #[path = "../../src/bin/synvelis-native/library_git.rs"]
 mod library_git;
+#[path = "../../src/bin/synvelis-native/library_connections.rs"]
+mod saved_connections;
 
 struct Files(PathBuf);
 impl Files {
@@ -40,7 +40,7 @@ impl Drop for Files {
 }
 
 fn app(prefs: &Path) -> SynvelisApp {
-    let startup = connections::Startup {
+    let startup = saved_connections::Startup {
         local: None,
         remote: None,
         mirror: None,
@@ -48,7 +48,7 @@ fn app(prefs: &Path) -> SynvelisApp {
         project: None,
     };
     assert!(
-        connections::load_saved(Some(prefs), &startup)
+        saved_connections::load_saved(Some(prefs), &startup)
             .unwrap()
             .is_none()
     );
@@ -66,11 +66,11 @@ fn app(prefs: &Path) -> SynvelisApp {
     });
     app.install_library_connection_editor(
         prefs.to_owned(),
-        connections::identify,
+        saved_connections::identify,
         |saved, project| {
-            connections::assemble(
+            saved_connections::assemble(
                 saved,
-                &connections::Startup {
+                &saved_connections::Startup {
                     local: None,
                     remote: None,
                     mirror: None,
@@ -124,7 +124,11 @@ fn typed_action(
     params: Value,
 ) {
     let mut params = params;
-    let id = format!("typed-B3-{view}-{}", params["action"].as_str().unwrap());
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    let id = format!(
+        "typed-B3-{}",
+        NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    );
     params["view_id"] = json!(view);
     assert!(dispatch_op(shell, driver, window, &id, "syn.library.action", params).0);
 }
@@ -410,6 +414,80 @@ fn mounted_saved_connection_editor_isolates_views_and_only_publishes_explicit_sa
         right_before
     );
     assert_eq!(fs::read(a.join("take.wav")).unwrap(), b"dry");
+
+    // A material source edit must retire the old identity and its pin,
+    // unlike a label-only edit. It does not disturb the other mounted view.
+    let c = files.join("c");
+    fs::create_dir(&c).unwrap();
+    fs::write(c.join("take.wav"), b"changed source").unwrap();
+    let cid = synvelis_app::provider_id_for_root(&c.canonicalize().unwrap());
+    for (slot, value) in [
+        ("new_local", None),
+        ("name", Some("Change source")),
+        ("source", a.to_str()),
+        ("save", None),
+    ] {
+        mounted(&mut shell, &mut driver, wl, &left, slot, value, true);
+    }
+    select_pin(&mut shell, &mut driver, wl, &left, aid);
+    mounted(
+        &mut shell,
+        &mut driver,
+        wl,
+        &left,
+        &format!("set_default.{}", aid.to_tagged()),
+        None,
+        true,
+    );
+    mounted(
+        &mut shell,
+        &mut driver,
+        wl,
+        &left,
+        &format!("edit.{}", aid.to_tagged()),
+        None,
+        true,
+    );
+    mounted(
+        &mut shell,
+        &mut driver,
+        wl,
+        &left,
+        "source",
+        c.to_str(),
+        true,
+    );
+    mounted(&mut shell, &mut driver, wl, &left, "save", None, true);
+    let changed = LibraryConnections::load(&prefs).unwrap().unwrap();
+    assert!(changed.connections.iter().all(|row| row.id() != aid));
+    assert!(changed.connections.iter().any(|row| row.id() == cid));
+    assert_eq!(changed.selected_id(), None);
+    let left_state = proj_shell(&mut shell, &mut driver, wl, &left);
+    assert!(left_state["state"]["provider"].is_null());
+    assert_eq!(left_state["state"]["pin"]["state"], "idle");
+    assert_eq!(
+        proj_shell(&mut shell, &mut driver, wr, &right)["state"],
+        right_before
+    );
+    assert_eq!(fs::read(a.join("take.wav")).unwrap(), b"dry");
+    mounted(
+        &mut shell,
+        &mut driver,
+        wl,
+        &left,
+        &format!("remove.{}", cid.to_tagged()),
+        None,
+        true,
+    );
+    mounted(
+        &mut shell,
+        &mut driver,
+        wr,
+        &right,
+        &format!("set_default.{}", bid.to_tagged()),
+        None,
+        true,
+    );
 
     // A supplied credential-shaped source cannot reach the durable file
     // or projection feedback. Failed save keeps the live registry.

@@ -1,5 +1,5 @@
 //! Real product process and native window, using semantic IPC actions.
-//! The mounted ViewHost input/control path has its own headless regression;
+//! The mounted `ViewHost` input/control path has its own headless regression;
 //! neither lane substitutes for physical mouse, keyboard or IME testing.
 use super::{TempTree, bundle_str, native_git, product, remote_with_two_revisions};
 use ruviform_ui_test::{ShutdownMode, TestDriver};
@@ -75,7 +75,7 @@ impl Native {
         }
     }
 
-    fn emit(&mut self, op: &str, params: Value) {
+    fn emit(&mut self, op: &str, params: &Value) {
         self.seq += 1;
         let body = json!({"v":1,"kind":"intent","id":format!("b3-ipc-{}", self.seq),"op":op,"params":params}).to_string();
         self.driver
@@ -83,11 +83,11 @@ impl Native {
             .unwrap();
     }
 
-    fn edit(&mut self, action: &str, params: Value) {
+    fn edit(&mut self, action: &str, params: &Value) {
         let id = format!("b3-command-{}", self.seq + 1);
         self.emit(
             "rvf.ui.command.v1",
-            json!({
+            &json!({
                 "command_id":id,"expect_receipt":true,
                 "intent":{"kind":"action","target":"synvelis.library.connections",
                     "control_id":format!("library.connections.{action}"),
@@ -98,7 +98,7 @@ impl Native {
 
     fn action(&mut self, mut params: Value) {
         params["view_id"] = json!(self.view);
-        self.emit("syn.library.action", params);
+        self.emit("syn.library.action", &params);
     }
 
     fn stop(mut self) {
@@ -155,14 +155,14 @@ fn native_saved_connection_editor_starts_empty_saves_and_reopens_git_default() {
     }
     let mut first = Native::start(&mut cmd, &f.join("first-logs"), &f.join("first-song"));
     assert!(!settings.exists());
-    first.edit("new_local", json!({}));
-    first.edit("name", json!({"value":"Discard me"}));
-    first.edit("cancel", json!({}));
-    first.edit("new_local", json!({}));
-    first.edit("name", json!({"value":"Local samples"}));
-    first.edit("source", json!({"value":bundle_str(&local)}));
+    first.edit("new_local", &json!({}));
+    first.edit("name", &json!({"value":"Discard me"}));
+    first.edit("cancel", &json!({}));
+    first.edit("new_local", &json!({}));
+    first.edit("name", &json!({"value":"Local samples"}));
+    first.edit("source", &json!({"value":bundle_str(&local)}));
     assert!(!settings.exists());
-    first.edit("save", json!({}));
+    first.edit("save", &json!({}));
     wait_for("saved first logical connection", || {
         let saved = LibraryConnections::load(&prefs).ok()??;
         (saved.connections.len() == 1
@@ -170,23 +170,23 @@ fn native_saved_connection_editor_starts_empty_saves_and_reopens_git_default() {
             && saved.connections[0].name() == "Local samples")
             .then_some(())
     });
-    first.edit("new_git", json!({}));
-    first.edit("name", json!({"value":"Pinned Git samples"}));
-    first.edit("source", json!({"value":bundle_str(&repo.root)}));
-    first.edit("mirror", json!({"value":bundle_str(&mirror)}));
-    first.edit("reference", json!({"value":rev}));
-    first.edit("save", json!({}));
+    first.edit("new_git", &json!({}));
+    first.edit("name", &json!({"value":"Pinned Git samples"}));
+    first.edit("source", &json!({"value":bundle_str(&repo.root)}));
+    first.edit("mirror", &json!({"value":bundle_str(&mirror)}));
+    first.edit("reference", &json!({"value":rev}));
+    first.edit("save", &json!({}));
     wait_for("saved Git and Local rows", || {
         let saved = LibraryConnections::load(&prefs).ok()??;
         (saved.connections.len() == 2 && saved.connections.iter().any(|row| row.id() == git_id))
             .then_some(())
     });
-    first.edit("new_git", json!({}));
-    first.edit("name", json!({"value":"Other Git samples"}));
-    first.edit("source", json!({"value":bundle_str(&other.root)}));
-    first.edit("mirror", json!({"value":bundle_str(&mirror)}));
-    first.edit("reference", json!({"value":other_rev}));
-    first.edit("save", json!({}));
+    first.edit("new_git", &json!({}));
+    first.edit("name", &json!({"value":"Other Git samples"}));
+    first.edit("source", &json!({"value":bundle_str(&other.root)}));
+    first.edit("mirror", &json!({"value":bundle_str(&mirror)}));
+    first.edit("reference", &json!({"value":other_rev}));
+    first.edit("save", &json!({}));
     wait_for(
         "all three connections are saved from the empty editor",
         || {
@@ -196,13 +196,13 @@ fn native_saved_connection_editor_starts_empty_saves_and_reopens_git_default() {
             .then_some(())
         },
     );
-    first.edit("set_default", json!({"id":git_id}));
+    first.edit("set_default", &json!({"id":git_id}));
     wait_for("Git default saved", || {
         (LibraryConnections::load(&prefs).ok()??.selected_id() == Some(git_id)).then_some(())
     });
-    first.edit("edit", json!({"id":git_id}));
-    first.edit("name", json!({"value":"Renamed Git"}));
-    first.edit("save", json!({}));
+    first.edit("edit", &json!({"id":git_id}));
+    first.edit("name", &json!({"value":"Renamed Git"}));
+    first.edit("save", &json!({}));
     wait_for("rename retains Git identity and default", || {
         let saved = LibraryConnections::load(&prefs).ok()??;
         (saved.selected_id() == Some(git_id)
@@ -237,20 +237,20 @@ fn native_saved_connection_editor_starts_empty_saves_and_reopens_git_default() {
     let digest = format!("{:x}", Sha256::digest(OLD));
     let newer = format!("{:x}", Sha256::digest(NEW));
     wait_for("saved default imports the exact pinned blob", || {
-        second.emit("syn.library.view", json!({"view_id":second.view}));
+        second.emit("syn.library.view", &json!({"view_id":second.view}));
         fs::read(blobs.join(&digest))
             .ok()
             .filter(|bytes| bytes == OLD)
     });
     let project_name = bundle_str(&project);
     wait_for("saved project has one asset", || {
-        second.emit("syn.library.view", json!({"view_id":second.view}));
-        second.emit("syn.project.save", json!({}));
+        second.emit("syn.library.view", &json!({"view_id":second.view}));
+        second.emit("syn.project.save", &json!({}));
         let mut reopened = product();
         reopened.project_open(&project_name).ok()?;
         (reopened.workspace().session().project().assets.len() == 1).then_some(())
     });
-    second.edit("remove", json!({"id":local_id}));
+    second.edit("remove", &json!({"id":local_id}));
     wait_for("removed Local settings only", || {
         let saved = LibraryConnections::load(&prefs).ok()??;
         (saved.connections.len() == 2 && saved.selected_id() == Some(git_id)).then_some(())
@@ -259,7 +259,7 @@ fn native_saved_connection_editor_starts_empty_saves_and_reopens_git_default() {
         fs::read(local.join("take.wav")).unwrap(),
         b"wrong local bytes"
     );
-    second.edit("remove", json!({"id":other_id}));
+    second.edit("remove", &json!({"id":other_id}));
     wait_for("removed unselected Git settings only", || {
         let saved = LibraryConnections::load(&prefs).ok()??;
         (saved.connections.len() == 1 && saved.connections[0].id() == git_id).then_some(())
