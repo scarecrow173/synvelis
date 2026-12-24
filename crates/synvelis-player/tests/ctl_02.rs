@@ -45,7 +45,7 @@ use ruviform_audio_core::{AudioFormat, ChannelLayout, SampleFormat, SampleRate};
 use ruviform_media_core::{MediaTime, PlanGeneration, TimeBase, TransportCommand};
 use ruviform_media_reader::PrefetchConfig;
 use ruviform_plugin_core::{
-    BusDescriptor, BusDirection, BusRole, ErasedPlugin, EventKind, EventList, ParamEvent,
+    BusDescriptor, BusDirection, BusRole, ErasedPlugin, Event, EventKind, EventList, ParamEvent,
     ParamFlags, ParamId, ParamInfo, ParamInfoOwned, ParamNotice, ParamValue,
     ParameterEnumerationStatus, Plugin, PluginDescriptor, PluginFactory, PluginProcessor,
     PrepareError, ProcessConfig, ProcessContext, ProcessResult, RescanAspects, TransportInfo,
@@ -365,6 +365,7 @@ struct Delivered {
 
 struct RecPlugin {
     delivered: Arc<Mutex<Vec<Delivered>>>,
+    pending_reports: Vec<Event>,
     fail_scan: Option<Arc<AtomicBool>>,
 }
 
@@ -398,9 +399,19 @@ impl PluginProcessor for RecPlugin {
                     param_id: pe.param_id.0,
                     value: pe.value.get(),
                 });
+                if self.fail_scan.is_some() {
+                    self.pending_reports.push(Event::new(
+                        ev.frame_offset(),
+                        EventKind::ParamValue(pe),
+                    ));
+                }
             }
         }
         ProcessResult::CONTINUE
+    }
+
+    fn drain_output_reports(&mut self, out: &mut Vec<Event>) {
+        out.append(&mut self.pending_reports);
     }
 }
 
@@ -451,6 +462,7 @@ impl PluginFactory for RecFactory {
         self.instances.lock().unwrap().push(Arc::clone(&delivered));
         erase(RecPlugin {
             delivered,
+            pending_reports: Vec::new(),
             fail_scan: self.fail_scan.clone(),
         })
     }
@@ -459,6 +471,7 @@ impl PluginFactory for RecFactory {
         self.instances.lock().unwrap().push(Arc::clone(&delivered));
         Some(erase_sendable(RecPlugin {
             delivered,
+            pending_reports: Vec::new(),
             fail_scan: self.fail_scan.clone(),
         }))
     }
@@ -652,6 +665,81 @@ fn param_notice_drain_invalidates_authority_without_rescan() {
     assert!(pass.param_notices.attached);
     assert_eq!(pass.param_notices.drained, 1);
     assert_eq!(pass.param_notices.notices, 1);
+}
+
+/// A report already emitted by the hosted endpoint can wait in its
+/// queue until the same instance revokes its parameter publication.
+/// The old raw ID and an eligible ledger entry are not current authority.
+#[test]
+fn output_report_queued_before_invalidation_is_not_reported_for_the_old_binding() {
+    for (invalidate, combined) in [(false, false), (true, false), (false, true), (true, true)] {
+        let root = scratch("report-authority");
+        let (mut controller, media, processor, _) = plugin_project(&root);
+        let target = add_plugin_param(&mut controller, processor, "gain", 7);
+        let revision = controller.live_revision();
+        let project = controller.live();
+        let fail_scan = Arc::new(AtomicBool::new(false));
+        let (adapter, instances) = rec_host_with_scan(Some(Arc::clone(&fail_scan)));
+        let report_drain = adapter.report_drain();
+        let mut engine = new_engine();
+        engine.set_processor_host(Box::new(adapter));
+        let prepared = engine
+            .prepare(
+                &request(1, revision),
+                project,
+                revision,
+                deps_default(project, &media),
+            )
+            .unwrap()
+            .expect_built();
+        engine.publish(prepared, project, revision).unwrap();
+        engine.run(1, PumpPolicy::Every(1)).unwrap();
+        let mut dispatch =
+            RoutingControlDispatch::attach(&mut engine, 1, project, &catalog(processor)).unwrap();
+        let active = active_generation(&engine);
+        assert_eq!(active, Some(1));
+        assert_eq!(
+            dispatch.fast_control(project, fast_write(target, 300, 0.25, revision), active),
+            FastControlOutcome::Delivered
+        );
+        engine.run(2, PumpPolicy::Every(1)).unwrap();
+        let log = instances.lock().unwrap()[0].lock().unwrap().clone();
+        assert_eq!(log.len(), 1, "one actual endpoint delivery");
+        assert_eq!(log[0].param_id, 7);
+
+        // The report is pending from that real PluginProcessor call.
+        // The structural notice is drained first, just as in the
+        // production control cadence. There is no synthetic report
+        // injected into the ledger or another node.
+        let endpoints = engine.plugin_state_handles(1);
+        fail_scan.store(invalidate, Ordering::Relaxed);
+        let (notices, report) = if combined {
+            let pass =
+                report_drain.drain_with_project(&mut dispatch, &endpoints, 1, active, project);
+            (pass.param_notices, pass.report)
+        } else {
+            let notices =
+                report_drain.drain_param_notices(&mut dispatch, &endpoints, 1, active, project);
+            let report = report_drain.drain(&mut dispatch, &endpoints, 1, active);
+            (notices, report)
+        };
+        if invalidate {
+            assert_eq!(notices.authority_changed, [processor]);
+            assert!(dispatch.binding(target).is_none());
+        } else {
+            assert!(notices.authority_changed.is_empty());
+            assert!(dispatch.binding(target).is_some());
+        }
+
+        assert_eq!(report.drained, 1);
+        assert_eq!(report.param_reports, 1);
+        assert_eq!(report.reported, usize::from(!invalidate));
+        assert_eq!(report.unbound_param, usize::from(invalidate));
+        assert_eq!(report.no_pending, 0);
+        let repeated = report_drain.drain(&mut dispatch, &endpoints, 1, active);
+        assert_eq!(repeated.param_reports, 0, "one report consumed only once");
+        assert_eq!(repeated.reported, 0);
+    }
 }
 
 /// `ReportDrainReport` keeps its pre-slice all-public field set:
