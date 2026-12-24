@@ -1,11 +1,12 @@
 //! AUT-F05 (#139): use the public project controller, no edit or RT claims.
 
 use synvelis_project::{
-    AutomationPoint, AutomationRegion, AutomationTimeScope, BeatPoint, Command, ConflictPolicy,
-    ControlOwner, CounterIdGenerator, Error, Interpolation, LfoShape, ModulationAssignmentId,
-    ModulationSourceId, ParamMapping, ParameterRole, ParameterTargetId, Polarity, Project,
-    ProjectController, ProjectId, ProjectOp, Range, SessionFrame, SessionRange, SourceKind,
-    TempoEventDto, Transform, ValueKind,
+    AutomationPoint, AutomationRegion, AutomationTimeScope, BeatPoint, ClipExtent, ClipId,
+    ClipPlacement, ClipPlayback, Command, ConflictPolicy, ControlOwner, CounterIdGenerator, Error,
+    Interpolation, LfoShape, ModulationAssignmentId, ModulationSourceId, MusicalDuration,
+    MusicalTick, ParamMapping, ParameterRole, ParameterTargetId, PlaybackMapping, Polarity, Project,
+    ProjectController, ProjectId, ProjectOp, Range, SessionFrame, SessionRange, SourceFrame,
+    SourceKind, SourceRange, TempoEventDto, TimeAnchor, Transform, ValueKind,
     control::bake::{BakePreviewError, BakePreviewIntent, MAX_BAKE_PREVIEW_POINTS},
     is_issuable_raw,
 };
@@ -206,6 +207,304 @@ fn bake_step_has_half_open_edges_without_smoothing() {
         references_and_values(&continuation.preview(&c, || false).unwrap()),
         [(0.0f64.to_bits(), 0.0f64.to_bits())],
     );
+}
+
+fn local_fixture(
+    note_scope: bool,
+    kind: SourceKind,
+) -> (ProjectController, ClipId, BakePreviewIntent) {
+    let mut c = controller(project());
+    let ppqn = i64::from(c.live().ppqn.0);
+    // Clip starts 1/4 beat into the project, and is 1/2 beat long.
+    assert_eq!(ppqn % 4, 0);
+    apply(
+        &mut c,
+        ProjectOp::AddTrack {
+            name: "local".into(),
+        },
+    );
+    let track_id = *c.live().tracks.keys().next_back().unwrap();
+    apply(&mut c, ProjectOp::AddLane { track_id });
+    let lane_id = *c.live().lanes.keys().next_back().unwrap();
+    apply(
+        &mut c,
+        ProjectOp::RegisterAsset {
+            digest: "local".into(),
+        },
+    );
+    let asset_id = *c.live().assets.keys().next_back().unwrap();
+    apply(
+        &mut c,
+        ProjectOp::RegisterSource {
+            asset_id,
+            content_digest: "local".into(),
+        },
+    );
+    let source_id = *c.live().sources.keys().next_back().unwrap();
+    apply(
+        &mut c,
+        ProjectOp::AddClip {
+            lane_id,
+            source_id,
+            placement: ClipPlacement {
+                anchor: TimeAnchor::Musical(MusicalTick::new(ppqn / 4)),
+                extent: ClipExtent::Musical(MusicalDuration::new(ppqn / 2).unwrap()),
+            },
+            playback: ClipPlayback {
+                source_region: SourceRange::try_new(
+                    SourceFrame::ZERO,
+                    SourceFrame::new(1_000_000).unwrap(),
+                )
+                .unwrap(),
+                mapping: PlaybackMapping::Natural,
+            },
+        },
+    );
+    let clip = *c.live().clips.keys().next_back().unwrap();
+    let (owner, time_scope) = if note_scope {
+        // A note's origin differs from the clip origin and the project origin.
+        apply(
+            &mut c,
+            ProjectOp::AddNote {
+                clip,
+                key: 60,
+                start: bp(1, 16),
+                len: bp(3, 8),
+            },
+        );
+        (
+            ControlOwner::Note(*c.live().notes.keys().next_back().unwrap()),
+            AutomationTimeScope::NoteLocal,
+        )
+    } else {
+        (ControlOwner::Clip(clip), AutomationTimeScope::ClipLocal)
+    };
+    apply(
+        &mut c,
+        ProjectOp::AddParameterTarget {
+            name: "local preview".into(),
+            owner,
+            role: ParameterRole::Generic,
+            time_scope,
+            kind: ValueKind::Continuous,
+            mapping: ParamMapping::Linear,
+            capability: None,
+            base: 0.125,
+        },
+    );
+    let target = *c
+        .live()
+        .control
+        .targets
+        .keys()
+        .rfind(|id| is_issuable_raw(id.raw()))
+        .unwrap();
+    let source = install_source(&mut c, kind);
+    let assignment = assign(&mut c, target, source, 0.5, true);
+    let intent = BakePreviewIntent {
+        project: c.live().project_id,
+        revision: c.live_revision(),
+        target,
+        assignment,
+        frames: span(6_000, 6_004),
+        sample_rate: 48_000,
+        max_points: 4,
+    };
+    (c, clip, intent)
+}
+
+fn reject_crossing_local_boundary(
+    c: &ProjectController,
+    intent: BakePreviewIntent,
+    start: i64,
+    end: i64,
+) {
+    for window in [span(start - 1, start + 1), span(end - 1, end + 1)] {
+        assert!(matches!(
+            BakePreviewIntent {
+                frames: window,
+                ..intent
+            }
+            .preview(c, || false),
+            Err(BakePreviewError::Project(Error::ScopeUnavailable { .. }))
+        ));
+    }
+    // The owner is valid at its left boundary and at the last included frame.
+    for frame in [start, end - 1] {
+        assert_eq!(
+            BakePreviewIntent {
+                frames: span(frame, frame + 1),
+                ..intent
+            }
+            .preview(c, || false)
+            .unwrap()
+            .samples()
+            .len(),
+            1
+        );
+    }
+}
+
+#[test]
+fn clip_local_step_bake_keeps_reference_and_exact_grid_when_the_clip_moves() {
+    let (mut c, clip, mut intent) = local_fixture(
+        false,
+        SourceKind::StepSeq {
+            values: vec![0.0, 1.0],
+            step: bp(3, 16),
+        },
+    );
+    apply(
+        &mut c,
+        ProjectOp::AddAutomationLane {
+            target: intent.target,
+        },
+    );
+    let lane = *c.live().control.lanes.keys().next_back().unwrap();
+    apply(
+        &mut c,
+        ProjectOp::WriteAutomationRegion {
+            lane,
+            region: AutomationRegion {
+                range: Range::try_new(bp(3, 16), bp(1, 4)).unwrap(),
+                interpolation: Interpolation::Step,
+                points: vec![AutomationPoint {
+                    pos: bp(3, 16),
+                    value: 0.25,
+                }],
+            },
+            policy: ConflictPolicy::Reject,
+        },
+    );
+    intent.revision = c.live_revision();
+    // At 120 BPM/48 kHz one beat = 24,000 frames. The first step
+    // occurs 4,500 frames after the clip starts at frame 6,000,
+    // not on the project-global step at 9,000.
+    let expected = [
+        (0.125_f64, 0.125_f64),
+        (0.125, 0.125),
+        (0.25, 0.75),
+        (0.25, 0.75),
+    ]
+    .map(|(r, h)| (r.to_bits(), h.to_bits()));
+    let check = |c: &ProjectController, intent: BakePreviewIntent, offset: i64| {
+        let before = c.live().clone();
+        let history = c.history_states().cloned().collect::<Vec<_>>();
+        let ids = c.snapshot_id_watermark();
+        let start = 10_498 + offset;
+        let intent = BakePreviewIntent {
+            frames: span(start, start + 4),
+            ..intent
+        };
+        let whole = intent.preview(c, || false).unwrap();
+        assert_eq!(references_and_values(&whole), expected);
+        assert_eq!(
+            whole
+                .samples()
+                .iter()
+                .map(|sample| (sample.frame.value(), sample.beat))
+                .collect::<Vec<_>>(),
+            (start..start + 4)
+                .map(|frame| (frame, bp(frame, 24_000)))
+                .collect::<Vec<_>>()
+        );
+        let first = BakePreviewIntent {
+            frames: span(start, start + 2),
+            ..intent
+        }
+        .preview(c, || false)
+        .unwrap();
+        let last = BakePreviewIntent {
+            frames: span(start + 2, start + 4),
+            ..intent
+        }
+        .preview(c, || false)
+        .unwrap();
+        assert_eq!([first.samples(), last.samples()].concat(), whole.samples());
+        reject_crossing_local_boundary(c, intent, 6_000 + offset, 18_000 + offset);
+        assert_eq!(c.live(), &before);
+        assert_eq!(c.live_revision(), intent.revision);
+        assert_eq!(c.history_states().cloned().collect::<Vec<_>>(), history);
+        assert_eq!(c.snapshot_id_watermark(), ids);
+    };
+    check(&c, intent, 0);
+    let old_lane = c.live().control.lanes[&lane].clone();
+    let ppqn = i64::from(c.live().ppqn.0);
+    apply(
+        &mut c,
+        ProjectOp::MoveClip {
+            clip_id: clip,
+            anchor: TimeAnchor::Musical(MusicalTick::new(3 * ppqn / 4)),
+        },
+    );
+    assert!(matches!(
+        intent.preview(&c, || false),
+        Err(BakePreviewError::Project(Error::StaleRevision { .. }))
+    ));
+    assert_eq!(c.live().control.lanes[&lane], old_lane);
+    intent.revision = c.live_revision();
+    check(&c, intent, 12_000);
+}
+
+#[test]
+fn note_local_square_bake_certifies_the_note_origin_and_half_open_domain() {
+    let (c, _, intent) = local_fixture(
+        true,
+        SourceKind::Lfo {
+            rate: bp(3, 8),
+            shape: LfoShape::Square,
+            bipolar: false,
+        },
+    );
+    let intent = BakePreviewIntent {
+        frames: span(11_998, 12_002),
+        ..intent
+    };
+    let before = c.live().clone();
+    let history = c.history_states().cloned().collect::<Vec<_>>();
+    let ids = c.snapshot_id_watermark();
+    // Note starts at project beat 5/16 (frame 7,500), then square
+    // changes after 3/16 beat. Clip-local and project-global phases
+    // each choose a different boundary; neither is the note's grid.
+    let preview = intent.preview(&c, || false).unwrap();
+    assert_eq!(
+        references_and_values(&preview),
+        [0.625_f64, 0.625, 0.125, 0.125].map(|v| (0.125_f64.to_bits(), v.to_bits()))
+    );
+    reject_crossing_local_boundary(&c, intent, 7_500, 16_500);
+    assert_eq!(
+        intent.audition_uniform_hold_v1(&c, hold_preset(7), || false),
+        Err(BakePreviewError::UnsupportedTarget)
+    );
+    assert_eq!(c.live(), &before);
+    assert_eq!(c.live_revision(), intent.revision);
+    assert_eq!(c.history_states().cloned().collect::<Vec<_>>(), history);
+    assert_eq!(c.snapshot_id_watermark(), ids);
+}
+
+#[test]
+fn local_authored_hold_retains_the_project_time_grid() {
+    let (local, _, intent) = local_fixture(false, authored_random());
+    let (global, global_intent) = fixture(project(), authored_random(), 0.125, 0.5);
+    // A cell boundary at 6,006 is not the clip's first cell boundary
+    // at 6,007. The authored law is project-time, not clip-time.
+    let window = span(6_004, 6_008);
+    let local = BakePreviewIntent {
+        frames: window,
+        ..intent
+    }
+    .preview(&local, || false)
+    .unwrap();
+    let global = BakePreviewIntent {
+        frames: window,
+        ..global_intent
+    }
+    .preview(&global, || false)
+    .unwrap();
+    let values = references_and_values(&global);
+    assert_ne!(values[1], values[2], "fixture must cross an authored cell");
+    assert_eq!(values[2], values[3]);
+    assert_eq!(references_and_values(&local), values);
 }
 
 fn with_depth_driver(kind: ValueKind) -> (ProjectController, BakePreviewIntent, ParameterTargetId) {
