@@ -184,7 +184,11 @@ fn legacy_schema25_snapshot_cas_and_render_input_digest_are_unchanged() {
     let state = c.save(&mut generated).unwrap();
     let new_bytes = generated.read_snapshot(&state.head).unwrap();
     let mut envelope: SnapshotEnvelope = serde_json::from_slice(&new_bytes).unwrap();
-    assert_eq!(envelope.schema_version, 25);
+    assert_eq!(envelope.schema_version, 26);
+    let current_document = serde_json::to_string(&envelope.project.smf_documents[&source]).unwrap();
+    assert_eq!(current_document, LEGACY_DOCUMENT);
+    // Construct the legacy schema25 envelope independently.
+    envelope.schema_version = 25;
     envelope.project.smf_documents.clear();
     let envelope_without_smf = serde_json::to_string(&envelope).unwrap();
     let raw_old = envelope_without_smf.replacen(
@@ -197,7 +201,12 @@ fn legacy_schema25_snapshot_cas_and_render_input_digest_are_unchanged() {
     );
     // The affected part is the independent, literal old JSON, rather
     // than serializing the new Rust value to define its own oracle.
-    assert_eq!(new_bytes, raw_old.as_bytes());
+    let generated_with_legacy_version = std::str::from_utf8(&new_bytes).unwrap().replacen(
+        r#""schema_version":26"#,
+        r#""schema_version":25"#,
+        1,
+    );
+    assert_eq!(generated_with_legacy_version, raw_old);
     let legacy_digest = ContentDigest::sha256(raw_old.as_bytes());
 
     let mut store = InMemoryStore::new();
@@ -215,8 +224,16 @@ fn legacy_schema25_snapshot_cas_and_render_input_digest_are_unchanged() {
         restored.live().smf_documents[&source].tracks[0].events[0].kind,
         signature(6, 3, 36, 8)
     );
-    assert_eq!(restored.save(&mut store).unwrap().head, head);
+    let migrated = restored.save(&mut store).unwrap();
+    assert_ne!(migrated.head, head);
     assert_eq!(store.read_snapshot(&head).unwrap(), raw_old.as_bytes());
+    let migrated_bytes = store.read_snapshot(&migrated.head).unwrap();
+    let migrated_envelope: SnapshotEnvelope = serde_json::from_slice(&migrated_bytes).unwrap();
+    assert_eq!(migrated_envelope.schema_version, 26);
+    assert_eq!(
+        serde_json::to_string(&migrated_envelope.project.smf_documents[&source]).unwrap(),
+        LEGACY_DOCUMENT
+    );
 
     let object = SemanticObjectRef {
         project_id: envelope.project_id,
@@ -249,6 +266,7 @@ fn legacy_schema25_snapshot_cas_and_render_input_digest_are_unchanged() {
         )
         .unwrap();
     assert_eq!(snapshot.identity.schema_version, 25);
+    assert_eq!(snapshot.projection.projection_version(), 26);
     assert_eq!(snapshot.identity.digest, legacy_digest);
     let project = snapshot.projection.project();
     assert_eq!(
