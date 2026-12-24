@@ -27,7 +27,7 @@ use synvelis_project::{BranchId, Project, ProjectId, ProjectRevision, VariantSet
 
 use crate::artifact::manifest::{
     AccessClass, ArtifactManifest, ArtifactReproducibility, CodecClass, ManifestError,
-    RenderArtifactId, codec_class_consistent, frame_coverage_consistent, ports_tile_channels,
+    RenderArtifactId, codec_class_consistent, frame_coverage_consistent, manifest_ports_consistent,
     verify_manifest,
 };
 use crate::artifact::store::{ArtifactStore, ReferenceRecord, StoreError};
@@ -375,11 +375,11 @@ fn eval_candidate(
         return Ok(base(ArtifactEligibility::Corrupt, None));
     }
     // Semantic consistency — codec class must agree with codec
-    // identity and ports must tile the declared channel count.
-    // Publish and share registration both enforce these; a manifest
-    // that reached the store by another path must not promote.
+    // identity and ports must uniquely identify the canonical channel
+    // tiling. A manifest from a legacy/bypassed publication cannot
+    // promote two distinct channels with the same semantic identity.
     if !codec_class_consistent(manifest.codec.class, &manifest.codec.codec)
-        || !ports_tile_channels(&manifest.ports, manifest.temporal.channels)
+        || !manifest_ports_consistent(&manifest.ports, manifest.temporal.channels)
     {
         return Ok(base(ArtifactEligibility::Corrupt, None));
     }
