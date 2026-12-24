@@ -654,6 +654,7 @@ pub struct SynvelisApp {
     /// every library op silently degrades to `unavailable` after any
     /// project switch.
     pub(crate) library_backend: Option<synvelis_workspace::LibraryBackend>,
+    pub(crate) library_connection_editor: Option<crate::library_connection_editor::Editor>,
     library_initial_provider: Option<synvelis_library::ProviderId>,
     library_startup_warning: Option<&'static str>,
     /// App-owned credential resolver shared into non-realtime Asset
@@ -797,6 +798,7 @@ impl SynvelisApp {
             smpte_placement_scope: smpte_import::SmptePlacementScope::default(),
             random_hold_owner: random_hold_recipe::HoldRecipeOwner::default(),
             library_backend: None,
+            library_connection_editor: None,
             library_initial_provider: None,
             library_startup_warning: None,
             credential_resolver: None,
@@ -878,6 +880,9 @@ impl SynvelisApp {
     /// workspace — called after `project.new`/`open` replace the
     /// [`WorkspaceManager`], mirroring [`Self::bind_vcs_backend`].
     fn bind_library_backend(&mut self) {
+        if let Some(editor) = &mut self.library_connection_editor {
+            editor.clear_views();
+        }
         self.workspace
             .library_mut()
             .set_startup_preferences(self.library_initial_provider, self.library_startup_warning);
