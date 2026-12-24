@@ -232,12 +232,23 @@ fn take_coverage(project: &Project, take: &crate::Take) -> Result<Vec<SourceRang
         .segment_ids
         .iter()
         .map(|seg_id| {
-            project
+            let segment = project
                 .recording
                 .segments
                 .get(seg_id)
-                .map(|s| s.source_range)
-                .ok_or_else(|| Error::NotFound(format!("segment {seg_id}")))
+                .ok_or_else(|| Error::NotFound(format!("segment {seg_id}")))?;
+            // A Comp reads the take's own SourceId. Foreign capture
+            // ranges must not extend the playable handle of that source.
+            if segment.stream_id != take.stream_id
+                || segment.pass_id != take.pass_id
+                || segment.source_id != take.source_id
+            {
+                return Err(Error::WrongOwner(format!(
+                    "take {} segment {seg_id} has a different stream, pass or source",
+                    take.id
+                )));
+            }
+            Ok(segment.source_range)
         })
         .collect::<Result<_, _>>()?;
     ranges.sort_by_key(SourceRange::start);

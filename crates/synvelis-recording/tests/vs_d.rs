@@ -1358,3 +1358,94 @@ fn vs_d_validate_rejects_negative_ranges() {
     });
     assert!(matches!(err, Error::Validation(_)), "{err:?}");
 }
+
+#[test]
+fn vs_d_rejects_take_from_another_pass_and_clip_from_another_take() {
+    let root = tmp_dir("wrong-take-pass");
+    let (mut c, lanes, epoch) = controller_with(1);
+    let (session_id, cfgs) = open_session(&mut c, &lanes, epoch);
+    let req = request(
+        &lanes,
+        epoch,
+        GateSpec::Loop {
+            loop_start: MusicalTick::ZERO,
+            loop_end: MusicalTick::new(960),
+        },
+        1_920,
+        16,
+    );
+    let (area, fin) = record_and_finalize(&mut c, &root, session_id, &cfgs, req, epoch, 40_000);
+    assert!(fin.refs[0].1.is_ok());
+    rop(&mut c, RecordingOp::CloseSession { session_id });
+    let prepared = prepare_manifest(&mut c, &area).expect("prepare");
+    let manifest = prepared.manifest;
+    let stream = &manifest.payload.streams[0];
+    assert_eq!(stream.takes.len(), 2);
+    assert_eq!(stream.clips.len(), 1);
+    assert_ne!(stream.takes[0].pass_id, stream.takes[1].pass_id);
+    let other_segment = stream.takes[1].segment_ids[0].clone();
+    let other_take = stream.takes[1].id.clone();
+    let before = c.live().clone();
+    let revision = c.live_revision();
+    let history_count = c.history_states().count();
+    let media_before = fs::read(area.media_path(0)).unwrap();
+    // Two 960-tick passes at 120 BPM and 48 kHz: 48,000 frames,
+    // stereo little-endian f32. Assert the exact native media size.
+    assert_eq!(media_before.len(), 48_000 * 2 * 4);
+
+    // Recompute the normal manifest hash so these cases reach the
+    // ownership checks rather than merely failing integrity hashing.
+    let mut foreign_segment = manifest.clone();
+    foreign_segment.payload.streams[0].takes[0]
+        .segment_ids
+        .push(other_segment);
+    let mut foreign_clip = manifest.clone();
+    foreign_clip.payload.streams[0].clips[0].take_id = other_take;
+
+    for (mut invalid, expected) in [
+        (foreign_segment, "segment from a different pass"),
+        (foreign_clip, "segment outside its take"),
+    ] {
+        invalid.identity.content_hash = payload_hash(&invalid.payload).unwrap();
+        let err = validate_commit(c.live(), &invalid).unwrap_err();
+        assert!(
+            matches!(err, Error::Validation(ref msg) if msg.contains(expected)),
+            "{err:?}"
+        );
+        let err = c
+            .apply(Command {
+                expected_revision: revision,
+                op: RecordingOp::CommitRecording {
+                    manifest: Box::new(invalid),
+                },
+            })
+            .unwrap_err();
+        assert!(
+            matches!(err, Error::Validation(ref msg) if msg.contains(expected)),
+            "{err:?}"
+        );
+        assert_eq!(c.live(), &before);
+        assert_eq!(c.live_revision(), revision);
+        assert_eq!(c.history_states().count(), history_count);
+        assert_eq!(fs::read(area.media_path(0)).unwrap(), media_before);
+    }
+
+    // Commit the untouched manifest through the real staging path.
+    validate_commit(c.live(), &manifest).unwrap();
+    let report = commit_session(&mut c, &area).unwrap();
+    assert!(matches!(report.outcome, CommitOutcome::Applied { .. }));
+    assert_eq!(report.takes_committed, 2);
+    assert_eq!(report.clips_committed, 1);
+    let recorded = c.live().recording.clone();
+    assert!(c.undo().unwrap());
+    assert!(c.live().recording.takes.is_empty());
+    assert!(c.redo().unwrap());
+    assert_eq!(c.live().recording, recorded);
+    let mut store = DirectoryBundleStore::create(root.join("bundle")).unwrap();
+    c.save(&mut store).unwrap();
+    let mut fresh = controller_with(1).0;
+    fresh.load(&store).unwrap();
+    assert_eq!(fresh.live(), c.live());
+    assert_eq!(fresh.live().recording, recorded);
+    assert_eq!(fs::read(area.media_path(0)).unwrap(), media_before);
+}
