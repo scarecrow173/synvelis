@@ -725,7 +725,7 @@ fn output_report_queued_before_invalidation_is_not_reported_for_the_old_binding(
             assert_eq!(notices.authority_changed, [processor]);
             assert!(dispatch.binding(target).is_none());
         } else {
-            assert!(notices.authority_changed.is_empty());
+            assert_eq!(notices.authority_changed, [] as [ProcessorId; 0]);
             assert!(dispatch.binding(target).is_some());
         }
 
