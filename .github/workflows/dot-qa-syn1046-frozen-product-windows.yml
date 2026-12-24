@@ -20,11 +20,11 @@ jobs:
       - name: Checkout exact product
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: 4b0f73f2ed5a8b18895f89a92bd305bfc260b5bd
+          ref: 290cde83cbe065140e925c927ddaf38204f4a932
           persist-credentials: false
       - name: Verify exact product SHA
         shell: bash
-        run: test "$(git rev-parse HEAD)" = 4b0f73f2ed5a8b18895f89a92bd305bfc260b5bd
+        run: test "$(git rev-parse HEAD)" = 290cde83cbe065140e925c927ddaf38204f4a932
       - name: Setup pinned tools
         uses: scarecrow173/actions/actions/setup-ci-toolchain@d6d1f54d19dac43678409b2626738dc922953ee1
         with:
@@ -48,8 +48,9 @@ jobs:
           set -euo pipefail
           cargo test --locked --profile ci -p synvelis-app --test track_freeze -- --list | tee "$RUNNER_TEMP/freeze-list.txt"
           test "$(grep -Fc 'freeze_adopts_verified_media_and_rejects_missing_original_restoration_without_edit: test' "$RUNNER_TEMP/freeze-list.txt")" = 1
+          test "$(grep -Fc 'two_tracks_freeze_independently_share_verified_bytes_and_keep_the_other_mix: test' "$RUNNER_TEMP/freeze-list.txt")" = 1
           cargo test --locked --profile ci -p synvelis-app --test track_freeze -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/freeze-result.txt"
-          grep -F 'test result: ok. 1 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/freeze-result.txt"
+          grep -F 'test result: ok. 2 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/freeze-result.txt"
       - name: Verify persisted v26 preset and v27 freeze survive the same history
         shell: bash
         run: |
