@@ -13,10 +13,7 @@ use synvelis_project::{
 
 use crate::{
     session,
-    validate::{
-        require_lane, require_pass, require_registerable, require_segment, require_session,
-        require_source,
-    },
+    validate::{require_lane, require_pass, require_registerable, require_session, require_source},
 };
 
 /// Recording-domain operations.
@@ -72,7 +69,7 @@ pub enum RecordingOp {
         source_id: SourceId,
     },
     /// Register a take (`Open` only; `segment_ids` non-empty and all
-    /// within the session).
+    /// from the take's stream, pass and source).
     RegisterTake {
         /// Owning session.
         session_id: RecordingSessionId,
@@ -197,7 +194,19 @@ impl Operation for RecordingOp {
                     return Err(Error::Validation("take requires segments".into()));
                 }
                 for seg_id in segment_ids {
-                    require_segment(project, *seg_id, *session_id)?;
+                    let segment = project
+                        .recording
+                        .segments
+                        .get(seg_id)
+                        .ok_or_else(|| Error::NotFound(format!("segment {seg_id}")))?;
+                    if segment.stream_id != *stream_id
+                        || segment.pass_id != *pass_id
+                        || segment.source_id != *source_id
+                    {
+                        return Err(Error::WrongOwner(format!(
+                            "segment {seg_id} has a different stream, pass or source"
+                        )));
+                    }
                 }
                 Ok(())
             }

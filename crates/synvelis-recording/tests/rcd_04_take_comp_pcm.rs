@@ -552,6 +552,22 @@ fn rcd04_comp_pcm_rt_vs_offline_fixture() {
     }
 
     // ---------- offline render + RT 比較 ----------
+    // A different pass of the same stream and Source cannot extend the
+    // first take's captured handle, even through direct Comp projection
+    // without going through ProjectController::load.
+    let mut invalid = c.live().clone();
+    let foreign = invalid.recording.takes[&t1].segment_ids[0];
+    invalid
+        .recording
+        .takes
+        .get_mut(&t0)
+        .unwrap()
+        .segment_ids
+        .push(foreign);
+    assert!(matches!(
+        project_comp(&invalid, comp),
+        Err(Error::WrongOwner(_))
+    ));
     let eff = project_comp(c.live(), comp).unwrap();
     assert_eq!(eff.segments.len(), 8);
     assert_eq!(eff.transitions.len(), 3);

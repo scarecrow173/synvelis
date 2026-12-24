@@ -1728,8 +1728,9 @@ pub fn validate_commit(project: &Project, manifest: &RecordingCommitManifest) ->
                 s.stream_index
             )));
         }
-        let seg_ids: BTreeSet<String> = s.segments.iter().map(|g| g.id.clone()).collect();
-        let take_ids: BTreeSet<String> = s.takes.iter().map(|t| t.id.clone()).collect();
+        let segments_by_id: BTreeMap<_, _> =
+            s.segments.iter().map(|g| (g.id.as_str(), g)).collect();
+        let takes_by_id: BTreeMap<_, _> = s.takes.iter().map(|t| (t.id.as_str(), t)).collect();
         let mut pass_session_ranges: BTreeMap<u32, Vec<(i64, i64)>> = BTreeMap::new();
         for g in &s.segments {
             let seg_id = parse_id(&g.id, CaptureSegmentId::from_tagged, "segment_id")?;
@@ -1824,9 +1825,12 @@ pub fn validate_commit(project: &Project, manifest: &RecordingCommitManifest) ->
                 return Err(Error::Validation(format!("take {take_id} has no segments")));
             }
             for seg_id in &t.segment_ids {
-                if !seg_ids.contains(seg_id) {
+                let seg = segments_by_id.get(seg_id.as_str()).ok_or_else(|| {
+                    Error::Validation(format!("take {take_id} references foreign segment"))
+                })?;
+                if seg.pass_id != t.pass_id || seg.pass_index != t.pass_index {
                     return Err(Error::Validation(format!(
-                        "take {take_id} references foreign segment"
+                        "take {take_id} references segment from a different pass"
                     )));
                 }
             }
@@ -1837,18 +1841,17 @@ pub fn validate_commit(project: &Project, manifest: &RecordingCommitManifest) ->
             if project.clips.contains_key(&clip_id) {
                 return Err(Error::Validation(format!("clip id {clip_id} collides")));
             }
-            if !take_ids.contains(&c.take_id) {
+            let take = takes_by_id.get(c.take_id.as_str()).ok_or_else(|| {
+                Error::Validation(format!("clip {clip_id} references unknown take"))
+            })?;
+            let seg = segments_by_id.get(c.segment_id.as_str()).ok_or_else(|| {
+                Error::Validation(format!("clip {clip_id} references unknown segment"))
+            })?;
+            if !take.segment_ids.contains(&c.segment_id) {
                 return Err(Error::Validation(format!(
-                    "clip {clip_id} references unknown take"
+                    "clip {clip_id} references segment outside its take"
                 )));
             }
-            let seg = s
-                .segments
-                .iter()
-                .find(|g| g.id == c.segment_id)
-                .ok_or_else(|| {
-                    Error::Validation(format!("clip {clip_id} references unknown segment"))
-                })?;
             if c.tick_out <= c.tick_in || c.source_offset < 0 {
                 return Err(Error::Validation(format!(
                     "clip {clip_id} has negative/empty/inverted anchor"

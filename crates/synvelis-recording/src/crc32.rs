@@ -187,6 +187,33 @@ mod tests {
         c.update(b"1234");
         c.update(b"56789");
         assert_eq!(c.finish(), crc32(b"123456789"));
+
+        // Independent IEEE CRC-32 constants for 0..=255 repeated and truncated
+        // at each length. Verified by reflected bit recurrence and MSB-first
+        // polynomial division, rather than either production lookup table.
+        // Exercise both table widths, their crossover, and an empty update.
+        for (len, expected) in [
+            (63, 0xDBDE_A683),
+            (64, 0x100E_CE8C),
+            (65, 0x40C0_6FD8),
+            (128, 0x2465_0D57),
+            (129, 0xCA91_CDF7),
+            (257, 0x1B27_CA87),
+        ] {
+            let bytes: Vec<u8> = (u8::MIN..=u8::MAX).cycle().take(len).collect();
+            assert_eq!(crc32(&bytes), expected, "len={len}");
+            if len <= SMALL_INPUT_LEN {
+                assert_eq!(crc32_small(&bytes), expected, "small len={len}");
+            }
+
+            for split in 0..=len {
+                let mut c = Crc32::new();
+                c.update(&bytes[..split]);
+                c.update(&[]);
+                c.update(&bytes[split..]);
+                assert_eq!(c.finish(), expected, "len={len}, split={split}");
+            }
+        }
     }
 
     #[test]

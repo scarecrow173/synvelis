@@ -898,13 +898,12 @@ impl Project {
                     .segments
                     .get(seg_id)
                     .ok_or_else(|| Error::NotFound(format!("segment {seg_id}")))?;
-                let seg_stream = rec
-                    .streams
-                    .get(&seg.stream_id)
-                    .ok_or_else(|| Error::NotFound(format!("stream {}", seg.stream_id)))?;
-                if seg_stream.session_id != take.session_id {
+                if seg.stream_id != take.stream_id
+                    || seg.pass_id != take.pass_id
+                    || seg.source_id != take.source_id
+                {
                     return Err(Error::WrongOwner(format!(
-                        "take {} segment {seg_id} belongs to another session",
+                        "take {} segment {seg_id} has a different stream, pass or source",
                         take.id
                     )));
                 }

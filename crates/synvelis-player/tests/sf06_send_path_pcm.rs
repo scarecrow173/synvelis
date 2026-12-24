@@ -516,10 +516,9 @@ fn two_clip_send_fixture(c: &mut ProjectController, root: &Path) -> (StripId, St
     (strip_a, strip_b)
 }
 
-fn assert_v24_solo_compatibility(c: &ProjectController, stored: &InMemoryStore, media: &Path) {
-    use synvelis_project::routing::SoloRoutingPolicy;
-    // Decode the actual pre-policy representation: no policy field, schema
-    // 24. Changing only a loaded in-memory option would not exercise migration.
+/// Build an actual version-24 envelope with the unmarked legacy behavior;
+/// changing only the in-memory enum would not exercise migration.
+fn legacy_v24_store(c: &ProjectController, stored: &InMemoryStore) -> InMemoryStore {
     let head = stored.head().unwrap().unwrap();
     let mut env: serde_json::Value =
         serde_json::from_slice(&stored.read_snapshot(&head).unwrap()).unwrap();
@@ -533,6 +532,12 @@ fn assert_v24_solo_compatibility(c: &ProjectController, stored: &InMemoryStore, 
     let mut old = InMemoryStore::new();
     old.save("mix", c.live_revision(), &serde_json::to_vec(&env).unwrap())
         .unwrap();
+    old
+}
+
+fn assert_v24_solo_compatibility(c: &ProjectController, stored: &InMemoryStore, media: &Path) {
+    use synvelis_project::routing::SoloRoutingPolicy;
+    let mut old = legacy_v24_store(c, stored);
     let mut legacy = controller();
     legacy.load(&old).unwrap();
     assert_eq!(
@@ -938,4 +943,251 @@ fn sf06_explicit_stereo_map_swaps_channels_only_after_approval() {
     let undone = render(&mut c, &media, 5, 3);
     assert_eq!(undone.pcm, identity.pcm);
     assert_eq!(undone.crc, identity.crc);
+}
+
+/// Independent, nonempty stereo Master samples for a single clip. A muted
+/// contribution must be digital zero, not a skipped/absent observation.
+fn assert_single_clip_bits(report: &PlayReport, gain: f32, label: &str) {
+    assert_eq!(report.frames, 768, "{label}: callback frames");
+    assert_eq!(report.pcm.len(), 2, "{label}: channel count");
+    for (ch, plane) in report.pcm.iter().enumerate() {
+        assert_eq!(plane.len(), 768, "{label}: frame count");
+        for (frame, sample) in plane.iter().enumerate() {
+            let want = if frame < CLIP_FRAMES && gain != 0.0 {
+                fixture_sample_f32(ch, frame) * gain
+            } else {
+                0.0
+            };
+            assert_eq!(
+                sample.to_bits(),
+                want.to_bits(),
+                "{label}: ch{ch} frame{frame}"
+            );
+        }
+    }
+}
+
+fn assert_muted_solo(
+    c: &mut ProjectController,
+    media: &Path,
+    strip: StripId,
+    request: u64,
+    muted_project: &Project,
+) {
+    let ret = c
+        .live()
+        .routing
+        .buses
+        .values()
+        .find(|bus| bus.kind == BusKind::Return)
+        .unwrap()
+        .strip;
+    // Soloing the muted sender or its return does not override the
+    // source's explicit mute, even with both taps present.
+    for (offset, soloed) in [(6, strip), (7, ret)] {
+        apply(
+            c,
+            ProjectOp::SetStripSolo {
+                strip_id: soloed,
+                soloed: true,
+            },
+        );
+        assert_single_clip_bits(
+            &render(c, media, request + offset, 3),
+            0.0,
+            "explicit mute wins over solo",
+        );
+        assert!(c.undo().unwrap());
+        assert_eq!(c.live(), muted_project);
+    }
+}
+
+fn qualify_mute_follow_mode(
+    c: &mut ProjectController,
+    store: &mut InMemoryStore,
+    media: &Path,
+    strip: StripId,
+    taps: [synvelis_project::RoutingConnectionId; 2],
+) {
+    use synvelis_project::routing::SoloRoutingPolicy;
+    let policy = c.live().routing.solo_policy;
+    // Main=.25*x; these are two different connections with the same
+    // destination: Pre=.5*x and Post=.25*.25*x. The independent enabled
+    // controls are what distinguish their contributions, not endpoint flags.
+    let arms = [
+        ([true, true], 0.8125),
+        ([true, false], 0.75),
+        ([false, true], 0.3125),
+        ([false, false], 0.25),
+    ];
+    for (i, (enable, gain)) in arms.into_iter().enumerate() {
+        let edits: Vec<_> = taps
+            .into_iter()
+            .zip(enable)
+            .filter(|(id, enabled)| c.live().routing.connections[id].enabled != *enabled)
+            .map(|(id, enabled)| RoutingEdit::SetConnectionEnabled {
+                connection: ConnectionRef::Existing(id),
+                enabled,
+            })
+            .collect();
+        if !edits.is_empty() {
+            apply_intent(c, edits);
+        }
+        let request = u64::try_from(i + 1).unwrap() * 10;
+        let base = c.live().clone();
+        let baseline = render(c, media, request, 3);
+        assert_single_clip_bits(&baseline, gain, "unmuted independent send taps");
+        let revision = c.live_revision();
+        apply(
+            c,
+            ProjectOp::SetStripMute {
+                strip_id: strip,
+                muted: true,
+            },
+        );
+        assert_eq!(c.live_revision().0, revision.0 + 1);
+        let muted_project = c.live().clone();
+        // Muting changes only the strip's canonical control value, not the
+        // authored routing entities, enabled flags, taps or media authority.
+        assert_eq!(muted_project.routing, base.routing);
+        assert_eq!(muted_project.sources, base.sources);
+        assert_eq!(muted_project.assets, base.assets);
+        let muted = render(c, media, request + 1, 3);
+        assert_single_clip_bits(&muted, 0.0, "muted default follows all taps");
+
+        if i == 0 {
+            assert_muted_solo(c, media, strip, request, &muted_project);
+        }
+
+        assert!(c.undo().unwrap());
+        assert_eq!(c.live(), &base);
+        assert_eq!(render(c, media, request + 2, 3).pcm, baseline.pcm);
+        assert!(c.redo().unwrap());
+        assert_eq!(c.live(), &muted_project);
+        assert_eq!(render(c, media, request + 3, 3).pcm, muted.pcm);
+
+        c.save(store).unwrap();
+        let mut reopened = controller();
+        reopened.load(store).unwrap();
+        assert_eq!(reopened.live(), c.live());
+        assert_eq!(reopened.live().routing.solo_policy, policy);
+        let head = store.head().unwrap().unwrap();
+        let envelope: serde_json::Value =
+            serde_json::from_slice(&store.read_snapshot(&head).unwrap()).unwrap();
+        if policy == SoloRoutingPolicy::LegacyStripSet {
+            assert!(envelope["project"]["routing"].get("solo_policy").is_none());
+        } else {
+            assert_eq!(
+                envelope["project"]["routing"]["solo_policy"],
+                "in-place-paths"
+            );
+        }
+        assert_eq!(render(&mut reopened, media, request + 4, 3).pcm, muted.pcm);
+        apply(
+            &mut reopened,
+            ProjectOp::SetStripMute {
+                strip_id: strip,
+                muted: false,
+            },
+        );
+        assert_eq!(reopened.live(), &base);
+        assert_eq!(
+            render(&mut reopened, media, request + 5, 3).pcm,
+            baseline.pcm
+        );
+
+        apply(
+            c,
+            ProjectOp::SetStripMute {
+                strip_id: strip,
+                muted: false,
+            },
+        );
+        assert_eq!(c.live(), &base);
+    }
+}
+
+#[test]
+fn sf06_legacy_and_current_route_default_mute_follows_parallel_pre_and_post_sends() {
+    use synvelis_project::routing::SoloRoutingPolicy;
+    let root = scratch("parallel-muted-taps");
+    let mut current = controller();
+    let imported = import_stereo(&mut current, &root, "a.wav", 4_800);
+    let original_media = fs::read(&imported.blob.path).unwrap();
+    assert_eq!(original_media.len(), 44 + 4_800 * 2 * 2);
+    let original_sources = current.live().sources.clone();
+    let (track, lane) = add_track_strip(&mut current);
+    add_clip(
+        &mut current,
+        lane,
+        imported.commit.source_id,
+        0,
+        u64::try_from(CLIP_FRAMES).unwrap(),
+        0,
+    );
+    let strip = strip_of_track(current.live(), track);
+    let fader = strip_fader_target(&current, strip);
+    apply(
+        &mut current,
+        ProjectOp::SetParameterBase {
+            target: fader,
+            value: 0.25,
+        },
+    );
+    let master = master_strip(current.live());
+    wire_sends(
+        &mut current,
+        master,
+        &[
+            (strip, SendTap::PreFader, 0.5),
+            (strip, SendTap::PostFader, 0.25),
+        ],
+    );
+    let send = |tap| {
+        current
+            .live()
+            .routing
+            .sends
+            .values()
+            .find(|s| s.tap == tap)
+            .unwrap()
+    };
+    let pre = send(SendTap::PreFader);
+    let post = send(SendTap::PostFader);
+    assert_ne!(pre.id, post.id);
+    assert_ne!(pre.connection, post.connection);
+    assert_ne!(pre.gain_target, post.gain_target);
+    let taps = [pre.connection, post.connection];
+    let connections = &current.live().routing.connections;
+    assert_eq!(
+        (
+            connections[&taps[0]].source,
+            connections[&taps[0]].destination
+        ),
+        (
+            connections[&taps[1]].source,
+            connections[&taps[1]].destination
+        )
+    );
+
+    assert_eq!(
+        current.live().routing.solo_policy,
+        SoloRoutingPolicy::InPlacePaths
+    );
+    let mut current_store = InMemoryStore::new();
+    current.save(&mut current_store).unwrap();
+    let mut legacy_store = legacy_v24_store(&current, &current_store);
+    let mut legacy = controller();
+    legacy.load(&legacy_store).unwrap();
+    assert_eq!(
+        legacy.live().routing.solo_policy,
+        SoloRoutingPolicy::LegacyStripSet
+    );
+
+    let media = root.join("media");
+    qualify_mute_follow_mode(&mut current, &mut current_store, &media, strip, taps);
+    qualify_mute_follow_mode(&mut legacy, &mut legacy_store, &media, strip, taps);
+    assert_eq!(current.live().sources, original_sources);
+    assert_eq!(legacy.live().sources, original_sources);
+    assert_eq!(fs::read(&imported.blob.path).unwrap(), original_media);
 }
