@@ -284,28 +284,19 @@ fn send_native_op(driver: &mut TestDriver, seq: &mut u64, window: u64, name: &st
         .unwrap();
 }
 
+#[path = "../common/native_x11.rs"]
+mod native_x11;
+
 fn real_library_windows() -> Vec<String> {
-    let output = Command::new("xdotool")
-        .args([
-            "search",
-            "--onlyvisible",
-            "--name",
-            "^Synvelis — Asset Library$",
-        ])
-        .output()
-        .expect("xdotool required by real X11 lane");
-    if !output.status.success() {
-        return Vec::new();
-    }
-    String::from_utf8(output.stdout)
-        .unwrap()
-        .lines()
-        .map(str::to_owned)
+    native_x11::visible_windows()
+        .into_iter()
+        .filter(|window| window.width == 1100 && window.height == 720)
+        .map(|window| window.id)
         .collect()
 }
 
 #[test]
-#[ignore = "requires real X11; run under xvfb-run with uitest and xdotool"]
+#[ignore = "requires real X11; run under xvfb-run with uitest and xwininfo"]
 fn native_two_library_windows_keep_distinct_pins_and_one_project() {
     const A: &[u8] = b"library A pinned source";
     const B: &[u8] = b"library B pinned source";
