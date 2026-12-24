@@ -83,6 +83,61 @@ fn attach_candidate(
     RenderSnapshot::freeze(&controller, snapshot.media_root.clone())
 }
 
+// These references all survive the real Project envelope; owner identity
+// alone does not certify the actual artifact, framing, or trusted CAS.
+fn refused_snapshots(
+    root: &Path,
+    snapshot: &RenderSnapshot,
+    processor: ProcessorId,
+    store: &mut DirectoryPluginStateStore,
+    target: Vst3PresetStateTarget,
+    bytes: &[u8],
+) -> Vec<RenderSnapshot> {
+    let mut bad_bytes = bytes.to_vec();
+    bad_bytes[23] ^= 1; // structurally framed but invalid RFST checksum
+    let bad_restore = PluginPresetStateRef::stage(store, target.clone(), &bad_bytes).unwrap();
+
+    let mut wrong_artifact = target.clone();
+    wrong_artifact.artifact_digest = ContentDigest::sha256(b"not the registered VST3 artifact");
+    let wrong_artifact = PluginPresetStateRef::stage(store, wrong_artifact, bytes).unwrap();
+
+    let mut wrong_class = target.clone();
+    wrong_class.class_id[0] ^= 1;
+    let wrong_class = PluginPresetStateRef::stage(store, wrong_class, bytes).unwrap();
+
+    // Valid content and target, but the reference belongs to another
+    // storage root. The current trusted store must not look it up there.
+    let other_bytes = fixture_state(target.layout, 0.25);
+    let mut other_store = DirectoryPluginStateStore::create(root.join("foreign-store")).unwrap();
+    let unavailable =
+        PluginPresetStateRef::stage(&mut other_store, target.clone(), &other_bytes).unwrap();
+    assert!(store.read_blob(&unavailable.digest()).is_err());
+
+    // Equally sized but corrupted CAS bytes at the correct content address.
+    let mut corrupt_bytes = fixture_state(target.layout, 0.75);
+    let corrupt = PluginPresetStateRef::stage(store, target, &corrupt_bytes).unwrap();
+    let digest = corrupt.digest().to_string();
+    corrupt_bytes[23] ^= 1;
+    fs::write(
+        root.join("plugin-state/blobs")
+            .join(digest.strip_prefix("sha256:").unwrap()),
+        &corrupt_bytes,
+    )
+    .unwrap();
+    assert_eq!(store.read_blob(&corrupt.digest()).unwrap(), corrupt_bytes);
+
+    [
+        bad_restore,
+        wrong_artifact,
+        wrong_class,
+        unavailable,
+        corrupt,
+    ]
+    .into_iter()
+    .map(|candidate| attach_candidate(snapshot, processor, candidate))
+    .collect()
+}
+
 fn assert_old_state(host: &Rc<RefCell<PluginHost>>, old: PluginHandle, expected: &[u8]) {
     let mut host = host.borrow_mut();
     assert_eq!(host.lifecycle_state(old), Some(LifecycleState::Activated));
@@ -99,7 +154,7 @@ fn assert_old_state(host: &Rc<RefCell<PluginHost>>, old: PluginHandle, expected:
 fn run_single_realtime(
     root: &Path,
     adopted: &RenderSnapshot,
-    refused: &RenderSnapshot,
+    refused: &[RenderSnapshot],
     processor: ProcessorId,
     source_id: SourceId,
     plugin_host: PluginHost,
@@ -242,18 +297,20 @@ fn run_single_realtime(
             );
         }
     }
-    assert!(matches!(
-        engine.prepare(
-            &request(2, refused),
-            &refused.project,
-            refused.ids.live_revision,
-            deps(refused)
-        ),
-        Err(RoutingFault::PluginUnavailable)
-    ));
-    assert_eq!(engine.rt_status().active_generation, generation);
-    assert_eq!(engine.plugin_state_handles(generation)[0].handle, handle);
-    assert_old_state(&owner_host, old, old_bytes);
+    for (attempt, refused) in (2_u64..).zip(refused) {
+        assert!(matches!(
+            engine.prepare(
+                &request(attempt, refused),
+                &refused.project,
+                refused.ids.live_revision,
+                deps(refused)
+            ),
+            Err(RoutingFault::PluginUnavailable)
+        ));
+        assert_eq!(engine.rt_status().active_generation, generation);
+        assert_eq!(engine.plugin_state_handles(generation)[0].handle, handle);
+        assert_old_state(&owner_host, old, old_bytes);
+    }
     std::thread::sleep(Duration::from_millis(20));
     let continued = engine.run(1, PumpPolicy::Every(1)).unwrap();
     for (channel, plane) in continued.pcm.iter().enumerate() {
@@ -300,12 +357,9 @@ fn run_attach(layout: Vst3PresetStateLayout) {
     let bytes = fixture_state(layout, 0.5);
     let mut store = DirectoryPluginStateStore::create(root.0.join("plugin-state")).unwrap();
     let good = PluginPresetStateRef::stage(&mut store, target.clone(), &bytes).unwrap();
-    let mut bad_bytes = bytes.clone();
-    bad_bytes[23] ^= 1; // structurally framed but invalid RFST checksum
-    let bad = PluginPresetStateRef::stage(&mut store, target, &bad_bytes).unwrap();
+    let refused = refused_snapshots(&root.0, &snapshot, processor, &mut store, target, &bytes);
     assert_eq!(store.read_blob(&good.digest()).unwrap(), bytes);
     let adopted = attach_candidate(&snapshot, processor, good);
-    let refused = attach_candidate(&snapshot, processor, bad);
 
     let launch = L1ArtifactLaunch::new(
         module,
@@ -485,31 +539,33 @@ fn run_attach(layout: Vst3PresetStateLayout) {
     assert_old_state(&owner_host, old, &old_bytes);
 
     request.replace_existing = true;
-    let failed = export_with_host_and_event_programs(
-        &refused,
-        &request,
-        &programs,
-        OutputHooks::default(),
-        &ExportJob::new(),
-        &mut host,
-    );
-    assert!(
-        matches!(
-            failed,
-            ExportOutcome::Failed {
-                stage: synvelis_render::job::ExportStage::Preflight,
-                error: synvelis_render::error::ExportError::Preflight(
-                    synvelis_render::error::PreflightError::RoutingLowering { .. }
-                ),
-            }
-        ),
-        "{failed:?}"
-    );
-    // The callback supplying trusted attestation was never called on
-    // the rejected state. The old instance and last-good output survive.
-    assert_eq!(*seen.borrow(), 1);
-    assert_eq!(fs::read(&request.destination).unwrap(), last_good);
-    assert_old_state(&owner_host, old, &old_bytes);
+    for refused in &refused {
+        let failed = export_with_host_and_event_programs(
+            refused,
+            &request,
+            &programs,
+            OutputHooks::default(),
+            &ExportJob::new(),
+            &mut host,
+        );
+        assert!(
+            matches!(
+                failed,
+                ExportOutcome::Failed {
+                    stage: synvelis_render::job::ExportStage::Preflight,
+                    error: synvelis_render::error::ExportError::Preflight(
+                        synvelis_render::error::PreflightError::RoutingLowering { .. }
+                    ),
+                }
+            ),
+            "{failed:?}"
+        );
+        // The callback supplying trusted attestation was never called on
+        // the rejected state. The old instance and last-good output survive.
+        assert_eq!(*seen.borrow(), 1);
+        assert_eq!(fs::read(&request.destination).unwrap(), last_good);
+        assert_old_state(&owner_host, old, &old_bytes);
+    }
     let mut owner_host = owner_host.borrow_mut();
     owner_host
         .execute(HostCommand::Deactivate { handle: old })
