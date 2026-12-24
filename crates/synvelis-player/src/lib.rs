@@ -23,6 +23,7 @@ pub mod dispatch;
 pub mod driver;
 pub mod error;
 pub mod fixture;
+pub mod freeze_wav;
 pub mod host;
 pub mod host_param;
 pub mod import;

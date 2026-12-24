@@ -203,14 +203,6 @@ pub fn reopen_check(
 /// these very bytes before transferring them here; no file is reopened
 /// during verification. Bound decoded output by the expected frame count
 /// and reject alternate codec/container/wire representations before decode.
-pub(crate) fn check_freeze_snapshot(
-    bytes: Vec<u8>,
-    facts: &OutputFacts,
-    expected: &[Vec<f32>],
-) -> Result<(), MediaError> {
-    check_f32_wav(bytes, facts, expected)
-}
-
 pub(crate) fn check_f32_wav(
     bytes: impl AsRef<[u8]> + Send + Sync + 'static,
     facts: &OutputFacts,
