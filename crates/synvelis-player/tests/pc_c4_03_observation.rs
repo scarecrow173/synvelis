@@ -994,7 +994,16 @@ fn pc_c4_03_05_unbound_and_non_param_reports_stay_out_of_ledger() {
 /// a non-terminal `HostError` leaves the ledger untouched.
 #[test]
 fn pc_c4_03_06_host_errors_are_typed() {
-    let root = scratch("c40306");
+    host_error_terminates_reporting(HostError::InvalidHandle, "c40306");
+}
+
+#[test]
+fn pc_c4_03_06_command_timeout_terminates_reporting() {
+    host_error_terminates_reporting(HostError::CommandTimeout, "c40306-timeout");
+}
+
+fn host_error_terminates_reporting(terminal: HostError, scratch_name: &str) {
+    let root = scratch(scratch_name);
     let (mut c, media, processor_id) = plugin_project(&root);
     let (target, _lane) = add_gain_target(&mut c, processor_id);
     let (adapter, _instances) = report_host();
@@ -1050,10 +1059,10 @@ fn pc_c4_03_06_host_errors_are_typed() {
         &endpoints,
         1,
         active_generation(&eng),
-        &mut |_handle, _out| Err(HostError::InvalidHandle),
+        &mut |_handle, _out| Err(terminal),
     );
     assert_eq!(stale.unavailable, 1, "{stale:?}");
-    assert_eq!(stale.errors.len(), 1);
+    assert_eq!(stale.errors, [(processor_id, terminal)]);
 
     let cycle = dispatch
         .observe_cycle(

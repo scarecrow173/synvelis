@@ -187,8 +187,13 @@ impl PluginStateHost {
                     PluginStateCaptureError::Unsupported
                 }
             }
-            HostError::InvalidHandle | HostError::UnknownPluginId => {
+            HostError::InvalidHandle
+            | HostError::UnknownPluginId
+            | HostError::EndpointUnavailable => {
                 PluginStateCaptureError::Failed(PluginStateFailureKind::Unavailable)
+            }
+            HostError::CommandTimeout => {
+                PluginStateCaptureError::Failed(PluginStateFailureKind::Timeout)
             }
             HostError::Failed | HostError::Ipc => {
                 let kind = match self.failure_cause(handle) {
@@ -357,6 +362,25 @@ impl PluginStatePort for PluginStateHost {
 mod tests {
     use super::*;
     use ruviform_plugin_core::StateCaptureIssuer;
+
+    #[test]
+    fn direct_state_deadline_and_unavailable_endpoint_are_typed_without_notification() {
+        let host = Rc::new(RefCell::new(PluginHost::new()));
+        let mut state = PluginStateHost::new(host);
+        let handle = PluginHandle::new(0, 1);
+        assert_eq!(
+            state.map_host_error(handle, HostError::CommandTimeout),
+            PluginStateCaptureError::Failed(PluginStateFailureKind::Timeout)
+        );
+        assert_eq!(
+            state.map_host_error(handle, HostError::EndpointUnavailable),
+            PluginStateCaptureError::Failed(PluginStateFailureKind::Unavailable)
+        );
+        assert_eq!(
+            state.map_host_error(handle, HostError::Ipc),
+            PluginStateCaptureError::Failed(PluginStateFailureKind::Crashed)
+        );
+    }
 
     #[test]
     fn contradictory_or_unverified_lifecycle_does_not_qualify_as_exact() {
