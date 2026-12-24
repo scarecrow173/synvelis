@@ -32,8 +32,9 @@ use ruviform_plugin_core::{
 };
 use ruviform_plugin_host::{
     AttachMode, AudioCounterSnapshot, EditorCapabilities, EditorOpError, EditorSessionOps,
-    EditorSize, FailureCause, HostCommand, HostError, HostNotification, HostReply, LeaseRedeemer,
-    OutOfProcessSpec, PluginHandle, PluginHost, ReportDrain, Support as EditorSupport,
+    EditorSize, FailureCause, HostCommand, HostError, HostNotification, HostReply, L1EditorOps,
+    LeaseRedeemer, OutOfProcessSpec, PluginHandle, PluginHost, ReportDrain,
+    Support as EditorSupport,
 };
 
 use synvelis_player::host::{
@@ -1935,6 +1936,16 @@ enum EditorRoute {
 }
 
 impl EditorSessionOps for SharedHostEditorOps<'_> {
+    fn instance_lifecycle_reader(
+        &self,
+        instance: PluginHandle,
+    ) -> Option<Box<dyn Fn() -> LifecycleState>> {
+        // The reader is an owned per-mint snapshot, not a retained borrow
+        // of the host or a destructive read of its notification queue.
+        L1EditorOps::new(&mut self.host.borrow_mut(), self.instance)
+            .instance_lifecycle_reader(instance)
+    }
+
     fn capabilities(
         &self,
         _session: PluginEditorSessionId,
@@ -1978,6 +1989,13 @@ impl EditorSessionOps for SharedHostEditorOps<'_> {
             }
         }
         let parent = (self.redeem)(lease)?;
+        // Float is an unowned L1 window. Validate the logical slot lease,
+        // but never transmit its native parent as a floating owner.
+        let parent = if mode == AttachMode::Floating {
+            ruviform_plugin_core::ParentLease::new(0, 0)
+        } else {
+            parent
+        };
         match self.execute(HostCommand::OpenGui {
             handle: self.instance,
             parent,
@@ -2125,7 +2143,10 @@ fn capabilities_from_bits(bits: u32) -> EditorCapabilities {
 fn map_host_error(error: HostError) -> EditorOpError {
     match error {
         HostError::Unsupported => EditorOpError::Unsupported,
-        HostError::InvalidHandle | HostError::Failed => EditorOpError::HostLost,
+        HostError::InvalidHandle | HostError::Failed | HostError::CommandTimeout => {
+            EditorOpError::HostLost
+        }
+        HostError::WindowLost => EditorOpError::WindowLost,
         HostError::PluginFailed => EditorOpError::Plugin,
         HostError::Ipc => EditorOpError::Io,
         HostError::InvalidValue => EditorOpError::InvalidValue,
@@ -3608,6 +3629,206 @@ mod tests {
     use synvelis_project::{
         PluginInstanceId, PluginInstanceIdentity, PluginRef, Processor, ProjectId,
     };
+
+    #[test]
+    fn sdk_v20_editor_errors_preserve_terminal_attribution() {
+        assert_eq!(
+            map_host_error(HostError::CommandTimeout),
+            EditorOpError::HostLost
+        );
+        assert_eq!(
+            map_host_error(HostError::WindowLost),
+            EditorOpError::WindowLost
+        );
+        assert_eq!(map_host_error(HostError::Ipc), EditorOpError::Io);
+        assert_eq!(
+            map_host_error(HostError::PluginFailed),
+            EditorOpError::Plugin
+        );
+
+        let ops = SharedHostEditorOps {
+            host: Rc::new(RefCell::new(PluginHost::new())),
+            instance: PluginHandle::new(0, 1),
+            redeem: Box::new(|_| Err(EditorOpError::LeaseRejected)),
+            opened_capabilities: None,
+        };
+        assert!(ops.instance_lifecycle_reader(ops.instance).is_none());
+        assert!(
+            ops.instance_lifecycle_reader(PluginHandle::new(0, 2))
+                .is_none()
+        );
+    }
+
+    fn instantiate_editor_fixture(host: &Rc<RefCell<PluginHost>>, id: &str) -> PluginHandle {
+        let mut host = host.borrow_mut();
+        let HostReply::Instantiated { handle } = host
+            .execute(HostCommand::Instantiate {
+                plugin_id: id.into(),
+            })
+            .expect("same-SDK L1 instantiate")
+        else {
+            panic!("expected minted instance");
+        };
+        host.execute(HostCommand::Initialize { handle }).unwrap();
+        handle
+    }
+
+    fn open_shared_host_fixture_editor(
+        host: &Rc<RefCell<PluginHost>>,
+        handle: PluginHandle,
+        sessions: &mut ruviform_plugin_host::PluginEditorSessions,
+    ) -> PluginEditorSessionId {
+        let session_id = sessions.begin_session(handle).unwrap();
+        let mut ops =
+            crate::plugin_dock::bridge_editor_ops_for_test(Box::new(SharedHostEditorOps {
+                host: Rc::clone(host),
+                instance: handle,
+                // Logical ownership is checked; no fake token is passed
+                // through to a floating HWND.
+                redeem: Box::new(|_| Ok(ruviform_plugin_core::ParentLease::new(1, 0xFEED))),
+                opened_capabilities: None,
+            }));
+        assert!(
+            ops.instance_lifecycle_reader(PluginHandle::new(
+                handle.slot(),
+                handle.generation().wrapping_add(1)
+            ))
+            .is_none()
+        );
+        let session = sessions.session_mut(session_id).unwrap();
+        session
+            .open(
+                &mut ops,
+                &ParentSlotLease::new(1),
+                EditorSize {
+                    width: 320.0,
+                    height: 240.0,
+                },
+                AttachMode::Floating,
+            )
+            .unwrap();
+        assert_eq!(
+            session.drain_events(),
+            [ruviform_plugin_host::EditorSessionEvent::Attached {
+                mode: AttachMode::Floating
+            }]
+        );
+        session_id
+    }
+
+    fn test_real_shared_lifecycle_reader(spec: OutOfProcessSpec) {
+        use ruviform_plugin_host::{
+            EditorSessionEvent, EditorSessionState, PluginEditorSessions, SessionFailCause,
+        };
+        use std::time::{Duration, Instant};
+
+        let id = spec.descriptor.id;
+        let host = Rc::new(RefCell::new(PluginHost::new()));
+        host.borrow_mut().register_out_of_process(spec).unwrap();
+        let handle = instantiate_editor_fixture(&host, id);
+        let sibling = instantiate_editor_fixture(&host, id);
+        let mut sessions = PluginEditorSessions::new();
+        let session_id = open_shared_host_fixture_editor(&host, handle, &mut sessions);
+        let sibling_id = open_shared_host_fixture_editor(&host, sibling, &mut sessions);
+
+        // Kill the *actual* child. Simulate another observer consuming
+        // its queue event before the product's driver tick/drain.
+        host.borrow_mut().kill_child(handle).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let notification = host.borrow_mut().try_recv_notification();
+            if matches!(notification, Some(HostNotification::InstanceFailed { handle: lost, .. }) if lost == handle)
+            {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "actual child exit notification missing"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        sessions.tick_all();
+        let session = sessions.session_mut(session_id).unwrap();
+        assert_eq!(
+            session.drain_events(),
+            [EditorSessionEvent::Terminated {
+                cause: SessionFailCause::HostLost
+            }]
+        );
+        assert_eq!(session.state(), EditorSessionState::Closed);
+        assert_eq!(session.drain_events(), [] as [EditorSessionEvent; 0]);
+        assert_eq!(sessions.session_for_instance(handle), None);
+        assert_eq!(
+            host.borrow().lifecycle_state(sibling),
+            Some(LifecycleState::Initialized)
+        );
+        assert_eq!(
+            sessions.session_mut(sibling_id).unwrap().state(),
+            EditorSessionState::Attached {
+                mode: AttachMode::Floating
+            }
+        );
+        let mut sibling_ops =
+            crate::plugin_dock::bridge_editor_ops_for_test(Box::new(SharedHostEditorOps {
+                host: Rc::clone(&host),
+                instance: sibling,
+                redeem: Box::new(|_| Err(EditorOpError::LeaseRejected)),
+                opened_capabilities: None,
+            }));
+        sessions
+            .session_mut(sibling_id)
+            .unwrap()
+            .close(&mut sibling_ops)
+            .unwrap();
+        assert_eq!(
+            sessions.session_mut(sibling_id).unwrap().drain_events(),
+            [EditorSessionEvent::Closed]
+        );
+        for h in [handle, sibling] {
+            host.borrow_mut()
+                .execute(HostCommand::Destroy { handle: h })
+                .unwrap();
+        }
+    }
+
+    #[test]
+    #[ignore = "requires the same-lock Ruviform l1-test-worker executable"]
+    fn sdk_v20_worker_editor_session_observes_child_death() {
+        let descriptor = PluginDescriptor {
+            id: "org.ruviform.test.l1-test-worker",
+            name: "L1 Test Worker",
+            vendor: "Ruviform",
+            version: "0.1.0",
+            features: &[],
+        };
+        let mut spec = OutOfProcessSpec::new(
+            descriptor,
+            std::env::var_os("SYNVELIS_RF_L1_TEST_WORKER").expect("same-lock worker path"),
+        );
+        spec.args.push("--gui-capable".into());
+        spec.isolation = ruviform_plugin_host::OutOfProcessIsolation::Dedicated;
+        test_real_shared_lifecycle_reader(spec);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "requires the same-lock Ruviform native GUI fixture runner"]
+    fn sdk_v20_native_editor_session_observes_child_death() {
+        let descriptor = PluginDescriptor {
+            id: "dev.ruviform.mock.gui",
+            name: "Gui",
+            vendor: "Ruviform",
+            version: "1.0.0",
+            features: &["test-fixture"],
+        };
+        let mut spec = OutOfProcessSpec::new(
+            descriptor,
+            std::env::var_os("SYNVELIS_RF_NATIVE_GUI_RUNNER")
+                .expect("same-lock native runner path"),
+        );
+        spec.isolation = ruviform_plugin_host::OutOfProcessIsolation::Dedicated;
+        test_real_shared_lifecycle_reader(spec);
+    }
 
     fn plugin(capability_revision: u64) -> PluginRef {
         PluginRef {
