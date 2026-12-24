@@ -1114,7 +1114,7 @@ fn sf06_legacy_and_current_route_default_mute_follows_parallel_pre_and_post_send
     let mut current = controller();
     let imported = import_stereo(&mut current, &root, "a.wav", 4_800);
     let original_media = fs::read(&imported.blob.path).unwrap();
-    assert!(!original_media.is_empty());
+    assert_eq!(original_media.len(), 44 + 4_800 * 2 * 2);
     let original_sources = current.live().sources.clone();
     let (track, lane) = add_track_strip(&mut current);
     add_clip(
