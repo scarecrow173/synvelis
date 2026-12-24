@@ -1658,7 +1658,7 @@ fn ex05_refused_publish_closes_stale_delivery_without_touching_retained_plan() {
         rec.delivery_gate(replacement.generation),
         DeliveryDecision::Allow
     );
-    assert!(rec.outcome().mismatches.is_empty());
+    assert_eq!(rec.outcome().mismatches, []);
 
     // Equal revision and fingerprint do not authorize control delivery
     // across a clock-epoch change, even without an explicit reconcile.
