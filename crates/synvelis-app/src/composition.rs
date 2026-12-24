@@ -200,30 +200,6 @@ impl ProcessorHost for LiveInputProcessorHost {
         Ok(attested)
     }
 
-    fn connect_with_preset_state(
-        &mut self,
-        request: ProcessorConnectRequest,
-        state: Option<&synvelis_project::preset_state::PluginPresetStateRef>,
-    ) -> Result<ProcessorConnection, ProcessorConnectError> {
-        let processor = request.processor.id;
-        let mut connection = self.inner.connect_with_preset_state(request, state)?;
-        self.publish_anchor(processor, &mut connection)?;
-        Ok(connection)
-    }
-
-    fn connect_with_offline_attestation_and_preset_state(
-        &mut self,
-        request: ProcessorConnectRequest,
-        state: Option<&synvelis_project::preset_state::PluginPresetStateRef>,
-    ) -> Result<AttestedProcessorConnection, ProcessorConnectError> {
-        let processor = request.processor.id;
-        let mut attested = self
-            .inner
-            .connect_with_offline_attestation_and_preset_state(request, state)?;
-        self.publish_anchor(processor, &mut attested.connection)?;
-        Ok(attested)
-    }
-
     fn parameter_snapshot_endpoint(
         &self,
         handle: PluginHandle,
@@ -621,9 +597,6 @@ pub enum ProjectEngineStateRestoreFailureReason {
     NoCandidates,
     /// No manifest correlates with the opened revision/head.
     NoCorrelatedManifest,
-    /// Every processor has an authored preset ref restored by the
-    /// pre-start connection path; legacy manifest hooks are not invoked.
-    AuthoredPresetStateAttached,
     /// The selected manifest has no captured records that may be applied.
     NoRestorableRecords,
     /// Candidate validation, ambiguity, duplicate ordering, or missing total ordering.
@@ -2558,13 +2531,6 @@ fn finish_composition_with_live_inputs(
         host: mut processors,
         preset_candidate_routes,
     } = routed;
-    if let Some(store) = app
-        .store
-        .as_ref()
-        .and_then(|bundle| bundle.plugin_state_store().ok())
-    {
-        processors.set_preset_state_store(Rc::new(store));
-    }
     for (&processor, input) in &live_inputs {
         processors.register_input(processor, input.config());
     }
@@ -2609,16 +2575,9 @@ fn finish_split_composition(
     routed: RoutedProcessors,
 ) -> SessionRoutingSplit {
     let RoutedProcessors {
-        host: mut processors,
+        host: processors,
         preset_candidate_routes,
     } = routed;
-    if let Some(store) = app
-        .store
-        .as_ref()
-        .and_then(|bundle| bundle.plugin_state_store().ok())
-    {
-        processors.set_preset_state_store(Rc::new(store));
-    }
     let geometry = config.engine;
     let certified_ranges = processors.certified_range_activations();
     let host = processors.host();
@@ -3041,81 +3000,6 @@ fn finalize_state_restore_execution(
     receipt
 }
 
-// The pre-start state has already been checked against the reference.
-// Exact-correlated Save manifests still own later opaque GUI changes:
-// only remove a record whose verified bytes are exactly the same state,
-// never a newer different payload or a corrupt/unavailable record.
-fn remove_duplicate_authored_restore_records(
-    project: &Project,
-    plan: &mut synvelis_project::plugin_state::PluginStateRestorePlan,
-) {
-    use synvelis_project::plugin_state::PluginStateRestorePlanAction;
-    let authored = |processor: ProcessorId| {
-        project
-            .plugin_instances
-            .instances
-            .get(&processor)
-            .and_then(|owner| owner.authored_state.as_ref())
-    };
-    plan.records.retain(|record| {
-        !matches!(
-            (&record.action, authored(record.processor_id)),
-            (PluginStateRestorePlanAction::Apply { bytes }, Some(reference))
-                if reference.digest() == ContentDigest::sha256(bytes)
-        )
-    });
-    plan.missing_states
-        .retain(|processor| authored(*processor).is_none());
-}
-
-fn authored_only_restore_receipt(
-    app: &SynvelisApp,
-    mut base: ProjectEngineStateRestoreReceipt,
-) -> Option<ProjectEngineStateRestoreReceipt> {
-    let project = app.workspace.session().project();
-    if project.routing.processors.is_empty()
-        || !project.routing.processors.keys().all(|processor| {
-            project
-                .plugin_instances
-                .instances
-                .get(processor)
-                .is_some_and(|owner| owner.authored_state.is_some())
-        })
-    {
-        return None;
-    }
-    let binding = app
-        .plugin_state_capture
-        .as_ref()
-        .and_then(|capture| capture.bind_for_restore(project));
-    // A published connection is evidence that the new pre-start path
-    // succeeded, not that RT has acknowledged the plan. No legacy
-    // lifecycle call may overwrite this reference.
-    let attached = binding.is_some_and(|binding| {
-        base.generation = Some(binding.generation);
-        base.coverage_issue_count = binding.coverage_issues.len();
-        base.coverage_issues = binding.coverage_issues;
-        base.coverage_issue_count == 0
-            && binding.endpoints.len() == project.routing.processors.len()
-    });
-    Some(finish_state_restore(
-        base,
-        if attached {
-            ProjectEngineStateRestoreVerdict::NoOp
-        } else {
-            ProjectEngineStateRestoreVerdict::Unavailable
-        },
-        ProjectEngineStateRestoreSelection::NotApplicable,
-        ProjectEngineStateRestoreAdmission::NotApplicable,
-        ProjectEngineStateRestoreExecution::NotApplicable,
-        if attached {
-            ProjectEngineStateRestoreFailureReason::AuthoredPresetStateAttached
-        } else {
-            ProjectEngineStateRestoreFailureReason::EndpointUnavailable
-        },
-    ))
-}
-
 /// Runs attach-time plugin-state restore for the current freshly
 /// attached generation. This is composition/app-boundary orchestration
 /// only: manifest correlation and admission remain in
@@ -3235,9 +3119,6 @@ pub(crate) fn restore_plugin_state_at_attach(
         }
     }
     if candidates.is_empty() {
-        if let Some(receipt) = authored_only_restore_receipt(app, base.clone()) {
-            return receipt;
-        }
         return finish_state_restore(
             base,
             ProjectEngineStateRestoreVerdict::Skipped,
@@ -3261,10 +3142,6 @@ pub(crate) fn restore_plugin_state_at_attach(
                 synvelis_project::plugin_state::PluginStateManifestSelectionFailureKind::NoCandidates
                     | synvelis_project::plugin_state::PluginStateManifestSelectionFailureKind::NoCorrelatedManifest
             );
-            if no_correlated && let Some(receipt) = authored_only_restore_receipt(app, base.clone())
-            {
-                return receipt;
-            }
             return finish_state_restore(
                 base,
                 if no_correlated {
@@ -3348,7 +3225,7 @@ pub(crate) fn restore_plugin_state_at_attach(
         project,
     };
     let mut state_session = PluginStateSession::new(binding.port, plugin_store);
-    let mut plan =
+    let plan =
         match state_session.prepare_restore_with_policy(&request, StateQualityPolicy::Standard) {
             Ok(plan) => plan,
             Err(synvelis_project::PluginStateError::Manifest(_)) => {
@@ -3372,15 +3249,8 @@ pub(crate) fn restore_plugin_state_at_attach(
                 );
             }
         };
-    remove_duplicate_authored_restore_records(project, &mut plan);
     receipt.admission = ProjectEngineStateRestoreAdmission::StandardPlanned;
     receipt.missing_states.clone_from(&plan.missing_states);
-    if plan.records.is_empty()
-        && plan.missing_states.is_empty()
-        && let Some(attached) = authored_only_restore_receipt(app, receipt.clone())
-    {
-        return attached;
-    }
     let records = capture.execute_restore_plan(project, generation, &endpoints, &plan);
     receipt.atomicity = if records.iter().any(|record| {
         record.lifecycle_stage != ProjectEngineStateRestoreLifecycleStage::NotAttempted
@@ -3649,7 +3519,7 @@ pub(crate) fn restore_plugin_state_after_undo_redo(
         project,
     };
     let mut state_session = PluginStateSession::new(binding.port, plugin_store);
-    let mut plan =
+    let plan =
         match state_session.prepare_restore_with_policy(&request, StateQualityPolicy::Standard) {
             Ok(plan) => plan,
             Err(synvelis_project::PluginStateError::Manifest(_)) => finish!(
@@ -3667,15 +3537,8 @@ pub(crate) fn restore_plugin_state_after_undo_redo(
                 ProjectEngineStateRestoreFailureReason::StoreFailed
             ),
         };
-    remove_duplicate_authored_restore_records(project, &mut plan);
     base.admission = ProjectEngineStateRestoreAdmission::StandardPlanned;
     base.missing_states.clone_from(&plan.missing_states);
-    if plan.records.is_empty()
-        && plan.missing_states.is_empty()
-        && let Some(attached) = authored_only_restore_receipt(app, base.clone())
-    {
-        return undo_redo_state_restore(facts, attached);
-    }
     let records = capture.execute_restore_plan(project, generation, &endpoints, &plan);
     base.atomicity = if records.iter().any(|record| {
         record.lifecycle_stage != ProjectEngineStateRestoreLifecycleStage::NotAttempted

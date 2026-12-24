@@ -933,12 +933,7 @@ impl RoutingEngine {
                     // vended control so downstream sessions open with
                     // the attach-time policy.
                     let boundary = self.host.boundary_attach(&connect_request);
-                    let state = project
-                        .plugin_instances
-                        .instances
-                        .get(processor)
-                        .and_then(|owner| owner.authored_state.as_ref());
-                    match self.host.connect_with_preset_state(connect_request, state) {
+                    match self.host.connect(connect_request) {
                         Ok(connection) => Self::retain_connection(
                             &mut pending,
                             &mut connections,

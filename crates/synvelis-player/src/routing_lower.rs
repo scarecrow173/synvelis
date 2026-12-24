@@ -78,9 +78,10 @@ pub enum SemanticLowerError {
         /// What could not be resolved.
         detail: String,
     },
-    /// Authored opaque state does not match the Project owner or binding.
-    PresetStateInvalid {
-        /// Affected processor.
+    /// Authored opaque preset state cannot yet be restored by the
+    /// prepared graph connection path. Never lower its default state.
+    PresetStateNotConnected {
+        /// Processor whose state needs verified pre-start adoption.
         processor: ProcessorId,
     },
     /// The project has no master bus/strip to terminate at.
@@ -114,7 +115,7 @@ impl SemanticLowerError {
                 RoutingFault::UnsupportedFormatOrTimeMap
             }
             Self::PortUnresolved { .. } => RoutingFault::PortUnresolved,
-            Self::PresetStateInvalid { .. } => RoutingFault::InvalidRouting,
+            Self::PresetStateNotConnected { .. } => RoutingFault::PluginUnavailable,
             Self::MissingStrip { .. } | Self::MasterMissing | Self::DanglingGainTarget { .. } => {
                 RoutingFault::InvalidRouting
             }
@@ -1016,15 +1017,14 @@ impl<'a> Lower<'a> {
         &mut self,
         processor: &Processor,
     ) -> Result<(NodeId, Vec<PortId>), SemanticLowerError> {
-        if let Some(owner) = self.project.plugin_instances.instances.get(&processor.id)
-            && let Some(state) = &owner.authored_state
-            && (state.target().project_id != self.project.project_id
-                || state.target().instance != owner.id
-                || state.target().processor != processor.id
-                || state.target().plugin != owner.plugin
-                || !matches!(&processor.binding, ProcessorBinding::Resolved(plugin) if plugin == &owner.plugin))
+        if self
+            .project
+            .plugin_instances
+            .instances
+            .get(&processor.id)
+            .is_some_and(|owner| owner.authored_state.is_some())
         {
-            return Err(SemanticLowerError::PresetStateInvalid {
+            return Err(SemanticLowerError::PresetStateNotConnected {
                 processor: processor.id,
             });
         }

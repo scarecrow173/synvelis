@@ -1273,17 +1273,7 @@ fn authored_preset_state_cannot_fall_through_to_default_processor() {
         )
     };
     assert!(lower(c.live()).is_ok());
-    assert!(lower(&candidate).is_ok()); // structure is now state-aware
-    let mut engine = new_engine();
-    let mut host = synvelis_player::StaticProcessorHost::new();
-    host.insert(
-        processor,
-        Box::new(synvelis_player::routing_lower::GainProcessor::new(0.5)),
-    );
-    engine.set_processor_host(Box::new(host));
-    let deps = deps_for(&candidate, &scratch("preset-ref-static-refusal"));
-    assert!(matches!(
-        engine.prepare(&request(1, revision), &candidate, revision, deps),
-        Err(synvelis_project::RoutingFault::PluginUnavailable)
-    ));
+    assert!(matches!(lower(&candidate),
+        Err(synvelis_player::routing_lower::SemanticLowerError::PresetStateNotConnected { processor: actual })
+        if actual == processor));
 }

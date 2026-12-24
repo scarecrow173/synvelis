@@ -198,27 +198,17 @@ impl ProcessorHost for LiveTailHost<'_> {
         &mut self,
         request: ProcessorConnectRequest,
     ) -> Result<AttestedProcessorConnection, ProcessorConnectError> {
-        self.connect_with_offline_attestation_and_preset_state(request, None)
-    }
-
-    fn connect_with_offline_attestation_and_preset_state(
-        &mut self,
-        request: ProcessorConnectRequest,
-        state: Option<&synvelis_project::preset_state::PluginPresetStateRef>,
-    ) -> Result<AttestedProcessorConnection, ProcessorConnectError> {
         let capture = &self.capture;
-        self.inner
-            .connect_observing_offline_attestation_with_preset_state(
-                &request,
-                state,
-                |host, handle, request, attestation| {
-                    // The result is saved once, including refusal. No caller
-                    // supplied generation, state digest or tail substitutes.
-                    if let Ok(slot) = capture.slot(request.processor.id) {
-                        let _ = slot.record(host, attested_binding(handle, request, attestation));
-                    }
-                },
-            )
+        self.inner.connect_observing_offline_attestation(
+            &request,
+            |host, handle, request, attestation| {
+                // The result is saved once, including refusal. No caller
+                // supplied generation, state digest or tail substitutes.
+                if let Ok(slot) = capture.slot(request.processor.id) {
+                    let _ = slot.record(host, attested_binding(handle, request, attestation));
+                }
+            },
+        )
     }
 }
 
