@@ -99,6 +99,9 @@ use crate::service::AppService;
 use crate::ui_ops::{UiOutbox, WindowRequest};
 use synvelis_workspace::controls_ui::CommandIntent;
 
+#[cfg(feature = "native")]
+mod mounted_windows;
+
 /// `"w{n}"` → [`WindowId`]; anything else → `None`.
 fn parse_window_id_str(s: &str) -> Option<WindowId> {
     WindowId::new(s.strip_prefix('w')?.parse().ok()?)
@@ -137,6 +140,8 @@ struct SagaDestination {
     view_id: String,
     /// Targets the saga's `syn.view.attach` subscribes.
     targets: Vec<String>,
+    #[cfg(feature = "native")]
+    runtime_mount: Option<mounted_windows::MountedTransfer>,
 }
 
 /// The driver-neutral product shell — one instance per app process.
@@ -211,6 +216,9 @@ pub struct NativeShell {
     /// on `Destroyed` (or attach/commit failure) it aborts the move
     /// and destroys the orphan.
     saga_windows: HashMap<WindowId, SagaDestination>,
+    /// Native composition shares the actual mount table with its event loop.
+    #[cfg(feature = "native")]
+    runtime_mounts: Option<mounted_windows::MountedWindows>,
     /// `view_id`s the domain reported as dock-domain on their last
     /// successful `syn.view.attach` — learned from the result's
     /// `dock_domain` flag because the static `dock_view_info` table
@@ -324,6 +332,8 @@ impl NativeShell {
             pending_view_ops: HashMap::new(),
             window_titles: HashMap::new(),
             saga_windows: HashMap::new(),
+            #[cfg(feature = "native")]
+            runtime_mounts: None,
             dock_domain: HashSet::new(),
             library_dirty: false,
             library_retry: HashMap::new(),
@@ -847,17 +857,10 @@ impl NativeShell {
             }
         }
         for request in pending {
-            match driver.create_window(&request.spec) {
-                Ok(window) => {
-                    self.window_titles
-                        .insert(window, request.spec.title.clone());
-                    self.saga_windows.insert(
-                        window,
-                        SagaDestination {
-                            view_id: request.view_id.clone(),
-                            targets: request.targets.clone(),
-                        },
-                    );
+            let created = self.reserve_saga_destination(&request, driver);
+            match created {
+                Ok((window, saga)) => {
+                    self.saga_windows.insert(window, saga);
                     tracing::info!(
                         window = %window,
                         view_id = %request.view_id,
@@ -878,6 +881,39 @@ impl NativeShell {
                 }
             }
         }
+    }
+
+    fn reserve_saga_destination(
+        &mut self,
+        request: &WindowRequest,
+        driver: &mut dyn WindowDriver,
+    ) -> Result<(WindowId, SagaDestination), UiError> {
+        #[cfg(feature = "native")]
+        if self.runtime_mounts.is_some() {
+            let (window, transfer) = self.reserve_runtime_transfer(request, driver)?;
+            self.window_titles
+                .insert(window, request.spec.title.clone());
+            return Ok((
+                window,
+                SagaDestination {
+                    view_id: request.view_id.clone(),
+                    targets: request.targets.clone(),
+                    runtime_mount: Some(transfer),
+                },
+            ));
+        }
+        let window = driver.create_window(&request.spec)?;
+        self.window_titles
+            .insert(window, request.spec.title.clone());
+        Ok((
+            window,
+            SagaDestination {
+                view_id: request.view_id.clone(),
+                targets: request.targets.clone(),
+                #[cfg(feature = "native")]
+                runtime_mount: None,
+            },
+        ))
     }
 
     /// `Tick`: job drain, UI-clock advance. The outbox drain and quit
@@ -1107,6 +1143,11 @@ impl NativeShell {
         // closed since then fails the attach and takes the abort path.
         let view_id = saga.view_id.clone();
         let targets = saga.targets.clone();
+        #[cfg(feature = "native")]
+        if let Err(error) = self.clear_runtime_transfer_source(window, driver) {
+            self.abort_saga(driver, &view_id, window, &error.to_string());
+            return;
+        }
         match self.attach_view(driver, window, &view_id, &targets) {
             Ok(_) => {
                 self.teardown_seq += 1;
@@ -1129,7 +1170,16 @@ impl NativeShell {
                     self.post_unrouted(&event, driver);
                 }
                 if committed {
+                    #[cfg(not(feature = "native"))]
                     self.saga_windows.remove(&window);
+                    #[cfg(feature = "native")]
+                    if let Some(transfer) = self
+                        .saga_windows
+                        .remove(&window)
+                        .and_then(|saga| saga.runtime_mount)
+                    {
+                        self.commit_runtime_transfer(transfer, driver);
+                    }
                     tracing::info!(window = %window, view_id = %view_id, "dock move committed");
                 } else {
                     self.abort_saga(
@@ -1157,9 +1207,16 @@ impl NativeShell {
         window: WindowId,
         detail: &str,
     ) {
+        #[cfg(feature = "native")]
+        let saga = self.saga_windows.remove(&window);
+        #[cfg(not(feature = "native"))]
         self.saga_windows.remove(&window);
         tracing::warn!(window = %window, view_id = %view_id, detail, "dock saga aborted");
         self.dispatch_dock_abort(view_id, detail, driver);
+        #[cfg(feature = "native")]
+        if let Some(transfer) = saga.and_then(|saga| saga.runtime_mount) {
+            self.abort_runtime_transfer(transfer, driver);
+        }
         if let Err(e) = driver.destroy_window(window) {
             tracing::debug!(window = %window, error = %e, "saga orphan destroy failed");
         }
@@ -2218,6 +2275,10 @@ impl NativeShell {
     }
 
     fn retire_window_hosts(&mut self, window: WindowId) {
+        #[cfg(feature = "native")]
+        if let Some(runtime) = self.runtime_mounts.as_ref() {
+            runtime.retire_window(window);
+        }
         #[cfg(any(feature = "native", test))]
         if let Some(deliveries) = self.library_delivery.as_mut() {
             deliveries.retire_window(window);
@@ -2282,6 +2343,10 @@ impl NativeShell {
         // view on the dead window.
         if let Some(saga) = self.saga_windows.remove(&window) {
             self.dispatch_dock_abort(&saga.view_id, "destination window destroyed", driver);
+            #[cfg(feature = "native")]
+            if let Some(transfer) = saga.runtime_mount {
+                self.abort_runtime_transfer(transfer, driver);
+            }
         }
 
         // Forward `destroyed` — the workspace removes the window with
