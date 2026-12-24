@@ -44,6 +44,8 @@ pub mod error;
 pub mod external_clock;
 mod frozen_save;
 pub mod host;
+mod library_connection_editor;
+mod library_connection_form;
 #[cfg(any(feature = "native", test))]
 mod library_delivery;
 #[cfg(feature = "native")]
