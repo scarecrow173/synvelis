@@ -23,11 +23,11 @@ jobs:
       - name: Checkout exact product
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: 646181c5c978775c05390f60e7e9bd787ae2fb31
+          ref: b9df93c93086b831486ffae68c9a7cbb8e1b6893
           persist-credentials: false
       - name: Verify product SHA
         shell: bash
-        run: test "$(git rev-parse HEAD)" = 646181c5c978775c05390f60e7e9bd787ae2fb31
+        run: test "$(git rev-parse HEAD)" = b9df93c93086b831486ffae68c9a7cbb8e1b6893
       - name: Setup pinned tools
         uses: scarecrow173/actions/actions/setup-ci-toolchain@d6d1f54d19dac43678409b2626738dc922953ee1
         with:
@@ -83,6 +83,11 @@ jobs:
         if: runner.os == 'Linux'
         shell: bash
         run: cargo clippy --locked --profile ci -p synvelis-render --test tim04_offline_export_l1 -- -D warnings
+      - name: Lazy read view and existing save-failure provenance oracle
+        shell: bash
+        run: |
+          cargo test --locked --profile ci -p synvelis-project --test plugin_state bundle_plugin_state_read_view_is_lazy_and_sees_later_verified_publication -- --nocapture
+          cargo test --locked --profile ci -p synvelis-app --test tim04_undo_history_provenance production_save_with_plugin_state_store_failure_is_unknown_not_selected -- --nocapture
       - name: Real VST3 pre-start state attach and independent PCM
         shell: bash
         run: |
