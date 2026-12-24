@@ -1255,6 +1255,12 @@ impl PluginStateCaptureComposition {
             .map(dedicated_preset_route)
     }
 
+    /// Same composition-owned host; for the transaction's final readback
+    /// after the engine holds exclusive control, never another host.
+    pub(crate) fn preset_host(&self) -> Rc<RefCell<PluginHost>> {
+        Rc::clone(&self.host)
+    }
+
     fn preset_endpoint_is_active(&self, generation: u64, endpoint: PluginStateEndpoint) -> bool {
         self.endpoints
             .active_plugin_state_endpoints()

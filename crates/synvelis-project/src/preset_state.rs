@@ -359,6 +359,12 @@ impl PreparedPresetStateChange {
         Ok(())
     }
 
+    // Called only by the controller after recheck. The complete images
+    // are consumed; no re-derivation of the selected state is allowed.
+    pub(crate) fn into_images(self) -> (ProcessorId, Project, Project) {
+        (self.processor, self.predecessor, self.candidate)
+    }
+
     /// Expected current revision.
     #[must_use]
     pub const fn revision(&self) -> ProjectRevision {
