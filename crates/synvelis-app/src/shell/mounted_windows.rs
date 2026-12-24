@@ -7,13 +7,15 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
-use ruviform_ui::UiError;
 use ruviform_ui::dock::ViewInstanceId;
 use ruviform_ui::driver::{WindowDriver, WindowSpec};
+use ruviform_ui::ipc::{ErrorBody, Event, Intent, codes};
 use ruviform_ui::view::{
     A11ySpec, ComponentSpec, ComponentVisualState, LabelSpec, PanelSpec, ViewHost, ViewSpec,
 };
-use ruviform_ui::window::WindowId;
+use ruviform_ui::window::{CloseDecision, WindowId};
+use ruviform_ui::{LogicalPosition, LogicalSize, UiError};
+use serde_json::json;
 
 use super::NativeShell;
 use crate::automation::AutomationScreenPublish;
@@ -355,6 +357,184 @@ impl NativeShell {
             }
             Err(error) => tracing::warn!(%error, "dock source projection unavailable"),
         }
+    }
+}
+
+impl NativeShell {
+    /// A product Library launch creates a distinct logical view, native
+    /// mounted window, and acknowledged delivery reservation. Report one
+    /// result to the originating channel only after the backend accepts
+    /// the content-bearing window; retire a detached view on failure.
+    pub(super) fn open_runtime_library(
+        &mut self,
+        origin: WindowId,
+        intent: Intent,
+        driver: &mut dyn WindowDriver,
+    ) {
+        let mut created = None;
+        let mut failure = None;
+        for event in self.rt.dispatch_op(&intent.id, &intent.op, intent.params) {
+            match event {
+                Event::Result {
+                    ok: true,
+                    data: Some(data),
+                    ..
+                } => created = data["view_id"].as_str().map(str::to_owned),
+                Event::Result {
+                    ok: false, error, ..
+                } => failure = error,
+                other => self.post_unrouted(&other, driver),
+            }
+        }
+        let Some(view_id) = created else {
+            driver.post_event(
+                origin,
+                &Event::result_err(
+                    &intent.id,
+                    failure.unwrap_or_else(|| {
+                        ErrorBody::new(codes::UNAVAILABLE, "library open produced no view")
+                    }),
+                ),
+            );
+            return;
+        };
+        match self.mount_new_library(&view_id, driver) {
+            Ok(window) => {
+                driver.post_event(
+                    origin,
+                    &Event::result_ok(
+                        &intent.id,
+                        json!({"view_id":view_id,"window_id":window.to_string(),"opened":true}),
+                    ),
+                );
+            }
+            Err(error) => {
+                self.teardown_seq += 1;
+                for event in self.rt.dispatch_op(
+                    format!("shell-library-open-rollback-{}", self.teardown_seq),
+                    "syn.library.visual",
+                    json!({"action":"close","view_id":view_id}),
+                ) {
+                    match event {
+                        Event::Result {
+                            ok: false, error, ..
+                        } => {
+                            tracing::warn!(?error, "library open rollback failed");
+                        }
+                        Event::Result { .. } => {}
+                        other => self.post_unrouted(&other, driver),
+                    }
+                }
+                driver.post_event(
+                    origin,
+                    &Event::result_err(
+                        intent.id,
+                        ErrorBody::new(codes::UNAVAILABLE, error.to_string()),
+                    ),
+                );
+            }
+        }
+        self.library_dirty = true;
+    }
+
+    /// Explicit model close also retires the associated native mount. A
+    /// last-window close is checked before closing the logical view;
+    /// a veto retains its existing live mount and project access.
+    pub(super) fn close_runtime_library(
+        &mut self,
+        origin: WindowId,
+        intent: &Intent,
+        driver: &mut dyn WindowDriver,
+    ) -> bool {
+        let Some(runtime) = self.runtime_mounts.clone() else {
+            return false;
+        };
+        let Some(view_id) = intent.params["view_id"].as_str() else {
+            return false;
+        };
+        let Some(window) = self.view_window(view_id) else {
+            return false;
+        };
+        if runtime.source(view_id, window).is_none() {
+            return false;
+        }
+        if matches!(self.close_decision(window, driver), CloseDecision::Veto) {
+            Self::reject_view_command(
+                driver,
+                origin,
+                intent.id.clone(),
+                "project close guard vetoed closing the last Library window".into(),
+            );
+            return true;
+        }
+        self.track_view_op(intent);
+        let mut closed = false;
+        for re in self.rt.dispatch_window_intent(origin, intent.clone()) {
+            if matches!(&re.event, Event::Result { ok: true, .. }) {
+                closed = true;
+            }
+            self.observe_result(&re);
+            self.post_routed(&re, driver);
+        }
+        if closed {
+            runtime.mounts.borrow_mut().retain(|m| m.view_id != view_id);
+            if !runtime.has_other_mount(view_id, window) {
+                if let Err(error) = self.update_product_mount_window(driver, window, vacated_spec())
+                {
+                    tracing::warn!(%error, "closed library projection could not be cleared");
+                }
+                driver.request_close(window);
+            }
+        }
+        true
+    }
+
+    fn mount_new_library(
+        &mut self,
+        view_id: &str,
+        driver: &mut dyn WindowDriver,
+    ) -> Result<WindowId, UiError> {
+        let runtime = self.runtime_mounts.clone().expect("runtime installed");
+        let instance = view_id
+            .strip_prefix("view-")
+            .and_then(|n| n.parse::<u64>().ok())
+            .and_then(ViewInstanceId::new)
+            .ok_or_else(|| UiError::Internal {
+                message: "invalid library view identity".into(),
+            })?;
+        let spec = self
+            .library_view_spec(view_id, driver)
+            .ok_or_else(|| UiError::Internal {
+                message: "no live library projection".into(),
+            })?;
+        let host = mount_screen_view(&self.attach_epochs, instance, spec.clone(), "asset library")?;
+        let epoch = host.attach_epoch();
+        let generation = host.generation();
+        let window_spec = WindowSpec {
+            title: "Synvelis — Asset Library".into(),
+            logical_size: LogicalSize::new(1100, 720),
+            position: Some(LogicalPosition::new(220, 220)),
+            resizable: true,
+        };
+        let window = self.create_product_mount_window(driver, &window_spec, host)?;
+        self.window_titles.insert(window, window_spec.title);
+        if let Some(deliveries) = self.library_delivery.as_mut() {
+            deliveries.reserve_runtime(Reservation {
+                window,
+                view: instance,
+                attach_epoch: epoch,
+                host_generation: generation,
+            });
+        }
+        runtime.mounts.borrow_mut().push(PendingMount {
+            window,
+            view_id: view_id.to_owned(),
+            targets: Vec::new(),
+            spec_kind: MountSpec::Library(instance, Box::new(spec)),
+            attached: false,
+        });
+        tracing::info!(window = %window, view_id, attach_epoch = ?epoch, "asset library window reserved");
+        Ok(window)
     }
 }
 

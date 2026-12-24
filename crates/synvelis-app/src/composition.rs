@@ -1186,6 +1186,9 @@ pub(crate) struct PluginStateCaptureComposition {
     geometry: EngineConfig,
     certified_ranges: CertifiedRangeActivations,
     restore_coverage_extra_processors: Vec<ProcessorId>,
+    /// Exact already-registered L1 routes for isolated preset candidates.
+    /// No preset file or caller-supplied executable can add to this map.
+    preset_candidate_routes: BTreeMap<String, OutOfProcessSpec>,
 }
 
 type RestoreLifecycleResult<T> = Result<T, (ProjectEngineStateRestoreLifecycleStage, HostError)>;
@@ -1203,6 +1206,7 @@ impl PluginStateCaptureComposition {
             geometry,
             certified_ranges,
             restore_coverage_extra_processors: Vec::new(),
+            preset_candidate_routes: BTreeMap::new(),
         }
     }
 
@@ -1217,15 +1221,15 @@ impl PluginStateCaptureComposition {
         Some(self.bind_with_endpoints(project, generation, endpoints))
     }
 
-    /// Reads provenance for an exact endpoint of the still-active generation.
-    /// This queries an already hosted instance and never creates one.
-    pub(crate) fn preset_target_provenance(
-        &self,
-        generation: u64,
-        endpoint: PluginStateEndpoint,
-    ) -> Result<Box<PluginProvenance>, HostError> {
-        if !self
-            .endpoints
+    /// Returns an already-registered route, forced to a separate child.
+    pub(crate) fn preset_candidate_route(&self, descriptor: &str) -> Option<OutOfProcessSpec> {
+        self.preset_candidate_routes
+            .get(descriptor)
+            .map(dedicated_preset_route)
+    }
+
+    fn preset_endpoint_is_active(&self, generation: u64, endpoint: PluginStateEndpoint) -> bool {
+        self.endpoints
             .active_plugin_state_endpoints()
             .is_some_and(|(current, endpoints)| {
                 current == generation
@@ -1233,7 +1237,53 @@ impl PluginStateCaptureComposition {
                         live.processor == endpoint.processor && live.handle == endpoint.handle
                     })
             })
-        {
+    }
+
+    /// Reads the current state without stopping processing or mutating
+    /// any plugin. The caller must already hold a stable non-RT boundary.
+    pub(crate) fn preset_target_lifecycle(
+        &self,
+        generation: u64,
+        endpoint: PluginStateEndpoint,
+    ) -> Result<LifecycleState, HostError> {
+        if !self.preset_endpoint_is_active(generation, endpoint) {
+            return Err(HostError::InvalidHandle);
+        }
+        self.host
+            .borrow()
+            .lifecycle_state(endpoint.handle)
+            .ok_or(HostError::InvalidHandle)
+    }
+
+    /// Reads the existing authoritative parameter snapshot, never
+    /// reenumerating or changing a live instance during preparation.
+    pub(crate) fn preset_target_parameters(
+        &self,
+        generation: u64,
+        endpoint: PluginStateEndpoint,
+    ) -> Result<ParameterEnumerationStatus, HostError> {
+        if !self.preset_endpoint_is_active(generation, endpoint) {
+            return Err(HostError::InvalidHandle);
+        }
+        match self
+            .host
+            .borrow_mut()
+            .execute(HostCommand::GetParameterSnapshot {
+                handle: endpoint.handle,
+            })? {
+            HostReply::ParameterSnapshot { status } => Ok(status),
+            _ => Err(HostError::PluginFailed),
+        }
+    }
+
+    /// Reads provenance for an exact endpoint of the still-active generation.
+    /// This queries an already hosted instance and never creates one.
+    pub(crate) fn preset_target_provenance(
+        &self,
+        generation: u64,
+        endpoint: PluginStateEndpoint,
+    ) -> Result<Box<PluginProvenance>, HostError> {
+        if !self.preset_endpoint_is_active(generation, endpoint) {
             return Err(HostError::InvalidHandle);
         }
         let HostReply::Provenance { provenance } =
@@ -2346,8 +2396,8 @@ pub fn compose_routing_engine_with_out_of_process_and_boundaries_observed(
     boundaries: Vec<(ProcessorId, BoundaryDeclaration)>,
 ) -> Result<ObservedRoutingComposition, HostError> {
     let processors = processors_for_routes(plugins, out_of_process, boundaries)?;
-    let failure_observer = PluginHostFailureObserver::new(processors.host());
-    let report_drain = processors.report_drain();
+    let failure_observer = PluginHostFailureObserver::new(processors.host.host());
+    let report_drain = processors.host.report_drain();
     let engine = finish_composition(app, config, processors);
     Ok(ObservedRoutingComposition {
         engine,
@@ -2400,12 +2450,14 @@ pub fn compose_routing_engine_with_certified_process_ranges(
         if !seen.insert(id) {
             return Err(HostError::InvalidValue);
         }
-        processors.register_certified_process_range(id, declaration, range);
+        processors
+            .host
+            .register_certified_process_range(id, declaration, range);
     }
     let geometry = config.engine;
-    let activations = processors.certified_range_activations();
-    let failure_observer = PluginHostFailureObserver::new(processors.host());
-    let report_drain = processors.report_drain();
+    let activations = processors.host.certified_range_activations();
+    let failure_observer = PluginHostFailureObserver::new(processors.host.host());
+    let report_drain = processors.host.report_drain();
     let engine = finish_composition(app, config, processors);
     Ok(StatefulRoutingComposition(
         ObservedRoutingComposition {
@@ -2418,24 +2470,53 @@ pub fn compose_routing_engine_with_certified_process_ranges(
     ))
 }
 
+struct RoutedProcessors {
+    host: PluginHostProcessors,
+    preset_candidate_routes: BTreeMap<String, OutOfProcessSpec>,
+}
+
+pub(crate) fn dedicated_preset_route(spec: &OutOfProcessSpec) -> OutOfProcessSpec {
+    OutOfProcessSpec {
+        descriptor: spec.descriptor,
+        program: spec.program.clone(),
+        args: spec.args.clone(),
+        lookahead_blocks: spec.lookahead_blocks,
+        spawn_timeout: spec.spawn_timeout,
+        command_timeout: spec.command_timeout,
+        isolation: ruviform_plugin_host::OutOfProcessIsolation::Dedicated,
+    }
+}
+
 fn processors_for_routes(
     plugins: Vec<ProductPlugin>,
     out_of_process: Vec<ProductOutOfProcessPlugin>,
     boundaries: Vec<(ProcessorId, BoundaryDeclaration)>,
-) -> Result<PluginHostProcessors, HostError> {
+) -> Result<RoutedProcessors, HostError> {
+    let preset_candidate_routes = out_of_process
+        .iter()
+        .map(|plugin| {
+            (
+                plugin.spec.descriptor.id.to_owned(),
+                dedicated_preset_route(&plugin.spec),
+            )
+        })
+        .collect();
     let factories = plugins.into_iter().map(|plugin| plugin.factory);
     let specs = out_of_process.into_iter().map(|plugin| plugin.spec);
     let mut processors = PluginHostProcessors::product_with_out_of_process(factories, specs)?;
     for (processor, declaration) in boundaries {
         processors.register_boundary(processor, declaration);
     }
-    Ok(processors)
+    Ok(RoutedProcessors {
+        host: processors,
+        preset_candidate_routes,
+    })
 }
 
 fn finish_composition(
     app: &mut SynvelisApp,
     config: SessionEngineConfig,
-    processors: PluginHostProcessors,
+    processors: RoutedProcessors,
 ) -> SessionRoutingEngine {
     finish_composition_with_live_inputs(app, config, processors, BTreeMap::new())
 }
@@ -2443,9 +2524,13 @@ fn finish_composition(
 fn finish_composition_with_live_inputs(
     app: &mut SynvelisApp,
     config: SessionEngineConfig,
-    mut processors: PluginHostProcessors,
+    routed: RoutedProcessors,
     live_inputs: LiveMidiInputSubscriptions,
 ) -> SessionRoutingEngine {
+    let RoutedProcessors {
+        host: mut processors,
+        preset_candidate_routes,
+    } = routed;
     for (&processor, input) in &live_inputs {
         processors.register_input(processor, input.config());
     }
@@ -2469,12 +2554,14 @@ fn finish_composition_with_live_inputs(
     app.attach_routing_engine(engine.clone());
     app.install_live_midi_inputs(owner);
     app.set_control_report_drain(drain);
-    app.set_plugin_state_capture(PluginStateCaptureComposition::new(
+    let mut capture = PluginStateCaptureComposition::new(
         host.clone(),
         engine.clone(),
         geometry,
         certified_ranges,
-    ));
+    );
+    capture.preset_candidate_routes = preset_candidate_routes;
+    app.set_plugin_state_capture(capture);
     app.set_composition_plugin_editor_host(Box::new(SameInstancePluginEditorHost::new(
         host,
         engine.clone(),
@@ -2485,8 +2572,12 @@ fn finish_composition_with_live_inputs(
 fn finish_split_composition(
     app: &mut SynvelisApp,
     config: SessionEngineConfig,
-    processors: PluginHostProcessors,
+    routed: RoutedProcessors,
 ) -> SessionRoutingSplit {
+    let RoutedProcessors {
+        host: processors,
+        preset_candidate_routes,
+    } = routed;
     let geometry = config.engine;
     let certified_ranges = processors.certified_range_activations();
     let host = processors.host();
@@ -2500,12 +2591,14 @@ fn finish_split_composition(
         BTreeMap::new(),
     ));
     app.set_control_report_drain(drain);
-    app.set_plugin_state_capture(PluginStateCaptureComposition::new(
+    let mut capture = PluginStateCaptureComposition::new(
         host.clone(),
         split.control.clone(),
         geometry,
         certified_ranges,
-    ));
+    );
+    capture.preset_candidate_routes = preset_candidate_routes;
+    app.set_plugin_state_capture(capture);
     app.set_composition_plugin_editor_host(Box::new(SameInstancePluginEditorHost::new(
         host,
         split.control.clone(),
@@ -4038,6 +4131,7 @@ mod tests {
                 block_frames: 256,
             },
             restore_coverage_extra_processors: Vec::new(),
+            preset_candidate_routes: BTreeMap::new(),
         }
     }
 
@@ -4639,3 +4733,6 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod preset_candidate_tests;

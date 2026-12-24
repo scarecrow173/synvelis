@@ -304,8 +304,9 @@ impl ProjectSession {
     }
 
     /// Previews a comp of the selected pass and an explicitly named companion.
-    /// Each must supply one complete recorded interval on the same lane; the
-    /// intervals must not overlap. The interval between takes is not written.
+    /// Both may supply multiple complete recorded intervals on the same lane
+    /// and target. The combined half-open intervals must not overlap; gaps are
+    /// not written. All writes are ordered by time, independent of pass selection.
     /// Passes are kept and no project edit occurs until explicit confirmation.
     ///
     /// # Errors

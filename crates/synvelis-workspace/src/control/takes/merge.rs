@@ -34,8 +34,8 @@ pub enum AutomationMergeError {
     ContextChanged,
     /// The selected points are not backed by supported complete spans on each written lane.
     UnsupportedCoverage,
-    /// Disjoint comp requires two different retained passes, each supplying
-    /// one whole interval on the same lane, with no overlap.
+    /// Disjoint comp requires two different retained passes supplying complete
+    /// intervals on the same lane and target, without overlap.
     InvalidComp,
     /// The preview cannot list every overlapping region within its resource bound.
     PreviewLimit,
@@ -173,20 +173,27 @@ impl ControlSession {
             // same capture pins. Never crop a gesture or infer a winner.
             let (other_ops, other_writes) =
                 build_writes(project, other, takes.pins.loop_range, &mut remaining)?;
-            let ([a], [b]) = (&writes[..], &other_writes[..]) else {
-                return Err(AutomationMergeError::InvalidComp);
-            };
-            if a.target != b.target || a.lane != b.lane || a.range.intersection(&b.range).is_some()
+            // Both lists are nonempty and contain only complete certified spans.
+            // Keep operation/preview pairs together while sorting across passes;
+            // pass selection order must not choose an overlap winner or bridge gaps.
+            let (target, lane) = (writes[0].target, writes[0].lane);
+            ops.extend(other_ops);
+            writes.extend(other_writes);
+            if writes
+                .iter()
+                .any(|write| write.target != target || write.lane != lane)
             {
                 return Err(AutomationMergeError::InvalidComp);
             }
-            let reverse = b.range.start() < a.range.start();
-            ops.extend(other_ops);
-            writes.extend(other_writes);
-            if reverse {
-                ops.reverse();
-                writes.reverse();
+            let mut ordered: Vec<_> = ops.into_iter().zip(writes).collect();
+            ordered.sort_by_key(|(_, write)| write.range.start());
+            if ordered
+                .windows(2)
+                .any(|pair| pair[0].1.range.end() > pair[1].1.range.start())
+            {
+                return Err(AutomationMergeError::InvalidComp);
             }
+            (ops, writes) = ordered.into_iter().unzip();
             Some((other.id, other.pass))
         } else {
             None
@@ -385,7 +392,7 @@ fn fixed_target(
 }
 
 // Keep delivery boundaries rather than interpolating through a release and
-// re-touch. The finite companion-take comp remains one write per pass.
+// re-touch. Each certified span stays an independent write in the comp.
 fn covered_spans<'a>(
     tx: &RecordingTransaction,
     lane: AutomationLaneId,
