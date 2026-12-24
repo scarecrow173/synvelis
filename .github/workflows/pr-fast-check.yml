@@ -122,10 +122,10 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: 29c596ca741ea5f18a51141a8e86bde66d8801b5
+          ref: 8771edcb98e4a6577e3559ae5b119ad1783e9799
           persist-credentials: false
       - name: Verify immutable product SHA
-        run: test "$(git rev-parse HEAD)" = 29c596ca741ea5f18a51141a8e86bde66d8801b5
+        run: test "$(git rev-parse HEAD)" = 8771edcb98e4a6577e3559ae5b119ad1783e9799
       - uses: scarecrow173/actions/actions/setup-ci-toolchain@d6d1f54d19dac43678409b2626738dc922953ee1
         with:
           tools: rust node sccache

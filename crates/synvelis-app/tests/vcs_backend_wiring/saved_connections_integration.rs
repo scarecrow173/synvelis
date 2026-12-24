@@ -1,5 +1,5 @@
 //! Saved Local + two real Git connections, two independent product views.
-use super::saved_connections::{Startup, assemble, load_saved};
+use super::saved_connections::{Startup, assemble, identify, load_saved};
 use super::{Repo, TempTree, bundle_str, native_git, product, remote_with_two_revisions, ui};
 use serde_json::json;
 use sha2::{Digest, Sha256};
@@ -96,6 +96,9 @@ fn saved_library_connections_reopen_distinct_git_sources_and_isolate_selected_vi
     settings.save(&prefs).unwrap();
     drop(settings);
     let saved = LibraryConnections::load(&prefs).unwrap().unwrap();
+    for row in &saved.connections {
+        assert_eq!(identify(row).unwrap(), row.id());
+    }
     let session = Startup {
         local: Some(&local),
         remote: Some(a.root.as_os_str()),
