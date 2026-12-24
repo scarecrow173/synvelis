@@ -4,13 +4,16 @@
 use ruviform_ui::BackendReport;
 use synvelis_app::SynvelisApp;
 use synvelis_project::{
-    AutomationLaneId, AutomationPoint, AutomationTimeScope, BeatPoint, ControlOwner, ParamMapping,
-    ParameterRole, ProjectOp, ValueKind, is_issuable_raw,
+    AutomationLaneId, AutomationPoint, AutomationRegion, AutomationTimeScope, BeatPoint, BeatRange,
+    ConflictPolicy, ControlOwner, Interpolation, ParamMapping, ParameterRole, ParameterTargetId,
+    Project, ProjectOp, ValueKind, evaluate_control, is_issuable_raw,
 };
 use synvelis_workspace::control::takes::{
     AutomationTakeLimits, merge::AutomationMergeError as Refusal,
 };
-use synvelis_workspace::{AutomationMode, ControlSession, ProjectSession, WriteArm};
+use synvelis_workspace::{
+    AutomationMode, ControlSession, LoopPassId, ProjectSession, RecordingTransactionId, WriteArm,
+};
 
 fn app() -> SynvelisApp {
     SynvelisApp::new(BackendReport::available("test", "headless".into()))
@@ -24,7 +27,7 @@ fn apply(s: &mut ProjectSession, op: ProjectOp) {
     s.apply(op, s.revision()).unwrap();
 }
 
-fn selected(s: &mut ProjectSession) -> AutomationLaneId {
+fn create_target(s: &mut ProjectSession) -> (AutomationLaneId, ParameterTargetId) {
     apply(
         s,
         ProjectOp::AddTrack {
@@ -54,11 +57,21 @@ fn selected(s: &mut ProjectSession) -> AutomationLaneId {
         .unwrap();
     apply(s, ProjectOp::AddAutomationLane { target });
     let lane = *s.project().control.lanes.keys().next_back().unwrap();
+    (lane, target)
+}
+
+fn begin_takes(s: &mut ProjectSession, limits: AutomationTakeLimits) {
     s.control_with(|c, p| c.set_loop(p, Some((beat(0), beat(4)))))
         .unwrap();
     s.control_with(ControlSession::transport_play);
-    s.control_begin_automation_takes(AutomationTakeLimits::new(2, 128).unwrap())
-        .unwrap();
+    s.control_begin_automation_takes(limits).unwrap();
+}
+
+fn open_take(
+    s: &mut ProjectSession,
+    lane: AutomationLaneId,
+    target: ParameterTargetId,
+) -> RecordingTransactionId {
     s.control_with(|c, p| c.bind_write_lane(p, target, lane))
         .unwrap();
     s.control_with(|c, p| c.set_mode(p, target, AutomationMode::Touch))
@@ -66,16 +79,27 @@ fn selected(s: &mut ProjectSession) -> AutomationLaneId {
     s.control_with(|c, p| c.set_arm(p, target, WriteArm::Armed))
         .unwrap();
     s.control_mut().set_record_enabled(true);
+    s.control_with(ControlSession::transport_play);
     let rev = s.revision();
-    let id = s.control_with(|c, p| c.record_start(p, rev)).unwrap();
-    s.control_with(|c, p| c.record_write(p, target, beat(1), 0.75))
-        .unwrap();
+    s.control_with(|c, p| c.record_start(p, rev)).unwrap()
+}
+
+fn retain_wrapped_take(s: &mut ProjectSession, id: RecordingTransactionId) {
     assert!(
         s.control_with(|c, p| c.transport_advance(p, beat(4)))
             .unwrap()
             .wrapped
     );
     s.control_retain_automation_take(id).unwrap();
+}
+
+fn selected(s: &mut ProjectSession) -> AutomationLaneId {
+    let (lane, target) = create_target(s);
+    begin_takes(s, AutomationTakeLimits::new(2, 128).unwrap());
+    let id = open_take(s, lane, target);
+    s.control_with(|c, p| c.record_write(p, target, beat(1), 0.75))
+        .unwrap();
+    retain_wrapped_take(s, id);
     s.control_mut().select_automation_take(id).unwrap();
     s.control_with(ControlSession::transport_stop);
     lane
@@ -199,6 +223,188 @@ fn failed_save_with_foreign_head_cannot_reauthorize_a_take() {
             .unwrap()
             .selected()
             .is_some()
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+fn capture_touch(
+    s: &mut ProjectSession,
+    lane: AutomationLaneId,
+    target: ParameterTargetId,
+    [(first, x), (last, y)]: [(BeatPoint, f64); 2],
+) -> RecordingTransactionId {
+    let id = open_take(s, lane, target);
+    let rev = s.revision();
+    s.control_with(|c, p| c.gesture_begin(p, target, first, rev))
+        .unwrap();
+    s.control_mut().gesture_update(target, first, x).unwrap();
+    s.control_mut().gesture_update(target, last, y).unwrap();
+    s.control_gesture_end(target).unwrap();
+    retain_wrapped_take(s, id);
+    id
+}
+
+fn comp_fixture(s: &mut ProjectSession) -> (ParameterTargetId, [RecordingTransactionId; 3]) {
+    let (lane, target) = create_target(s);
+    apply(
+        s,
+        ProjectOp::WriteAutomationRegion {
+            lane,
+            region: AutomationRegion {
+                range: BeatRange::try_new(beat(0), beat(4)).unwrap(),
+                interpolation: Interpolation::Step,
+                points: vec![
+                    AutomationPoint {
+                        pos: beat(0),
+                        value: 0.5,
+                    },
+                    AutomationPoint {
+                        pos: beat(2),
+                        value: 0.375,
+                    },
+                ],
+            },
+            policy: ConflictPolicy::Reject,
+        },
+    );
+    begin_takes(s, AutomationTakeLimits::new(3, 1024).unwrap());
+    let ids = [
+        capture_touch(s, lane, target, [(beat(0), 0.125), (beat(1), 0.25)]),
+        capture_touch(s, lane, target, [(beat(2), 0.625), (beat(3), 0.875)]),
+        // The unchosen third pass overlaps both and contributes nothing.
+        capture_touch(s, lane, target, [(beat(1), 0.6), (beat(2), 0.7)]),
+    ];
+    s.control_with(ControlSession::transport_stop);
+    s.control_mut().select_automation_take(ids[1]).unwrap();
+    (target, ids)
+}
+
+fn assert_comp_values(project: &Project, target: ParameterTargetId) {
+    let lane = project
+        .control
+        .lanes
+        .values()
+        .find(|lane| lane.target == target)
+        .unwrap();
+    for (first, last, x, y) in [(0, 1, 0.125, 0.25), (2, 3, 0.625, 0.875)] {
+        let region = lane
+            .regions
+            .iter()
+            .find(|r| r.range.start() == beat(first))
+            .unwrap();
+        let end = beat(last)
+            .checked_add(BeatPoint::new(1, u32::MAX).unwrap())
+            .unwrap();
+        assert_eq!(region.range.end(), end);
+        assert_eq!(region.interpolation, Interpolation::Linear);
+        assert_eq!(
+            region.points,
+            [
+                AutomationPoint {
+                    pos: beat(first),
+                    value: x
+                },
+                AutomationPoint {
+                    pos: beat(last),
+                    value: y
+                },
+            ]
+        );
+    }
+    for (position, expected) in [
+        (beat(0), 0.125_f64),
+        (beat(1), 0.25_f64),
+        (BeatPoint::new(3, 2).unwrap(), 0.5_f64),
+        (beat(2), 0.625_f64),
+        (beat(3), 0.875_f64),
+        (BeatPoint::new(7, 2).unwrap(), 0.375_f64),
+    ] {
+        let got = evaluate_control(project, target, position, None)
+            .unwrap()
+            .reference;
+        assert_eq!(got.to_bits(), expected.to_bits(), "at {position}");
+    }
+}
+
+#[test]
+fn explicit_pair_comp_round_trips_only_merged_points_through_real_bundle() {
+    let dir = synvelis_test_support::test_tmp_dir()
+        .join(format!("sv-aut-f01-comp-save-{}", std::process::id()));
+    let path = dir.to_str().unwrap();
+    let mut a = app();
+    a.project_new(path, Some("Two-take comp save")).unwrap();
+    let s = a.workspace_mut().session_mut();
+    let (target, ids) = comp_fixture(s);
+    let original = s
+        .control()
+        .retained_automation_takes()
+        .unwrap()
+        .passes()
+        .clone();
+    let before = s.project().clone();
+    let revision = s.revision();
+    let builds = s.engine().graph_builds();
+    let obsolete = s.control_prepare_disjoint_automation_comp(ids[0]).unwrap();
+    assert_eq!((s.project(), s.revision()), (&before, revision));
+
+    a.project_save().unwrap();
+    let mut from_disk = app();
+    from_disk.project_open(path).unwrap();
+    let disk = from_disk.workspace().session();
+    assert_eq!(disk.project(), &before);
+    assert!(disk.control().retained_automation_takes().is_none());
+
+    let s = a.workspace_mut().session_mut();
+    assert_eq!(s.revision(), revision);
+    assert_eq!(s.engine().graph_builds(), builds);
+    assert_eq!(s.project(), &before);
+    assert_eq!(
+        s.control_confirm_selected_automation_merge(&obsolete),
+        Err(Refusal::RetiredApproval)
+    );
+    let fresh = s.control_prepare_disjoint_automation_comp(ids[0]).unwrap();
+    let preview = fresh.preview();
+    assert_eq!(
+        (preview.take, preview.pass, preview.companion),
+        (ids[1], LoopPassId(2), Some((ids[0], LoopPassId(1))))
+    );
+    assert_eq!(
+        preview
+            .writes
+            .iter()
+            .map(|write| (write.take, write.range.start(), write.point_count))
+            .collect::<Vec<_>>(),
+        [(ids[0], beat(0), 2), (ids[1], beat(2), 2)]
+    );
+    assert_eq!(s.project(), &before);
+    let receipt = s.control_confirm_selected_automation_merge(&fresh).unwrap();
+    assert_eq!(
+        (receipt.take, receipt.pass, receipt.companion),
+        (ids[1], LoopPassId(2), Some((ids[0], LoopPassId(1))))
+    );
+    assert_eq!(receipt.revision.0, revision.0 + 1);
+    assert_eq!(s.engine().graph_builds(), builds + 1);
+    let after = s.project().clone();
+    assert_comp_values(&after, target);
+    assert_eq!(after.sources, before.sources);
+    assert!(s.undo().unwrap());
+    assert_eq!(s.project(), &before);
+    assert!(s.redo().unwrap());
+    assert_eq!(s.project(), &after);
+    assert_eq!(
+        s.control().retained_automation_takes().unwrap().passes(),
+        &original
+    );
+
+    a.project_save().unwrap();
+    a.project_reload().unwrap();
+    let s = a.workspace_mut().session_mut();
+    assert_eq!(s.project(), &after);
+    assert_comp_values(s.project(), target);
+    assert!(s.control().retained_automation_takes().is_none());
+    assert_eq!(
+        s.control_confirm_selected_automation_merge(&fresh),
+        Err(Refusal::RetiredApproval)
     );
     std::fs::remove_dir_all(dir).unwrap();
 }
