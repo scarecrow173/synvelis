@@ -538,6 +538,45 @@ fn preview_recognizes_mixed_case_byte_units_at_eof() {
 }
 
 #[test]
+fn ranged_preview_validates_the_response_extent_before_returning_bytes() {
+    for (range, valid) in [
+        ("bytes 9-10/*", true),
+        ("bytes 9-10/11", true),
+        ("bytes 9-10/10", false),
+        ("bytes 9-10/9", false),
+        ("bytes 9-10/", false),
+        ("bytes 9-10/unknown", false),
+        ("bytes 9-10/+11", false),
+        ("bytes 9-10/11/12", false),
+    ] {
+        let server = MockServer::start(Arc::new(move |req| {
+            if req.method == "PROPFIND" {
+                return propfind_response("/a.wav", &[("/a.wav", &file_props(11, None))]);
+            }
+            assert_eq!(req.header("range"), Some("bytes=9-12"));
+            MockResponse::new(206)
+                .header("content-range", range)
+                .header("content-length", "2")
+                .body(b"ld".to_vec())
+        }));
+        let result = provider(&server).open_preview(
+            &aref(provider_id(), "/a.wav"),
+            Some(ByteRange { offset: 9, len: 4 }),
+            &cx(),
+        );
+        if valid {
+            let mut preview = result.unwrap();
+            let mut bytes = Vec::new();
+            preview.reader.read_to_end(&mut bytes).unwrap();
+            assert_eq!(preview.claims.expected_size, Some(2));
+            assert_eq!(bytes, b"ld");
+        } else {
+            assert_eq!(result.unwrap_err().kind(), ProviderErrorKind::Internal);
+        }
+    }
+}
+
+#[test]
 fn whole_preview_does_not_succeed_with_an_unsolicited_partial_or_empty_range() {
     for status in [200, 206, 416] {
         let server = MockServer::start(Arc::new(move |req| {
