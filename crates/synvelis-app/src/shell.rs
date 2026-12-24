@@ -1500,16 +1500,7 @@ impl NativeShell {
             // are app-level surface commands, not control gestures —
             // they route to `syn.autx.action` like `project` routes to
             // its ops, never through `syn.control.dispatch`.
-            let surface_op = if crate::automation::is_autx_target(target) {
-                Some("syn.autx.action")
-            } else if is_script_editor_target(target) {
-                Some("syn.script-editor.action")
-            } else if target == crate::library_connection_form::TARGET {
-                Some(crate::library_connection_editor::OP)
-            } else {
-                None
-            };
-            if let Some(op) = surface_op {
+            if let Some(op) = surface_action_op(target) {
                 self.dispatch_surface_action(window, &view, op, &cmd, driver);
                 return;
             }
@@ -2660,6 +2651,18 @@ impl NativeShell {
             }
             self.post_unrouted(event, driver);
         }
+    }
+}
+
+fn surface_action_op(target: &str) -> Option<&'static str> {
+    if crate::automation::is_autx_target(target) {
+        Some("syn.autx.action")
+    } else if is_script_editor_target(target) {
+        Some("syn.script-editor.action")
+    } else if target == crate::library_connection_form::TARGET {
+        Some(crate::library_connection_editor::OP)
+    } else {
+        None
     }
 }
 
