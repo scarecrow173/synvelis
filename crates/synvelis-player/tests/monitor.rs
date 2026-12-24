@@ -58,6 +58,45 @@ fn native_placement_is_bit_exact_without_ramp() {
 }
 
 #[test]
+fn settled_monitor_routes_preserve_pcm_bits_on_both_channels() {
+    // Numeric equality treats signed zeros alike. In a settled route the
+    // adapter must pass through the selected words without even adding zero.
+    let left = [0x8000_0000, 0, 0x0000_0001, 0xbf00_0000];
+    let right = [0, 0x8000_0000, 0x8000_0001, 0x3e80_0000];
+    for route in [MonitorRoute::Input, MonitorRoute::Playback] {
+        for ramp in [0, 4] {
+            let mut adapter = MonitorAdapter::new(2, 4, ramp);
+            let selected = vec![
+                left.map(f32::from_bits).to_vec(),
+                right.map(f32::from_bits).to_vec(),
+            ];
+            let other = pcm_const(2, 4, 0.75);
+            let (input, playback) = if route == MonitorRoute::Input {
+                (selected, other)
+            } else {
+                (other, selected)
+            };
+            let request = MonitorBlock {
+                route,
+                frames: 4,
+                input: Some(input),
+                playback,
+            };
+            adapter.process_block(&request);
+            let actual = adapter.process_block(&request);
+            assert_eq!(actual.effective_route, route);
+            assert!(!actual.notices.input_missing);
+            for (plane, expected) in actual.pcm.iter().zip([left, right]) {
+                assert_eq!(
+                    plane.iter().copied().map(f32::to_bits).collect::<Vec<_>>(),
+                    expected
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn playback_route_outputs_playback_pcm() {
     let mut a = MonitorAdapter::new(1, 8, 0);
     let mut b = block(MonitorRoute::Playback, 4, None);
