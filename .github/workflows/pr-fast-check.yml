@@ -111,3 +111,51 @@ jobs:
           trap 'rm -f .cargo/config.toml; rmdir .cargo' EXIT
           printf '[net]\noffline = true\n' > .cargo/config.toml
           mise run verify-pr-fast
+
+  two-native-library-windows:
+    if: ${{ github.event.pull_request.draft && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'dot-qa/syn89-two-native-library-windows' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    env:
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 6daa079de194322c5953f8dd6da82133e8a407a7
+          persist-credentials: false
+      - name: Verify immutable product SHA
+        run: test "$(git rev-parse HEAD)" = 6daa079de194322c5953f8dd6da82133e8a407a7
+      - uses: scarecrow173/actions/actions/setup-ci-toolchain@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          tools: rust node sccache
+          cache_save: 'false'
+          mise_version: '2026.12.13'
+      - uses: scarecrow173/actions/actions/ruviform-dep-access@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          verify_lockfile: 'true'
+      - uses: scarecrow173/actions/actions/setup-gpui-linux-deps@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          profile: headless
+      - run: sudo apt-get install --yes --no-install-recommends libasound2-dev dbus-x11 xvfb xauth xdotool
+      - uses: scarecrow173/actions/actions/compiler-cache@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          namespace: synvelis-v1-Linux
+          mode: read-only
+      - name: Build actual product and both test harnesses
+        run: cargo test --locked -p synvelis-app --features gpui-test,uitest --test library_native_mount --test vcs_backend_wiring --no-run
+      - name: Gated project import lifetime and single receipt
+        run: cargo test --locked -p synvelis-app --features gpui-test,uitest --test library_native_mount project_import_survives_origin_window_close_with_one_receipt_and_job -- --exact --nocapture
+      - name: GPUI button invocation and simultaneous native X11 Git windows
+        shell: bash
+        run: |
+          set -euo pipefail
+          export XDG_RUNTIME_DIR="$RUNNER_TEMP/syn-runtime"; mkdir -m 700 "$XDG_RUNTIME_DIR"
+          export XDG_SESSION_TYPE=x11 LIBGL_ALWAYS_SOFTWARE=1
+          export VK_ICD_FILENAMES="$(find /usr/share/vulkan/icd.d -name '*lvp*.json' -print -quit)"
+          test -f "$VK_ICD_FILENAMES"
+          dbus-run-session -- xvfb-run -a -s '-screen 0 3000x1800x24' timeout 240 cargo test --locked -p synvelis-app --features gpui-test,uitest --test library_native_mount gpui_delivery::gpui_library_button_opens_second_mounted_host_and_independent_provider -- --exact --nocapture | tee "$RUNNER_TEMP/syn89-headless.log"
+          grep -F '1 passed; 0 failed; 0 ignored' "$RUNNER_TEMP/syn89-headless.log"
+          dbus-run-session -- xvfb-run -a -s '-screen 0 3000x1800x24' timeout 240 cargo test --locked -p synvelis-app --features gpui-test,uitest --test vcs_backend_wiring git_asset_library::native_git_process::native_two_library_windows_keep_distinct_pins_and_one_project -- --exact --ignored --nocapture | tee "$RUNNER_TEMP/syn89-real.log"
+          grep -F '1 passed; 0 failed; 0 ignored' "$RUNNER_TEMP/syn89-real.log"
+          git diff --exit-code -- Cargo.lock
