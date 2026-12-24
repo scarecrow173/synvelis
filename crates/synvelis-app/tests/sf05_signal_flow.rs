@@ -1086,3 +1086,70 @@ fn conversion_probe_measures_only_the_dropped_pair_without_consent_or_project_wr
         assert_eq!(app.workspace().session().project(), &project);
     }
 }
+
+#[test]
+fn conversion_probe_rejects_mono_stereo_pair_that_would_close_cycle() {
+    use synvelis_project::CounterIdGenerator;
+
+    for (source_channels, target_channels) in [(2, 1), (1, 2)] {
+        let mut app = SynvelisApp::new(BackendReport::available("gpui", "test".to_string()));
+        let c = app.workspace_mut().session_mut().controller_mut();
+        let (_, left, _) = add_track_strip(c, "left");
+        let (_, right, _) = add_track_strip(c, "right");
+        let source = strip_main_port(c.live(), left, PortDirection::Output);
+        let target = strip_main_port(c.live(), right, PortDirection::Input);
+        // Reverse route is already valid and independent of the candidate
+        // endpoints' channel counts; any new forward edge closes a cycle.
+        let reverse_out = strip_main_port(c.live(), right, PortDirection::Output);
+        let reverse_in = strip_main_port(c.live(), left, PortDirection::Input);
+        apply(
+            c,
+            ProjectOp::AddConnection {
+                source: reverse_out,
+                destination: reverse_in,
+                kind: ConnectionKind::Main,
+                channel_map: None,
+            },
+        );
+        let mut project = c.live().clone();
+        project.routing.ports.get_mut(&source).unwrap().channels = source_channels;
+        project.routing.ports.get_mut(&target).unwrap().channels = target_channels;
+        let watermark = project.id_watermark;
+        *c = ProjectController::new(
+            project.clone(),
+            Box::new(CounterIdGenerator::new(watermark)),
+        );
+        let revision = app.workspace().session().revision();
+        app.op_signal_flow_routing(&json!({"action":"begin", "port":source.to_tagged()}))
+            .unwrap();
+        let hover = app
+            .op_signal_flow_routing(&json!({"action":"hover", "port":target.to_tagged()}))
+            .unwrap();
+        assert_eq!(
+            hover["assessment"]["verdict"],
+            "prohibited",
+            "channel-map consent cannot legalize a cycle"
+        );
+        assert!(
+            hover["assessment"]["reason"]
+                .as_str()
+                .unwrap()
+                .contains("routing-cycle"),
+            "{hover:?}"
+        );
+        app.op_signal_flow_routing(&json!({"action":"drop"}))
+            .unwrap();
+        assert!(
+            app.op_signal_flow_routing(&json!({"action":"probe_conversion"}))
+                .is_err()
+        );
+        assert!(
+            app.op_signal_flow_routing(
+                &json!({"action":"confirm", "channel_map":{"entries":vec![0; usize::try_from(target_channels).unwrap()]}})
+            )
+            .is_err()
+        );
+        assert_eq!(app.workspace().session().project(), &project);
+        assert_eq!(app.workspace().session().revision(), revision);
+    }
+}
