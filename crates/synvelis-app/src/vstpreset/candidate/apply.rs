@@ -1,13 +1,22 @@
 //! Preset-state transaction for the currently supported manual control
 //! boundary. No live `RestoreState`/`StopProcessing` is issued by this operation.
 
-use std::{cell::RefCell, io::Read, rc::Rc};
+use std::{
+    cell::RefCell,
+    io::Read,
+    rc::Rc,
+    sync::atomic::{AtomicBool, Ordering},
+    time::Duration,
+};
 
 use ruviform_plugin_core::{
     LifecycleState, ParameterEnumerationStatus, ParameterSnapshot, PluginHandle, PluginProvenance,
     ProvenanceAuthority, ProvenanceField,
 };
-use ruviform_plugin_host::{HostCommand, HostReply, PluginHost};
+use ruviform_plugin_host::{
+    HostCommand, HostReply, PluginHost, QuiescedCaptureError, QuiescedCaptureWatermark,
+    QuiescedStateCapture,
+};
 use ruviform_plugin_vst3::preset::{PresetClassId, PresetLayout};
 use synvelis_project::{
     ContentDigest, Error as ProjectError, PluginInstanceId, PluginRef, ProcessorId,
@@ -20,7 +29,10 @@ use synvelis_project::{
     },
 };
 
-use super::{Error, Vst3PresetCandidateError, capture_baseline, decode_pinned_input};
+use super::{
+    Error, Vst3PresetCandidateError, capture_baseline, decode_pinned_input, exact_state_framing,
+    qualify_isolated,
+};
 use crate::{
     SynvelisApp,
     plugin_registry::PluginRegistryEntry,
@@ -50,6 +62,9 @@ pub enum Vst3PresetApplyError {
     Domain(ProjectError),
     /// Current old instance bytes, lifecycle, or parameter contract changed.
     OldStateChanged,
+    /// The opt-in host quiesced proof failed; no state is promoted to eligible
+    /// history merely because an ad-hoc state hook returned bytes.
+    QuiescedCapture(QuiescedCaptureError),
     /// Prospective graph preparation or reserved precommit refused. The
     /// diagnostic retains the precise engine/Project refusal.
     Publication(String),
@@ -79,6 +94,9 @@ struct OldWitness {
     provenance: Box<PluginProvenance>,
     parameters: ParameterSnapshot,
     bytes: Vec<u8>,
+    // Keep the non-Clone proof object live. Taking into_bytes() would
+    // consume the sole provenance for this actual Processing read.
+    capture: Option<QuiescedStateCapture>,
 }
 
 impl OldWitness {
@@ -88,6 +106,21 @@ impl OldWitness {
         // All provenance/handle/generation checks outside this witness are
         // performed by the pinned prepare and publish gate.
         let mut host = self.host.borrow_mut();
+        if let Some(capture) = self.capture.as_ref() {
+            // Any normal target command, even a Query/Save, invalidates
+            // this proof. Only the host's dedicated revalidation is allowed
+            // after capture while our exclusive manual owner is held.
+            if host.lifecycle_state(self.handle) != Some(self.lifecycle)
+                || !host
+                    .revalidate_quiesced_capture(self.handle, capture.proof())
+                    .map_err(|error| ProjectError::Validation(error.to_string()))?
+            {
+                return Err(ProjectError::Validation(
+                    "preset predecessor quiesced proof changed".into(),
+                ));
+            }
+            return Ok(());
+        }
         if host.lifecycle_state(self.handle) != Some(self.lifecycle)
             || !matches!(
                 host.execute(HostCommand::QueryProvenance { handle: self.handle }),
@@ -111,6 +144,29 @@ impl OldWitness {
         }
         Ok(())
     }
+}
+
+// Independent physical-call accounting is supplied by the ordinary
+// consumer outcome drain. A settled doorbell is not an audible result;
+// defined startup warmup counts as a physical call, not Observed audio.
+fn settled_host_watermark(calls: u64, watermark: QuiescedCaptureWatermark) -> bool {
+    let losses = [
+        watermark.child_rejected,
+        watermark.child_process_error,
+        watermark.never_rung,
+        watermark.abandoned,
+        watermark.lost_results,
+        watermark.backpressure_drops,
+        watermark.capture_denials,
+    ];
+    calls > 0
+        && watermark.calls == calls
+        && watermark.submitted == calls
+        && watermark.settled == calls
+        && watermark.child_completed == calls
+        && losses.iter().all(|loss| *loss == 0)
+        && watermark.last_submitted.is_some()
+        && watermark.last_submitted == watermark.last_child_completed
 }
 
 fn preset_layout(layout: PresetLayout) -> Result<Vst3PresetStateLayout, ApplyError> {
@@ -198,12 +254,68 @@ impl SynvelisApp {
         Ok(())
     }
 
+    fn capture_processing_witness(
+        &self,
+        engine: &crate::engine::SessionRoutingEngine,
+        generation: u64,
+        endpoint: synvelis_player::plugin_state::PluginStateEndpoint,
+        provenance: Box<PluginProvenance>,
+        cancel: &AtomicBool,
+    ) -> Result<OldWitness, ApplyError> {
+        let session = self.workspace.session();
+        let owner = session.controller().baseline_identity();
+        let control = engine
+            .quiescent_preset_capture_evidence(
+                session.project(),
+                session.revision(),
+                &owner,
+                generation,
+                endpoint.processor,
+                endpoint.handle,
+            )
+            .map_err(|_| ApplyError::UnsupportedBoundary)?;
+        let composition = self
+            .plugin_state_capture
+            .as_ref()
+            .ok_or(ApplyError::SelectionChanged)?;
+        let owner_host = composition.preset_host();
+        let capture = {
+            let mut host = owner_host.borrow_mut();
+            let ticket = host
+                .prepare_quiesced_state_capture(endpoint.handle, control.endpoint)
+                .map_err(ApplyError::QuiescedCapture)?;
+            let capture = host
+                .capture_quiesced_state(endpoint.handle, ticket, Duration::from_secs(5), cancel)
+                .map_err(ApplyError::QuiescedCapture)?;
+            if capture.proof().endpoint() != control.endpoint
+                || !settled_host_watermark(control.physical_calls, capture.proof().watermark())
+                || !host
+                    .revalidate_quiesced_capture(endpoint.handle, capture.proof())
+                    .map_err(ApplyError::QuiescedCapture)?
+            {
+                return Err(ApplyError::QuiescedCapture(
+                    QuiescedCaptureError::ReceiptBoundary,
+                ));
+            }
+            capture
+        };
+        Ok(OldWitness {
+            host: owner_host,
+            handle: endpoint.handle,
+            lifecycle: LifecycleState::Processing,
+            provenance,
+            parameters: capture.parameters().clone(),
+            bytes: capture.bytes().to_vec(),
+            capture: Some(capture),
+        })
+    }
+
     /// Apply an explicitly confirmed preview to the sole selected VST3
-    /// on the existing manual, stopped, origin-aligned graph. The old
-    /// owner must already be in a non-processing exact capture boundary;
-    /// this operation never calls `StopProcessing` to create one. General
-    /// processing-lifecycle and native split-callback capture remain
-    /// refusals (synvelis#1461). No old instance is restored.
+    /// on the existing manual stopped origin-aligned graph. An already
+    /// stable non-processing owner uses the existing exact capture; a
+    /// Processing owner requires explicit same-attach HostQuiesced proof.
+    /// Neither path stops processing to create a capture boundary or
+    /// restores the old instance. Native split/multi-owner remain separate.
     ///
     /// # Errors
     /// Any stale preview, unsupported/non-quiescent boundary, invalid
@@ -216,7 +328,36 @@ impl SynvelisApp {
         preview: &Vst3PresetPreview,
         input: impl Read,
     ) -> Result<Vst3PresetApplyReceipt, Vst3PresetApplyError> {
+        self.apply_selected_vst3_preset_with_cancel(
+            selected,
+            registered,
+            preview,
+            input,
+            &AtomicBool::new(false),
+        )
+    }
+
+    /// Same finite transaction with an explicit cancellation token. The
+    /// token is observed before admission, during the bounded Processing
+    /// capture, and again before the reserved commit. Cancellation
+    /// after publication does not roll back an already committed Project.
+    ///
+    /// # Errors
+    /// Same as `apply_selected_vst3_preset`, including a typed cancelled
+    /// or outstanding correlated read refusal.
+    #[expect(clippy::too_many_lines)] // bounded input, exact ownership, capture and commit in one operation
+    pub fn apply_selected_vst3_preset_with_cancel(
+        &mut self,
+        selected: PluginInstanceId,
+        registered: &PluginRegistryEntry,
+        preview: &Vst3PresetPreview,
+        input: impl Read,
+        cancel: &AtomicBool,
+    ) -> Result<Vst3PresetApplyReceipt, Vst3PresetApplyError> {
         let engine = self.manual_preset_boundary()?;
+        if cancel.load(Ordering::Acquire) {
+            return Err(ApplyError::QuiescedCapture(QuiescedCaptureError::Cancelled));
+        }
         let input = read_bounded(input)
             .map_err(Error::Selection)
             .map_err(ApplyError::Candidate)?;
@@ -224,29 +365,84 @@ impl SynvelisApp {
             .bind_vst3_preset_target(selected, registered)
             .map_err(Error::Selection)
             .map_err(ApplyError::Candidate)?;
+        if selected != preview.instance_id
+            || self.workspace.session().controller().live_revision() != preview.base_revision
+            || !target.matches_preview(preview)
+        {
+            return Err(ApplyError::SelectionChanged);
+        }
         self.preset_editor_closed(target.handle)?;
-        let report = self
-            .qualify_selected_vst3_preset(selected, registered, preview, input.as_slice())
-            .map_err(ApplyError::Candidate)?;
         let decoded =
             decode_pinned_input(preview, input.as_slice()).map_err(ApplyError::Candidate)?;
+        let endpoint = target.endpoint();
+        let generation = target.binding.graph_generation;
+        let lifecycle = self
+            .plugin_state_capture
+            .as_ref()
+            .ok_or(ApplyError::SelectionChanged)?
+            .preset_target_lifecycle(generation, endpoint)
+            .map_err(|error| ApplyError::Candidate(Error::Host(error)))?;
+        if lifecycle == LifecycleState::Processing {
+            // Consume observations only through the existing production
+            // drains, publishing the same diagnostics as ui_pump. Every
+            // ordinary target command occurs before the proof is minted.
+            self.drain_control_param_notices();
+            self.drain_control_reports();
+            let (live, _) = self
+                .bind_vst3_preset_target(selected, registered)
+                .map_err(|_| ApplyError::SelectionChanged)?;
+            if live != target {
+                return Err(ApplyError::SelectionChanged);
+            }
+        }
         let composition = self
             .plugin_state_capture
             .as_ref()
             .ok_or(ApplyError::SelectionChanged)?;
-        let endpoint = target.endpoint();
-        let generation = target.binding.graph_generation;
-        let lifecycle = composition
-            .preset_target_lifecycle(generation, endpoint)
-            .map_err(|error| ApplyError::Candidate(Error::Host(error)))?;
-        let baseline = capture_baseline(composition, &target, &mut port, preview)
-            .map_err(ApplyError::Candidate)?;
-        if sha256_hex(&baseline.state) != report.previous_state_digest {
-            return Err(ApplyError::OldStateChanged);
-        }
-        let provenance = composition
-            .preset_target_provenance(generation, endpoint)
-            .map_err(|error| ApplyError::Candidate(Error::Host(error)))?;
+        let old = if lifecycle == LifecycleState::Processing {
+            let spec = composition
+                .preset_candidate_route(&target.binding.descriptor)
+                .ok_or(ApplyError::Candidate(Error::NoIsolatedRoute))?;
+            let provenance = composition
+                .preset_target_provenance(generation, endpoint)
+                .map_err(|error| ApplyError::Candidate(Error::Host(error)))?;
+            let witness =
+                self.capture_processing_witness(&engine, generation, endpoint, provenance, cancel)?;
+            exact_state_framing(&witness.bytes, preview).map_err(ApplyError::Candidate)?;
+            let readback =
+                qualify_isolated(spec, registered, preview, &decoded, &witness.parameters)
+                    .map_err(ApplyError::Candidate)?;
+            if readback != preview.decoded_state_digest {
+                return Err(ApplyError::Candidate(Error::CandidateReadbackMismatch));
+            }
+            witness
+                .unchanged()
+                .map_err(|_| ApplyError::OldStateChanged)?;
+            witness
+        } else {
+            // The original non-processing exact qualification remains
+            // independent. No existing quality label is redefined.
+            let report = self
+                .qualify_selected_vst3_preset(selected, registered, preview, input.as_slice())
+                .map_err(ApplyError::Candidate)?;
+            let baseline = capture_baseline(composition, &target, &mut port, preview)
+                .map_err(ApplyError::Candidate)?;
+            if sha256_hex(&baseline.state) != report.previous_state_digest {
+                return Err(ApplyError::OldStateChanged);
+            }
+            let provenance = composition
+                .preset_target_provenance(generation, endpoint)
+                .map_err(|error| ApplyError::Candidate(Error::Host(error)))?;
+            OldWitness {
+                host: composition.preset_host(),
+                handle: target.handle,
+                lifecycle,
+                provenance,
+                parameters: baseline.parameters,
+                bytes: baseline.state,
+                capture: None,
+            }
+        };
         let session = self.workspace.session();
         let authored = Vst3PresetStateTarget {
             project_id: session.project().project_id,
@@ -257,20 +453,12 @@ impl SynvelisApp {
                 version: target.binding.version,
                 capability_revision: target.binding.capability_revision,
             },
-            artifact_digest: checked_artifact_digest(&provenance)
+            artifact_digest: checked_artifact_digest(&old.provenance)
                 .ok_or(ApplyError::SelectionChanged)?,
             class_id: target.component_class_id.0,
             layout: preset_layout(preview.proposed_layout)?,
         };
-        check_provenance(&provenance, &authored)?;
-        let old = OldWitness {
-            host: composition.preset_host(),
-            handle: target.handle,
-            lifecycle,
-            provenance,
-            parameters: baseline.parameters,
-            bytes: baseline.state,
-        };
+        check_provenance(&old.provenance, &authored)?;
         let mut store = self.preset_store()?;
         let previous = PluginPresetStateRef::stage(&mut store, authored.clone(), &old.bytes)
             .map_err(ApplyError::Blob)?;
@@ -295,6 +483,7 @@ impl SynvelisApp {
             &candidate,
             revision,
             &old,
+            cancel,
             |session| {
                 session
                     .commit_prepared_preset_state(prepared, &store)
@@ -319,6 +508,7 @@ impl SynvelisApp {
         candidate: &synvelis_project::Project,
         revision: ProjectRevision,
         old: &OldWitness,
+        cancel: &AtomicBool,
         commit: impl FnOnce(&mut synvelis_workspace::ProjectSession) -> Result<(), ProjectError>,
     ) -> Result<RoutingActivationReceipt, ApplyError> {
         let session = self.workspace.session_mut();
@@ -335,6 +525,11 @@ impl SynvelisApp {
                 candidate,
                 revision,
                 || {
+                    if cancel.load(Ordering::Acquire) {
+                        return Err(ProjectError::Validation(
+                            "preset transaction cancelled".into(),
+                        ));
+                    }
                     old.unchanged()?;
                     commit(session)
                 },
@@ -376,6 +571,7 @@ impl SynvelisApp {
             .instances
             .get(&processor)
             .and_then(|owner| owner.authored_state.as_ref())
+            .cloned()
             .ok_or(ApplyError::SelectionChanged)?;
         let previous_digest = previous.digest();
         let candidate = prepared.candidate().clone();
@@ -387,7 +583,11 @@ impl SynvelisApp {
             .ok_or(ApplyError::SelectionChanged)?
             .digest();
         let revision = prepared.next_revision();
-        let (generation, witness) = self.existing_preset_witness(previous, &store)?;
+        self.drain_control_param_notices();
+        self.drain_control_reports();
+        let cancel = AtomicBool::new(false);
+        let (generation, witness) =
+            self.existing_preset_witness(&engine, &previous, &store, &cancel)?;
         let graph = self.publish_preset_transaction(
             &engine,
             generation,
@@ -395,6 +595,7 @@ impl SynvelisApp {
             &candidate,
             revision,
             &witness,
+            &cancel,
             |session| {
                 session
                     .commit_prepared_preset_history(prepared, &store)
@@ -412,8 +613,10 @@ impl SynvelisApp {
 
     fn existing_preset_witness(
         &self,
+        engine: &crate::engine::SessionRoutingEngine,
         state: &PluginPresetStateRef,
         store: &dyn PluginStateStore,
+        cancel: &AtomicBool,
     ) -> Result<(u64, OldWitness), ApplyError> {
         let composition = self
             .plugin_state_capture
@@ -445,27 +648,62 @@ impl SynvelisApp {
         ) {
             return Err(ApplyError::UnsupportedBoundary);
         }
-        let ParameterEnumerationStatus::Current(parameters) = composition
-            .preset_target_parameters(generation, endpoint)
-            .map_err(|error| ApplyError::Candidate(Error::Host(error)))?
-        else {
-            return Err(ApplyError::OldStateChanged);
-        };
-        // This is a readback check of an already exact, pre-start-qualified
-        // authored reference, not an exact capture of a Processing state.
-        // No AdHoc result is relabeled Quiescent/Agreed.
         let bytes = state.read_verified(store).map_err(ApplyError::Blob)?;
-        let witness = OldWitness {
-            host: composition.preset_host(),
-            handle: endpoint.handle,
-            lifecycle,
-            provenance,
-            parameters,
-            bytes,
+        let witness = if lifecycle == LifecycleState::Processing {
+            let witness =
+                self.capture_processing_witness(engine, generation, endpoint, provenance, cancel)?;
+            if witness.bytes != bytes {
+                return Err(ApplyError::OldStateChanged);
+            }
+            witness
+        } else {
+            let ParameterEnumerationStatus::Current(parameters) = composition
+                .preset_target_parameters(generation, endpoint)
+                .map_err(|error| ApplyError::Candidate(Error::Host(error)))?
+            else {
+                return Err(ApplyError::OldStateChanged);
+            };
+            OldWitness {
+                host: composition.preset_host(),
+                handle: endpoint.handle,
+                lifecycle,
+                provenance,
+                parameters,
+                bytes,
+                capture: None,
+            }
         };
         witness
             .unchanged()
             .map_err(|_| ApplyError::OldStateChanged)?;
         Ok((generation, witness))
+    }
+}
+
+#[cfg(test)]
+mod watermark_tests {
+    use super::settled_host_watermark;
+    use ruviform_plugin_host::QuiescedCaptureWatermark;
+
+    #[test]
+    fn capture_watermark_requires_complete_actual_calls_and_no_loss() {
+        let mut actual = QuiescedCaptureWatermark::default();
+        actual.calls = 3;
+        actual.submitted = 3;
+        actual.settled = 3;
+        actual.child_completed = 3;
+        actual.last_submitted = Some(3);
+        actual.last_child_completed = Some(3);
+        assert!(settled_host_watermark(3, actual));
+        assert!(!settled_host_watermark(2, actual));
+        actual.capture_denials = 1;
+        assert!(!settled_host_watermark(3, actual));
+        actual.capture_denials = 0;
+        actual.last_child_completed = Some(2);
+        assert!(!settled_host_watermark(3, actual));
+        actual.last_child_completed = Some(3);
+        actual.child_completed = 2;
+        actual.child_rejected = 1;
+        assert!(!settled_host_watermark(3, actual));
     }
 }

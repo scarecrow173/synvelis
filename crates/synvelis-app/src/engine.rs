@@ -1089,38 +1089,16 @@ impl SessionRoutingEngine<ProbeTraceBridge> {
         }
     }
 
-    /// Publishes one prepared preset Project image without first committing
-    /// the Project or replacing any of the old live graph fields.
-    ///
-    /// Only the manual, stopped, original-cursor lane is supported. The
-    /// caller separately proves the workspace transport is stopped, its
-    /// captured state and prepared history token are still valid, and that
-    /// no out-of-band dispatcher can enqueue work. The callback must commit
-    /// through the prepared history path without notifying this engine
-    /// recursively. It may fail with its original typed Project error.
-    ///
-    /// Success is Published evidence only: observe the next block for Active.
-    /// Any post-publication control-surface error remains observable via
-    /// `last_control_error`, never reported as a rolled-back precommit.
-    #[expect(
-        clippy::too_many_arguments,
-        clippy::too_many_lines,
-        reason = "Keep the owner pins, preparation, reserved precommit, and postcommit side-effect order in one auditable finite transaction"
-    )]
-    pub(crate) fn publish_prepared_preset(
-        &self,
+    // One shared old-generation/Project ownership gate: used before the
+    // capture hook and again before the graph transaction.
+    fn check_preset_owner_boundary(
+        inner: &mut Inner<ProbeTraceBridge>,
         current: &Project,
         revision: ProjectRevision,
         owner: &ProjectBaselineIdentity,
         prior_generation: u64,
         processor: ProcessorId,
-        candidate: &Project,
-        next_revision: ProjectRevision,
-        precommit: impl FnOnce() -> Result<(), synvelis_project::Error>,
-    ) -> Result<RoutingActivationReceipt, PresetPublicationError> {
-        validate_preset_project_pair(current, revision, processor, candidate, next_revision)?;
-        let mut inner = self.inner.borrow_mut();
-        let inner = &mut *inner;
+    ) -> Result<PluginStateEndpoint, PresetPublicationError> {
         if prior_generation == 0
             || inner.bridge.rt_status().active_generation != prior_generation
             || inner.bridge.engine().state() != DriverState::Stopped
@@ -1183,6 +1161,103 @@ impl SessionRoutingEngine<ProbeTraceBridge> {
                 "current graph no longer reconciles with Project or runtime",
             ));
         }
+
+        Ok(*endpoint)
+    }
+
+    /// Before a Processing-state read can be requested, prove the exact
+    /// stopped manual owner without modifying the plugin or consuming its
+    /// observation reports. The owner must perform the ordinary control
+    /// drain first, then compare this independent evidence with the
+    /// host-proved capture watermark.
+    pub(crate) fn quiescent_preset_capture_evidence(
+        &self,
+        current: &Project,
+        revision: ProjectRevision,
+        owner: &ProjectBaselineIdentity,
+        prior_generation: u64,
+        processor: ProcessorId,
+        handle: ruviform_plugin_host::PluginHandle,
+    ) -> Result<
+        synvelis_player::routing_control::QuiescentPresetControlEvidence,
+        PresetPublicationError,
+    > {
+        validate_preset_project_scope(current, processor)?;
+        let mut inner = self.inner.borrow_mut();
+        let endpoint = Self::check_preset_owner_boundary(
+            &mut inner,
+            current,
+            revision,
+            owner,
+            prior_generation,
+            processor,
+        )?;
+        if endpoint.handle != handle
+            || inner
+                .bridge
+                .engine()
+                .checkpoint_active_publication(
+                    prior_generation,
+                    RoutingBuildRequestId(inner.next_request_id),
+                )
+                .is_none()
+        {
+            return Err(PresetPublicationError::Boundary(
+                "capture must belong to the exact prior Active publication",
+            ));
+        }
+        let active = observed_active_generation(&inner.bridge.rt_status());
+        inner
+            .dispatch
+            .as_mut()
+            .and_then(|dispatch| {
+                dispatch.quiescent_preset_control_evidence(prior_generation, active, processor)
+            })
+            .ok_or(PresetPublicationError::Boundary(
+                "current attach has missing, failed or incomplete process/control observations",
+            ))
+    }
+
+    /// Publishes one prepared preset Project image without first committing
+    /// the Project or replacing any of the old live graph fields.
+    ///
+    /// Only the manual, stopped, original-cursor lane is supported. The
+    /// caller separately proves the workspace transport is stopped, its
+    /// captured state and prepared history token are still valid, and that
+    /// no out-of-band dispatcher can enqueue work. The callback must commit
+    /// through the prepared history path without notifying this engine
+    /// recursively. It may fail with its original typed Project error.
+    ///
+    /// Success is Published evidence only: observe the next block for Active.
+    /// Any post-publication control-surface error remains observable via
+    /// `last_control_error`, never reported as a rolled-back precommit.
+    #[expect(
+        clippy::too_many_arguments,
+        clippy::too_many_lines,
+        reason = "Keep the owner pins, preparation, reserved precommit, and postcommit side-effect order in one auditable finite transaction"
+    )]
+    pub(crate) fn publish_prepared_preset(
+        &self,
+        current: &Project,
+        revision: ProjectRevision,
+        owner: &ProjectBaselineIdentity,
+        prior_generation: u64,
+        processor: ProcessorId,
+        candidate: &Project,
+        next_revision: ProjectRevision,
+        precommit: impl FnOnce() -> Result<(), synvelis_project::Error>,
+    ) -> Result<RoutingActivationReceipt, PresetPublicationError> {
+        validate_preset_project_pair(current, revision, processor, candidate, next_revision)?;
+        let mut inner = self.inner.borrow_mut();
+        let inner = &mut *inner;
+        let endpoint = Self::check_preset_owner_boundary(
+            inner,
+            current,
+            revision,
+            owner,
+            prior_generation,
+            processor,
+        )?;
 
         // Validate the prospective control graph without vending candidate
         // one-shot controls or altering the old attached surface.
@@ -2467,18 +2542,12 @@ impl<B: SessionRoutingBackend + ProbeTracePort> EnginePort for SessionRoutingEng
     }
 }
 
-/// Only a state reference change for the one currently bound processor
-/// may use the first finite preset transaction. A later targeted graph
-/// adoption must explicitly preserve all other runtime owners.
-fn validate_preset_project_pair(
+/// Finite stopped, sole-processor capture/transaction scope.
+fn validate_preset_project_scope(
     current: &Project,
-    revision: ProjectRevision,
     processor: ProcessorId,
-    candidate: &Project,
-    next_revision: ProjectRevision,
 ) -> Result<(), PresetPublicationError> {
-    if revision.0.checked_add(1) != Some(next_revision.0)
-        || current.routing.processors.len() != 1
+    if current.routing.processors.len() != 1
         || current.plugin_instances.instances.len() != 1
         || !current
             .routing
@@ -2505,6 +2574,25 @@ fn validate_preset_project_pair(
     {
         return Err(PresetPublicationError::Boundary(
             "only one bound processor and static non-looping audio-only Project is supported",
+        ));
+    }
+    Ok(())
+}
+
+/// Only a state reference change for the one currently bound processor
+/// may use the first finite preset transaction. A later targeted graph
+/// adoption must explicitly preserve all other runtime owners.
+fn validate_preset_project_pair(
+    current: &Project,
+    revision: ProjectRevision,
+    processor: ProcessorId,
+    candidate: &Project,
+    next_revision: ProjectRevision,
+) -> Result<(), PresetPublicationError> {
+    validate_preset_project_scope(current, processor)?;
+    if revision.0.checked_add(1) != Some(next_revision.0) {
+        return Err(PresetPublicationError::Boundary(
+            "prospective Project revision is not the exact successor",
         ));
     }
     let prior = current.plugin_instances.instances.get(&processor).ok_or(
