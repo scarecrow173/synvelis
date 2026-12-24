@@ -284,3 +284,84 @@ impl FinitePluginTail {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ruviform_audio_core::{ChannelLayout, SampleFormat};
+    use std::num::NonZeroU32;
+
+    #[test]
+    fn current_nonfinite_observation_is_never_a_finite_bound() {
+        let rate = SampleRate::new(48_000).unwrap();
+        let binding = PluginTailBinding {
+            runtime: RuntimeInstanceId(11),
+            processor: ProcessorId::new(3),
+            binding_generation: 7,
+            handle: PluginHandle::new(1, 8),
+            plugin: PluginRef {
+                descriptor: "fixture:tail".into(),
+                version: "1".into(),
+                capability_revision: 4,
+            },
+            artifact: OfflinePluginArtifact::FixtureVersion("fixture".into()),
+            abi: OfflinePluginAbi::RuviformNative,
+            host_mode: OfflineHostMode::L0,
+            state_digest: ContentDigest::sha256(b"exact state"),
+            format: AudioFormat {
+                sample_rate: rate,
+                layout: ChannelLayout::Stereo,
+                sample_format: SampleFormat::F32,
+            },
+        };
+        let now = Instant::now();
+        let age = Duration::from_secs(2);
+        for (fact, kind, strict_error) in [
+            (
+                TailFact::Unavailable,
+                PluginTailKind::Unavailable,
+                PluginTailError::Unavailable,
+            ),
+            (
+                TailFact::Unbounded,
+                PluginTailKind::Infinite,
+                PluginTailError::Infinite,
+            ),
+        ] {
+            let snapshot = TailSnapshot {
+                generation: 1,
+                revision: 2,
+                rate_hz: NonZeroU32::new(rate.get()).unwrap(),
+                fact,
+            };
+            let observed = DeclaredTail::Snapshot(snapshot);
+            let proof = PluginTailProof::observe(binding.clone(), observed, now).unwrap();
+            assert_eq!(
+                proof.require_current_kind(&binding, observed, now, age),
+                Ok(kind)
+            );
+            assert_eq!(
+                proof.require_finite(&binding, observed, now, age),
+                Err(strict_error)
+            );
+            let changed = DeclaredTail::Snapshot(TailSnapshot {
+                revision: 3,
+                ..snapshot
+            });
+            assert_eq!(
+                proof.require_current_kind(&binding, changed, now, age),
+                Err(PluginTailError::DeclarationStale)
+            );
+            let mut different = binding.clone();
+            different.binding_generation += 1;
+            assert_eq!(
+                proof.require_current_kind(&different, observed, now, age),
+                Err(PluginTailError::BindingChanged)
+            );
+            assert_eq!(
+                proof.require_current_kind(&binding, observed, now + age, age),
+                Err(PluginTailError::Expired)
+            );
+        }
+    }
+}

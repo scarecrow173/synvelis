@@ -292,10 +292,16 @@ impl Fixture {
                     &state,
                     &runtime_digest,
                     instance.token,
-                    match tail {
-                        TailPolicy::None => TailSpec::None,
-                        TailPolicy::Known(n) => TailSpec::Known(n),
-                        TailPolicy::Estimated(n) => TailSpec::Estimated(n),
+                    if matches!(case, Case::KnownAttestation) {
+                        // Wrong typed scope, even WITH a correct actual
+                        // Estimated transport/program digest.
+                        TailSpec::Known(tail.frames())
+                    } else {
+                        match tail {
+                            TailPolicy::None => TailSpec::None,
+                            TailPolicy::Known(n) => TailSpec::Known(n),
+                            TailPolicy::Estimated(n) => TailSpec::Estimated(n),
+                        }
                     },
                 ))
             },
@@ -342,7 +348,7 @@ impl Fixture {
             })
             .collect::<Vec<_>>();
         let capture = matches!(case, Case::WrongGeneration).then(L1TailExportCapture::default);
-        let tail = if limit && !matches!(case, Case::KnownAttestation) {
+        let tail = if limit {
             request.tail.unwrap_or(TailPolicy::None)
         } else {
             TailPolicy::Known(self.subject.scope().span.tail_frames)

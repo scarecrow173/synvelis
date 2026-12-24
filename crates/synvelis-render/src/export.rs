@@ -951,6 +951,26 @@ fn dispatch(
                         ));
                     };
                     let scope = attestation.scope();
+                    // The guard's Known or Estimated authority depends on
+                    // both the typed scope AND the exact runtime digest.
+                    // A digest for this span cannot repair a different
+                    // scope tail claim supplied beside it.
+                    let expected_tail = match tail {
+                        TailPolicy::None => TailSpec::None,
+                        TailPolicy::Known(n) => TailSpec::Known(n),
+                        TailPolicy::Estimated(n) => TailSpec::Estimated(n),
+                    };
+                    if matches!(&mode, Target::Master(setup) if setup.tail_gate.is_some())
+                        && scope.tail != expected_tail
+                    {
+                        return Err(failed(
+                            ExportStage::Preflight,
+                            PreflightError::OfflineAttestationScope {
+                                processor: *processor,
+                                detail: "attested tail classification/length differs from the guarded request".into(),
+                            },
+                        ));
+                    }
                     if scope.plugin_id != plugin.descriptor
                         || scope.plugin_version != plugin.version
                     {
