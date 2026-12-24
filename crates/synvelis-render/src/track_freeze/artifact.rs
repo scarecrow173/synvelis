@@ -26,6 +26,10 @@ use synvelis_player::routing_lower::{
 };
 use synvelis_project::freeze_wav::{FREEZE_WAV_MAX_BYTES, FREEZE_WAV_MAX_FRAMES, FreezeWavFacts};
 use synvelis_project::snapshot::ContentDigest;
+use synvelis_project::track_freeze::{
+    FREEZE_MAX_BLOCK_FRAMES, FREEZE_MAX_CLIPS, FREEZE_MAX_INPUT_SAMPLES, FreezeCutV1,
+    FreezeInputPin, FrozenTrack, freeze_cut_identity,
+};
 use synvelis_project::{
     BuildBudget, BuildMode, LOWERING_POLICY_VERSION, ProjectController, ProjectId, ProjectRevision,
     RoutingBuildKey, RuntimeClockEpochRef, RuntimeInstanceId, SourceId, StripId, TrackId,
@@ -37,12 +41,10 @@ use super::{FreezeError, FreezeIntent};
 use crate::OfflineRenderSupport;
 use crate::processor::ClipRenderer;
 
-const MAX_CLIPS: usize = 64;
-const INPUT_SAMPLE_CAP: u64 = 2_097_152;
 const BUDGET: BuildBudget = BuildBudget {
     max_nodes: 128,
     max_connections: 256,
-    max_frames: 1024,
+    max_frames: FREEZE_MAX_BLOCK_FRAMES,
 };
 
 /// Why an unpublished freeze WAV could not be rendered or rechecked.
@@ -139,6 +141,9 @@ impl FreezeWavReceipt {
 pub struct FreezeWavSnapshot {
     bytes: Vec<u8>,
     receipt: FreezeWavReceipt,
+    cut: FreezeCutV1,
+    authoring: ContentDigest,
+    inputs: BTreeMap<SourceId, FreezeInputPin>,
 }
 
 impl FreezeWavSnapshot {
@@ -152,6 +157,35 @@ impl FreezeWavSnapshot {
     #[must_use]
     pub const fn receipt(&self) -> &FreezeWavReceipt {
         &self.receipt
+    }
+
+    /// Recheck the exact selected authoring against current Project metadata,
+    /// without making a filesystem or publication claim.
+    ///
+    /// # Errors
+    /// The selected closed cut or original authored identity changed.
+    pub fn validate_authoring(&self, project: &synvelis_project::Project) -> Result<(), synvelis_project::Error> {
+        let (authoring, recipe) = freeze_cut_identity(project, &self.cut, &self.receipt.output_facts(), &self.inputs)?;
+        if authoring != self.authoring || recipe != self.receipt.recipe.digest() {
+            return Err(synvelis_project::Error::Validation("frozen authored cut changed".into()));
+        }
+        Ok(())
+    }
+
+    /// Fixed metadata for the verified cut. The caller still needs the
+    /// original recheck, existing CAS publication lease, and one expected
+    /// revision Project command to adopt these bytes.
+    #[must_use]
+    pub fn frozen_binding(&self, artifact_source: SourceId) -> FrozenTrack {
+        FrozenTrack {
+            cut: self.cut,
+            authoring: self.authoring,
+            recipe: self.receipt.recipe.digest(),
+            inputs: self.inputs.clone(),
+            artifact_source,
+            output: self.receipt.output_facts(),
+            artifact_digest: ContentDigest::sha256(&self.bytes),
+        }
     }
 }
 
@@ -222,10 +256,41 @@ impl VerifiedFreezeWav<'_> {
         if size != self.receipt.byte_len || digest != self.receipt.wav_sha256 {
             return Err(FreezeStageError::Integrity);
         }
+        let cut = FreezeCutV1 {
+            project: self.receipt.project,
+            track: self.receipt.track,
+            strip: self.receipt.strip,
+            main: self.intent.main,
+            revision: self.receipt.revision,
+            lowering_version: LOWERING_POLICY_VERSION,
+            block_frames: u64::try_from(self.intent.engine.block_frames)
+                .map_err(|_| FreezeStageError::Budget)?,
+        };
+        let inputs = self
+            .captured_inputs
+            .iter()
+            .map(|(&id, &digest)| {
+                let pin = self.intent.sources.get(&id).ok_or(FreezeStageError::Integrity)?;
+                Ok((id, FreezeInputPin { digest, frames: pin.frames }))
+            })
+            .collect::<Result<BTreeMap<_, _>, FreezeStageError>>()?;
+        let (authoring, recipe) = freeze_cut_identity(
+            controller.live(),
+            &cut,
+            &self.receipt.output_facts(),
+            &inputs,
+        )
+        .map_err(|_| FreezeStageError::Integrity)?;
+        if recipe != self.receipt.recipe.digest() {
+            return Err(FreezeStageError::Integrity);
+        }
         cancellable(cancel)?;
         Ok(FreezeWavSnapshot {
             bytes,
             receipt: self.receipt.clone(),
+            cut,
+            authoring,
+            inputs,
         })
     }
 
@@ -431,8 +496,8 @@ fn selected_count(
         n.checked_add(binding.window.source_len.checked_mul(channels)?)
     });
     if prepared_windows == 0
-        || prepared_windows > MAX_CLIPS
-        || sum.is_none_or(|s| s > INPUT_SAMPLE_CAP)
+        || prepared_windows > FREEZE_MAX_CLIPS
+        || sum.is_none_or(|s| s > FREEZE_MAX_INPUT_SAMPLES)
     {
         return Err(FreezeStageError::Budget);
     }

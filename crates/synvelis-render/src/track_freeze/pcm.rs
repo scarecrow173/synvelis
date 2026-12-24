@@ -14,12 +14,12 @@ use synvelis_player::blob::{BlobSnapshotError, read_blob_snapshot};
 use synvelis_player::error::ResolveError;
 use synvelis_player::lowering::ClipWindow;
 use synvelis_project::SourceId;
+use synvelis_project::freeze_wav::FREEZE_WAV_MAX_FRAMES;
 use synvelis_project::snapshot::ContentDigest;
+use synvelis_project::track_freeze::{FREEZE_SOURCE_MAX_BYTES, FREEZE_SOURCE_TOTAL_MAX_BYTES};
 
 use super::FreezeIntent;
 use super::artifact::{FreezeStageError, cancellable, source_error};
-
-const MAX_OUTPUT_FRAMES: u64 = 262_144;
 
 fn corrupt(detail: &str) -> ResolveError {
     ResolveError::Corrupt {
@@ -49,7 +49,7 @@ pub(super) fn exact_window(
         || reader.metadata().canonical != format
         || window.source_len == 0
         || window.source_len != window.engine_len
-        || window.source_len > MAX_OUTPUT_FRAMES
+        || window.source_len > FREEZE_WAV_MAX_FRAMES
         || window.source_start.checked_add(window.source_len).is_none()
     {
         return Err(corrupt("invalid exact freeze window or geometry"));
@@ -125,9 +125,6 @@ pub(super) fn exact_window(
     Ok(collected)
 }
 
-const SOURCE_MAX: usize = 8 * 1024 * 1024;
-const SOURCE_TOTAL_MAX: usize = 32 * 1024 * 1024;
-
 pub(super) struct CapturedSource {
     bytes: Arc<[u8]>,
     pub(super) digest: ContentDigest,
@@ -172,10 +169,10 @@ pub(super) fn capture_sources(
     intent: &FreezeIntent,
     cancel: &CancellationToken,
 ) -> Result<BTreeMap<SourceId, CapturedSource>, FreezeStageError> {
-    let mut remaining = SOURCE_TOTAL_MAX;
+    let mut remaining = FREEZE_SOURCE_TOTAL_MAX_BYTES;
     let mut captured = BTreeMap::new();
     for &id in intent.sources.keys() {
-        let source = capture(intent, id, remaining.min(SOURCE_MAX), cancel)?;
+        let source = capture(intent, id, remaining.min(FREEZE_SOURCE_MAX_BYTES), cancel)?;
         remaining = remaining
             .checked_sub(source.bytes.len())
             .ok_or(FreezeStageError::Budget)?;
@@ -189,7 +186,7 @@ pub(super) fn capture_source(
     id: SourceId,
     cancel: &CancellationToken,
 ) -> Result<CapturedSource, FreezeStageError> {
-    capture(intent, id, SOURCE_MAX, cancel)
+    capture(intent, id, FREEZE_SOURCE_MAX_BYTES, cancel)
 }
 
 fn capture(

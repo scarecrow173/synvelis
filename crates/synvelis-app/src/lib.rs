@@ -42,6 +42,7 @@ pub mod credentials;
 pub mod engine;
 pub mod error;
 pub mod external_clock;
+pub mod freeze_track;
 mod frozen_save;
 pub mod host;
 mod library_connection_editor;

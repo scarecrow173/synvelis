@@ -34,6 +34,8 @@ pub enum FreezeError {
     Cancelled,
     /// Track or its unique authored strip is absent.
     MissingTrackStrip,
+    /// The track already owns an explicit frozen binding.
+    AlreadyFrozen,
     /// The strip does not currently carry signal to the master.
     Inaudible,
     /// The graph is not a closed cut with one direct, unconverted main route.
@@ -106,6 +108,9 @@ impl FreezeIntent {
         checkpoint(cancel)?;
         let snapshot = RenderSnapshot::freeze(controller, media_root);
         let project = &snapshot.project;
+        if project.frozen_tracks.contains_key(&track) {
+            return Err(FreezeError::AlreadyFrozen);
+        }
         let (strip, main) = closed_route(project, track, u32::from(engine.channels))?;
         if engine.sample_rate == 0 || engine.block_frames == 0 || !matches!(engine.channels, 1 | 2)
         {
