@@ -2425,12 +2425,13 @@ fn skipped_fault(skipped: &[SkippedPlayback]) -> Option<RoutingFault> {
         | SkippedPlayback::CompSilence { .. }
         | SkippedPlayback::MidiClip { .. }
         | SkippedPlayback::UnsupportedSmpteSmf { .. } => None,
-        SkippedPlayback::FrozenUnavailable { track, reason, .. } => {
-            Some(crate::routing_lower::SemanticLowerError::FrozenUnavailable {
+        SkippedPlayback::FrozenUnavailable { track, reason, .. } => Some(
+            crate::routing_lower::SemanticLowerError::FrozenUnavailable {
                 track: *track,
                 reason: *reason,
-            }.fault())
-        }
+            }
+            .fault(),
+        ),
         SkippedPlayback::MissingSource { .. } => Some(RoutingFault::MissingSource),
         SkippedPlayback::RateMismatch { .. }
         | SkippedPlayback::UnresolvableAnchor { .. }

@@ -9,14 +9,14 @@ use ruviform_ui::BackendReport;
 use synvelis_app::engine::FrozenReadiness;
 use synvelis_app::freeze_track::FreezeApplyError;
 use synvelis_app::{SessionEngineConfig, SessionRoutingEngine, SynvelisApp};
-use synvelis_library::DirectorySync;
+use synvelis_library::{BlobRetainReason, DirectorySync, ImportStore, gc_orphans_scoped};
 use synvelis_player::fixture::{fixture_sample_f32, wav_pcm16};
 use synvelis_player::freeze_wav::prepare_frozen_playback;
 use synvelis_player::{EngineConfig, PumpPolicy};
 use synvelis_project::{
-    ClipExtent, ClipPlacement, ClipPlayback, ContentDigest, ControlOwner, MediaDuration,
-    MediaTimeValue, ParameterRole, PlaybackContentRef, PlaybackMapping, ProjectOp,
-    RoutingActivationState, SourceFrame, SourceRange, SourceState, TimeAnchor,
+    ClipExtent, ClipPlacement, ClipPlayback, ContentDigest, ControlOwner, DirectoryBundleStore,
+    MediaDuration, MediaTimeValue, ParameterRole, PlaybackContentRef, PlaybackMapping,
+    ProjectOp, RoutingActivationState, SourceFrame, SourceRange, SourceState, TimeAnchor,
 };
 use synvelis_render::{
     ExportJob, ExportOutcome, ExportReceipt, ExportRequest, OfflineRenderSupport, OutputHooks,
@@ -199,8 +199,6 @@ fn freeze_adopts_verified_media_and_rejects_missing_original_restoration_without
         })
         .unwrap()
         .id;
-    let expected = session.project().clone();
-
     // Establish the unfrozen product's actual graph signal independently
     // of any freeze output. The existing fixture has nonzero samples in
     // both channels; the subsequent same cut must apply the fader once.
@@ -232,6 +230,10 @@ fn freeze_adopts_verified_media_and_rejects_missing_original_restoration_without
         .iter()
         .map(|plane| plane.iter().map(|sample| sample * 0.5).collect())
         .collect();
+    // Persist originals only: the derived artifact created later must be
+    // retained by reachable redo history, not by an accidental saved HEAD.
+    app.project_save().unwrap();
+    let expected = app.workspace().session().project().clone();
     let revision = app.workspace().session().revision();
 
     let job = ExportJob::new();
@@ -277,6 +279,27 @@ fn freeze_adopts_verified_media_and_rejects_missing_original_restoration_without
         original_engine.source_map().unwrap().playback_bindings[0].content,
         PlaybackContentRef::FrozenTrack(track)
     );
+    // Real GC after undoing the one Freeze operation: the source/asset
+    // no longer belong to Live, but remain reachable through redo.
+    let session = app.workspace_mut().session_mut();
+    assert!(session.undo().unwrap());
+    assert!(!session.project().sources.contains_key(&applied.source));
+    assert!(!session.project().frozen_tracks.contains_key(&track));
+    let snapshots = DirectoryBundleStore::create(&root.0).unwrap();
+    let import_store = ImportStore::new(root.0.join("staging"), media.clone());
+    let report = gc_orphans_scoped(
+        &import_store,
+        &root.0,
+        &snapshots,
+        session.controller_mut(),
+    )
+    .unwrap();
+    assert!(report.retained_blobs.iter().any(|(identity, reason)| {
+        *identity == address && *reason == BlobRetainReason::ReferencedByHistory
+    }));
+    assert_eq!(fs::read(&derived).unwrap(), artifact);
+    assert!(session.redo().unwrap());
+    assert_eq!(session.project().frozen_tracks[&track], binding);
     fs::remove_file(&original).unwrap();
     let verified =
         prepare_frozen_playback(session.project(), &binding, &media, &job.cancel).unwrap();
