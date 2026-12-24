@@ -59,11 +59,11 @@ fn signature(numerator: u8, denominator: u8, clocks: u8, thirtyseconds: u8) -> S
     }
 }
 
-fn assert_payload(bytes: &[u8], expected: &[u8; 7]) {
+fn assert_payload(bytes: &[u8], expected: [u8; 7]) {
     assert_eq!(
         bytes
             .windows(7)
-            .filter(|window| *window == expected)
+            .filter(|window| *window == expected.as_slice())
             .count(),
         1,
         "canonical FF58 payload was absent or duplicated"
@@ -82,7 +82,7 @@ fn standard_ff58_decode_and_nonidentity_encode_have_independent_oracles() {
     // A different division forces actual encode, not raw-byte replay.
     let (c0, s0) = import_document(doc0);
     let file0 = export_smf(c0.live(), &s0, &options(SmfFormat::Format0, 960)).unwrap();
-    assert_payload(&file0.bytes, &[0xff, 0x58, 4, 6, 3, 36, 8]);
+    assert_payload(&file0.bytes, [0xff, 0x58, 4, 6, 3, 36, 8]);
     assert!(
         !file0
             .bytes
@@ -91,8 +91,8 @@ fn standard_ff58_decode_and_nonidentity_encode_have_independent_oracles() {
     );
     let (c1, s1) = import_document(doc1);
     let file1 = export_smf(c1.live(), &s1, &options(SmfFormat::Format1, 960)).unwrap();
-    assert_payload(&file1.bytes, &[0xff, 0x58, 4, 4, 2, 24, 8]);
-    assert_payload(&file1.bytes, &[0xff, 0x58, 4, 5, 3, 18, 7]);
+    assert_payload(&file1.bytes, [0xff, 0x58, 4, 4, 2, 24, 8]);
+    assert_payload(&file1.bytes, [0xff, 0x58, 4, 5, 3, 18, 7]);
 
     // A freshly authored document without provenance exercises the
     // writer independently of any parser or legacy swaps.
@@ -101,7 +101,7 @@ fn standard_ff58_decode_and_nonidentity_encode_have_independent_oracles() {
     authored.tracks[0].events[0].kind = signature(6, 3, 42, 5);
     let (c, source) = import_document(authored);
     let file = export_smf(c.live(), &source, &options(SmfFormat::Format0, 480)).unwrap();
-    assert_payload(&file.bytes, &[0xff, 0x58, 4, 6, 3, 42, 5]);
+    assert_payload(&file.bytes, [0xff, 0x58, 4, 6, 3, 42, 5]);
 }
 
 #[test]
@@ -144,7 +144,7 @@ fn legacy_document_bytes_fingerprint_and_edited_original_eligibility_survive() {
     );
     let (c, source) = import_document(edited);
     let file = export_smf(c.live(), &source, &options(SmfFormat::Format0, 480)).unwrap();
-    assert_payload(&file.bytes, &[0xff, 0x58, 4, 6, 3, 42, 5]);
+    assert_payload(&file.bytes, [0xff, 0x58, 4, 6, 3, 42, 5]);
 }
 
 struct LegacyVcs(Vec<u8>);
@@ -237,7 +237,7 @@ fn legacy_schema25_snapshot_cas_and_render_input_digest_are_unchanged() {
     let resolver = SnapshotResolver::new();
     let cancel = SnapshotCancel::default();
     let vcs = LegacyVcs(raw_old.into_bytes());
-    let resolved = resolver
+    let snapshot = resolver
         .resolve_vcs(
             &vcs,
             &SnapshotLocator::VcsCommitted {
@@ -248,9 +248,9 @@ fn legacy_schema25_snapshot_cas_and_render_input_digest_are_unchanged() {
             &cancel,
         )
         .unwrap();
-    assert_eq!(resolved.identity.schema_version, 25);
-    assert_eq!(resolved.identity.digest, legacy_digest);
-    let project = resolved.projection.project();
+    assert_eq!(snapshot.identity.schema_version, 25);
+    assert_eq!(snapshot.identity.digest, legacy_digest);
+    let project = snapshot.projection.project();
     assert_eq!(
         project.smf_documents[&source].tracks[0].events[0].kind,
         signature(6, 3, 36, 8)
