@@ -513,6 +513,32 @@ pub fn ports_tile_channels(ports: &[ArtifactPort], total_channels: u32) -> bool 
     expected == total_channels
 }
 
+/// Checks the decoded length against the declared render-output frame interval.
+///
+/// For an untrimmed artifact the decoder must cover the complete interval.
+/// It may also include up to the declared tail; earlier producers can omit
+/// the tail from the stored payload. A cut-in has its own existing
+/// provenance and timing semantics, not established by this check.
+/// Compare differences rather than adding interval and tail lengths.
+pub(super) fn frame_coverage_consistent(
+    temporal: &TemporalDomain,
+    cut_frames: u64,
+    decoded_frames: u64,
+) -> bool {
+    let Some(interval_frames) = temporal
+        .interval
+        .end
+        .checked_sub(temporal.interval.start)
+        .filter(|frames| *frames > 0)
+    else {
+        return false;
+    };
+    cut_frames != 0
+        || decoded_frames
+            .checked_sub(interval_frames)
+            .is_some_and(|tail| tail <= temporal.tail_frames)
+}
+
 /// Draft-side port declaration — identical to [`ArtifactPort`] minus
 /// the digest, which publish measures from decoded PCM.
 #[derive(Clone, Debug, PartialEq, Eq)]

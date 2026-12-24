@@ -30,7 +30,8 @@ use crate::artifact::manifest::{
     ARTIFACT_MANIFEST_VERSION, ArtifactManifest, ArtifactPort, ArtifactPortSpec,
     ArtifactProvenance, ArtifactReproducibility, ArtifactTrust, CodecDescriptor, DecodeReceipt,
     MAX_ARTIFACT_FRAMES, MAX_ARTIFACT_PORTS, RenderArtifactId, STAGE_CHUNK_BYTES,
-    VerificationReceipt, codec_class_consistent, port_digest, ports_tile_channels,
+    VerificationReceipt, codec_class_consistent, frame_coverage_consistent, port_digest,
+    ports_tile_channels,
 };
 use crate::artifact::store::{
     ArtifactReference, ArtifactStore, PublishCommit, StagingId, StoreError,
@@ -313,6 +314,7 @@ fn fail(stage: PublishStage, error: StoreError) -> PublishOutcome {
 fn validate_draft(draft: &ArtifactDraft) -> Result<Vec<ArtifactPortSpec>, PublishOutcome> {
     if draft.ports.is_empty()
         || draft.ports.len() > MAX_ARTIFACT_PORTS
+        || draft.temporal.interval.start >= draft.temporal.interval.end
         || draft
             .temporal
             .interval
@@ -461,6 +463,12 @@ fn check_decoded(
                 "channel count mismatch: expected {}, decoded {}",
                 expect.channels, decoded.channels
             ),
+        ));
+    }
+    if !frame_coverage_consistent(&draft.temporal, draft.cut_frames, decoded.frames) {
+        return Err(verify_fail(
+            stage,
+            "decoded frame count contradicts declared coverage",
         ));
     }
     if !ports_tile_channels(ports, decoded.channels) {
