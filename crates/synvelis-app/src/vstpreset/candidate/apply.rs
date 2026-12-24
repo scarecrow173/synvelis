@@ -313,7 +313,7 @@ impl SynvelisApp {
     /// Apply an explicitly confirmed preview to the sole selected VST3
     /// on the existing manual stopped origin-aligned graph. An already
     /// stable non-processing owner uses the existing exact capture; a
-    /// Processing owner requires explicit same-attach HostQuiesced proof.
+    /// Processing owner requires explicit same-attach `HostQuiesced` proof.
     /// Neither path stops processing to create a capture boundary or
     /// restores the old instance. Native split/multi-owner remain separate.
     ///
