@@ -15,7 +15,7 @@ use ruviform_media_core::{
 use ruviform_plugin_core::{EventKind, ParamWriteMeans, ParameterEnumerationStatus};
 use synvelis_player::{ParamDispatch, PluginBindingSession, StablePluginInstanceId};
 use synvelis_project::{
-    AutomationTimeScope, BeatPoint, ControlGraph, ControlOwner, ParameterTargetId,
+    AutomationTimeScope, BeatPoint, ControlGraph, ControlOwner, EvalPlan, ParameterTargetId,
     ProcessorBinding, ProcessorId, Project, SourceKind, port_capability_generation,
 };
 
@@ -42,7 +42,10 @@ impl Grid {
     }
 }
 
-pub(super) struct AuthoredTargets(BTreeMap<ProcessorId, BTreeMap<ParameterTargetId, Vec<Grid>>>);
+pub(super) struct AuthoredTargets {
+    targets: BTreeMap<ProcessorId, BTreeMap<ParameterTargetId, Vec<Grid>>>,
+    plan: Option<EvalPlan>,
+}
 
 impl AuthoredTargets {
     pub(super) fn discover(project: &Project) -> Result<Self, RunStop> {
@@ -57,6 +60,12 @@ impl AuthoredTargets {
             })
             .map(|link| link.target)
             .collect();
+        if influenced.is_empty() {
+            return Ok(Self {
+                targets: BTreeMap::new(),
+                plan: None,
+            });
+        }
         if enabled().any(|link| link.depth_source.is_some_and(|id| influenced.contains(&id))) {
             return Err(invalid(
                 None,
@@ -69,28 +78,12 @@ impl AuthoredTargets {
             .filter(|lane| !lane.regions.is_empty())
             .map(|lane| lane.target)
             .collect();
-        // A frozen project macro has no clock or events. A depth driven solely by
-        // such direct mappings is constant, just like its base. The ordinary graph
-        // still evaluates all transforms, gains, normalization and quantization.
-        let unproven_depths: BTreeSet<_> = enabled()
-            .filter(|link| {
-                link.depth_source.is_some()
-                    || !control.sources.get(&link.source).is_some_and(|source| {
-                        source.owner == ControlOwner::Project
-                            && matches!(source.kind, SourceKind::Macro { .. })
-                    })
-            })
-            .map(|link| link.target)
-            .collect();
-        let frozen_depth = |id: ParameterTargetId| {
-            control.targets.get(&id).is_some_and(|driver| {
-                driver.owner == ControlOwner::Project
-                    && driver.time_scope == AutomationTimeScope::ProjectMusical
-                    && driver.capability.is_none()
-                    && !unproven_depths.contains(&id)
-                    && !animated.contains(&id)
-            })
-        };
+        // Use the actual acyclic control plan both to certify which driver
+        // dependencies are frozen, and later to evaluate those values. No
+        // duplicate evaluator, optimistic recursion, or recompilation per processor.
+        let plan = ControlGraph::compile(project)
+            .map_err(|e| invalid(None, format!("authored hold graph: {e}")))?;
+        let frozen = frozen_depths(project, &plan, &animated);
         let mut targets: BTreeMap<_, BTreeMap<_, Vec<_>>> = BTreeMap::new();
         for link in enabled().filter(|link| influenced.contains(&link.target)) {
             let target = control.targets.get(&link.target).ok_or_else(|| {
@@ -106,7 +99,7 @@ impl AuthoredTargets {
                 ));
             };
             if target.time_scope != AutomationTimeScope::ProjectMusical
-                || link.depth_source.is_some_and(|id| !frozen_depth(id))
+                || link.depth_source.is_some_and(|id| !frozen.contains(&id))
                 || animated.contains(&link.target)
             {
                 return Err(invalid(
@@ -142,15 +135,18 @@ impl AuthoredTargets {
                 }
             }
         }
-        Ok(Self(targets))
+        Ok(Self {
+            targets,
+            plan: Some(plan),
+        })
     }
 
     pub(super) fn processors(&self) -> impl Iterator<Item = ProcessorId> + '_ {
-        self.0.keys().copied()
+        self.targets.keys().copied()
     }
 
     pub(super) fn contains(&self, processor: ProcessorId) -> bool {
-        self.0.contains_key(&processor)
+        self.targets.contains_key(&processor)
     }
 
     #[expect(
@@ -213,7 +209,7 @@ impl AuthoredTargets {
             .sync_parameter_status(enumeration)
             .map_err(|e| fail(format!("authored hold parameter lineage: {e:?}")))?;
 
-        let targets = &self.0[&processor];
+        let targets = &self.targets[&processor];
         for target in targets.keys().copied() {
             session
                 .bind(&mut dispatch, project, target, &[])
@@ -232,8 +228,10 @@ impl AuthoredTargets {
             .tempo_map
             .compile()
             .map_err(|e| fail(format!("authored hold tempo: {e}")))?;
-        let plan = ControlGraph::compile(project)
-            .map_err(|e| fail(format!("authored hold graph: {e}")))?;
+        let plan = self
+            .plan
+            .as_ref()
+            .ok_or_else(|| fail("authored hold graph is absent".into()))?;
         let mut scratch = plan.scratch();
         let mut writes = Vec::with_capacity(changes.len());
         for (frame, target) in changes {
@@ -250,7 +248,7 @@ impl AuthoredTargets {
             let event = session
                 .eval_event(
                     project,
-                    &plan,
+                    plan,
                     &mut scratch,
                     target,
                     beat,
@@ -268,6 +266,44 @@ impl AuthoredTargets {
             .map_err(|e| fail(format!("authored hold installation: {e:?}")))?;
         Ok(Installed { dispatch, plan })
     }
+}
+
+// A driver is constant only if every enabled incoming source is a
+// project Macro, every optional depth driver was already proved constant,
+// and the target itself has no external capability, local time or automation.
+// A failed/unsupported ancestor cannot be hidden by a later constant input.
+fn frozen_depths(
+    project: &Project,
+    plan: &EvalPlan,
+    animated: &BTreeSet<ParameterTargetId>,
+) -> BTreeSet<ParameterTargetId> {
+    let control = &project.control;
+    let mut incoming: BTreeMap<_, Vec<_>> = BTreeMap::new();
+    for link in control.assignments.values().filter(|link| link.enabled) {
+        incoming.entry(link.target).or_default().push(link);
+    }
+    let mut frozen = BTreeSet::new();
+    for &id in &plan.order {
+        let fixed = control.targets.get(&id).is_some_and(|driver| {
+            driver.owner == ControlOwner::Project
+                && driver.time_scope == AutomationTimeScope::ProjectMusical
+                && driver.capability.is_none()
+                && !animated.contains(&id)
+        });
+        if fixed
+            && incoming.get(&id).is_none_or(|links| {
+                links.iter().all(|link| {
+                    control.sources.get(&link.source).is_some_and(|source| {
+                        source.owner == ControlOwner::Project
+                            && matches!(source.kind, SourceKind::Macro { .. })
+                    }) && link.depth_source.is_none_or(|depth| frozen.contains(&depth))
+                })
+            })
+        {
+            frozen.insert(id);
+        }
+    }
+    frozen
 }
 
 fn stage_seek(

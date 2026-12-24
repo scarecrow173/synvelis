@@ -1273,6 +1273,9 @@ enum HoldDepth {
     FrozenMacro,
     Modulated,
     Mixed,
+    NestedFrozen,
+    NestedMoving,
+    NestedAutomated,
 }
 
 impl HoldDepth {
@@ -1280,7 +1283,9 @@ impl HoldDepth {
         match self {
             Self::Direct => [HOLD_CELL_0, HOLD_CELL_1],
             // Base 0.5 plus the frozen bipolar macro -0.25: exact quarter gain.
-            Self::FrozenMacro => [0x3fb4_50b3_9b93_839e, 0x3fb3_56f9_4c0a_ce30],
+            Self::FrozenMacro | Self::NestedFrozen | Self::NestedMoving | Self::NestedAutomated => {
+                [0x3fb4_50b3_9b93_839e, 0x3fb3_56f9_4c0a_ce30]
+            }
             // The base-only driver's normalized value is exactly one half.
             Self::Frozen | Self::Modulated | Self::Mixed => {
                 [0x3fc4_50b3_9b93_839e, 0x3fc3_56f9_4c0a_ce30]
@@ -1320,6 +1325,11 @@ impl HoldDepth {
             .find(|target| target.owner == ControlOwner::Project && target.name == "Hold depth")
             .unwrap()
             .id;
+        let nested = matches!(
+            self,
+            Self::NestedFrozen | Self::NestedMoving | Self::NestedAutomated
+        );
+        let depth_source = nested.then(|| self.add_nested_driver(controller));
         let mut kinds = Vec::new();
         if matches!(self, Self::Modulated | Self::Mixed) {
             kinds.push(SourceKind::StepSeq {
@@ -1329,6 +1339,9 @@ impl HoldDepth {
         }
         if matches!(self, Self::FrozenMacro | Self::Mixed) {
             kinds.push(SourceKind::Macro { value: -0.25 });
+        }
+        if nested {
+            kinds.push(SourceKind::Macro { value: -1.0 });
         }
         for kind in kinds {
             apply(
@@ -1351,7 +1364,7 @@ impl HoldDepth {
                     source,
                     target: driver,
                     depth: 1.0,
-                    depth_source: None,
+                    depth_source,
                     polarity: Polarity::Bipolar,
                     transform: Transform::Identity,
                     enabled: true,
@@ -1359,6 +1372,132 @@ impl HoldDepth {
             );
         }
         Some(driver)
+    }
+
+    fn add_nested_driver(
+        self,
+        controller: &mut ProjectController,
+    ) -> synvelis_project::ParameterTargetId {
+        use synvelis_project::{
+            AutomationPoint, AutomationRegion, AutomationTimeScope, BeatPoint, ConflictPolicy,
+            ControlOwner, Interpolation, ParamMapping, ParameterRole, Polarity, Range, SourceKind,
+            Transform, ValueKind,
+        };
+        let add = |controller: &mut ProjectController, name: &str, kind: ValueKind, base: f64| {
+            apply(
+                controller,
+                ProjectOp::AddParameterTarget {
+                    name: name.into(),
+                    owner: ControlOwner::Project,
+                    role: ParameterRole::Generic,
+                    time_scope: AutomationTimeScope::ProjectMusical,
+                    kind,
+                    mapping: ParamMapping::Linear,
+                    capability: None,
+                    base,
+                },
+            );
+            controller
+                .live()
+                .control
+                .targets
+                .values()
+                .find(|t| t.name == name)
+                .unwrap()
+                .id
+        };
+        let assign = |controller: &mut ProjectController, target, kind, depth_source, enabled| {
+            apply(
+                controller,
+                ProjectOp::AddModulationSource {
+                    owner: ControlOwner::Project,
+                    kind,
+                },
+            );
+            let source = *controller
+                .live()
+                .control
+                .sources
+                .keys()
+                .next_back()
+                .unwrap();
+            apply(
+                controller,
+                ProjectOp::AddModulationAssignment {
+                    source,
+                    target,
+                    depth: 1.0,
+                    depth_source,
+                    polarity: Polarity::Bipolar,
+                    transform: Transform::Identity,
+                    enabled,
+                },
+            );
+        };
+        // Leaf base 3/8 quantizes to 1/2. First and second layers
+        // are 1/8 + 1/4 * 1/2 = 1/4 and 1/8 + 1/2 * 1/4 = 1/4.
+        // The outer driver receives -1 * 1/4, leaving exact depth 1/4.
+        let leaf = add(
+            controller,
+            "Nested leaf",
+            ValueKind::Stepped { steps: 3 },
+            0.375,
+        );
+        let inner = add(controller, "Nested inner", ValueKind::Continuous, 0.125);
+        let middle = add(controller, "Nested middle", ValueKind::Continuous, 0.125);
+        assign(
+            controller,
+            inner,
+            SourceKind::Macro { value: 0.25 },
+            Some(leaf),
+            true,
+        );
+        assign(
+            controller,
+            middle,
+            SourceKind::Macro { value: 0.5 },
+            Some(inner),
+            true,
+        );
+        // A disabled dynamic source must not poison a proven static chain.
+        // The enabled version must propagate lack of proof through both hops.
+        assign(
+            controller,
+            inner,
+            SourceKind::StepSeq {
+                values: vec![0.0, 0.25],
+                step: BeatPoint::new(1, 48_000).unwrap(),
+            },
+            None,
+            matches!(self, Self::NestedMoving),
+        );
+        if matches!(self, Self::NestedAutomated) {
+            apply(controller, ProjectOp::AddAutomationLane { target: inner });
+            let lane = *controller
+                .live()
+                .control
+                .lanes
+                .keys()
+                .next_back()
+                .unwrap();
+            apply(
+                controller,
+                ProjectOp::WriteAutomationRegion {
+                    lane,
+                    region: AutomationRegion {
+                        range: Range::try_new(BeatPoint::ZERO, BeatPoint::new(1, 1).unwrap())
+                            .unwrap(),
+                        interpolation: Interpolation::Step,
+                        points: vec![AutomationPoint {
+                            pos: BeatPoint::ZERO,
+                            value: 0.75,
+                        }],
+                    },
+                    policy: ConflictPolicy::Reject,
+                },
+            );
+        }
+        middle
     }
 }
 
@@ -1538,6 +1677,11 @@ fn standard_export_renders_frozen_macro_depth_at_the_unchanged_hold_boundaries()
     verify_authored_hold("authored-hold-macro-depth", HoldDepth::FrozenMacro);
 }
 
+#[test]
+fn standard_export_renders_nested_frozen_macro_depth_without_changing_hold_boundaries() {
+    verify_authored_hold("authored-hold-nested-frozen", HoldDepth::NestedFrozen);
+}
+
 fn verify_authored_hold(case: &str, depth: HoldDepth) {
     let root = Scratch::new(case);
     let (snapshot, request, probe, mut host) = setup_authored_hold(&root.0, false, depth);
@@ -1637,6 +1781,8 @@ fn standard_export_rejects_moving_hold_depth_before_processing_or_publication() 
     reject_changing_hold_depth("authored-hold-moving-depth", HoldDepth::Modulated);
     // A later constant mapping cannot mask another moving input to the same depth.
     reject_changing_hold_depth("authored-hold-mixed-depth", HoldDepth::Mixed);
+    reject_changing_hold_depth("authored-hold-nested-moving", HoldDepth::NestedMoving);
+    reject_changing_hold_depth("authored-hold-nested-automated", HoldDepth::NestedAutomated);
 }
 
 fn reject_changing_hold_depth(case: &str, depth: HoldDepth) {
