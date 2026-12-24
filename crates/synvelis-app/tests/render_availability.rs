@@ -7,14 +7,17 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
 };
 
-use ruviform_ui::{BackendReport, view::ComponentSpec};
+use ruviform_ui::{
+    BackendReport,
+    view::{CellValue, ComponentSpec},
+};
 use synvelis_app::{
     MainScreenState, SessionEngineConfig, SessionRoutingEngine, SynvelisApp, main_screen_spec,
 };
 use synvelis_player::{driver::PumpPolicy, fixture::write_fixture, import::ImportRequest};
 use synvelis_project::{
     ClipExtent, ClipPlacement, ClipPlayback, MediaDuration, MediaTimeValue, PlaybackMapping,
-    ProcessorBinding, ProjectOp, ProjectRevision, RoutingActivationState, RoutingFault,
+    PluginRef, ProcessorBinding, ProjectOp, ProjectRevision, RoutingActivationState, RoutingFault,
     SourceFrame, SourceRange, TimeAnchor,
 };
 
@@ -395,4 +398,173 @@ fn same_id_and_revision_bundle_switch_refreshes_rows_and_drops_previous_runtime_
             ..
         }
     ));
+}
+
+fn authored_resolved_binding() -> ProcessorBinding {
+    // Authored identity, not evidence that this machine loaded its ABI.
+    ProcessorBinding::Resolved(PluginRef {
+        descriptor: "fixture.authored-known".into(),
+        version: "1.0".into(),
+        capability_revision: 1,
+    })
+}
+
+fn explicitly_missing_binding() -> ProcessorBinding {
+    ProcessorBinding::Unresolved {
+        descriptor: "fixture.missing".into(),
+    }
+}
+
+fn append_processors(
+    app: &mut SynvelisApp,
+    entries: impl IntoIterator<Item = (String, ProcessorBinding)>,
+) -> ProjectRevision {
+    let session = app.workspace_mut().session_mut();
+    let track = *session.project().tracks.keys().next_back().unwrap();
+    let strip_id = session.project().routing.strip_of_track(track).unwrap().id;
+    let ops = entries
+        .into_iter()
+        .map(|(name, binding)| ProjectOp::InsertProcessor {
+            strip_id,
+            // Chain order is deliberately reversed relative to creation
+            // (stable processor ID) order.
+            index: 0,
+            name,
+            binding,
+            sidechain_input: false,
+        })
+        .collect();
+    session
+        .apply(ProjectOp::Composite { ops }, session.revision())
+        .unwrap()
+}
+
+fn unresolved_names(screen: &RefCell<MainScreenState>) -> Vec<String> {
+    let spec = main_screen_spec(&screen.borrow());
+    let Some(ComponentSpec::Panel(panel)) = render_panel(&spec.root) else {
+        panic!("production Signal Flow render panel missing");
+    };
+    panel
+        .children
+        .iter()
+        .find_map(|child| match child {
+            ComponentSpec::Table(table) if table.key.0 == "signal_flow.render.unresolved" => {
+                Some(
+                    table
+                        .rows
+                        .iter()
+                        .map(|row| match &row[1] {
+                            Some(CellValue::Text(name)) => name.clone(),
+                            _ => panic!("missing unresolved processor name"),
+                        })
+                        .collect(),
+                )
+            }
+            _ => None,
+        })
+        .unwrap_or_default()
+}
+
+#[test]
+fn resolved_prefix_cannot_hide_later_missing_binding_or_last_good_diagnostic() {
+    let tmp = FixtureDir::new();
+    let (mut app, engine) = fixture(&tmp.0);
+    let screen = app.main_screen_cell();
+    engine.run(1, PumpPolicy::Every(1)).unwrap();
+    let RoutingActivationState::Active {
+        project_revision: last_good,
+        generation,
+        ..
+    } = engine.receipt().unwrap().state
+    else {
+        panic!("expected actually active preceding routing revision");
+    };
+
+    let entries = (0..32)
+        .map(|i| (format!("Resolved {i:02}"), authored_resolved_binding()))
+        .chain(std::iter::once((
+            "Missing after resolved prefix".to_owned(),
+            explicitly_missing_binding(),
+        )));
+    let configured = append_processors(&mut app, entries);
+    assert_eq!(
+        app.workspace().session().project().routing.processors.len(),
+        33
+    );
+
+    engine.run(1, PumpPolicy::Every(1)).unwrap();
+    assert_eq!(engine.rt_status().active_generation, generation);
+    app.ui_pump();
+    assert_eq!(unresolved_names(&screen), ["Missing after resolved prefix".to_owned()]);
+    let readout = projection(&screen);
+    assert!(readout.contains(&format!("Configured revision {}", configured.0)));
+    assert!(readout.contains(&format!(
+        "last-good revision {} active (generation {generation})",
+        last_good.0
+    )));
+    assert!(!readout.contains("active configured revision"));
+    assert!(readout.contains("render-unknown (not evaluated)"));
+    assert!(!readout.contains("additional unresolved plugin bindings not shown"));
+}
+
+fn missing_names(range: std::ops::Range<u32>) -> Vec<String> {
+    range.map(|i| format!("Missing {i:02}")).collect()
+}
+
+fn rebind_named_processor(app: &mut SynvelisApp, name: &str) {
+    let session = app.workspace_mut().session_mut();
+    let processor_id = *session
+        .project()
+        .routing
+        .processors
+        .iter()
+        .find(|(_, processor)| processor.name == name)
+        .unwrap()
+        .0;
+    session
+        .apply(
+            ProjectOp::SetProcessorBinding {
+                processor_id,
+                binding: authored_resolved_binding(),
+            },
+            session.revision(),
+        )
+        .unwrap();
+}
+
+#[test]
+fn unresolved_display_cap_has_exact_count_and_refreshes_on_rebind() {
+    let tmp = FixtureDir::new();
+    let (mut app, _engine) = fixture(&tmp.0);
+    let screen = app.main_screen_cell();
+
+    append_processors(
+        &mut app,
+        missing_names(0..32)
+            .into_iter()
+            .map(|name| (name, explicitly_missing_binding())),
+    );
+    app.ui_pump();
+    assert_eq!(unresolved_names(&screen), missing_names(0..32));
+    assert!(!projection(&screen).contains("additional unresolved plugin bindings not shown"));
+
+    append_processors(
+        &mut app,
+        missing_names(32..34)
+            .into_iter()
+            .map(|name| (name, explicitly_missing_binding())),
+    );
+    app.ui_pump();
+    assert_eq!(unresolved_names(&screen), missing_names(0..32));
+    assert!(projection(&screen).contains("2 additional unresolved plugin bindings not shown"));
+
+    rebind_named_processor(&mut app, "Missing 00");
+    app.ui_pump();
+    assert_eq!(unresolved_names(&screen), missing_names(1..33));
+    assert!(projection(&screen).contains("1 additional unresolved plugin bindings not shown"));
+
+    rebind_named_processor(&mut app, "Missing 01");
+    app.ui_pump();
+    assert_eq!(unresolved_names(&screen), missing_names(2..34));
+    assert!(!projection(&screen).contains("additional unresolved plugin bindings not shown"));
 }

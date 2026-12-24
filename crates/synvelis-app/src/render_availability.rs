@@ -17,7 +17,7 @@ use crate::{
     screens::{key, panel},
 };
 
-const MAX_PROCESSORS: usize = 32;
+const MAX_UNRESOLVED_ROWS: usize = 32;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Runtime {
@@ -38,7 +38,7 @@ pub struct RenderAvailabilityView {
     configured: ProjectRevision,
     runtime: Runtime,
     unresolved: Vec<(ProcessorId, String)>,
-    processors_omitted: bool,
+    unresolved_omitted: usize,
 }
 
 pub(crate) fn runtime(
@@ -152,20 +152,27 @@ pub(crate) fn update(
 }
 
 fn project(session: &ProjectSession, runtime: Runtime) -> RenderAvailabilityView {
-    let processors = &session.project().routing.processors;
+    // Revision-scoped, non-RT metadata inspection. Bound the allocated
+    // display rows, not the number of bindings checked: an unrelated
+    // resolved prefix must never hide later missing plugins.
+    let mut missing = session
+        .project()
+        .routing
+        .processors
+        .iter()
+        .filter(|(_, processor)| matches!(&processor.binding, ProcessorBinding::Unresolved { .. }));
+    let unresolved = missing
+        .by_ref()
+        .take(MAX_UNRESOLVED_ROWS)
+        .map(|(id, processor)| (*id, processor.name.clone()))
+        .collect();
+    let unresolved_omitted = missing.count();
     RenderAvailabilityView {
         project: session.project().project_id,
         configured: session.revision(),
         runtime,
-        unresolved: processors
-            .iter()
-            .take(MAX_PROCESSORS)
-            .filter_map(|(id, processor)| match processor.binding {
-                ProcessorBinding::Unresolved { .. } => Some((*id, processor.name.clone())),
-                ProcessorBinding::Resolved(_) => None,
-            })
-            .collect(),
-        processors_omitted: processors.len() > MAX_PROCESSORS,
+        unresolved,
+        unresolved_omitted,
     }
 }
 
@@ -243,10 +250,13 @@ pub(crate) fn spec(view: &RenderAvailabilityView) -> ComponentSpec {
             },
         }));
     }
-    if view.processors_omitted {
+    if view.unresolved_omitted > 0 {
         children.push(label(
             "signal_flow.render.truncated",
-            format!("Only the first {MAX_PROCESSORS} processor bindings inspected"),
+            format!(
+                "{} additional unresolved plugin bindings not shown (showing first {MAX_UNRESOLVED_ROWS})",
+                view.unresolved_omitted
+            ),
         ));
     }
     panel("signal_flow.render", Some("Render availability"), children)
