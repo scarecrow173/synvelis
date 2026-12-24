@@ -27,7 +27,8 @@ use synvelis_project::{BranchId, Project, ProjectId, ProjectRevision, VariantSet
 
 use crate::artifact::manifest::{
     AccessClass, ArtifactManifest, ArtifactReproducibility, CodecClass, ManifestError,
-    RenderArtifactId, codec_class_consistent, ports_tile_channels, verify_manifest,
+    RenderArtifactId, codec_class_consistent, frame_coverage_consistent, ports_tile_channels,
+    verify_manifest,
 };
 use crate::artifact::store::{ArtifactStore, ReferenceRecord, StoreError};
 use crate::dependency::{RecipeEnvironment, RecipeRequest, resolve_recipe};
@@ -393,6 +394,16 @@ fn eval_candidate(
     }
     if !receipt_complete(&manifest) {
         return Ok(base(ArtifactEligibility::Unverified, None));
+    }
+    // A complete decode receipt is not proof of the declared temporal
+    // coverage: legacy or bypassed publications could claim more (or
+    // fewer) output frames than the independently measured payload.
+    if !frame_coverage_consistent(
+        &manifest.temporal,
+        manifest.cut_frames,
+        manifest.frame_count,
+    ) {
+        return Ok(base(ArtifactEligibility::Corrupt, None));
     }
     // Currency: the artifact's recipe must be the currently resolved
     // recipe — media verification alone never promotes to Exact.

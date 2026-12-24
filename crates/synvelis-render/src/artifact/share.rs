@@ -18,7 +18,7 @@ use synvelis_project::snapshot::ContentDigest;
 
 use crate::artifact::manifest::{
     AccessClass, ArtifactManifest, RenderArtifactId, STAGE_CHUNK_BYTES, codec_class_consistent,
-    port_digest, ports_tile_channels, verify_manifest,
+    frame_coverage_consistent, port_digest, ports_tile_channels, verify_manifest,
 };
 use crate::artifact::publish::{DecodedBlob, decode_blob};
 use crate::artifact::store::{
@@ -228,6 +228,7 @@ fn remote_media_consistent(
         && manifest.codec.codec == decoded.codec
         && manifest.temporal.sample_rate_hz == decoded.sample_rate_hz
         && manifest.temporal.channels == decoded.channels
+        && frame_coverage_consistent(&manifest.temporal, manifest.cut_frames, decoded.frames)
         && codec_class_consistent(manifest.codec.class, &decoded.codec)
         // Port layout tiles the decoded channels and every declared
         // per-port PCM digest re-measures identically.

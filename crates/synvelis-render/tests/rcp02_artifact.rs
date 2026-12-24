@@ -1256,6 +1256,202 @@ fn rcp_store_06_remote_media_contradiction_rejected() {
     assert_eq!(sink.artifacts().unwrap().len(), 0);
 }
 
+// Declared coverage uses render-output frames, not bytes, ticks or the
+// caller's expectation alone. Reuse the existing deterministic PCM WAV;
+// its independent RIFF data-length oracle fixes the actual frame count.
+const COVERAGE_START: u64 = 100;
+
+fn coverage_blob() -> Vec<u8> {
+    let blob = sine_blob();
+    let data_bytes = u64::from(u32::from_le_bytes(blob[40..44].try_into().unwrap()));
+    assert_eq!(data_bytes, FRAMES * u64::from(CHANNELS) * 2);
+    assert_eq!(u64::try_from(blob.len()).unwrap(), 44 + data_bytes);
+    blob
+}
+
+fn coverage_span(frames: u64) -> FrameInterval {
+    FrameInterval::new(COVERAGE_START, COVERAGE_START + frames).unwrap()
+}
+
+#[test]
+fn rcp_store_02_uncut_publish_refuses_false_frame_coverage() {
+    let key = recipe_key(0x31);
+    let blob = coverage_blob();
+    let mut store = InMemoryArtifactStore::new();
+    let mut draft = shared_draft(key);
+    draft.temporal.interval = coverage_span(FRAMES);
+    let PublishOutcome::Published {
+        artifact: old,
+        manifest,
+    } = publish_artifact(&mut store, &draft, &blob, &expect(FRAMES), None, None, None)
+    else {
+        panic!("the true interval must publish");
+    };
+    assert_eq!(manifest.frame_count, FRAMES);
+    let prior_bytes = store.read_manifest(&old).unwrap().unwrap();
+
+    for (interval, tail, stage) in [
+        (coverage_span(FRAMES + 1), 0, PublishStage::Decode),
+        (coverage_span(FRAMES - 1), 0, PublishStage::Decode),
+        (coverage_span(FRAMES - 2), 1, PublishStage::Decode),
+        (
+            FrameInterval {
+                start: COVERAGE_START,
+                end: COVERAGE_START,
+            },
+            0,
+            PublishStage::Verify,
+        ),
+        (
+            FrameInterval {
+                start: COVERAGE_START,
+                end: COVERAGE_START - 1,
+            },
+            0,
+            PublishStage::Verify,
+        ),
+    ] {
+        draft.temporal.interval = interval;
+        draft.temporal.tail_frames = tail;
+        let outcome =
+            publish_artifact(&mut store, &draft, &blob, &expect(FRAMES), None, None, None);
+        assert!(
+            matches!(outcome, PublishOutcome::Failed { stage: actual, .. } if actual == stage),
+            "{interval:?} tail {tail} contradicted measured {FRAMES} frames: {outcome:?}",
+        );
+        assert_eq!(store.staging_count(), 0);
+        assert_eq!(store.index_entries(&key).unwrap(), [old]);
+        assert_eq!(store.read_manifest(&old).unwrap().unwrap(), prior_bytes);
+        assert_eq!(
+            store.read_blob(&manifest.content_digest).unwrap().unwrap(),
+            blob
+        );
+    }
+    let mut query = query(key);
+    query.requested_span = coverage_span(FRAMES);
+    assert!(matches!(
+        lookup(&store, &query, &resolved(key)).unwrap().outcome,
+        LookupOutcome::EligibleExact { artifact } if artifact == old
+    ));
+}
+
+#[test]
+fn rcp_store_02_true_partial_tail_and_existing_cut_still_work() {
+    let blob = coverage_blob();
+    let key = recipe_key(0x32);
+    // A declared interval can be only part of a recipe's coverage.
+    // The payload may omit the declared tail or include up to that tail.
+    // Do not invent a different cut-in interpretation for existing manifests.
+    for (declared, tail, cut) in [
+        (FRAMES, 0, 0),
+        (FRAMES, 2, 0),
+        (FRAMES - 1, 1, 0),
+        (FRAMES + 1, 0, 1),
+    ] {
+        let mut store = InMemoryArtifactStore::new();
+        let mut draft = shared_draft(key);
+        draft.temporal.interval = coverage_span(declared);
+        draft.temporal.tail_frames = tail;
+        draft.cut_frames = cut;
+        let PublishOutcome::Published { artifact, manifest } =
+            publish_artifact(&mut store, &draft, &blob, &expect(FRAMES), None, None, None)
+        else {
+            panic!("legal declaration {declared}/{tail}/{cut} was rejected");
+        };
+        assert_eq!(manifest.frame_count, FRAMES);
+        let mut q = query(key);
+        q.requested_span =
+            FrameInterval::new(COVERAGE_START + cut, COVERAGE_START + declared).unwrap();
+        assert!(matches!(
+            lookup(&store, &q, &resolved(key)).unwrap().outcome,
+            LookupOutcome::EligibleExact { artifact: actual } if actual == artifact
+        ));
+        // Even stored tail data must not extend the declared coverage.
+        q.requested_span = coverage_span(declared + 1);
+        let result = lookup(&store, &q, &resolved(key)).unwrap();
+        assert!(matches!(result.outcome, LookupOutcome::Unknown { .. }));
+        assert_eq!(
+            result.candidates[0].rejection,
+            Some(FitRejection::InsufficientSpan)
+        );
+
+        let mut sink = InMemoryArtifactStore::new();
+        let remote = remote_of(&store, &artifact, &blob);
+        assert!(matches!(
+            register_remote(&mut sink, &remote).unwrap(),
+            ShareRegistration::Registered { artifact: actual } if actual == artifact
+        ));
+        assert!(matches!(
+            register_remote(&mut sink, &remote).unwrap(),
+            ShareRegistration::AlreadyPresent { .. }
+        ));
+    }
+}
+
+#[test]
+fn rcp_store_04_06_legacy_and_remote_frame_coverage_contradictions_are_rejected() {
+    let key = recipe_key(0x33);
+    let blob = coverage_blob();
+    let mut origin = InMemoryArtifactStore::new();
+    let mut draft = shared_draft(key);
+    draft.temporal.interval = coverage_span(FRAMES);
+    let PublishOutcome::Published {
+        artifact: old,
+        manifest,
+    } = publish_artifact(
+        &mut origin,
+        &draft,
+        &blob,
+        &expect(FRAMES),
+        None,
+        None,
+        None,
+    )
+    else {
+        panic!("true manifest must publish");
+    };
+    let mut sink = InMemoryArtifactStore::new();
+    let good = remote_of(&origin, &old, &blob);
+    assert!(matches!(
+        register_remote(&mut sink, &good).unwrap(),
+        ShareRegistration::Registered { artifact } if artifact == old
+    ));
+    for (declared, tail) in [(FRAMES + 1, 0), (FRAMES - 1, 0), (FRAMES - 2, 1)] {
+        // Keep every measured value and digest intact, including the
+        // complete decode receipt. Change only the claimed temporal span.
+        let mut contradictory = (*manifest).clone();
+        contradictory.temporal.interval = coverage_span(declared);
+        contradictory.temporal.tail_frames = tail;
+        let mut bypass = InMemoryArtifactStore::new();
+        let bad = commit_manifest(&mut bypass, &contradictory, &blob);
+        for intended in [IntendedUse::Exact, IntendedUse::Preview] {
+            let mut q = query(key);
+            q.requested_span = contradictory.temporal.interval;
+            q.intended_use = intended;
+            let result = lookup(&bypass, &q, &resolved(key)).unwrap();
+            assert!(matches!(result.outcome, LookupOutcome::Corrupt));
+            assert_eq!(result.candidates[0].artifact, bad);
+            assert_eq!(
+                result.candidates[0].eligibility,
+                ArtifactEligibility::Corrupt
+            );
+        }
+        let remote = remote_bytes(bad, contradictory.canonical_bytes().unwrap(), &blob);
+        assert_share_rejected(&mut sink, &remote, &ShareRejection::BlobInvalid);
+        assert_eq!(sink.staging_count(), 0);
+        assert_eq!(sink.index_entries(&key).unwrap(), [old]);
+        assert!(sink.read_manifest(&bad).unwrap().is_none());
+        assert_eq!(
+            sink.read_manifest(&old).unwrap().unwrap(),
+            good.manifest_bytes
+        );
+        assert_eq!(
+            sink.read_blob(&manifest.content_digest).unwrap().unwrap(),
+            blob
+        );
+    }
+}
+
 #[test]
 fn rcp_store_06_external_manifest_replay_preserves_first_attachment_tick() {
     let mut store = InMemoryArtifactStore::new();
