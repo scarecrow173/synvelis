@@ -776,7 +776,7 @@ fn open_library_window(
         resizable: true,
     };
     let window = boot.create(&window_spec, host, "asset library window creation")?;
-    tracing::info!(window = %window, view_id = %view_id, "asset library window reserved");
+    tracing::info!(window = %window, view_id = %view_id, attach_epoch = ?epoch, "asset library window reserved");
     let mount = PendingMount {
         window,
         view_id,
