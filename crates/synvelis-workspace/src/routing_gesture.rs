@@ -238,5 +238,40 @@ pub(crate) fn assess_connection(
     );
     let mut dry = CounterIdGenerator::new(project.id_watermark);
     let result = routing_preflight(project, &intent, &mut dry);
-    classify_preflight(result, project, fixation.source, target)
+    let assessment = classify_preflight(result, project, fixation.source, target);
+    let outputs = match &assessment {
+        RoutingPortAssessment::NeedsMapping {
+            source_channels: 2,
+            destination_channels: 1,
+        } => 1,
+        RoutingPortAssessment::NeedsMapping {
+            source_channels: 1,
+            destination_channels: 2,
+        } => 2,
+        _ => return assessment,
+    };
+
+    // For the supported mono/stereo preview, missing mapping consent
+    // can mask a structural rejection (e.g. a cycle). Test one legal
+    // index-map shape in a separate scratch transaction. Its map is
+    // not a weighted conversion preset or user approval: it never
+    // leaves this dry run. Keep NeedsMapping only if a map could
+    // actually make this fixed pair legal.
+    let shape = ExplicitChannelMap {
+        entries: vec![0; outputs],
+    };
+    let trial = routing_gesture_intent(
+        format!("sf-gesture-preview-{}", fixation.view.get()),
+        fixation,
+        target,
+        destination_role,
+        Some(&shape),
+    );
+    let mut dry = CounterIdGenerator::new(project.id_watermark);
+    match routing_preflight(project, &trial, &mut dry) {
+        Ok(_) => assessment,
+        Err(error) => RoutingPortAssessment::Prohibited {
+            reason: error.to_string(),
+        },
+    }
 }
