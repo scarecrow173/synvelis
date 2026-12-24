@@ -23,7 +23,8 @@
 use synvelis_project::{
     Clip, ClipId, CompId, CompRegionId, CompTransitionId, EffectiveTransition, FadeShape,
     MidiCompRegionId, MidiPhraseRegion, MidiRange, MidiTick, PlaybackMapping, Project,
-    ProjectRange, ProjectTime, SourceBinding, SourceId, TakeGroupId, TickTimeMapping, project_comp,
+    ProjectRange, ProjectTime, SourceBinding, SourceId, TakeGroupId, TickTimeMapping, TrackId,
+    project_comp,
 };
 
 use ruviform_audio_core::AudioFormat;
@@ -62,6 +63,9 @@ pub struct ClipWindow {
 /// prepared-source mapping and skip reporting.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NodeContent {
+    /// A verified derived pre-fader input for an explicitly frozen track.
+    /// There is deliberately no synthetic ClipId or LaneId.
+    FrozenTrack(TrackId),
     /// A project clip.
     Clip(ClipId),
     /// An adopted comp region's base read.
@@ -84,11 +88,11 @@ pub enum NodeContent {
 }
 
 impl NodeContent {
-    /// The comp this node's content belongs to — `None` for clips.
+    /// The comp this node's content belongs to — `None` for clips or frozen tracks.
     #[must_use]
     pub const fn comp_id(&self) -> Option<CompId> {
         match *self {
-            Self::Clip(_) => None,
+            Self::Clip(_) | Self::FrozenTrack(_) => None,
             Self::CompSegment { comp_id, .. } | Self::CompOverlap { comp_id, .. } => Some(comp_id),
         }
     }
@@ -210,6 +214,7 @@ pub fn playback_lane_id(
     content: &NodeContent,
 ) -> Option<synvelis_project::LaneId> {
     match *content {
+        NodeContent::FrozenTrack(_) => None,
         NodeContent::Clip(clip_id) => project.clips.get(&clip_id).map(|c| c.lane_id),
         NodeContent::CompSegment { comp_id, .. } | NodeContent::CompOverlap { comp_id, .. } => {
             let comp = project.comp.comps.get(&comp_id)?;
@@ -217,6 +222,43 @@ pub fn playback_lane_id(
             Some(group.owner_lane_id)
         }
     }
+}
+
+/// The owning track of an effective playback plan. Frozen audio belongs
+/// directly to its explicit track, not to an invented lane.
+#[must_use]
+pub fn playback_track_id(project: &Project, content: &NodeContent) -> Option<TrackId> {
+    match *content {
+        NodeContent::FrozenTrack(track) => project.tracks.contains_key(&track).then_some(track),
+        _ => playback_lane_id(project, content)
+            .and_then(|id| project.lanes.get(&id))
+            .map(|lane| lane.track_id),
+    }
+}
+
+/// Whether a lane's original media/events are replaced by a frozen binding.
+#[must_use]
+pub fn frozen_lane_track(project: &Project, lane_id: synvelis_project::LaneId) -> Option<TrackId> {
+    project
+        .lanes
+        .get(&lane_id)
+        .map(|lane| lane.track_id)
+        .filter(|track| project.frozen_tracks.contains_key(track))
+}
+
+/// Why a frozen input could not be admitted to this lowering.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FrozenSkipReason {
+    /// The stored metadata/cut identity did not remain valid.
+    InvalidBinding,
+    /// The independently verified derived source format is unavailable.
+    MissingOrInvalidArtifact,
+    /// Engine rate/channel geometry is incompatible with the fixed cut.
+    GeometryMismatch,
+    /// The legacy clip-to-master path cannot preserve the live track fader.
+    LegacyGraphUnsupported,
+    /// An additional live input would violate the exclusive frozen cut.
+    LiveInputConflict,
 }
 
 /// Why a comp-produced node could not be lowered — mirrors the
@@ -241,6 +283,23 @@ pub enum CompSkipReason {
 /// explicit, never silent.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SkippedPlayback {
+    /// The authored clip has an explicit verified replacement on its track.
+    /// Its original audio or MIDI is not an unavailable active source.
+    ReplacedByFreeze {
+        /// Original clip retained as authoring state.
+        clip_id: ClipId,
+        /// Owner of the effective pre-fader replacement.
+        track: TrackId,
+    },
+    /// A frozen track is named but cannot produce its required effective audio.
+    FrozenUnavailable {
+        /// The explicit frozen track.
+        track: TrackId,
+        /// Its derived project source ID.
+        source_id: SourceId,
+        /// The unavailable lowering reason.
+        reason: FrozenSkipReason,
+    },
     /// This audio graph cannot implicitly route an absolute SMPTE MIDI clip;
     /// note-only staging on a selected instrument is explicit in [`crate::midi::smpte`].
     UnsupportedSmpteSmf {
@@ -841,7 +900,7 @@ pub fn lower_with_inserts(
         });
     }
 
-    let (plans, skipped) = plan_playbacks(project, canonical_of, engine);
+    let (plans, mut skipped) = plan_playbacks(project, canonical_of, engine);
     let mut env = LowerEnv {
         builder: &mut builder,
         fan_in,
@@ -850,6 +909,14 @@ pub fn lower_with_inserts(
     };
     let mut playbacks = Vec::with_capacity(plans.len());
     for plan in plans {
+        if let NodeContent::FrozenTrack(track) = plan.content {
+            skipped.push(SkippedPlayback::FrozenUnavailable {
+                track,
+                source_id: plan.source_id,
+                reason: FrozenSkipReason::LegacyGraphUnsupported,
+            });
+            continue;
+        }
         let (node_id, out_port) = emit_node(&mut env, plan.canonical);
         playbacks.push(PlaybackBinding {
             content: plan.content,
@@ -905,22 +972,74 @@ pub fn plan_playbacks(
     let mut plans = Vec::new();
     let mut skipped = Vec::new();
     for clip in env.project.clips.values() {
-        plan_clip(&env, clip, &zones, tempo.as_ref(), &mut plans, &mut skipped);
+        if let Some(track) = frozen_lane_track(project, clip.lane_id) {
+            skipped.push(SkippedPlayback::ReplacedByFreeze { clip_id: clip.id, track });
+        } else {
+            plan_clip(&env, clip, &zones, tempo.as_ref(), &mut plans, &mut skipped);
+        }
     }
-    skipped.extend(
-        env.project
-            .smpte_smf_clips
-            .keys()
-            .map(|&clip_id| SkippedPlayback::UnsupportedSmpteSmf { clip_id }),
-    );
+    skipped.extend(env.project.smpte_smf_clips.values().map(|clip| {
+        if let Some(track) = frozen_lane_track(project, clip.lane_id) {
+            SkippedPlayback::ReplacedByFreeze { clip_id: clip.id, track }
+        } else {
+            SkippedPlayback::UnsupportedSmpteSmf { clip_id: clip.id }
+        }
+    }));
 
     // Comp pass: active comps in take-group order contribute their
     // adopted segments and transition sides.
     for zone in &zones {
         plan_comp(&env, zone, tempo.as_ref(), &mut plans, &mut skipped);
     }
+    for (&track, frozen) in &project.frozen_tracks {
+        match frozen_plan(project, track, frozen, canonical_of, engine) {
+            Ok(plan) => plans.push(plan),
+            Err(reason) => skipped.push(SkippedPlayback::FrozenUnavailable {
+                track,
+                source_id: frozen.artifact_source,
+                reason,
+            }),
+        }
+    }
 
     (plans, skipped)
+}
+
+fn frozen_plan(
+    project: &Project,
+    track: TrackId,
+    frozen: &synvelis_project::track_freeze::FrozenTrack,
+    canonical_of: &dyn Fn(SourceId) -> Option<AudioFormat>,
+    engine: &EngineConfig,
+) -> Result<PlaybackPlan, FrozenSkipReason> {
+    if frozen.cut.track != track || frozen.validate_for(project).is_err() {
+        return Err(FrozenSkipReason::InvalidBinding);
+    }
+    let output = frozen.output;
+    if output.sample_rate != engine.sample_rate || output.channels != engine.channels {
+        return Err(FrozenSkipReason::GeometryMismatch);
+    }
+    let canonical = canonical_of(frozen.artifact_source)
+        .ok_or(FrozenSkipReason::MissingOrInvalidArtifact)?;
+    if canonical.sample_rate.get() != output.sample_rate
+        || canonical.layout.channels() != u32::from(output.channels)
+        || canonical.sample_format != ruviform_audio_core::SampleFormat::F32
+    {
+        return Err(FrozenSkipReason::GeometryMismatch);
+    }
+    Ok(PlaybackPlan {
+        content: NodeContent::FrozenTrack(track),
+        source_id: frozen.artifact_source,
+        window: ClipWindow {
+            engine_start: 0,
+            engine_len: output.frames,
+            source_start: 0,
+            source_len: output.frames,
+        },
+        loop_window: None,
+        canonical,
+        fade: None,
+    })
 }
 
 /// Plans only the selected track's plain audio clips. The caller
@@ -1107,6 +1226,9 @@ fn comp_zones(
 ) -> Vec<CompZone> {
     let mut zones = Vec::new();
     for (group_id, group) in &project.comp.take_groups {
+        if frozen_lane_track(project, group.owner_lane_id).is_some() {
+            continue;
+        }
         let Some(comp_id) = group.active_comp_id else {
             continue;
         };
@@ -1177,6 +1299,10 @@ pub fn plan_midi_clips(
     let mut skipped = Vec::new();
     for clip in project.clips.values() {
         if project.midi_sources.contains_key(&clip.source_id) {
+            if let Some(track) = frozen_lane_track(project, clip.lane_id) {
+                skipped.push(SkippedPlayback::ReplacedByFreeze { clip_id: clip.id, track });
+                continue;
+            }
             plan_midi_clip(
                 clip,
                 &zones,

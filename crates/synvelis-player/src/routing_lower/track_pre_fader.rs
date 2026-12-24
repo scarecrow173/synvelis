@@ -97,6 +97,9 @@ pub fn lower_track_pre_fader(
     {
         return Err(TrackPreFaderError::EngineGeometry);
     }
+    if project.frozen_tracks.contains_key(&track) {
+        return Err(open("track already frozen"));
+    }
     let strip = closed_strip(project, track, u32::from(engine.channels))?;
     let mut lower = Lower::new(project, engine, SemanticOutput::default());
     if !lower.audible.contains_strip(strip.id) {

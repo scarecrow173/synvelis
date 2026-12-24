@@ -192,6 +192,9 @@ pub struct Delivery {
     /// Stable strip order, destination, publication disposition and SHA-256
     /// of the verified file, regardless of whether it was published.
     pub outcomes: Vec<(StripId, PathBuf, Publication, [u8; 32])>,
+    /// Independently verified effective frozen sources for this delivery,
+    /// including absent original source IDs.
+    pub frozen_sources: Vec<synvelis_player::freeze_wav::FrozenPlaybackEvidence>,
 }
 impl Delivery {
     /// Only successful publication of all files is a completed delivery.
@@ -377,6 +380,7 @@ pub(super) fn deliver(
     ports: &[PortId],
     request: &ExportRequest,
     job: &ExportJob,
+    frozen_sources: Vec<synvelis_player::freeze_wav::FrozenPlaybackEvidence>,
 ) -> Result<Delivery, RunStop> {
     if set.items.len() != ports.len() {
         return Err(graph_failure("missing boundary"));
@@ -433,6 +437,7 @@ pub(super) fn deliver(
     Ok(Delivery {
         frames: facts.frames_emitted,
         outcomes,
+        frozen_sources,
     })
 }
 

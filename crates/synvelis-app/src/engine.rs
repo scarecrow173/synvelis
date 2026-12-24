@@ -45,8 +45,9 @@ use ruviform_media_core::{
 use ruviform_media_reader::PrefetchConfig;
 
 use synvelis_player::driver::{PlayReport, PumpPolicy};
+use synvelis_player::freeze_wav::{FrozenPlaybackEvidence, FrozenPlaybackReady, prepare_frozen_playback, verify_frozen_history_transition};
 use synvelis_player::host::ProcessorHost;
-use synvelis_player::lowering::{EngineConfig, plan_midi_clips, plan_playbacks};
+use synvelis_player::lowering::{EngineConfig, NodeContent, plan_midi_clips, plan_playbacks};
 use synvelis_player::plugin_state::PluginStateEndpoint;
 use synvelis_player::probe_trace::{ProbeTraceBridge, ProbeTraceControlBridge};
 use synvelis_player::process_boundary::{BoundaryPoint, ProcessBoundaryPlan};
@@ -74,7 +75,7 @@ use synvelis_project::{
     ProbePortError, ProbeSubscriptionKey, ProbeTracePort, ProcessorId, Project, ProjectRevision,
     RoutingActivationReceipt, RoutingBuildRequestId, RoutingCompileRequest, RoutingFault,
     RoutingReconcileReport, RoutingSourceMap, RuntimeClockEpochRef, RuntimeInstanceId,
-    SemanticProbeBinding, SourceId, TickTimeMapping, compile_midi_comp,
+    SemanticProbeBinding, SourceId, TickTimeMapping, TrackId, compile_midi_comp,
 };
 use synvelis_workspace::EnginePort;
 
@@ -133,6 +134,22 @@ impl std::fmt::Display for SessionEngineError {
 }
 
 impl std::error::Error for SessionEngineError {}
+
+/// Last non-RT frozen-source preparation outcome, distinct from graph
+/// activation. In particular verified bytes do not certify publication.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum FrozenReadiness {
+    /// Exact immutable bytes verified; absent originals are separately listed.
+    Verified(FrozenPlaybackEvidence),
+    /// The requested frozen source was not verified for playback.
+    Unavailable {
+        /// Derived source named by the project.
+        source_id: SourceId,
+        /// Rendered typed preparation error.
+        error: String,
+    },
+}
 
 /// TIM-02 clip→node delivery outcome (synvelis#623) — the honest
 /// record of where one compiled clip's events landed on the
@@ -525,6 +542,8 @@ struct Inner<B> {
     /// format set changes.
     source_format_generation: u64,
     last_prepare_error: Option<SessionEngineError>,
+    /// Verification results for the requested revision, not last-good activation.
+    frozen_readiness: BTreeMap<TrackId, FrozenReadiness>,
     /// PC-C4-04: the owned control surface for the live published
     /// generation — attach/sync driven inside `rebuild`, tick /
     /// fast-control / observation driven through the `control_*`
@@ -831,6 +850,7 @@ fn new_inner<B>(bridge: B, config: SessionEngineConfig) -> Inner<B> {
         source_formats: BTreeMap::new(),
         source_format_generation: 0,
         last_prepare_error: None,
+        frozen_readiness: BTreeMap::new(),
         dispatch: None,
         last_control_error: None,
         param_catalog: None,
@@ -1028,6 +1048,7 @@ impl SessionRoutingEngine<ProbeTraceBridge> {
                 source_formats: BTreeMap::new(),
                 source_format_generation: 0,
                 last_prepare_error: None,
+        frozen_readiness: BTreeMap::new(),
                 dispatch: None,
                 last_control_error: None,
                 param_catalog: None,
@@ -1399,6 +1420,13 @@ impl<B: SessionRoutingBackend + ProbeTracePort> SessionRoutingEngine<B> {
     #[must_use]
     pub fn last_prepare_error(&self) -> Option<SessionEngineError> {
         self.inner.borrow().last_prepare_error.clone()
+    }
+
+    /// The last attempted revision's frozen-source readiness. A failed build
+    /// does not turn the retained last-good graph into the requested graph.
+    #[must_use]
+    pub fn frozen_readiness(&self) -> BTreeMap<TrackId, FrozenReadiness> {
+        self.inner.borrow().frozen_readiness.clone()
     }
 
     /// TIM-02 (synvelis#126/#623): the last build's MIDI-clip
@@ -2139,6 +2167,17 @@ impl<B: SessionRoutingBackend + ProbeTracePort> EnginePort for SessionRoutingEng
         rebuild(&mut self.inner.borrow_mut(), project, revision, Some(owner));
     }
 
+    fn preflight_frozen_history(&self, current: &Project, candidate: &Project) -> Result<(), synvelis_project::Error> {
+        let inner = self.inner.borrow();
+        verify_frozen_history_transition(
+            current,
+            candidate,
+            &inner.config.media_root,
+            &ruviform_exec::CancellationToken::new(),
+        )
+        .map_err(|error| synvelis_project::Error::IllegalTransition(error.to_string()))
+    }
+
     fn graph_builds(&self) -> u64 {
         self.inner.borrow().graph_builds
     }
@@ -2162,28 +2201,36 @@ fn rebuild<B: SessionRoutingBackend + ProbeTracePort>(
     inner.last_prepare_error = None;
     inner.smpte_evidence = crate::smpte_delivery::not_reconciled(project);
 
+    // The MIDI evidence belongs to this attempted revision, even if a
+    // frozen-source check prevents any audio graph preparation.
+    inner.midi_evidence = compile_midi_clip_evidence(project, &inner.config.engine);
+    let media_root = inner.config.media_root.clone();
+    let Some(mut frozen) = prepare_frozen_inputs(inner, project) else {
+        return;
+    };
+    let frozen_formats: BTreeMap<_, _> = frozen
+        .iter()
+        .map(|(&source, ready)| (source, ready.canonical()))
+        .collect();
+
     // Per-build canonical probe cache: `canonical_of` may be consulted
     // repeatedly for the same source within one build (multiple clips
     // or comp bindings), and the cache is fresh per notification so a
     // rebuilt project always sees current media state.
     let cache: RefCell<BTreeMap<SourceId, Option<AudioFormat>>> = RefCell::new(BTreeMap::new());
-    let media_root = inner.config.media_root.clone();
     let canonical_of = |source_id: SourceId| -> Option<AudioFormat> {
         let mut cache = cache.borrow_mut();
         *cache
             .entry(source_id)
-            .or_insert_with(|| resolver::canonical_format(project, source_id, &media_root).ok())
+            .or_insert_with(|| {
+                frozen_formats.get(&source_id).copied().or_else(|| {
+                    resolver::canonical_format(project, source_id, &media_root).ok()
+                })
+            })
     };
     let canonical_of: &dyn Fn(SourceId) -> Option<AudioFormat> = &canonical_of;
 
     let (plans, _skipped) = plan_playbacks(project, canonical_of, &inner.config.engine);
-
-    // TIM-02: the MIDI-clip pass — plan → per-clip comp compile →
-    // wire compile, recorded as adapter evidence before the audio
-    // prepare (whose early-return must not erase it). Instrument-node
-    // delivery (synvelis#623) stages these events onto the reconciled
-    // control surface after publish — see `stage_midi_delivery`.
-    inner.midi_evidence = compile_midi_clip_evidence(project, &inner.config.engine);
 
     // Track the consulted canonical format set: the build key's
     // `source_format_generation` pins "the format generation this
@@ -2202,7 +2249,14 @@ fn rebuild<B: SessionRoutingBackend + ProbeTracePort>(
     // order `lower_semantic` produces inside `prepare`.
     let mut clips: Vec<PreparedClip> = Vec::with_capacity(plans.len());
     for plan in &plans {
-        match resolver::prepare(project, plan.source_id, &media_root, &inner.config.prefetch) {
+        let prepared = if matches!(plan.content, NodeContent::FrozenTrack(_)) {
+            frozen.remove(&plan.source_id).ok_or(synvelis_player::error::ResolveError::UnresolvedSource {
+                source_id: plan.source_id,
+            }).and_then(|ready| resolver::prepare_frozen_clip(ready, &inner.config.prefetch))
+        } else {
+            resolver::prepare(project, plan.source_id, &media_root, &inner.config.prefetch)
+        };
+        match prepared {
             Ok(prepared) => clips.push(prepared),
             Err(error) => {
                 inner.last_prepare_error = Some(SessionEngineError::ClipResolve {
@@ -2267,6 +2321,50 @@ fn rebuild<B: SessionRoutingBackend + ProbeTracePort>(
     // builds (gates fail closed onto last-good or to typed
     // `Failed`/`Unresolved` evidence, never a silent skip).
     stage_midi_delivery(inner, project, owner);
+}
+
+// Prepare each active frozen binding once, before inspecting any original
+// clip. Use the exact same independently verified immutable reader for the
+// active graph and do not fall back to original playback when it fails.
+fn prepare_frozen_inputs<B>(
+    inner: &mut Inner<B>,
+    project: &Project,
+) -> Option<BTreeMap<SourceId, FrozenPlaybackReady>> {
+    inner.frozen_readiness.clear();
+    let mut ready = BTreeMap::new();
+    let cancel = ruviform_exec::CancellationToken::new();
+    for (&track, binding) in &project.frozen_tracks {
+        let source_id = binding.artifact_source;
+        let result = prepare_frozen_playback(project, binding, &inner.config.media_root, &cancel)
+            .and_then(|frozen| {
+                let facts = frozen.facts();
+                if facts.sample_rate != inner.config.engine.sample_rate
+                    || facts.channels != inner.config.engine.channels
+                {
+                    return Err(synvelis_player::error::ResolveError::Corrupt {
+                        detail: "frozen track geometry differs from engine".into(),
+                    });
+                }
+                Ok(frozen)
+            });
+        match result {
+            Ok(frozen) => {
+                inner.frozen_readiness.insert(track, FrozenReadiness::Verified(frozen.evidence().clone()));
+                ready.insert(source_id, frozen);
+            }
+            Err(error) => {
+                let error = error.to_string();
+                inner.frozen_readiness.insert(track, FrozenReadiness::Unavailable {
+                    source_id,
+                    error: error.clone(),
+                });
+                if inner.last_prepare_error.is_none() {
+                    inner.last_prepare_error = Some(SessionEngineError::ClipResolve { source_id, error });
+                }
+            }
+        }
+    }
+    inner.last_prepare_error.is_none().then_some(ready)
 }
 
 /// TIM-02 clip→MIDI pipeline (synvelis#126): each planned MIDI clip

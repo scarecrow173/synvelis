@@ -116,6 +116,10 @@ pub struct ExportReceipt {
     /// A `Standard` recipe's degraded evidence stays visible here;
     /// it is never upgraded to an exact claim.
     pub plugin_state: Option<PluginStateRecipe>,
+    /// Independently verified effective frozen sources, including original
+    /// dependencies absent at preparation time. This does not certify an
+    /// absent original or grant an exact derived RCP dependency key.
+    pub frozen_sources: Vec<synvelis_player::freeze_wav::FrozenPlaybackEvidence>,
 }
 
 /// Terminal receipt of a completed evidence-aware export — the

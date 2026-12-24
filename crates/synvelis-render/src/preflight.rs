@@ -5,6 +5,7 @@
 //! leaves the destination and the staged temp untouched.
 
 use std::collections::BTreeMap;
+use synvelis_player::lowering::frozen_lane_track;
 
 use synvelis_project::{
     PluginStateEvidence, PluginStateOutcome, ProcessorBinding, ProcessorId, SourceId, SourceState,
@@ -114,10 +115,18 @@ fn preflight_profile(
     }
     recipe.plan(request)?;
     preflight_plugin_state(request, snapshot.project.routing.processors.len() as u64)?;
+    // The active frozen binding, not its muted/replaced clips, owns the
+    // signal. The immutable derived bytes are verified during prepare.
+    for binding in snapshot.project.frozen_tracks.values() {
+        binding.validate_for(&snapshot.project).map_err(|e| PreflightError::RoutingLowering {
+            fault: synvelis_project::RoutingFault::InvalidRouting,
+            detail: e.to_string(),
+        })?;
+    }
     // Source registration + verification gates — Missing Source and
     // Unverified Source are preflight failures, never silent skips.
     for clip in snapshot.project.clips.values() {
-        if clip.muted {
+        if clip.muted || frozen_lane_track(&snapshot.project, clip.lane_id).is_some() {
             continue;
         }
         let source =
@@ -412,7 +421,7 @@ pub fn preflight_canonical(
     opened: &BTreeMap<SourceId, OpenedSource>,
 ) -> Result<(), PreflightError> {
     for clip in snapshot.project.clips.values() {
-        if clip.muted {
+        if clip.muted || frozen_lane_track(&snapshot.project, clip.lane_id).is_some() {
             continue;
         }
         let Some(open) = opened.get(&clip.source_id) else {

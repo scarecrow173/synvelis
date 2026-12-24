@@ -213,6 +213,8 @@ pub enum SemanticNodeRef {
 /// [`RoutingPlaybackRef`].
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum PlaybackContentRef {
+    /// Explicit frozen input belongs directly to its track.
+    FrozenTrack(crate::id::TrackId),
     /// A project clip.
     Clip(ClipId),
     /// An adopted comp region's base read.
@@ -560,6 +562,9 @@ pub fn routing_fingerprint(project: &Project) -> RoutingFingerprint {
         .collect();
     if !state_refs.is_empty() {
         projection["plugin_preset_states"] = serde_json::json!(state_refs);
+    }
+    if !project.frozen_tracks.is_empty() {
+        projection["frozen_tracks"] = serde_json::json!(project.frozen_tracks);
     }
     let bytes = serde_json::to_vec(&projection).unwrap_or_default();
     let mut hash = 0xcbf2_9ce4_8422_2325u64;
