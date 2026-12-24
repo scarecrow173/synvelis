@@ -2,6 +2,7 @@
 //! not a physical display or GUI input test.
 
 use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -177,7 +178,8 @@ fn mounted_dock_saga_moves_the_actual_deck_projection_not_a_fixture() {
     // A later state refresh must follow the catalog's new owner, not
     // restore the old projection into the vacated source window.
     for mount in mounts.borrow().iter().filter(|m| m.attached) {
-        if let Some(spec) = mount.spec(&state.borrow(), &Default::default(), &Default::default()) {
+        if let Some(spec) = mount.spec(&state.borrow(), &BTreeMap::default(), &BTreeMap::default())
+        {
             gui.observer_mut()
                 .driver_mut()
                 .update_mounted_window(mount.window, spec)
