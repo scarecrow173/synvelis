@@ -118,14 +118,16 @@ fn freeze_adopts_verified_media_and_rejects_missing_original_restoration_without
         std::process::id(),
         NEXT.fetch_add(1, Ordering::Relaxed)
     )));
+    // Exports are external delivery files, not unknown bundle roots.
+    let bundle = root.0.join("project");
     let mut app = SynvelisApp::new_with_local_bundle_imports(BackendReport::available(
         "test",
         "headless".into(),
     ));
-    app.project_new(root.0.to_str().unwrap(), Some("freeze original"))
+    app.project_new(bundle.to_str().unwrap(), Some("freeze original"))
         .unwrap();
 
-    let media = root.0.join("media");
+    let media = bundle.join("media");
     let bytes = wav_pcm16(2, 48_000, 32);
     let digest = ContentDigest::sha256(&bytes).to_string();
     let original = media
@@ -286,10 +288,10 @@ fn freeze_adopts_verified_media_and_rejects_missing_original_restoration_without
     assert!(session.undo().unwrap());
     assert!(!session.project().sources.contains_key(&applied.source));
     assert!(!session.project().frozen_tracks.contains_key(&track));
-    let snapshots = DirectoryBundleStore::create(&root.0).unwrap();
-    let import_store = ImportStore::new(root.0.join("staging"), media.clone());
+    let snapshots = DirectoryBundleStore::create(&bundle).unwrap();
+    let import_store = ImportStore::new(bundle.join("staging"), media.clone());
     let report =
-        gc_orphans_scoped(&import_store, &root.0, &snapshots, session.controller_mut()).unwrap();
+        gc_orphans_scoped(&import_store, &bundle, &snapshots, session.controller_mut()).unwrap();
     assert!(report.retained_blobs.iter().any(|(identity, reason)| {
         *identity == address && *reason == BlobRetainReason::ReferencedByHistory
     }));
