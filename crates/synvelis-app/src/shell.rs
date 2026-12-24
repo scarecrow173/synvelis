@@ -1120,11 +1120,75 @@ impl NativeShell {
         if intent.op.starts_with("syn.library.") {
             self.library_dirty = true;
         }
+        // The app service opens a detached library model (also used
+        // during boot). An actual native shell composes that model into
+        // a real mounted window; no default fixture is substituted.
+        #[cfg(feature = "native")]
+        if self.runtime_mounts.is_some()
+            && intent.op == "syn.library.visual"
+            && intent.params["action"] == "open"
+        {
+            self.open_runtime_library(window, intent, driver);
+            return;
+        }
+        #[cfg(feature = "native")]
+        if intent.op == "syn.library.visual"
+            && intent.params["action"] == "close"
+            && self.close_runtime_library(window, &intent, driver)
+        {
+            return;
+        }
+        if self.dispatch_project_import(window, &intent, driver) {
+            return;
+        }
         self.track_view_op(&intent);
         for re in self.rt.dispatch_window_intent(window, intent) {
             self.observe_result(&re);
             self.post_routed(&re, driver);
         }
+    }
+
+    /// Import writes belong to the shared project, not the lifetime of
+    /// the window submitting them. Reply to the originating view once,
+    /// and let the existing unrouted job/ledger update every other view.
+    /// Preview jobs retain their window-scoped cancellation contract.
+    fn dispatch_project_import(
+        &mut self,
+        window: WindowId,
+        intent: &ruviform_ui::ipc::Intent,
+        driver: &mut dyn WindowDriver,
+    ) -> bool {
+        if intent.op != "syn.library.action"
+            || !matches!(
+                intent.params["action"].as_str(),
+                Some("import.submit" | "import.retry")
+            )
+        {
+            return false;
+        }
+        if intent.params["view_id"]
+            .as_str()
+            .and_then(|view| self.view_window(view))
+            != Some(window)
+        {
+            Self::reject_view_command(
+                driver,
+                window,
+                intent.id.clone(),
+                "import origin is not the live owner of this Library view".into(),
+            );
+            return true;
+        }
+        for event in self
+            .rt
+            .dispatch_op(&intent.id, &intent.op, intent.params.clone())
+        {
+            match &event {
+                Event::Result { id, .. } if id == &intent.id => driver.post_event(window, &event),
+                _ => self.post_unrouted(&event, driver),
+            }
+        }
+        true
     }
 
     /// New-window saga `Ready`: attach the pending view to the fresh
@@ -1437,6 +1501,8 @@ impl NativeShell {
                 Some("syn.autx.action")
             } else if is_script_editor_target(target) {
                 Some("syn.script-editor.action")
+            } else if target == crate::library_connection_form::TARGET {
+                Some(crate::library_connection_editor::OP)
             } else {
                 None
             };
@@ -1961,6 +2027,9 @@ impl NativeShell {
             self.observe_result(&re);
             self.post_routed(&re, driver);
         }
+        if op == crate::library_connection_editor::OP {
+            self.library_dirty = true;
+        }
     }
 
     /// Routes a `synvelis.library` surface action to
@@ -2000,6 +2069,32 @@ impl NativeShell {
                 return;
             }
         };
+        if target == LIBRARY_TARGET && action == "window.open" {
+            #[cfg(feature = "native")]
+            if self.runtime_mounts.is_some()
+                && self
+                    .library_view_spec(view, driver)
+                    .is_some_and(|spec| contains_library_button(&spec, target, &action, &params))
+            {
+                self.dispatch_window_action(
+                    window,
+                    ruviform_ui::ipc::Intent::new(
+                        &cmd.command_id,
+                        "syn.library.visual",
+                        json!({"action":"open"}),
+                    ),
+                    driver,
+                );
+                return;
+            }
+            Self::reject_view_command(
+                driver,
+                window,
+                cmd.command_id.clone(),
+                "no mounted library window can open this view".into(),
+            );
+            return;
+        }
         // A queued click comes from a particular visible provider and locator.
         // Re-read the live spec: two libraries may both list "HEAD:take.wav".
         // Strip this UI-only provenance before forwarding the existing typed op.
@@ -2041,11 +2136,7 @@ impl NativeShell {
         params["action"] = json!(action);
         let intent =
             ruviform_ui::ipc::Intent::new(cmd.command_id.clone(), "syn.library.action", params);
-        for re in self.rt.dispatch_window_intent(window, intent) {
-            self.observe_result(&re);
-            self.post_routed(&re, driver);
-        }
-        self.library_dirty = true;
+        self.dispatch_window_action(window, intent, driver);
     }
 
     /// Resolves an entries-table `select` row to its `locator` cell by

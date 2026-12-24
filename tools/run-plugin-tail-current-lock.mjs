@@ -23,6 +23,7 @@ const testCases = Object.freeze({
     "tail_gate::live_tail_gate_refuses_real_clap_state_without_a_tail_extension",
     "tail_gate::live_tail_gate_publishes_stateful_clap_zero_tail_and_bit_exact_pcm",
     "tail_gate::live_tail_gate_keeps_last_good_when_stateful_clap_gain_changes",
+    "tail_gate::live_tail_gate_explicit_cap_keeps_missing_extension_estimated_and_rejects_state_drift",
   ],
 });
 
