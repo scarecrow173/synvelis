@@ -22,11 +22,11 @@ jobs:
       - name: Checkout exact product
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: f2bffd290796b57eb488fdc6ebf4d19b4f507e64
+          ref: c052d2a4274f0047f49dbfb329fd7548b0b4e8a5
           persist-credentials: false
       - name: Verify product SHA
         shell: bash
-        run: test "$(git rev-parse HEAD)" = f2bffd290796b57eb488fdc6ebf4d19b4f507e64
+        run: test "$(git rev-parse HEAD)" = c052d2a4274f0047f49dbfb329fd7548b0b4e8a5
       - name: Setup pinned tools
         uses: scarecrow173/actions/actions/setup-ci-toolchain@d6d1f54d19dac43678409b2626738dc922953ee1
         with:
@@ -87,7 +87,7 @@ jobs:
         shell: bash
         run: |
           cargo test --locked --profile ci -p synvelis-project --test preset_state_domain --test tim_02_smf_time_signature -- --nocapture
-          cargo test --locked --profile ci -p synvelis-player --test sf03_l1 prospective_routing_precommit_pending_reject_success_and_supersede -- --nocapture
+          cargo test --locked --profile ci -p synvelis-player --test sf03_l1 prospective_ -- --nocapture
       - name: Real product VST3 Apply Undo Redo and fresh reopen
         if: success() || failure()
         shell: bash
