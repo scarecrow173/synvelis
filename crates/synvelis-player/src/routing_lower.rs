@@ -38,10 +38,10 @@ use ruviform_rt::RtContext;
 use synvelis_project::{
     BuildBudget, ChannelStrip, ConnectionKind, ControlOwner, ExplicitChannelMap, MappingResolution,
     NotLoweredReason, ParameterRole, PlaybackContentRef, PlaybackOverlapSide, PortDirection,
-    PortOwner, PortRole, Processor, ProcessorId, Project, RoutingBuildKey, RoutingConnection,
-    RoutingConnectionId, RoutingFault, RoutingModel, RoutingPlaybackRef, RoutingSourceMap,
-    SemanticNodeRef, SemanticPortId, SendConfig, SendId, SendTap, SignalDomain, SourceId, StripId,
-    UnsupportedReason,
+    PortOwner, PortRole, Processor, ProcessorBinding, ProcessorId, Project, RoutingBuildKey,
+    RoutingConnection, RoutingConnectionId, RoutingFault, RoutingModel, RoutingPlaybackRef,
+    RoutingSourceMap, SemanticNodeRef, SemanticPortId, SendConfig, SendId, SendTap, SignalDomain,
+    SourceId, StripId, UnsupportedReason,
 };
 
 use crate::lowering::{
@@ -78,10 +78,9 @@ pub enum SemanticLowerError {
         /// What could not be resolved.
         detail: String,
     },
-    /// Authored opaque preset state cannot yet be restored by the
-    /// prepared graph connection path. Never lower its default state.
-    PresetStateNotConnected {
-        /// Processor whose state needs verified pre-start adoption.
+    /// Authored opaque state does not match the Project owner or binding.
+    PresetStateInvalid {
+        /// Affected processor.
         processor: ProcessorId,
     },
     /// A required frozen track cannot provide its exclusive pre-fader input.
@@ -122,7 +121,7 @@ impl SemanticLowerError {
                 RoutingFault::UnsupportedFormatOrTimeMap
             }
             Self::PortUnresolved { .. } => RoutingFault::PortUnresolved,
-            Self::PresetStateNotConnected { .. } => RoutingFault::PluginUnavailable,
+            Self::PresetStateInvalid { .. } => RoutingFault::InvalidRouting,
             Self::FrozenUnavailable { reason, .. } => match reason {
                 FrozenSkipReason::GeometryMismatch => RoutingFault::UnsupportedFormatOrTimeMap,
                 FrozenSkipReason::MissingOrInvalidArtifact => RoutingFault::MissingSource,
@@ -1056,14 +1055,15 @@ impl<'a> Lower<'a> {
         &mut self,
         processor: &Processor,
     ) -> Result<(NodeId, Vec<PortId>), SemanticLowerError> {
-        if self
-            .project
-            .plugin_instances
-            .instances
-            .get(&processor.id)
-            .is_some_and(|owner| owner.authored_state.is_some())
+        if let Some(owner) = self.project.plugin_instances.instances.get(&processor.id)
+            && let Some(state) = &owner.authored_state
+            && (state.target().project_id != self.project.project_id
+                || state.target().instance != owner.id
+                || state.target().processor != processor.id
+                || state.target().plugin != owner.plugin
+                || !matches!(&processor.binding, ProcessorBinding::Resolved(plugin) if plugin == &owner.plugin))
         {
-            return Err(SemanticLowerError::PresetStateNotConnected {
+            return Err(SemanticLowerError::PresetStateInvalid {
                 processor: processor.id,
             });
         }

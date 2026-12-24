@@ -531,6 +531,17 @@ impl DirectoryBundleStore {
         crate::plugin_state::DirectoryPluginStateStore::create(self.root.join("plugin-state"))
     }
 
+    /// Bind a lazy read view of the bundle-owned plugin-state location
+    /// without creating directories, validating HEAD, or changing the
+    /// legacy save contract. Missing/corrupt objects remain ordinary
+    /// typed read errors; later writer publication is visible through
+    /// this same location. Call `plugin_state_store` for creation and
+    /// publication instead.
+    #[must_use]
+    pub fn plugin_state_read_view(&self) -> crate::plugin_state::DirectoryPluginStateStore {
+        crate::plugin_state::DirectoryPluginStateStore::bind_root(self.root.join("plugin-state"))
+    }
+
     /// Stages `bytes` and publishes at `path` with the requested
     /// `mode`/`durability` — atomic visibility required
     /// (`VisibilityRequirement::RequireAtomic`).

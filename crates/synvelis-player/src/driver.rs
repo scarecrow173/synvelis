@@ -68,6 +68,13 @@ pub struct PlayReport {
 /// the previously published plan (if any) stays live.
 #[derive(Debug)]
 pub enum ActivateError {
+    /// The legacy graph cannot publish an authoritative frozen track as silence.
+    FrozenUnavailable {
+        /// Required track omitted by this lowering.
+        track: synvelis_project::TrackId,
+        /// Typed reason the required signal could not be included.
+        reason: crate::lowering::FrozenSkipReason,
+    },
     /// The complete loop period cannot be verified and cached.
     InvalidLoop(NodeId),
     /// `GraphProject::prepare` rejected the spec.
@@ -90,6 +97,12 @@ pub enum ActivateError {
 impl fmt::Display for ActivateError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::FrozenUnavailable { track, reason } => {
+                write!(
+                    f,
+                    "required frozen track {track:?} cannot be activated: {reason:?}"
+                )
+            }
             Self::InvalidLoop(id) => write!(f, "cannot prepare loop for node {id}"),
             Self::Validation(e) => write!(f, "graph validation failed: {e}"),
             Self::Compile(e) => write!(f, "graph compile failed: {e}"),
@@ -285,6 +298,15 @@ impl TransportMirror {
     /// else the last receipt-confirmed value.
     pub(crate) fn effective_generation(&self) -> TransportGeneration {
         self.pending_generation.unwrap_or(self.transport_generation)
+    }
+
+    /// Finite preset-adoption boundary: no playing transport, loop, pending
+    /// generation prediction or non-origin scheduler position.
+    pub(crate) fn is_quiescent_preset_origin(&self) -> bool {
+        self.status == TransportStatus::Stopped
+            && self.anchor_pos == 0
+            && self.loop_ticks.is_none()
+            && self.pending_generation.is_none()
     }
 
     /// The scheduler's raw `pos_at`: `anchor_pos + (frame -
@@ -717,6 +739,15 @@ impl HeadlessDriver {
         prepared: Vec<PreparedClip>,
         attached: Vec<AttachedNode>,
     ) -> Result<u64, ActivateError> {
+        for skip in &lowered.skipped {
+            if let crate::lowering::SkippedPlayback::FrozenUnavailable { track, reason, .. } = skip
+            {
+                return Err(ActivateError::FrozenUnavailable {
+                    track: *track,
+                    reason: *reason,
+                });
+            }
+        }
         let mut slots: std::collections::BTreeSet<NodeId> =
             lowered.inserts.iter().map(|i| i.node_id).collect();
         for node in &attached {

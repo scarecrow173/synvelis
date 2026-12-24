@@ -266,7 +266,10 @@ fn legacy_schema25_snapshot_cas_and_render_input_digest_are_unchanged() {
         )
         .unwrap();
     assert_eq!(snapshot.identity.schema_version, 25);
-    assert_eq!(snapshot.projection.projection_version(), 26);
+    assert_eq!(
+        snapshot.projection.projection_version(),
+        synvelis_project::store::SCHEMA_VERSION
+    );
     assert_eq!(snapshot.identity.digest, legacy_digest);
     let project = snapshot.projection.project();
     assert_eq!(

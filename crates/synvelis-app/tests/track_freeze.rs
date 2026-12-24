@@ -262,6 +262,23 @@ fn freeze_adopts_verified_media_and_rejects_missing_original_restoration_without
         binding.inputs[&source].digest,
         ContentDigest::sha256(&bytes)
     );
+    // The legacy direct-to-master graph cannot honor the track fader. It must
+    // refuse this required signal before publication, not publish an empty mix.
+    let project = session.project();
+    let lowered = synvelis_player::lowering::lower(
+        project,
+        &|id| synvelis_player::resolver::canonical_format(project, id, &media).ok(),
+        &ENGINE,
+    );
+    let mut legacy = synvelis_player::HeadlessDriver::new(ENGINE);
+    assert!(matches!(
+        legacy.activate(&lowered, Vec::new()),
+        Err(synvelis_player::driver::ActivateError::FrozenUnavailable {
+            track: rejected,
+            reason: synvelis_player::lowering::FrozenSkipReason::LegacyGraphUnsupported,
+        }) if rejected == track
+    ));
+    assert!(legacy.published_revision().is_none());
     let address = binding.artifact_digest.to_string();
     let derived = media
         .join("blobs/sha256")

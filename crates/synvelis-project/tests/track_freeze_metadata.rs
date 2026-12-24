@@ -274,3 +274,122 @@ fn frozen_binding_change_is_semantic_and_unimplemented_merge_is_not_clean() {
             if detail == "frozen-track-merge-needs-typed-field-application"
     )));
 }
+
+struct RecordFreeze(FrozenTrack);
+impl synvelis_project::Operation for RecordFreeze {
+    fn validate(&self, project: &Project) -> Result<(), synvelis_project::Error> {
+        self.0.validate_for(project)
+    }
+    fn apply(
+        &self,
+        project: &mut Project,
+        _ids: &mut dyn synvelis_project::IdGenerator,
+    ) -> Result<(), synvelis_project::Error> {
+        project
+            .frozen_tracks
+            .insert(self.0.cut.track, self.0.clone());
+        Ok(())
+    }
+}
+
+// Directory audio/opaque plugin blobs have separate stores. This domain test
+// covers the two revision-owned references; the app test exercises real audio.
+#[test]
+fn v26_preset_reference_survives_v27_freeze_history_and_reopen() {
+    use synvelis_project::plugin_state::InMemoryPluginStateStore;
+    use synvelis_project::preset_state::{
+        PluginPresetStateRef, Vst3PresetStateLayout, Vst3PresetStateTarget,
+    };
+    use synvelis_project::{PluginRef, ProcessorBinding};
+
+    let (original, frozen, track) = projects();
+    let binding = frozen.frozen_tracks[&track].clone();
+    let mut c = controller(original);
+    apply(
+        &mut c,
+        ProjectOp::AddTrack {
+            name: "separate preset".into(),
+        },
+    );
+    let fx_track = *c.live().tracks.keys().next_back().unwrap();
+    assert_ne!(fx_track, track);
+    if c.live().routing.strip_of_track(fx_track).is_none() {
+        apply(&mut c, ProjectOp::AddTrackStrip { track_id: fx_track });
+    }
+    let strip = c.live().routing.strip_of_track(fx_track).unwrap().id;
+    let plugin = PluginRef {
+        descriptor: "vst3:fixture".into(),
+        version: "1".into(),
+        capability_revision: 9,
+    };
+    apply(
+        &mut c,
+        ProjectOp::InsertProcessor {
+            strip_id: strip,
+            index: 0,
+            name: "fx".into(),
+            binding: ProcessorBinding::Resolved(plugin.clone()),
+            sidechain_input: false,
+        },
+    );
+    let (&processor, instance) = c.live().plugin_instances.instances.iter().next().unwrap();
+    let target = Vst3PresetStateTarget {
+        project_id: c.live().project_id,
+        processor,
+        instance: instance.id,
+        plugin,
+        artifact_digest: ContentDigest::sha256(b"registered preset artifact"),
+        class_id: [7; 16],
+        layout: Vst3PresetStateLayout::Distributed,
+    };
+    let mut blobs = InMemoryPluginStateStore::new();
+    let state =
+        PluginPresetStateRef::stage(&mut blobs, target, b"immutable opaque preset").unwrap();
+    let mut legacy = c.live().clone();
+    legacy
+        .plugin_instances
+        .instances
+        .get_mut(&processor)
+        .unwrap()
+        .authored_state = Some(state.clone());
+    legacy.validate_references().unwrap();
+    let revision = c.live_revision();
+    let mut store = InMemoryStore::new();
+    store
+        .save(
+            "legacy-v26",
+            revision,
+            &serde_json::to_vec(&SnapshotEnvelope {
+                schema_version: 26,
+                project_id: legacy.project_id,
+                revision,
+                project: legacy.clone(),
+            })
+            .unwrap(),
+        )
+        .unwrap();
+    c.load(&store).unwrap();
+    assert_eq!(c.live(), &legacy);
+    c.apply(Command {
+        expected_revision: revision,
+        op: RecordFreeze(binding.clone()),
+    })
+    .unwrap();
+    c.save(&mut store).unwrap();
+    let before = c.live().clone();
+    assert!(c.undo().unwrap());
+    assert_eq!(c.live(), &legacy);
+    assert!(c.redo().unwrap());
+    assert_eq!(c.live(), &before);
+    c.load(&store).unwrap();
+    assert_eq!(c.live(), &before);
+    assert_eq!(c.live().frozen_tracks[&track], binding);
+    assert_eq!(
+        c.retained_preset_state_digests(),
+        [state.digest()].into_iter().collect()
+    );
+    assert_eq!(
+        state.read_verified(&blobs).unwrap(),
+        b"immutable opaque preset"
+    );
+}

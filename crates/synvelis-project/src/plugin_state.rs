@@ -1671,17 +1671,26 @@ pub struct DirectoryPluginStateStore {
 }
 
 impl DirectoryPluginStateStore {
+    /// Bind a store's owned location without creating or checking it.
+    /// Bundle owners use this for lazy existing-object reads; producers
+    /// still call `create` before publishing.
+    pub(crate) fn bind_root(root: impl AsRef<Path>) -> Self {
+        Self {
+            root: root.as_ref().to_path_buf(),
+        }
+    }
+
     /// Creates `<root>/manifests` and `<root>/blobs`.
     ///
     /// # Errors
     /// [`PluginStateStoreError::Failed`] on filesystem errors.
     pub fn create(root: impl AsRef<Path>) -> Result<Self, PluginStateStoreError> {
-        let root = root.as_ref().to_path_buf();
+        let store = Self::bind_root(root);
         for dir in ["manifests", "blobs"] {
-            fs::create_dir_all(root.join(dir))
+            fs::create_dir_all(store.root.join(dir))
                 .map_err(|e| PluginStateStoreError::Failed(format!("create {dir}: {e}")))?;
         }
-        Ok(Self { root })
+        Ok(store)
     }
 
     fn manifests_dir(&self) -> PathBuf {
