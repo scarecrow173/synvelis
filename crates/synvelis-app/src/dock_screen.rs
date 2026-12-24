@@ -1,5 +1,5 @@
 //! Finite product Dock composition for the main and Secondary views.
-//! The real WorkspaceManager owns every Dock tree. This module holds
+//! The real `WorkspaceManager` owns every Dock tree. This module holds
 //! only the projection's command routing metadata and temporary specs.
 
 use crate::SynvelisApp;
@@ -39,8 +39,18 @@ enum Allowed {
     Gesture,
     Action {
         action: String,
-        exact: Option<Option<Value>>,
+        parameters: Parameters,
     },
+}
+
+#[derive(Debug, Clone, PartialEq)]
+enum Parameters {
+    // Tabs, table selection and text input validate their typed payload
+    // at the authoritative product action boundary.
+    Dynamic,
+    // Buttons must carry precisely the rendered parameters, including
+    // the absence of parameters.
+    Exact(Option<Value>),
 }
 
 type Routes = BTreeMap<String, ScopedControl>;
@@ -85,14 +95,14 @@ impl BodyScope {
         key: &mut ComponentKey,
         target: &str,
         action: &str,
-        exact: Option<Option<Value>>,
+        parameters: Parameters,
     ) {
         let scoped = self.binding(
             &key.0,
             target,
             Allowed::Action {
                 action: action.into(),
-                exact,
+                parameters,
             },
         );
         key.0 = scoped;
@@ -114,7 +124,12 @@ impl BodyScope {
             }
             ComponentSpec::Tabs(t) => {
                 if let Some(selection) = &t.selection {
-                    self.action(&mut t.key, &selection.target, TAB_SELECT_ACTION, None);
+                    self.action(
+                        &mut t.key,
+                        &selection.target,
+                        TAB_SELECT_ACTION,
+                        Parameters::Dynamic,
+                    );
                 } else {
                     self.passive(&mut t.key);
                 }
@@ -136,12 +151,24 @@ impl BodyScope {
                 self.passive(&mut c.key);
             }
             ComponentSpec::Button(b) => {
-                self.action(&mut b.key, &b.target, &b.action, Some(b.params.clone()))
+                self.action(
+                    &mut b.key,
+                    &b.target,
+                    &b.action,
+                    Parameters::Exact(b.params.clone()),
+                );
             }
-            ComponentSpec::Input(i) => self.action(&mut i.key, &i.target, &i.action, None),
+            ComponentSpec::Input(i) => {
+                self.action(&mut i.key, &i.target, &i.action, Parameters::Dynamic);
+            }
             ComponentSpec::Table(t) => {
                 if let Some(selection) = &t.selection {
-                    self.action(&mut t.key, &selection.target, TABLE_SELECT_ACTION, None);
+                    self.action(
+                        &mut t.key,
+                        &selection.target,
+                        TABLE_SELECT_ACTION,
+                        Parameters::Dynamic,
+                    );
                 } else {
                     self.passive(&mut t.key);
                 }
@@ -358,6 +385,29 @@ fn restore_selection(
     Ok(json!({"restored":true}))
 }
 
+fn verify_authority(
+    app: &SynvelisApp,
+    window: WindowId,
+    published: Option<&PresentedDock>,
+    revision: u64,
+    view: ViewInstanceId,
+) -> Result<Value, ErrorBody> {
+    let valid = published.is_some_and(|p| {
+        p.revision == revision
+            && p.active == view
+            && app.workspace.dock().tree(window) == Some(&p.layout)
+            && app.workspace.dock().owner_of(view) == Some(window)
+    });
+    if valid {
+        Ok(json!({"verified":true}))
+    } else {
+        Err(ErrorBody::new(
+            codes::INVALID_PARAMS,
+            "stale Dock command authority",
+        ))
+    }
+}
+
 pub(crate) const OP: &str = "syn.window.native_dock_projection";
 
 pub(crate) enum Request {
@@ -536,17 +586,7 @@ impl Port {
             return restore_selection(app, window, *previous, failed);
         }
         if let Request::Verify { revision, view, .. } = &request {
-            let valid = published.as_ref().is_some_and(|p| {
-                p.revision == *revision
-                    && p.active == *view
-                    && app.workspace.dock().tree(window) == Some(&p.layout)
-                    && app.workspace.dock().owner_of(*view) == Some(window)
-            });
-            return if valid {
-                Ok(json!({"verified":true}))
-            } else {
-                Err(invalid("stale Dock command authority"))
-            };
+            return verify_authority(app, window, published.as_deref(), *revision, *view);
         }
         if let Request::Select { intent, .. } = request {
             let previous = published
@@ -727,7 +767,7 @@ impl Port {
         let expect_receipt = params["expect_receipt"]
             .as_bool()
             .ok_or("missing receipt policy")?;
-        if !params.as_object().is_some_and(|p| p.len() == 3) {
+        if params.as_object().is_none_or(|p| p.len() != 3) {
             return Err("malformed command envelope".into());
         }
         let body = params["intent"].as_object_mut().ok_or("missing intent")?;
@@ -744,10 +784,10 @@ impl Port {
             .to_owned();
         let prefix = format!("{origin}:a{}:m1:{binding}:", mount.pin.attach_epoch);
         if body.get("origin_view").and_then(Value::as_str) != Some(origin.as_str())
-            || !command_id
+            || command_id
                 .strip_prefix(&prefix)
                 .and_then(|n| n.parse::<u64>().ok())
-                .is_some_and(|n| n > 0)
+                .is_none_or(|n| n == 0)
         {
             return Err("foreign or stale mounted Dock origin".into());
         }
@@ -767,12 +807,16 @@ impl Port {
         let kind = body.get("kind").and_then(Value::as_str);
         let allowed = match &mapped.allowed {
             Allowed::Gesture => matches!(kind, Some("begin" | "preview" | "commit" | "cancel")),
-            Allowed::Action { action, exact } => {
+            Allowed::Action { action, parameters } => {
+                let matches_parameters = match parameters {
+                    Parameters::Dynamic => true,
+                    Parameters::Exact(expected) => {
+                        body.get("params").filter(|p| !p.is_null()) == expected.as_ref()
+                    }
+                };
                 kind == Some("action")
                     && body.get("action").and_then(Value::as_str) == Some(action.as_str())
-                    && exact.as_ref().is_none_or(|expected| {
-                        body.get("params").filter(|p| !p.is_null()) == expected.as_ref()
-                    })
+                    && matches_parameters
             }
         };
         if !allowed {
