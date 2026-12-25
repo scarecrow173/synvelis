@@ -15,6 +15,7 @@
 //! generation changed — or after the index was rebuilt — fails with
 //! `CursorInvalid`, exactly like provider cursors.
 
+use std::io::Read;
 use std::sync::Arc;
 use std::time::SystemTime;
 
@@ -816,18 +817,31 @@ impl LibraryCache {
         Ok(self.core.commit_entry(meta, SystemTime::now()))
     }
 
-    /// Reads and parses an entry's `index.json`. Corrupt or missing
-    /// payloads retire the entry and return `None` — a damaged
-    /// cache degrades to a rebuild, never a user-facing failure.
+    /// Reads only an actual index payload matching its existing
+    /// instance fingerprint. A half-published next index must not be
+    /// served under the previous metadata or cursor token.
     fn load_index(&self, meta: &EntryMeta) -> Option<CatalogIndexRecord> {
         let path = self.core.payload_path(meta);
-        let result = std::fs::read(&path)
-            .ok()
-            .and_then(|bytes| serde_json::from_slice::<CatalogIndexRecord>(&bytes).ok());
+        let limit = self.core.policy.max_index_payload_bytes;
+        let result = std::fs::File::open(&path).ok().and_then(|file| {
+            let mut bytes = Vec::new();
+            file.take(limit.saturating_add(1))
+                .read_to_end(&mut bytes)
+                .ok()?;
+            if bytes.len() as u64 > limit
+                || index_fp_of(meta) != Some(short_fingerprint(&bytes).as_str())
+            {
+                return None;
+            }
+            serde_json::from_slice::<CatalogIndexRecord>(&bytes).ok()
+        });
         match result {
             Some(record) if record.format_version == INDEX_FORMAT => Some(record),
             _ => {
-                self.core.remove_entry(&meta.rel_dir);
+                // A reader may have observed the next valid payload
+                // before its publishing flight commits the sidecar.
+                // Reject this observation without deleting that flight.
+                self.core.remove_unavailable_catalog_if_idle(meta);
                 None
             }
         }
