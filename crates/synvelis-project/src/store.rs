@@ -337,6 +337,16 @@ fn check_sidecar_name(name: &str) -> Result<(), Error> {
     Ok(())
 }
 
+fn check_sidecar_write_name(name: &str) -> Result<(), Error> {
+    check_sidecar_name(name)?;
+    if name == recording_reservations::RECORDING_RETIREMENTS_SIDECAR {
+        return Err(Error::Store(
+            "recording reservation retirement requires its dedicated authority".into(),
+        ));
+    }
+    Ok(())
+}
+
 /// Deterministic snapshot file name for a revision.
 #[must_use]
 pub fn snapshot_name(revision: ProjectRevision) -> String {
@@ -973,7 +983,7 @@ impl DirectoryBundleStore {
         name: &str,
         bytes: &[u8],
     ) -> Result<StagedFrozenSidecar, Error> {
-        check_sidecar_name(name)?;
+        check_sidecar_write_name(name)?;
         let path = self.root.join(name);
         Self::seal_staged(&path, bytes)
             .map(StagedFrozenSidecar)
@@ -989,7 +999,7 @@ impl DirectoryBundleStore {
         name: &str,
         sidecar: StagedFrozenSidecar,
     ) -> Result<(), Error> {
-        check_sidecar_name(name)?;
+        check_sidecar_write_name(name)?;
         let path = self.root.join(name);
         if sidecar.0.destination() != path {
             return Err(Error::WrongOwner("staged frozen sidecar".to_owned()));
@@ -1031,6 +1041,7 @@ impl DirectoryBundleStore {
             .map_err(FrozenSaveCasError::BeforeHead)?
             .ok_or(FrozenSaveCasError::Busy)?;
         let head = self.commit_locked_snapshot(&lock, expected.as_deref(), || {
+            self.require_snapshot_retirement_compatibility(snapshot.bytes())?;
             Self::publish_snapshot_using(
                 &target,
                 &name,
@@ -1174,6 +1185,40 @@ enum PublishStepError {
     Publish(PublishFailure),
 }
 
+impl DirectoryBundleStore {
+    // Called inside the same HEAD lock as cooperating CAS/frozen saves.
+    // A stale owner must not publish an otherwise valid snapshot that
+    // reintroduces a reservation retired since its initial observation.
+    fn require_snapshot_retirement_compatibility(&self, bytes: &[u8]) -> Result<(), Error> {
+        let Some(metadata) = self.read_sidecar_bounded(
+            recording_reservations::RECORDING_RETIREMENTS_SIDECAR,
+            recording_reservations::MAX_LEDGER_BYTES,
+        )?
+        else {
+            return Ok(());
+        };
+        let envelope: SnapshotEnvelope = serde_json::from_slice(bytes)?;
+        if envelope.schema_version != SCHEMA_VERSION
+            || envelope.project_id != envelope.project.project_id
+        {
+            return Err(Error::Store(
+                "retirement ledger requires matching current snapshot identity".into(),
+            ));
+        }
+        let ledger = recording_reservations::RecordingRetirementLedger::from_bytes(
+            &metadata,
+            envelope.project_id,
+        )?;
+        ledger.validate_project(&envelope.project)?;
+        if envelope.project.id_watermark < ledger.allocator_floor() {
+            return Err(Error::Store(
+                "snapshot allocator precedes retired reservation floor".into(),
+            ));
+        }
+        Ok(())
+    }
+}
+
 impl ProjectStore for DirectoryBundleStore {
     fn save(
         &mut self,
@@ -1185,6 +1230,7 @@ impl ProjectStore for DirectoryBundleStore {
         // path. Callers that need lost-update protection use
         // `save_cas`; this method deliberately takes no lock and
         // keeps its historical semantics.
+        self.require_snapshot_retirement_compatibility(bytes)?;
         let name = self.publish_snapshot(revision, bytes)?;
         self.publish_head(&name)?;
         Ok(name)
@@ -1205,6 +1251,7 @@ impl ProjectStore for DirectoryBundleStore {
         // HEAD and reports Conflict instead of repointing blindly.
         let lock = self.acquire_head_lock()?;
         self.commit_locked_snapshot(&lock, expected_head, || {
+            self.require_snapshot_retirement_compatibility(bytes)?;
             self.publish_snapshot(revision, bytes)
         })
         .map_err(|error| match error {
@@ -1236,7 +1283,7 @@ impl ProjectStore for DirectoryBundleStore {
     }
 
     fn save_sidecar(&mut self, name: &str, bytes: &[u8]) -> Result<(), Error> {
-        check_sidecar_name(name)?;
+        check_sidecar_write_name(name)?;
         let path = self.root.join(name);
         // Sidecars are the mutable document surface — `Replace`
         // publish, never the snapshots' `CreateNew` collision rules.

@@ -328,3 +328,66 @@ fn ledger_rejects_foreign_identity_duplicates_and_unissuable_ids() {
         .is_err()
     );
 }
+
+#[test]
+fn stale_cas_and_deferred_snapshot_cannot_publish_retired_identity_under_same_head() {
+    let (root, mut store, mut owner) = fixture("head-race");
+    let head = store.head().unwrap().unwrap();
+    let mut stale = controller();
+    stale.load(&store).unwrap();
+    // A second owner independently prepares a candidate using the
+    // raw identity that the first owner has reserved, while Saved
+    // still names the same immutable predecessor.
+    let id = owner.draw_raw_id();
+    add_track(&mut stale);
+    assert!(stale.live().tracks.keys().any(|track| track.raw() == id));
+    let frozen = stale
+        .freeze_save(stale.live_revision())
+        .unwrap()
+        .prepare()
+        .unwrap();
+    let revision = owner.live_revision();
+    let entry = entry(vec![id]);
+    store
+        .persist_recording_retirement(&mut owner, &root, revision, &entry)
+        .unwrap();
+    assert_eq!(store.head().unwrap().as_deref(), Some(head.as_str()));
+    let metadata_path = root.join(RECORDING_RETIREMENTS_SIDECAR);
+    let metadata = fs::read(&metadata_path).unwrap();
+    // Direct cooperating storage paths must validate under the lock,
+    // not depend on the caller's pre-lock sidecar observation.
+    assert!(
+        store
+            .save_cas(
+                &owner.live().project_id.to_tagged(),
+                Some(&head),
+                frozen.revision(),
+                frozen.bytes()
+            )
+            .is_err()
+    );
+    let staged = store.stage_frozen_save(frozen).unwrap();
+    assert!(
+        store
+            .commit_frozen_save(staged, Some(head.clone()), |_, _| ())
+            .is_err()
+    );
+    assert_eq!(store.head().unwrap().as_deref(), Some(head.as_str()));
+    assert!(
+        store
+            .save_sidecar(RECORDING_RETIREMENTS_SIDECAR, b"{}")
+            .is_err()
+    );
+    assert!(
+        store
+            .stage_frozen_sidecar(RECORDING_RETIREMENTS_SIDECAR, b"{}")
+            .is_err()
+    );
+    assert_eq!(fs::read(&metadata_path).unwrap(), metadata);
+    // A new, correctly loaded owner can still edit and save normally.
+    let mut fresh = controller();
+    fresh.load(&store).unwrap();
+    add_track(&mut fresh);
+    assert!(fresh.live().tracks.keys().all(|track| track.raw() != id));
+    fresh.save(&mut store).unwrap();
+}

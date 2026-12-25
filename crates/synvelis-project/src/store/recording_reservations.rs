@@ -26,7 +26,7 @@ use crate::{
 pub const RECORDING_RETIREMENTS_SIDECAR: &str = "recording-reservation-retirements.json";
 
 const LEDGER_VERSION: u32 = 1;
-const MAX_LEDGER_BYTES: usize = 8 * 1024 * 1024;
+pub(super) const MAX_LEDGER_BYTES: usize = 8 * 1024 * 1024;
 const MAX_ENTRIES: usize = 1024;
 const MAX_IDS: usize = 65_536;
 const MAX_SNAPSHOTS: usize = 4096;
