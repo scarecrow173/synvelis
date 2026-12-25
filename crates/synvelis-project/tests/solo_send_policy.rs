@@ -1,4 +1,4 @@
-//! #1516: persisted policy and ConnectionId routing contracts. Software
+//! #1516: persisted policy and `ConnectionId` routing contracts. Software
 //! PCM is exercised independently in the player/render suites.
 use synvelis_project::routing::SoloRoutingPolicy;
 use synvelis_project::{
