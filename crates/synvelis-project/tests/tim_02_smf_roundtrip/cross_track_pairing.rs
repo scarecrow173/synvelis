@@ -131,3 +131,88 @@ fn fifo_compatible_overlap_and_independent_channels_keep_projection() {
         }
     }
 }
+
+#[test]
+fn rounding_can_make_nested_source_track_pairing_representable() {
+    // The releases occur at different native ticks, but coincide on
+    // the lower output grid. Compare projection at the requested
+    // resolution, not an overly conservative source-overlap rule.
+    let bytes = smf_file(
+        1,
+        480,
+        &[
+            mtrk(&[
+                ev(0, &note_on(0, 60, 40)),
+                ev(6, &note_off(0, 60, 55)),
+                ev(0, &eot()),
+            ]),
+            mtrk(&[
+                ev(1, &note_on(0, 60, 90)),
+                ev(4, &note_off(0, 60, 65)),
+                ev(0, &eot()),
+            ]),
+        ],
+    );
+    let mut controller = controller();
+    let (_, source) = import_doc(&mut controller, &bytes);
+    assert_eq!(
+        note_tuples(&controller.live().midi_sources[&source]),
+        [(60, 40, 0, 6), (60, 90, 1, 4)]
+    );
+    let before = controller.live().clone();
+    let revision = controller.live_revision();
+    let full = export_smf(
+        controller.live(),
+        &source,
+        &SmfExportOptions {
+            format: SmfFormat::Format0,
+            division: 480,
+        },
+    );
+    assert!(matches!(full, Err(SmfError::Unsupported { .. })));
+
+    let rounded = export(controller.live(), &source, SmfFormat::Format0, 240);
+    assert_eq!(rounded.report.event_count, 6);
+    assert_eq!(rounded.report.exact_count, 3);
+    assert_eq!(rounded.report.rounded_count, 3);
+    assert_eq!(rounded.report.max_error, SmfRational::new(1, 2));
+    let (reloaded, reparsed, source2) = reimport(&rounded.bytes);
+    assert_eq!(
+        note_tuples(&reloaded.live().midi_sources[&source2]),
+        [(60, 40, 0, 3), (60, 90, 1, 2)]
+    );
+    let rows = reparsed.tracks[0]
+        .events
+        .iter()
+        .filter_map(|event| match event.kind {
+            SmfEventKind::NoteOn {
+                channel,
+                key,
+                velocity,
+            } => Some((event.tick.value(), 0x90, channel, key, velocity)),
+            SmfEventKind::NoteOff {
+                channel,
+                key,
+                velocity,
+            } => Some((event.tick.value(), 0x80, channel, key, velocity)),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    // Same output tick 3: preserve the original release chronology,
+    // rather than swapping raw off velocities to manufacture pairing.
+    assert_eq!(
+        rows,
+        [
+            (0, 0x90, 0, 60, 40),
+            (1, 0x90, 0, 60, 90),
+            (3, 0x80, 0, 60, 65),
+            (3, 0x80, 0, 60, 55)
+        ]
+    );
+    assert_eq!(controller.live(), &before);
+    assert_eq!(controller.live_revision(), revision);
+    assert_eq!(
+        export(controller.live(), &source, SmfFormat::Format1, 480).bytes,
+        bytes
+    );
+}
