@@ -1,0 +1,60 @@
+name: dot-qa-syn1585-current-control
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize]
+permissions:
+  contents: read
+concurrency:
+  group: syn1585-current-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  qualify:
+    if: ${{ github.event.pull_request.draft && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'dot-qa/syn1585-current-control' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      MISE_ENV: ci
+      CARGO_INCREMENTAL: "0"
+      CARGO_BUILD_JOBS: "2"
+      PRODUCT_SHA: 4c2dd9e46aa9242a0aa654827d0f9aa361b0f26a
+    steps:
+      - name: Checkout exact independent candidate
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ env.PRODUCT_SHA }}
+          persist-credentials: false
+      - shell: bash
+        run: test "$(git rev-parse HEAD)" = "$PRODUCT_SHA"
+      - name: Setup pinned tools
+        uses: scarecrow173/actions/actions/setup-ci-toolchain@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          tools: rust sccache node
+          cache_save: "false"
+          mise_version: '2026.12.13'
+      - uses: scarecrow173/actions/actions/ruviform-dep-access@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          verify_lockfile: 'true'
+      - uses: scarecrow173/actions/actions/compiler-cache@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          namespace: synvelis-v1-Linux
+          mode: read-only
+      - name: Linux prerequisites
+        run: |
+          sudo apt-get -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- update
+          sudo apt-get -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- install --yes --no-install-recommends libasound2-dev
+      - name: Strict non-GUI player validation
+        run: |
+          cargo fmt --all -- --check
+          cargo clippy --locked --profile ci -p synvelis-player --all-targets -- -D warnings
+      - name: Actual node and current-only manual staging
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --locked --profile ci -p synvelis-player --test pc_c4_07_transport_observe -- --nocapture
+          cargo test --locked --profile ci -p synvelis-player --test sf03_l6 --test ctl_02 --test tim03_routing_clock_restart -- --nocapture
+      - name: Existing atomic scheduled batch rejection and rollback
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --locked --profile ci -p synvelis-app --test tim03_l1_scheduled_negative -- --nocapture
