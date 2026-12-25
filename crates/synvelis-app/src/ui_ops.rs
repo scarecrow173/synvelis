@@ -7011,9 +7011,25 @@ impl SynvelisApp {
                 // `import_verified` rather than `ProjectSession::apply`,
                 // so the post-commit notifications are replayed when
                 // the revision moved (an idempotent replay does not).
+                let ledger = views.jobs();
+                // Decoded placements are still rejectable until the
+                // live CAS, even after the worker reaches commit-pending.
+                // Process an explicit cancel before that reconcile.
+                if let synvelis_workspace::LibraryAction::ImportCancel { import_id, job_key } = &action {
+                    let key = match (import_id, job_key) {
+                        (Some(raw), _) => synvelis_workspace::LibraryViewModel::parse_import_id(raw)
+                            .ok().map(LibraryJobLedger::import_key),
+                        (None, Some(key)) => Some(key.clone()),
+                        (None, None) => None,
+                    };
+                    if let Some(key) = key
+                        && let Ok(mut l) = ledger.lock()
+                    {
+                        l.cancel_audio_before_reconcile(&key);
+                    }
+                }
                 let revision_before = session.revision();
                 let reconciled = views.reconcile_jobs(session.controller_mut(), ports.as_ref());
-                let ledger = views.jobs();
                 let principal = views
                     .backend()
                     .map(|b| b.principal.clone())
@@ -7239,6 +7255,9 @@ impl SynvelisApp {
                                     LibraryJobBegin::InFlight => break 'admit in_flight(),
                                 }
                             };
+                            if intent.target.is_some() {
+                                ledger.set_audio_baseline(&key, session.controller().baseline_identity());
+                            }
                             (token, ledger.alloc_band(session.controller().peek_raw_id()))
                         };
                         // Keep the scratch job's existing disjoint reservation; never

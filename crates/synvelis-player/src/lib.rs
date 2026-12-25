@@ -139,6 +139,7 @@ pub use trace::{
     TraceMetrics,
 };
 pub use verified_import::{
-    PinnedVerifiedImportRequest, VERIFIED_IMPORT_PROVIDER, VerifiedImportOutcome,
-    VerifiedImportRequest, import_verified_local, import_verified_pinned,
+    PinnedVerifiedImportRequest, PreparedAudioClipImport, VERIFIED_IMPORT_PROVIDER,
+    VerifiedImportOutcome, VerifiedImportRequest, import_verified_local, import_verified_pinned,
+    prepare_audio_clip_import,
 };

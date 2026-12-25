@@ -84,9 +84,10 @@ pub use import::{
     BlobPublishReceipt, BlobPublisher, BlobRetainReason, BlobWriteLease, CanonicalPublication,
     CommitReceipt, CommitVerifiedImport, DirectorySync, ImportError, ImportIntent, ImportJobInfo,
     ImportManifest, ImportOutcome, ImportRecovery, ImportRecoveryError, ImportStage, ImportStore,
-    ImportTarget, OrphanGcReport, PublishDurability, StagedBlobPublisher, StagingRetainReason,
-    commit_smpte_smf_with_canonical_publication, gc_orphans, gc_orphans_scoped, import_verified,
-    inspect_imports, read_import_recovery, rebase_import,
+    ImportTarget, OrphanGcReport, PreparedImportBytes, PublishDurability, StagedBlobPublisher,
+    StagingRetainReason, commit_smpte_smf_with_canonical_publication, gc_orphans,
+    gc_orphans_scoped, import_verified, inspect_imports, prepare_audio_import_bytes,
+    read_import_recovery, rebase_import,
 };
 pub use local::LocalFolderProvider;
 pub use notify::{
