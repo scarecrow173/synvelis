@@ -229,7 +229,7 @@ fn controller_map_and_inspector_use_same_authored_rows_and_directional_current_o
 #[test]
 fn controller_map_real_app_projection_mounts_in_gpui_simulated_window() {
     use ruviform_ui::view::{AttachEpochAllocator, ComponentKey, ViewHost};
-    use ruviform_ui::{WindowDriver, WindowSpec};
+    use ruviform_ui::{WindowSpec, ipc::Event};
     use ruviform_ui_gpui::{GpuiGuiTest, ViewMount};
     use ruviform_ui_test::{SemanticGuiTest, TargetQuery};
 
@@ -261,6 +261,24 @@ fn controller_map_real_app_projection_mounts_in_gpui_simulated_window() {
         .resolve_target(&TargetQuery::new(window, view).component(tabs_key.clone()))
         .unwrap();
     gui.select_tab(&tabs, &tabs_key, index).unwrap();
+    gui.settle().unwrap();
+    let intents = gui.drain_intents();
+    let [selection] = intents.as_slice() else {
+        panic!("one simulated tab-selection intent expected");
+    };
+    // This adapter fixture mounts the actual App-issued projection, but
+    // has no NativeShell. Acknowledge only the simulated tab selection,
+    // as the existing GPUI scenario lane does; no controller edit receipt.
+    gui.post_event(
+        &tabs,
+        &Event::Result {
+            id: selection.command_id.clone(),
+            ok: true,
+            data: Some(json!({"status": "applied"})),
+            error: None,
+        },
+    )
+    .unwrap();
     gui.settle().unwrap();
     assert_eq!(gui.observe(&tabs, &tabs_key).unwrap().selected, Some(index));
     let row_key = ComponentKey("controller.map.mappings".into());
