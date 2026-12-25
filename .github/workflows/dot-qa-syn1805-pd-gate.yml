@@ -56,6 +56,10 @@ jobs:
           foreach ($variable in $artifactVariables) {
             if (Test-Path "Env:$variable") { throw "Unexpected manual override: $variable" }
           }
+          # This QA checked out the immutable product commit, not the synthetic PR merge ref.
+          # Allow the existing case recorder to read Git HEAD directly, just as the gate does.
+          if ((git rev-parse HEAD) -ne '1b8305dae9fe94f90f096f0e7551f4e0d7e86c80') { throw "Unexpected checked-out product revision" }
+          Remove-Item Env:GITHUB_SHA -ErrorAction SilentlyContinue
           mise run test-pd-native-dock-gate
           $gateStatus = $LASTEXITCODE
           Get-ChildItem 'target/pd-native-dock-gate/work/logs' -Filter '*.log' -ErrorAction SilentlyContinue | ForEach-Object {
