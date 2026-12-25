@@ -1352,6 +1352,25 @@ enum ManifestPurpose {
     ImplicitCommit,
 }
 
+// No manifest is available to reuse. A nonempty, unapplied commit must
+// be eligible before it can reserve IDs. Preserve explicit preparation,
+// existing reservation/retry semantics, empty recovery reports, and
+// already-applied registry conflict handling.
+fn check_new_reservation_lifecycle(
+    project: &Project,
+    session_id: RecordingSessionId,
+    purpose: ManifestPurpose,
+    payload: &CommitPayload,
+) -> Result<(), Error> {
+    if matches!(purpose, ManifestPurpose::ImplicitCommit)
+        && !payload.streams.is_empty()
+        && !project.recording.applied_commits.contains_key(&session_id)
+    {
+        validate_commit_lifecycle(project, session_id)?;
+    }
+    Ok(())
+}
+
 // Explicit preparation remains a reservation. A commit, in contrast, must
 // validate the proposed media and session lifecycle before consuming IDs or
 // publishing a new reservation.
@@ -1440,20 +1459,7 @@ fn prepare_manifest_checked(
     // build_payload は project を読むだけで draw は generator のみを
     // 進めるため、二重借りを避けるこの順序で安全。
     check_media(&probe)?;
-    // No manifest is available to reuse. A nonempty, unapplied commit
-    // must be eligible before it can reserve IDs. Preserve the explicit
-    // prepare contract, existing reservation/retry semantics, empty
-    // recovery reports, and already-applied registry conflict handling.
-    if matches!(purpose, ManifestPurpose::ImplicitCommit)
-        && !probe.streams.is_empty()
-        && !controller
-            .live()
-            .recording
-            .applied_commits
-            .contains_key(&session_id)
-    {
-        validate_commit_lifecycle(controller.live(), session_id)?;
-    }
+    check_new_reservation_lifecycle(controller.live(), session_id, purpose, &probe)?;
     let needed = count_new_ids(&probe);
     let mut reserved: Vec<u128> = Vec::with_capacity(needed);
     for _ in 0..needed {
