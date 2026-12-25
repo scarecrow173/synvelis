@@ -17,7 +17,7 @@ jobs:
       MISE_ENV: ci
       CARGO_INCREMENTAL: "0"
       CARGO_BUILD_JOBS: "2"
-      PRODUCT_SHA: e4340c3167e88ab322bdf025c9443ab280b7fb48
+      PRODUCT_SHA: 91f05b833dff688b7ad1dc622f109bdb3464a70a
     steps:
       - name: Checkout exact independent candidate
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -66,4 +66,4 @@ jobs:
         run: |
           set -euo pipefail
           cargo test --locked --profile ci -p synvelis-app --test controller_learn -- --nocapture |& tee "$RUNNER_TEMP/controller-app.log"
-          grep -F 'test result: ok. 9 passed; 0 failed; 0 ignored' "$RUNNER_TEMP/controller-app.log"
+          grep -F 'test result: ok. 10 passed; 0 failed; 0 ignored' "$RUNNER_TEMP/controller-app.log"
