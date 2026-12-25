@@ -196,8 +196,13 @@ fn current_parameters(
     }
     match host
         .execute(HostCommand::ReenumerateParameters { handle })
-        .map_err(PresetStateConnectError::Host)?
-    {
+        .map_err(|error| match error {
+            // A successful state hook can make authoritative enumeration
+            // unavailable. Keep this stage distinct from RestoreState
+            // rejection; other host/worker failures retain their reason.
+            HostError::PluginFailed => PresetStateConnectError::ParametersUnavailable,
+            other => PresetStateConnectError::Host(other),
+        })? {
         HostReply::ParameterSnapshot {
             status: ParameterEnumerationStatus::Current(current),
         } => Ok(current),
