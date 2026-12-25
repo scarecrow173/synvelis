@@ -343,7 +343,7 @@ impl StripProcessor {
     }
 
     /// Sequential offline strip, beginning at the same absolute preroll
-    /// origin as all ClipRenderers.
+    /// origin as all `ClipRenderer`s.
     #[must_use]
     pub fn offline(
         gains: [f32; 2],
