@@ -3248,8 +3248,8 @@ impl RoutingControlDispatch {
         if node.dispatch.last_plan().is_some_and(|plan| {
             plan.events.iter().any(|event| {
                 matches!(event.payload, EventKind::ParamValue(_))
-                    && !media_time_ticks(event.position, span.ctx.position_base)
-                        .is_some_and(|ticks| ticks < head)
+                    && media_time_ticks(event.position, span.ctx.position_base)
+                        .is_none_or(|ticks| ticks >= head)
             })
         }) {
             return Err(CurrentControlError::Busy);
