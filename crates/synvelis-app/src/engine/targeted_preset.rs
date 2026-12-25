@@ -1,7 +1,14 @@
 //! Same manual owner, finite two real independent tracks. No generic
 //! rebuild or state capture of the retained non-target.
-use super::*;
-use ruviform_plugin_host::PluginHost;
+#[cfg(test)]
+use super::merge_observed_cycles;
+use super::{
+    BTreeMap, PresetPublicationError, ProbeTraceBridge, ProcessorId, Project,
+    ProjectBaselineIdentity, ProjectRevision, Rc, RefCell, RoutingActivationReceipt,
+    RoutingBuildRequestId, RoutingCompileRequest, RoutingControlDispatch, SessionEngineError,
+    SessionRoutingEngine, compile_midi_clip_evidence, resolver,
+};
+use ruviform_plugin_host::{PluginHost, QuiescedStateCapture};
 
 impl SessionRoutingEngine<ProbeTraceBridge> {
     #[expect(
@@ -19,6 +26,7 @@ impl SessionRoutingEngine<ProbeTraceBridge> {
         candidate: &Project,
         next_revision: ProjectRevision,
         host: &Rc<RefCell<PluginHost>>,
+        captured: &QuiescedStateCapture,
         precommit: impl FnOnce() -> Result<(), synvelis_project::Error>,
     ) -> Result<RoutingActivationReceipt, PresetPublicationError> {
         if !RoutingControlDispatch::supports_stopped_targeted_preset(current, processor) {
@@ -96,6 +104,7 @@ impl SessionRoutingEngine<ProbeTraceBridge> {
             processor,
             &media_root,
             host,
+            captured,
             precommit,
         );
         let receipt = match publication {
