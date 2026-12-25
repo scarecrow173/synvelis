@@ -578,11 +578,17 @@ fn canonical_special_entity_value(
     object: &SemanticObjectRef,
 ) -> Result<Option<Value>, RenderInputError> {
     Ok(match object.kind {
-        ObjectKind::Project => Some(canonical_json(&serde_json::json!({
-            "project_id": project.project_id,
-            "ppqn": project.ppqn,
-            "tempo_map": project.tempo_map,
-        }))?),
+        ObjectKind::Project => {
+            let mut value = serde_json::json!({
+                "project_id": project.project_id,
+                "ppqn": project.ppqn,
+                "tempo_map": project.tempo_map,
+            });
+            if !project.baked_automation.is_empty() {
+                value["baked_automation"] = serde_json::json!(project.baked_automation);
+            }
+            Some(canonical_json(&value)?)
+        }
         ObjectKind::RoutingModel => Some(canonical_json(&serde_json::json!({
             "master": project.routing.master,
         }))?),

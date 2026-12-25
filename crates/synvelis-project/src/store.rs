@@ -106,7 +106,8 @@ pub mod raw_asset_roots;
 /// v26 adds optional revision-owned opaque preset state references to plugin instances.
 /// v27 adds explicit verified derived pre-fader frozen track bindings (#1046).
 /// v28 adds explicit non-automatable Solo Safe / per-pre-send source-mute policy (#1516).
-pub const SCHEMA_VERSION: u32 = 28;
+/// v29 adds separately authored, non-destructive automation bake results (#1536).
+pub const SCHEMA_VERSION: u32 = 29;
 
 /// Versioned snapshot wrapper. Unknown fields are rejected on load so a
 /// newer format fails loudly instead of being silently degraded.

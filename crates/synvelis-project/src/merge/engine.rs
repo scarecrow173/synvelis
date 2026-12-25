@@ -159,6 +159,11 @@ impl Rows {
             });
             return Ok(false);
         }
+        self.check_project_singleton(input);
+        Ok(true)
+    }
+
+    fn check_project_singleton(&mut self, input: &MergeInput<'_>) {
         // VCS-02's Project adapter compares name, PPQN and tempo, not
         // Render Policy. A scoped change there must not disappear.
         if input.domains.contains(ComparisonDomain::Project) {
@@ -189,6 +194,17 @@ impl Rows {
                         }],
                     );
                 }
+                if input.base.projection.project().baked_automation
+                    != head.projection.project().baked_automation
+                {
+                    self.collect(
+                        comparison,
+                        [ComparisonIssue::PartialProjection {
+                            domain: ComparisonDomain::Project,
+                            detail: "baked-automation-merge-needs-typed-field-application".into(),
+                        }],
+                    );
+                }
                 // Never return success while dropping a cue edit.
                 if input.base.projection.project().cues != head.projection.project().cues {
                     self.collect(
@@ -212,7 +228,6 @@ impl Rows {
                 }
             }
         }
-        Ok(true)
     }
 
     fn collect(

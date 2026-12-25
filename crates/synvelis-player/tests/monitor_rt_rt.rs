@@ -212,7 +212,7 @@ fn plane(base: f32) -> Vec<Vec<f32>> {
         .collect()
 }
 
-fn fixture(click: bool) -> (GraphRuntime, Drive, MonitorRtControl) {
+fn fixture(click: bool, mix: bool) -> (GraphRuntime, Drive, MonitorRtControl) {
     let (node, mut control) = MonitorRtNode::new(MonitorRtNodeConfig {
         format: fmt(),
         max_block_frames: 256,
@@ -224,7 +224,15 @@ fn fixture(click: bool) -> (GraphRuntime, Drive, MonitorRtControl) {
     let (runtime, rt) = compile_monitor_runtime(&graph.graph, graph.monitor_node, node);
 
     let segments = [
-        MonitorRtSegment::new(0, 64, MonitorRoute::Input),
+        MonitorRtSegment::new(
+            0,
+            64,
+            if mix {
+                MonitorRoute::InputAndPlayback
+            } else {
+                MonitorRoute::Input
+            },
+        ),
         MonitorRtSegment::new(64, u32::try_from(FRAMES).unwrap(), MonitorRoute::Playback),
     ];
     if click {
@@ -275,13 +283,15 @@ fn fixture(click: bool) -> (GraphRuntime, Drive, MonitorRtControl) {
 
 #[test]
 fn rt_monitor_node_process_hot_path_alloc_free() {
-    let plain = measured(false);
-    let clicked = measured(true);
+    let plain = measured(false, false);
+    let clicked = measured(true, false);
+    let mixed = measured(false, true);
     assert_ne!(plain.to_bits(), clicked.to_bits());
+    assert_ne!(plain.to_bits(), mixed.to_bits());
 }
 
-fn measured(click: bool) -> f32 {
-    let (_runtime, mut drive, control) = fixture(click);
+fn measured(click: bool, mix: bool) -> f32 {
+    let (_runtime, mut drive, control) = fixture(click, mix);
 
     // First-touch activation, schedule ordering, slot configuration and
     // immutable-borrow paths are warm before measurement.

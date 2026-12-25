@@ -183,7 +183,7 @@ fn schema27_preserves_empty_legacy_bytes_and_refuses_a_legacy_binding() {
         .unwrap();
     current.load(&store).unwrap();
     assert_eq!(serde_json::to_vec(current.live()).unwrap(), raw);
-    assert_eq!(SCHEMA_VERSION, 28);
+    assert_eq!(SCHEMA_VERSION, 29);
     let revision = current.live_revision();
     let mut bad = InMemoryStore::new();
     bad.save(
