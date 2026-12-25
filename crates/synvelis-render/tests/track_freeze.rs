@@ -729,3 +729,42 @@ fn reopened_freeze_wav_matches_verified_pcm_even_without_original() {
         Err(ResolveError::Cancelled)
     ));
 }
+
+fn staged_solo_safe_snapshot(
+    fixture: &Fixture,
+    label: &str,
+) -> synvelis_render::track_freeze::FreezeWavSnapshot {
+    let cancel = CancellationToken::new();
+    let intent = fixture.prepare(&cancel).unwrap();
+    let mut staged = intent
+        .stage_wav(&fixture.temp.0.join(label), &cancel)
+        .unwrap();
+    staged
+        .detach_for(&fixture.control, u64::MAX, &cancel)
+        .unwrap()
+}
+
+#[test]
+fn solo_safe_does_not_change_frozen_pre_fader_identity() {
+    let mut fixture = Fixture::new();
+    let baseline = staged_solo_safe_snapshot(&fixture, "safe-off.wav");
+    let strip_id = fixture.strip;
+    apply(
+        &mut fixture.control,
+        ProjectOp::SetStripSoloSafe {
+            strip_id,
+            solo_safe: true,
+        },
+    );
+    let safe = staged_solo_safe_snapshot(&fixture, "safe-on.wav");
+    let off = baseline.frozen_binding(SourceId::new(99_999));
+    let on = safe.frozen_binding(SourceId::new(99_999));
+    assert_eq!(off.recipe, on.recipe);
+    assert_eq!(off.output, on.output);
+    assert_eq!(baseline.as_bytes(), safe.as_bytes());
+    assert_eq!(
+        off.authoring.to_string(),
+        on.authoring.to_string(),
+        "legacy safe-off / safe-on authored digest"
+    );
+}
