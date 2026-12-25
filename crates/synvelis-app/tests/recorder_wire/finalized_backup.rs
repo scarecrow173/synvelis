@@ -244,6 +244,31 @@ fn assert_actual_master(f: &Fixture, media: &Path) {
     }
 }
 
+/// A cooperative writer guard is not authored data and is never
+/// transferred to the independent backup owner. Every other file must
+/// match its original bytes exactly.
+fn assert_authored_copy(mut expected: BTreeMap<PathBuf, Vec<u8>>, target: &Path, receipt: &Value) {
+    let guard = Path::new("media/.synvelis-import-write.guard");
+    assert_eq!(expected.remove(guard), Some(Vec::new()));
+    let copied = files(target);
+    assert!(!copied.contains_key(guard));
+    assert!(
+        receipt["files"]
+            .get("media/.synvelis-import-write.guard")
+            .is_none()
+    );
+    assert_eq!(
+        copied.keys().collect::<Vec<_>>(),
+        expected.keys().collect::<Vec<_>>()
+    );
+    for (name, bytes) in expected {
+        assert!(
+            copied.get(&name) == Some(&bytes),
+            "different copied bytes at {name:?}"
+        );
+    }
+}
+
 #[test]
 fn finalized_recording_directory_backup_reopens_actual_canonical_pcm_without_original_stage() {
     for channels in [1_u32, 2] {
@@ -277,34 +302,7 @@ fn finalized_recording_directory_backup_reopens_actual_canonical_pcm_without_ori
         assert_eq!(with_live(&f, Clone::clone), current);
         assert_eq!(files(&source), source_before);
         assert_eq!(files(&stage), stage_before);
-        // The permanent writer coordination guard is deliberately not
-        // authored bundle content. Preserve its original bytes, but never
-        // transfer it to the independent backup owner.
-        let guard = Path::new("media/.synvelis-import-write.guard");
-        let mut expected = source_before.clone();
-        assert!(
-            expected
-                .remove(guard)
-                .expect("source writer guard must exist")
-                .is_empty()
-        );
-        let copied = files(&target);
-        assert!(!copied.contains_key(guard));
-        assert!(
-            receipt["files"]
-                .get("media/.synvelis-import-write.guard")
-                .is_none()
-        );
-        assert_eq!(
-            copied.keys().collect::<Vec<_>>(),
-            expected.keys().collect::<Vec<_>>()
-        );
-        for (name, bytes) in expected {
-            assert!(
-                copied.get(&name) == Some(&bytes),
-                "different copied bytes at {name:?}"
-            );
-        }
+        assert_authored_copy(source_before, &target, &receipt);
         drop(f);
 
         // Own disposable fixture directories only, never delete user data.
