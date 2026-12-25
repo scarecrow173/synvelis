@@ -24,11 +24,11 @@ jobs:
       - name: Checkout exact product
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: c755e50b3c1b941ffc15105d1c1fe6df5d3f9cfe
+          ref: 052c7fb92ee7aaf4d538fa40447fa300dad2741b
           persist-credentials: false
       - name: Verify product SHA
         shell: bash
-        run: test "$(git rev-parse HEAD)" = c755e50b3c1b941ffc15105d1c1fe6df5d3f9cfe
+        run: test "$(git rev-parse HEAD)" = 052c7fb92ee7aaf4d538fa40447fa300dad2741b
       - name: Setup pinned tools
         uses: scarecrow173/actions/actions/setup-ci-toolchain@d6d1f54d19dac43678409b2626738dc922953ee1
         with:
@@ -83,7 +83,7 @@ jobs:
       - name: Strict finite Player lint
         shell: bash
         run: |
-          cargo fmt --all --check
+          if [ "${RUNNER_OS}" = Windows ]; then cargo fmt -p synvelis-player --check; else cargo fmt --all --check; fi
           cargo clippy --locked --profile ci -p synvelis-player --lib --tests -- -D warnings
       - name: Actual targeted VST3 state and non-target continuous PCM
         if: success() || failure()

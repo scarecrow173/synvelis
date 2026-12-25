@@ -698,7 +698,6 @@ impl RoutingEngine {
 
     // Like the existing external precommit hook, the private caller
     // must not reenter the host or runtime with unrelated edits.
-    #[expect(clippy::too_many_lines)] // Keep the exact precommit reservation and retained-owner transfer in one finite path.
     fn publish_targeted_preset<E>(
         &mut self,
         prepared: TargetedPrepared,
@@ -756,7 +755,7 @@ impl RoutingEngine {
                 retained.push(RetainedConnection {
                     processor: old.processor,
                     node: old.node,
-                    _lease: Rc::clone(&old._lease),
+                    lease: Rc::clone(&old.lease),
                     control: None,
                     state_handle: old.state_handle,
                     plugin: old.plugin.clone(),

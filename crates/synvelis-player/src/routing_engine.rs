@@ -160,7 +160,7 @@ pub struct RoutingDeps<'a> {
 /// the teardown lease plus — for real plugin hosts — the node's
 /// [`PluginNodeControl`](ruviform_audio_plugin_bridge::PluginNodeControl)
 /// that [`RoutingEngine::take_processor_control`] may vend once.
-/// Field order is load-bearing: `_lease` drops before `control`, so
+/// Field order is load-bearing: `lease` drops before `control`, so
 /// host teardown (StopProcessing→Deactivate→Destroy) always runs
 /// before the control channel's producer end closes — the same
 /// order the lease closure used to enforce internally.
@@ -170,7 +170,7 @@ struct RetainedConnection {
     /// Generation-local graph node the processor fills.
     node: NodeId,
     /// Host teardown token — drop runs the lifecycle teardown once.
-    _lease: Rc<ProcessorLease>,
+    lease: Rc<ProcessorLease>,
     /// Non-RT plugin control half, `Some` only for real plugin
     /// hosts; `None` for [`StaticProcessorHost`] connections.
     control: Option<ruviform_audio_plugin_bridge::PluginNodeControl>,
@@ -263,6 +263,7 @@ impl PreparedRouting {
             return false;
         };
         connection.processor == processor
+            && Rc::strong_count(&connection.lease) == 1
             && connection.plugin.is_some()
             && connection.control.is_some()
             && connection
@@ -1295,7 +1296,7 @@ impl RoutingEngine {
         connections.push(RetainedConnection {
             processor,
             node,
-            _lease: Rc::new(connection.lease),
+            lease: Rc::new(connection.lease),
             control: connection.control,
             state_handle: connection.state_handle,
             plugin,
