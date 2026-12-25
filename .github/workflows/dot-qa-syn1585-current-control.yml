@@ -17,7 +17,7 @@ jobs:
       MISE_ENV: ci
       CARGO_INCREMENTAL: "0"
       CARGO_BUILD_JOBS: "2"
-      PRODUCT_SHA: f37ec4d2a36485fb5fb29aef2c208fdf09e5df47
+      PRODUCT_SHA: b9731a0fad4741d10005f4ac0a4cb3e1a701b7fe
     steps:
       - name: Checkout exact independent candidate
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -43,10 +43,6 @@ jobs:
         run: |
           sudo apt-get -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- update
           sudo apt-get -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- install --yes --no-install-recommends libasound2-dev
-      - name: Strict non-GUI player validation
-        run: |
-          cargo fmt --all -- --check
-          cargo clippy --locked --profile ci -p synvelis-player --all-targets -- -D warnings
       - name: Actual node and current-only manual staging
         shell: bash
         run: |
@@ -58,3 +54,7 @@ jobs:
         run: |
           set -euo pipefail
           cargo test --locked --profile ci -p synvelis-app --test tim03_l1_scheduled_negative -- --nocapture
+      - name: Strict non-GUI player validation
+        run: |
+          cargo fmt --all -- --check
+          cargo clippy --locked --profile ci -p synvelis-player --all-targets -- -D warnings

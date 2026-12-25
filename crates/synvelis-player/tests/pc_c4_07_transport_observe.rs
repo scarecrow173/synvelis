@@ -1811,7 +1811,7 @@ fn current_only_old_receipt_pin_cannot_survive_an_observed_window_or_clock_resta
             },
             active_generation(&eng)
         ),
-        Err(CurrentControlError::NoCurrentReceipt) | Err(CurrentControlError::Busy)
+        Err(CurrentControlError::NoCurrentReceipt | CurrentControlError::Busy)
     ));
     assert_eq!(
         dispatch.scheduled_install_records(processor).unwrap(),
