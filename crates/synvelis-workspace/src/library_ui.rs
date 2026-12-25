@@ -48,7 +48,10 @@ use synvelis_library::{
     ProviderErrorKind, ProviderId, ProviderKind, ProviderRegistry, RemoteAssetRef, SearchQuery,
     SortSpec, import_verified, read_import_recovery, rebase_import,
 };
-use synvelis_project::{ClipId, ImportId, ProjectController, ProjectRevision};
+use synvelis_player::{PreparedAudioClipImport, prepare_audio_clip_import};
+use synvelis_project::{
+    ClipId, ImportId, ProjectController, ProjectRevision, controller::ProjectBaselineIdentity,
+};
 
 /// Kebab-case wire tag for a [`ProviderErrorKind`] — matches the
 /// [`LibraryReason::code`] spelling contract (`cursor-invalid`, not
@@ -1744,15 +1747,31 @@ impl LibraryViewModel {
         intent: &ImportIntent,
         cx: &ProviderContext,
     ) {
-        match import_verified(
-            provider.as_ref(),
-            intent,
-            ports.store,
-            ports.blobs,
-            ports.publisher,
-            controller,
-            cx,
-        ) {
+        let result = if intent.target.is_some() {
+            let baseline = controller.baseline_identity();
+            prepare_audio_clip_import(
+                provider.as_ref(),
+                intent,
+                ports.store,
+                ports.blobs,
+                ports.publisher,
+                controller,
+                baseline,
+                cx,
+            )
+            .and_then(|receipt| receipt.commit(ports.store, controller, cx))
+        } else {
+            import_verified(
+                provider.as_ref(),
+                intent,
+                ports.store,
+                ports.blobs,
+                ports.publisher,
+                controller,
+                cx,
+            )
+        };
+        match result {
             Ok(outcome) => {
                 self.pending_import = Some((intent.source.clone(), intent.clone()));
                 self.state.import = import_outcome_state(&outcome);
@@ -3383,79 +3402,106 @@ impl LibraryViews {
 
     /// Service-thread reconcile — the job/commit split's finalize
     /// half. Import workers stage/verify/publish against a throwaway
-    /// dry-run controller and park at `commit-pending`; this runs
-    /// `import_verified`'s terminal commit stage against the real
-    /// `controller` (the durable manifest skips completed stages and
-    /// lands `applied_replay`/`apply` with the live revision check
-    /// intact), then materializes every unprojected terminal into the
+    /// dry-run controller for the byte-only path. Explicit audio jobs
+    /// instead park with an opaque decoded receipt. This runs the
+    /// appropriate terminal commit stage against the real
+    /// `controller` with the live revision and owner checks intact,
+    /// then materializes every unprojected terminal into the
     /// spawning view's model.
     ///
     /// Called at the top of `syn.library.view`/`syn.library.action`/
     /// `syn.library.jobs` so the commit lands deterministically on
     /// read. Returns `true` when the live revision moved (the caller
     /// replays `notify_committed_change`).
+    #[allow(clippy::too_many_lines)] // distinct byte-only and opaque decoded commit paths
     pub fn reconcile_jobs(
         &mut self,
         controller: &mut ProjectController,
         ports: Option<&LibraryImportPorts<'_>>,
     ) -> bool {
-        let pending: Vec<(String, ImportIntent)> = self.jobs.lock().map_or_default(|l| {
+        let pending: Vec<(String, ImportIntent, u64)> = self.jobs.lock().map_or_default(|l| {
             l.entries
                 .values()
                 .filter(|e| e.pending_commit && e.terminal.is_none())
-                .filter_map(|e| e.intent.clone().map(|i| (e.key.clone(), i)))
+                .filter_map(|e| e.intent.clone().map(|i| (e.key.clone(), i, e.epoch)))
                 .collect()
         });
         let mut moved = false;
-        for (key, intent) in pending {
-            let terminal = match ports.zip(self.backend.as_ref().and_then(|b| {
-                b.registry
-                    .get(&intent.source.asset.provider)
-                    .map(|p| (p, b.principal.clone()))
-            })) {
-                Some((ports, (provider, principal))) => {
-                    let mut cx = ProviderContext::new(principal);
-                    cx.credentials.clone_from(&self.credentials);
-                    let rev_before = controller.live_revision();
-                    match import_verified(
-                        provider.as_ref(),
-                        &intent,
-                        ports.store,
-                        ports.blobs,
-                        ports.publisher,
-                        controller,
-                        &cx,
-                    ) {
-                        Ok(outcome) => {
-                            moved |= controller.live_revision() != rev_before;
-                            LibraryJobTerminal::CommittedLive {
-                                import_id: outcome.import_id.to_tagged(),
-                                asset_id: outcome.commit.asset_id.to_tagged(),
-                                source_id: outcome.commit.source_id.to_tagged(),
-                                clip_id: outcome.commit.clip_id.map(ClipId::to_tagged),
-                                revision: outcome.commit.revision.0,
-                                content_digest: outcome.content_digest.hex().to_string(),
-                                byte_len: outcome.byte_len,
-                                reused: outcome.reused,
+        for (key, intent, epoch) in pending {
+            let audio = intent.target.is_some();
+            let (prepared, cancelled) = if audio {
+                let Ok(mut l) = self.jobs.lock() else {
+                    continue;
+                };
+                let Some(entry) = l.entries.get(&key).filter(|e| e.epoch == epoch) else {
+                    continue;
+                };
+                let cancelled = entry.cancel_requested || entry.cancel.is_cancelled();
+                (l.audio_prepared.remove(&key), cancelled)
+            } else {
+                (None, false)
+            };
+            let terminal = if cancelled {
+                cancelled_audio(ports.and_then(|p| read_manifest_stage(p.store, intent.import_id)))
+            } else if audio && prepared.is_none() {
+                // A durable Published/Committed stage is evidence of bytes,
+                // not of an audio decoder. Restored jobs require retry on a
+                // worker to reacquire the process-local receipt.
+                LibraryJobTerminal::Recoverable {
+                    reason: "decode-required".to_string(),
+                    stage: "published".to_string(),
+                    detail: "audio placement must be decoded again before commit".to_string(),
+                }
+            } else {
+                match ports.zip(self.backend.as_ref().and_then(|b| {
+                    b.registry
+                        .get(&intent.source.asset.provider)
+                        .map(|p| (p, b.principal.clone()))
+                })) {
+                    Some((ports, (provider, principal))) => {
+                        let mut cx = ProviderContext::new(principal);
+                        cx.credentials.clone_from(&self.credentials);
+                        let rev_before = controller.live_revision();
+                        let result = if let Some(receipt) = prepared {
+                            receipt.commit(ports.store, controller, &cx)
+                        } else {
+                            import_verified(
+                                provider.as_ref(),
+                                &intent,
+                                ports.store,
+                                ports.blobs,
+                                ports.publisher,
+                                controller,
+                                &cx,
+                            )
+                        };
+                        match result {
+                            Ok(outcome) => {
+                                moved |= controller.live_revision() != rev_before;
+                                committed_terminal(&outcome)
+                            }
+                            Err(e) => {
+                                let stage = read_manifest_stage(ports.store, intent.import_id);
+                                if audio
+                                    && matches!(&e, ImportError::Provider(pe) if pe.kind() == ProviderErrorKind::Cancelled)
+                                {
+                                    cancelled_audio(stage)
+                                } else {
+                                    job_terminal(&e, stage)
+                                }
                             }
                         }
-                        Err(e) => {
-                            let stage = read_manifest_stage(ports.store, intent.import_id);
-                            job_terminal(&e, stage)
-                        }
                     }
+                    None => LibraryJobTerminal::Failed {
+                        reason: "unavailable".to_string(),
+                        detail: "import backend or provider unavailable at commit".to_string(),
+                    },
                 }
-                None => LibraryJobTerminal::Failed {
-                    reason: "unavailable".to_string(),
-                    detail: "import backend or provider unavailable at commit".to_string(),
-                },
             };
             if let Ok(mut l) = self.jobs.lock()
-                && let Some(e) = l.entries.get_mut(&key)
+                && l.entries.get(&key).is_some_and(|e| e.epoch == epoch)
             {
-                e.terminal = Some(terminal);
-                e.pending_commit = false;
-                e.state = LibraryJobState::Done;
+                l.finish(&key, terminal);
             }
         }
         // Materialize unprojected terminals onto their spawning
@@ -3925,6 +3971,8 @@ pub enum LibraryJobRestore {
 #[derive(Debug, Default)]
 pub struct LibraryJobLedger {
     entries: std::collections::BTreeMap<String, LibraryJob>,
+    audio_baselines: std::collections::BTreeMap<String, ProjectBaselineIdentity>,
+    audio_prepared: std::collections::BTreeMap<String, PreparedAudioClipImport>,
     /// Raw-ID band cursor for dry-run reservation — see
     /// [`LibraryJobLedger::alloc_band`].
     band_cursor: u128,
@@ -3965,6 +4013,8 @@ impl LibraryJobLedger {
         {
             return LibraryJobBegin::InFlight;
         }
+        self.audio_baselines.remove(&key);
+        self.audio_prepared.remove(&key);
         self.epoch = self.epoch.saturating_add(1);
         let token = synvelis_library::CancellationToken::new();
         let epoch = self.epoch;
@@ -4059,11 +4109,60 @@ impl LibraryJobLedger {
         }
     }
 
+    /// Capture the actual loaded-project identity at async admission.
+    /// The worker may reserve IDs on a clone, but that clone is not the
+    /// authority against which its delayed decoded receipt may commit.
+    pub fn set_audio_baseline(&mut self, key: &str, baseline: ProjectBaselineIdentity) {
+        if self.entries.get(key).is_some_and(|e| {
+            e.intent
+                .as_ref()
+                .is_some_and(|intent| intent.target.is_some())
+                && e.terminal.is_none()
+        }) {
+            self.audio_baselines.insert(key.to_string(), baseline);
+        }
+    }
+
+    /// Explicit audio cancellation is processed before automatic commit
+    /// reconciliation. Byte-only legacy jobs retain their historical
+    /// commit-pending semantics.
+    pub fn cancel_audio_before_reconcile(&mut self, key: &str) {
+        if self.entries.get(key).is_some_and(|e| {
+            e.intent
+                .as_ref()
+                .is_some_and(|intent| intent.target.is_some())
+                && e.terminal.is_none()
+        }) {
+            let _ = self.request_cancel(key);
+        }
+    }
+
+    fn park_audio_commit(
+        &mut self,
+        key: &str,
+        epoch: u64,
+        receipt: PreparedAudioClipImport,
+    ) -> bool {
+        if self.entries.get(key).is_none_or(|e| {
+            e.epoch != epoch
+                || e.terminal.is_some()
+                || e.cancel_requested
+                || e.cancel.is_cancelled()
+        }) {
+            return false;
+        }
+        self.audio_prepared.insert(key.to_string(), receipt);
+        self.park_commit(key);
+        true
+    }
+
     /// Drops a fresh entry whose prepare step faulted before any
     /// worker spawned — nothing durable exists, nothing to resume.
     pub fn abort(&mut self, key: &str) {
         if self.entries.get(key).is_some_and(|e| e.terminal.is_none()) {
             self.entries.remove(key);
+            self.audio_baselines.remove(key);
+            self.audio_prepared.remove(key);
         }
     }
 
@@ -4110,6 +4209,8 @@ impl LibraryJobLedger {
         {
             return LibraryJobRestore::InFlight;
         }
+        self.audio_baselines.remove(&key);
+        self.audio_prepared.remove(&key);
         self.epoch = self.epoch.saturating_add(1);
         let token = synvelis_library::CancellationToken::new();
         let epoch = self.epoch;
@@ -4138,6 +4239,8 @@ impl LibraryJobLedger {
 
     /// Records the terminal — `Done` from now on.
     pub fn finish(&mut self, key: &str, terminal: LibraryJobTerminal) {
+        self.audio_baselines.remove(key);
+        self.audio_prepared.remove(key);
         if let Some(e) = self.entries.get_mut(key) {
             e.terminal = Some(terminal);
             e.state = LibraryJobState::Done;
@@ -4149,6 +4252,26 @@ impl LibraryJobLedger {
     #[must_use]
     pub fn snapshot(&self) -> Vec<LibraryJobWire> {
         self.entries.values().map(LibraryJob::wire).collect()
+    }
+}
+
+fn committed_terminal(outcome: &ImportOutcome) -> LibraryJobTerminal {
+    LibraryJobTerminal::CommittedLive {
+        import_id: outcome.import_id.to_tagged(),
+        asset_id: outcome.commit.asset_id.to_tagged(),
+        source_id: outcome.commit.source_id.to_tagged(),
+        clip_id: outcome.commit.clip_id.map(ClipId::to_tagged),
+        revision: outcome.commit.revision.0,
+        content_digest: outcome.content_digest.hex().to_string(),
+        byte_len: outcome.byte_len,
+        reused: outcome.reused,
+    }
+}
+
+fn cancelled_audio(stage: Option<ImportStage>) -> LibraryJobTerminal {
+    LibraryJobTerminal::Cancelled {
+        resumable: stage.is_some(),
+        stage: stage.map(ux_stage).map(str::to_string),
     }
 }
 
@@ -4527,6 +4650,11 @@ fn run_preview_job(
     }))
 }
 
+enum ImportWorkerResult {
+    Bytes,
+    Audio(Box<PreparedAudioClipImport>),
+}
+
 /// Import lane — the job/commit split's worker half. `import_verified`
 /// runs on a nested thread (it owns the blocking stream); this body
 /// polls the durable manifest to report stage progress, bridges every
@@ -4571,7 +4699,29 @@ fn run_import_job(
     let watch_import_id = intent.import_id;
     let seed = plan.id_seed;
     let live_revision = plan.live_revision;
-    let (tx, rx) = std::sync::mpsc::channel::<Result<ImportOutcome, ImportError>>();
+    let audio = intent.target.is_some();
+    let audio_owner = if audio {
+        ledger.lock().ok().and_then(|l| {
+            let entry = l.entries.get(&key)?;
+            let baseline = l.audio_baselines.get(&key)?.clone();
+            Some((entry.epoch, baseline))
+        })
+    } else {
+        None
+    };
+    let audio_epoch = audio_owner.as_ref().map(|(epoch, _)| *epoch);
+    let finish = |terminal| {
+        if let Ok(mut l) = ledger.lock()
+            && audio_epoch.is_none_or(|epoch| {
+                l.entries
+                    .get(&key)
+                    .is_some_and(|entry| entry.epoch == epoch)
+            })
+        {
+            l.finish(&key, terminal);
+        }
+    };
+    let (tx, rx) = std::sync::mpsc::channel::<Result<ImportWorkerResult, ImportError>>();
     let worker = std::thread::Builder::new()
         .name(format!("sv-lib-import-{}", intent.import_id.raw()))
         .spawn(move || {
@@ -4584,34 +4734,52 @@ fn run_import_job(
                 synvelis_project::ProjectRevision(live_revision),
                 Box::new(synvelis_project::CounterIdGenerator::new(seed)),
             );
-            let r = import_verified(
-                provider.as_ref(),
-                &intent,
-                &store,
-                blobs.as_ref(),
-                publisher.as_ref(),
-                &mut scratch,
-                &cx,
-            );
+            let r = if audio {
+                audio_owner
+                    .ok_or_else(|| ImportError::JobState {
+                        detail: "audio placement has no live owner baseline".into(),
+                    })
+                    .and_then(|(_, baseline)| {
+                        prepare_audio_clip_import(
+                            provider.as_ref(),
+                            &intent,
+                            &store,
+                            blobs.as_ref(),
+                            publisher.as_ref(),
+                            &mut scratch,
+                            baseline,
+                            &cx,
+                        )
+                    })
+                    .map(|receipt| ImportWorkerResult::Audio(Box::new(receipt)))
+            } else {
+                import_verified(
+                    provider.as_ref(),
+                    &intent,
+                    &store,
+                    blobs.as_ref(),
+                    publisher.as_ref(),
+                    &mut scratch,
+                    &cx,
+                )
+                .map(|_| ImportWorkerResult::Bytes)
+            };
             let _ = tx.send(r);
         });
     let Ok(worker) = worker else {
-        ledger_finish(
-            &ledger,
-            &key,
-            LibraryJobTerminal::Failed {
-                reason: "job-state".to_string(),
-                detail: "import worker thread failed to spawn".to_string(),
-            },
-        );
+        finish(LibraryJobTerminal::Failed {
+            reason: "job-state".to_string(),
+            detail: "import worker thread failed to spawn".to_string(),
+        });
         return Err(ruviform_ui::ipc::ErrorBody::new(
             ruviform_ui::ipc::codes::SERVICE_ERROR,
             "import worker thread failed to spawn",
         ));
     };
     // Poll the manifest — stage progress flows while the worker
-    // streams; at `Published`+ the job's own cancel token parks the
-    // commit gate so `controller.apply` can never fire on the scratch.
+    // streams; at `Published`+ only the byte-only job self-cancels to
+    // park its generic commit gate. Audio must finish its real decoder
+    // before it can park the live commit; it never applies to the scratch.
     let result = loop {
         match rx.recv_timeout(JOB_POLL) {
             Ok(r) => break Some(r),
@@ -4622,7 +4790,7 @@ fn run_import_job(
                 match read_manifest_stage(&watch_store, watch_import_id) {
                     Some(stage) => {
                         drive.report(ux_stage_done(stage), UX_STAGE_TOTAL, ux_stage(stage));
-                        if stage >= ImportStage::Published {
+                        if !audio && stage >= ImportStage::Published {
                             cancel.cancel();
                         }
                     }
@@ -4644,25 +4812,44 @@ fn run_import_job(
         // controller still owes the same `CommitVerifiedImport` (the
         // manifest skips finished stages and lands `controller.apply`
         // with its real revision check on reconcile).
-        Some(Ok(_)) => {
+        Some(Ok(ImportWorkerResult::Audio(receipt))) => {
+            if drive.is_cancelled() {
+                cancel.cancel();
+            }
+            let parked = if let Ok(mut l) = ledger.lock()
+                && let Some(epoch) = audio_epoch
+            {
+                l.park_audio_commit(&key, epoch, *receipt)
+            } else {
+                false
+            };
+            if parked {
+                Ok(serde_json::json!({
+                    "job_key": key, "outcome": "commit-pending",
+                }))
+            } else {
+                finish(cancelled_audio(final_stage));
+                Err(ruviform_ui::ipc::ErrorBody::new(
+                    ruviform_ui::ipc::codes::CANCELLED,
+                    "audio placement cancelled or retired before commit",
+                ))
+            }
+        }
+        Some(Ok(ImportWorkerResult::Bytes)) => {
             ledger_park(&ledger, &key);
             Ok(serde_json::json!({
                 "job_key": key, "outcome": "commit-pending",
             }))
         }
         Some(Err(ImportError::Provider(pe))) if pe.kind() == ProviderErrorKind::Cancelled => {
-            if cancel_requested || final_stage < Some(ImportStage::Published) {
+            if audio || cancel_requested || final_stage < Some(ImportStage::Published) {
                 // A user cancel — or the park never armed — is an
                 // honest `Cancelled` terminal; a durable manifest makes
                 // it resumable.
-                ledger_finish(
-                    &ledger,
-                    &key,
-                    LibraryJobTerminal::Cancelled {
-                        resumable: final_stage.is_some(),
-                        stage: final_stage.map(ux_stage).map(str::to_string),
-                    },
-                );
+                finish(LibraryJobTerminal::Cancelled {
+                    resumable: final_stage.is_some(),
+                    stage: final_stage.map(ux_stage).map(str::to_string),
+                });
                 Err(ruviform_ui::ipc::ErrorBody::new(
                     ruviform_ui::ipc::codes::CANCELLED,
                     "import cancelled",
@@ -4678,21 +4865,17 @@ fn run_import_job(
         }
         Some(Err(e)) => {
             let t = job_terminal(&e, final_stage);
-            ledger_finish(&ledger, &key, t);
+            finish(t);
             Err(ruviform_ui::ipc::ErrorBody::new(
                 ruviform_ui::ipc::codes::SERVICE_ERROR,
                 e.to_string(),
             ))
         }
         None => {
-            ledger_finish(
-                &ledger,
-                &key,
-                LibraryJobTerminal::Failed {
-                    reason: "job-state".to_string(),
-                    detail: "import worker died without a result".to_string(),
-                },
-            );
+            finish(LibraryJobTerminal::Failed {
+                reason: "job-state".to_string(),
+                detail: "import worker died without a result".to_string(),
+            });
             Err(ruviform_ui::ipc::ErrorBody::new(
                 ruviform_ui::ipc::codes::WORKER_FAILED,
                 "import worker died without a result",

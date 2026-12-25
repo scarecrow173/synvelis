@@ -19,12 +19,14 @@
 use std::path::PathBuf;
 
 use synvelis_library::{
-    AssetProvider, ImportIntent, ImportStore, ImportTarget, LocalBlobDir, LocalFolderProvider,
-    OpaqueLocator, PinnedAssetRef, ProviderContext, ProviderId, RemoteAssetRef,
-    StagedBlobPublisher, import_verified,
+    AssetProvider, BlobPublisher, ImportError, ImportIntent, ImportOutcome, ImportStore,
+    ImportTarget, LocalBlobDir, LocalFolderProvider, OpaqueLocator, PinnedAssetRef,
+    PreparedImportBytes, ProjectBlobStore, ProviderContext, ProviderError, ProviderErrorKind,
+    ProviderId, RemoteAssetRef, StagedBlobPublisher, import_verified, prepare_audio_import_bytes,
 };
 use synvelis_project::{
-    Command, ImportId, ProjectController, ProjectOp, ProjectRevision, SourceState,
+    Command, ImportId, Project, ProjectController, ProjectOp, ProjectRevision, SourceId,
+    SourceState, TickTimeMapping, controller::ProjectBaselineIdentity,
 };
 
 use crate::error::ResolveError;
@@ -198,7 +200,17 @@ pub fn import_verified_pinned(
     // Runs through the same digest-kind blob layer the resolver uses,
     // so a source whose bytes cannot decode is never advanced.
     let digest = outcome.content_digest.to_string();
-    let media = verify_blob_media(&request.media_root, &digest, &outcome, cx)?;
+    let media = verify_blob_media(
+        &request.media_root,
+        &digest,
+        outcome.commit.source_id,
+        outcome.byte_len,
+        format!(
+            "{} dirsync={:?}",
+            outcome.blob.durability, outcome.blob.directory_sync
+        ),
+        cx,
+    )?;
     cx.check_interrupts()
         .map_err(VerifiedImportError::Provider)?;
 
@@ -280,13 +292,18 @@ fn check_native(
 fn verify_blob_media(
     media_root: &std::path::Path,
     digest: &str,
-    outcome: &synvelis_library::ImportOutcome,
+    id: SourceId,
+    byte_len: u64,
+    durability: String,
     cx: &ProviderContext,
 ) -> Result<VerifiedMedia, VerifiedImportError> {
     let mut file = open_blob_verified(media_root, digest)
         .map_err(VerifiedImportError::Resolve)?
         .file;
-    let id = outcome.commit.source_id;
+    let observed_len = file.metadata().map_err(corrupt)?.len();
+    if observed_len != byte_len {
+        return Err(corrupt("published blob length differs from byte receipt"));
+    }
     let flac = checked_flac(&mut file, id)
         .map_err(media_error)?
         .map(|reader| check_native(reader, cx))
@@ -326,7 +343,7 @@ fn verify_blob_media(
     }
     Ok(VerifiedMedia {
         digest: digest.to_owned(),
-        byte_len: outcome.byte_len,
+        byte_len,
         frames,
         channels: canonical.layout.channels(),
         sample_rate: canonical.sample_rate.get(),
@@ -335,9 +352,174 @@ fn verify_blob_media(
         codec: if flac.is_some() { "flac" } else { "pcm" }.into(),
         // Honest publish evidence, never the requested level —
         // DirectorySync::Unsupported (Windows) is recorded, not hidden.
-        durability: format!(
-            "{} dirsync={:?}",
-            outcome.blob.durability, outcome.blob.directory_sync
-        ),
+        durability,
     })
+}
+
+/// An opaque, process-local audio placement receipt. Only the actual
+/// non-RT media decoder can construct it; callers cannot deserialize
+/// a claimed decode result or alter its retained byte-publication lease.
+pub struct PreparedAudioClipImport {
+    bytes: PreparedImportBytes,
+    media: VerifiedMedia,
+    baseline: ProjectBaselineIdentity,
+    revision: ProjectRevision,
+    cx: ProviderContext,
+}
+
+impl std::fmt::Debug for PreparedAudioClipImport {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PreparedAudioClipImport")
+            .field("bytes", &self.bytes)
+            .field("media", &self.media)
+            .field("revision", &self.revision)
+            .finish_non_exhaustive()
+    }
+}
+
+impl PreparedAudioClipImport {
+    /// Decoded media facts from the verified published object.
+    #[must_use]
+    pub const fn media(&self) -> &VerifiedMedia {
+        &self.media
+    }
+
+    /// Consume the worker receipt on the live controller. Exact owner,
+    /// revision, cancellation, target and canonical blob are rechecked.
+    ///
+    /// # Errors
+    /// A stale/foreign owner, cancelled or expired work, invalid target,
+    /// or changed manifest/blob is rejected without publishing project state.
+    pub fn commit(
+        self,
+        store: &ImportStore,
+        controller: &mut ProjectController,
+        current_cx: &ProviderContext,
+    ) -> Result<ImportOutcome, ImportError> {
+        self.cx.check_interrupts()?;
+        current_cx.check_interrupts()?;
+        if !self.baseline.matches(controller) || self.cx.principal != current_cx.principal {
+            return Err(ImportError::JobState {
+                detail: "audio placement owner changed before commit".into(),
+            });
+        }
+        if controller.live_revision() != self.revision {
+            return Err(ImportError::StaleRevision {
+                expected: self.revision.0,
+                actual: controller.live_revision().0,
+            });
+        }
+        validate_audio_geometry(controller.live(), self.bytes.target(), &self.media)?;
+        self.bytes.commit_decoded_audio(store, controller, &self.cx)
+    }
+}
+
+/// Stage, verify, publish and decode an explicit audio placement, without
+/// mutating a project. The reservation controller is a detached snapshot
+/// in the async product path; its baseline argument is the live owner's
+/// process-local identity captured before dispatch. The verified receipt
+/// is never manufactured from a manifest stage or provider metadata.
+///
+/// # Errors
+/// Byte/publish/decode failure, cancellation, empty or out-of-range source
+/// geometry, or invalid target. Published bytes remain manifest-protected.
+#[allow(clippy::too_many_arguments)]
+pub fn prepare_audio_clip_import(
+    provider: &dyn AssetProvider,
+    intent: &ImportIntent,
+    store: &ImportStore,
+    blobs: &dyn ProjectBlobStore,
+    publisher: &dyn BlobPublisher,
+    reservation: &mut ProjectController,
+    baseline: ProjectBaselineIdentity,
+    cx: &ProviderContext,
+) -> Result<PreparedAudioClipImport, ImportError> {
+    let revision = reservation.live_revision();
+    let bytes =
+        prepare_audio_import_bytes(provider, intent, store, blobs, publisher, reservation, cx)?;
+    let digest = bytes.content_digest().to_string();
+    let media = verify_blob_media(
+        bytes.media_root(),
+        &digest,
+        bytes.source_id(),
+        bytes.byte_len(),
+        bytes.durability(),
+        cx,
+    )
+    .map_err(audio_import_error)?;
+    validate_audio_geometry(reservation.live(), bytes.target(), &media)?;
+    cx.check_interrupts()?;
+    Ok(PreparedAudioClipImport {
+        bytes,
+        media,
+        baseline,
+        revision,
+        cx: cx.clone(),
+    })
+}
+
+fn audio_import_error(error: VerifiedImportError) -> ImportError {
+    match error {
+        VerifiedImportError::Provider(e) => ImportError::Provider(e),
+        VerifiedImportError::Import(e) => e,
+        VerifiedImportError::Resolve(ResolveError::HashMismatch { expected, actual }) => {
+            ImportError::IntegrityMismatch {
+                detail: format!("audio blob measures {actual}, expected {expected}"),
+            }
+        }
+        VerifiedImportError::UnsupportedCodec { detail } => {
+            ProviderError::new(ProviderErrorKind::UnsupportedCapability, detail).into()
+        }
+        other => ProviderError::new(ProviderErrorKind::InvalidMedia, other.to_string()).into(),
+    }
+}
+
+fn invalid_geometry(detail: impl Into<String>) -> ImportError {
+    ProviderError::new(ProviderErrorKind::InvalidMedia, detail).into()
+}
+
+fn validate_audio_geometry(
+    project: &Project,
+    target: ImportTarget,
+    media: &VerifiedMedia,
+) -> Result<(), ImportError> {
+    if !project.tracks.contains_key(&target.track_id)
+        || project
+            .lanes
+            .get(&target.lane_id)
+            .is_none_or(|lane| lane.track_id != target.track_id)
+    {
+        return Err(ProviderError::new(
+            ProviderErrorKind::InvalidRequest,
+            "audio placement target lane does not belong to the selected track",
+        )
+        .into());
+    }
+    if media.frames == 0 || media.declared_frames.is_some_and(|n| n != media.frames) {
+        return Err(invalid_geometry(
+            "audio has zero frames or inconsistent declared length",
+        ));
+    }
+    let start = u64::try_from(target.playback.source_region.start().value())
+        .map_err(|_| invalid_geometry("negative source start"))?;
+    let end = u64::try_from(target.playback.source_region.end().value())
+        .map_err(|_| invalid_geometry("negative source end"))?;
+    if start >= end || end > media.frames {
+        return Err(invalid_geometry(format!(
+            "source window [{start}, {end}) exceeds decoded {} frames",
+            media.frames,
+        )));
+    }
+    let map =
+        TickTimeMapping::new(&project.tempo_map).map_err(|e| invalid_geometry(e.to_string()))?;
+    let resolved = target
+        .placement
+        .resolve(&target.playback, Some(&map), media.sample_rate)
+        .map_err(|e| invalid_geometry(e.to_string()))?;
+    if resolved.media_span.start().value() >= resolved.media_span.end().value() {
+        return Err(invalid_geometry(
+            "audio placement extent resolves to zero frames",
+        ));
+    }
+    Ok(())
 }

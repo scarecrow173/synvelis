@@ -3722,3 +3722,55 @@ fn cb_strip_283_send_gain_unbind_cannot_cascade_outside_mask() {
         assert_send_cascade_mask(c, &ids, level, op, owns_fader);
     }
 }
+
+#[test]
+fn cb_strip_1516_adopt_and_render_keep_live_non_mask_solo_safe_policy() {
+    let mut c = controller();
+    let ids = strip_fixture(&mut c);
+    let mut h = Strip::new(c);
+    let scope = scope_of(&ids, &[StripField::Fader]);
+    let forked = h.fork(scope.clone());
+    let (set, branch) = (forked.variant_set, forked.candidate);
+    h.edit(
+        set,
+        branch,
+        ProjectOp::SetParameterBase {
+            target: ids.param_fader,
+            value: 0.25,
+        },
+    );
+    assert!(!h.candidate(set, branch).routing.strips[&ids.strip].solo_safe);
+    apply_op(
+        &mut h.controller,
+        ProjectOp::SetStripSoloSafe {
+            strip_id: ids.strip,
+            solo_safe: true,
+        },
+    );
+    let resolved = resolve_render_project(
+        h.controller.live(),
+        Some(RenderBranchTarget {
+            variant_set: set,
+            branch,
+            store: &h.store,
+        }),
+    )
+    .unwrap();
+    assert!(resolved.project.routing.strips[&ids.strip].solo_safe);
+    assert_eq!(
+        resolved.project.control.targets[&ids.param_fader].base,
+        0.25
+    );
+    h.adopt(set, branch, &scope);
+    assert!(h.controller.live().routing.strips[&ids.strip].solo_safe);
+    assert_eq!(
+        h.controller.live().control.targets[&ids.param_fader].base,
+        0.25
+    );
+    assert!(h.controller.undo().unwrap());
+    assert!(h.controller.live().routing.strips[&ids.strip].solo_safe);
+    assert_eq!(
+        h.controller.live().control.targets[&ids.param_fader].base,
+        1.0
+    );
+}

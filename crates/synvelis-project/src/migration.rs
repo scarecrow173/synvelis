@@ -123,6 +123,14 @@ const STEPS: &[MigrationStep] = &[
         from: 26,
         migrate: migrate_v26_freeze_binding,
     },
+    MigrationStep {
+        from: 27,
+        migrate: migrate_v27_solo_send_policy,
+    },
+    MigrationStep {
+        from: 28,
+        migrate: migrate_v28_baked_automation,
+    },
 ];
 
 /// Runs the ordered ladder from `version` to [`SCHEMA_VERSION`].
@@ -147,6 +155,16 @@ pub(crate) fn migrate_to_current(version: u32, mut project: Project) -> Result<P
     if version < 27 && !project.frozen_tracks.is_empty() {
         return Err(Error::Validation(
             "authored frozen track requires schema v27".into(),
+        ));
+    }
+    if version < 28 && project.routing.has_advanced_solo_policy() {
+        return Err(Error::Validation(
+            "advanced solo/send policy requires schema v28".into(),
+        ));
+    }
+    if version < 29 && !project.baked_automation.is_empty() {
+        return Err(Error::Validation(
+            "authored baked automation requires schema v29".into(),
         ));
     }
     let mut version = version;
@@ -230,6 +248,7 @@ fn migrate_v5_routing(mut project: Project) -> Result<Project, Error> {
                 owner: StripOwner::Track(track_id),
                 chain,
                 port_ids: vec![port_in, port_out],
+                solo_safe: false,
             },
         );
         project.routing.ports.insert(
@@ -697,5 +716,17 @@ fn migrate_v25_preset_state(project: Project) -> Result<Project, Error> {
 // prevents a future field from acquiring authority via migration.
 #[allow(clippy::unnecessary_wraps)] // uniform migration registry signature
 fn migrate_v26_freeze_binding(project: Project) -> Result<Project, Error> {
+    Ok(project)
+}
+
+/// v27 → v28: absent strip/send policy fields retain the historical Off/Follow defaults.
+#[allow(clippy::unnecessary_wraps)] // uniform migration registry signature
+fn migrate_v27_solo_send_policy(project: Project) -> Result<Project, Error> {
+    Ok(project)
+}
+
+/// v28 → v29: the absent bake map owns no derived control result.
+#[allow(clippy::unnecessary_wraps)] // uniform migration registry signature
+fn migrate_v28_baked_automation(project: Project) -> Result<Project, Error> {
     Ok(project)
 }

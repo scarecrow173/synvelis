@@ -72,7 +72,9 @@ pub fn decode_candidate(
     // V26 may own preset state, but has no frozen track binding.
     // Preserve the original payload identity. Do not automatically accept
     // other historical/future schemas.
-    let legacy_identity_migration = matches!((*schema_version, current), (23..=26, 27));
+    // V27 may own frozen tracks; advanced mixer policy defaults Off/Follow.
+    // V28 may own advanced mixer policy; authored bake results are absent.
+    let legacy_identity_migration = matches!((*schema_version, current), (23..=28, 29));
     if *schema_version != current && !legacy_identity_migration {
         return Err(VariantError::CandidateUnavailable {
             detail: format!(

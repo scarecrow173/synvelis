@@ -316,8 +316,14 @@ fn independent_oracle(
             segment_index += 1;
         }
         let route = segments[segment_index].route;
-        let input_target = f32::from(u8::from(route == MonitorRoute::Input && monitor.is_some()));
-        let playback_target = f32::from(u8::from(route == MonitorRoute::Playback));
+        let input_target = f32::from(u8::from(
+            matches!(route, MonitorRoute::Input | MonitorRoute::InputAndPlayback)
+                && monitor.is_some(),
+        ));
+        let playback_target = f32::from(u8::from(matches!(
+            route,
+            MonitorRoute::Playback | MonitorRoute::InputAndPlayback
+        )));
         if input_gain < input_target {
             input_gain = (input_gain + step).min(input_target);
         } else if input_gain > input_target {
@@ -747,4 +753,41 @@ fn beatless_monitor_loop_keeps_its_phase_and_does_not_retire_the_click() {
         assert_bit_eq(&f.nonmonitor_pcm(FRAMES), &playback);
         assert_bit_eq(&f.read_output(f.raw_sink, FRAMES), &input);
     }
+}
+
+#[test]
+fn explicit_mix_rt_node_matches_independent_oracle_and_missing_input_returns_playback() {
+    let mut fixture = Fixture::new(0, 4);
+    let pb = playback_pcm(FRAMES);
+    let input = input_pcm(FRAMES);
+    push_single(&mut fixture, 0, FRAMES, MonitorRoute::InputAndPlayback);
+    write_inputs(&mut fixture, &pb, Some(&input), FRAMES);
+    fixture.process(FRAMES);
+    let expected = pb
+        .iter()
+        .zip(&input)
+        .map(|(p, i)| p.iter().zip(i).map(|(p, i)| p + i).collect::<Vec<_>>())
+        .collect::<Vec<_>>();
+    assert_bit_eq(&fixture.monitor_pcm(FRAMES), &expected);
+    assert_bit_eq(&fixture.nonmonitor_pcm(FRAMES), &pb);
+    push_single(&mut fixture, 1, FRAMES, MonitorRoute::InputAndPlayback);
+    write_inputs(&mut fixture, &pb, None, FRAMES);
+    fixture.process(FRAMES);
+    assert_bit_eq(&fixture.monitor_pcm(FRAMES), &pb);
+    assert_eq!(fixture.control.status().input_missing_blocks(), 1);
+    let mut ramp = Fixture::new(16, 4);
+    let segments = [
+        MonitorRtSegment::new(0, 31, MonitorRoute::Playback),
+        MonitorRtSegment::new(31, 96, MonitorRoute::InputAndPlayback),
+        MonitorRtSegment::new(96, u32::try_from(FRAMES).unwrap(), MonitorRoute::Playback),
+    ];
+    ramp.control
+        .push_tile(0, u32::try_from(FRAMES).unwrap(), &segments)
+        .unwrap();
+    write_inputs(&mut ramp, &pb, Some(&input), FRAMES);
+    ramp.process(FRAMES);
+    assert_bit_eq(
+        &ramp.monitor_pcm(FRAMES),
+        &independent_oracle(FRAMES, &segments, &pb, Some(&input), 16),
+    );
 }

@@ -1041,6 +1041,7 @@ pub(crate) fn op_name(op: &ProjectOp) -> &'static str {
         ProjectOp::AddSend { .. } => "add-send",
         ProjectOp::RemoveSend { .. } => "remove-send",
         ProjectOp::SetSendTap { .. } => "set-send-tap",
+        ProjectOp::SetSendMuteFollow { .. } => "set-send-mute-follow",
         ProjectOp::SetConnectionEnabled { .. } => "set-connection-enabled",
         ProjectOp::InsertProcessor { .. } => "insert-processor",
         ProjectOp::RemoveProcessor { .. } => "remove-processor",
@@ -1051,10 +1052,13 @@ pub(crate) fn op_name(op: &ProjectOp) -> &'static str {
         ProjectOp::ConfigureBus { .. } => "configure-bus",
         ProjectOp::SetStripMute { .. } => "set-strip-mute",
         ProjectOp::SetStripSolo { .. } => "set-strip-solo",
+        ProjectOp::SetStripSoloSafe { .. } => "set-strip-solo-safe",
         ProjectOp::SetStripPan { .. } => "set-strip-pan",
         ProjectOp::SetTrackMonitor { .. } => "set-track-monitor",
         ProjectOp::ClearTrackMonitor { .. } => "clear-track-monitor",
         ProjectOp::SetPunchMarks { .. } => "set-punch-marks",
+        ProjectOp::InstallBakedAutomation { .. } => "install-baked-automation",
+        ProjectOp::RemoveBakedAutomation { .. } => "remove-baked-automation",
         ProjectOp::Routing { .. } => "routing",
     }
 }

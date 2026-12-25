@@ -1583,3 +1583,153 @@ fn rec06_record_verify_and_collision_fail_closed() {
         Validity::Unknown
     );
 }
+
+#[test]
+fn unknown_mixed_solo_safe_relay_cannot_receive_an_exact_recipe() {
+    let (mut c, fixture) = base();
+    let mut add_strip = |name: &str| {
+        apply(&mut c, ProjectOp::AddTrack { name: name.into() });
+        let track = *c.live().tracks.keys().next_back().unwrap();
+        apply(&mut c, ProjectOp::AddTrackStrip { track_id: track });
+        c.live().routing.strip_of_track(track).unwrap().id
+    };
+    let safe = add_strip("safe");
+    let receiver = add_strip("receiver");
+    let source = strip_port(c.live(), safe, PortDirection::Output, PortRole::Main);
+    let destination = strip_port(c.live(), receiver, PortDirection::Input, PortRole::Main);
+    apply(
+        &mut c,
+        ProjectOp::AddConnection {
+            source,
+            destination,
+            kind: ConnectionKind::Main,
+            channel_map: None,
+        },
+    );
+    assert!(matches!(
+        resolve_live(c.live()),
+        RecipeResolution::Resolved { .. }
+    ));
+    apply(
+        &mut c,
+        ProjectOp::SetStripSoloSafe {
+            strip_id: safe,
+            solo_safe: true,
+        },
+    );
+    apply(
+        &mut c,
+        ProjectOp::SetStripSolo {
+            strip_id: fixture.strip,
+            soloed: true,
+        },
+    );
+    assert!(matches!(
+        resolve_live(c.live()),
+        RecipeResolution::Unsupported { reason: UnsupportedReason::InputRejected { detail } }
+        if detail.contains("unqualified solo-safe mixed track relay") && detail.contains(&receiver.to_string())
+    ));
+    apply(
+        &mut c,
+        ProjectOp::SetStripSolo {
+            strip_id: receiver,
+            soloed: true,
+        },
+    );
+    assert!(matches!(
+        resolve_live(c.live()),
+        RecipeResolution::Resolved { .. }
+    ));
+}
+
+#[test]
+fn authored_bake_blocks_old_rcp_recipe_reuse_and_freeze_qualification_until_lowered() {
+    use synvelis_player::lowering::EngineConfig;
+    use synvelis_project::{
+        MASTER_FADER_RAW, Polarity, Range, SessionFrame, SourceKind, Transform,
+        control::bake::{BakePreviewIntent, prepare_bake},
+        render_input::canonical_entity_digest,
+        routing_fingerprint,
+    };
+    use synvelis_render::track_freeze::{FreezeError, FreezeIntent};
+
+    let (mut c, fixture) = base();
+    let target = ParameterTargetId::new(MASTER_FADER_RAW);
+    apply(
+        &mut c,
+        ProjectOp::AddModulationSource {
+            owner: ControlOwner::Project,
+            kind: SourceKind::Macro { value: 0.5 },
+        },
+    );
+    let source = *c.live().control.sources.keys().next_back().unwrap();
+    apply(
+        &mut c,
+        ProjectOp::AddModulationAssignment {
+            source,
+            target,
+            depth: 0.25,
+            depth_source: None,
+            polarity: Polarity::Bipolar,
+            transform: Transform::Identity,
+            enabled: true,
+        },
+    );
+    let assignment = *c.live().control.assignments.keys().next_back().unwrap();
+    let before = c.live().clone();
+    let old_key = key_with(&before, &NoPluginStates, &NoExternalAssets);
+    let object = object_ref(&before, ObjectKind::Project, before.project_id.to_tagged());
+    let prior_digest = canonical_entity_digest(&before, &object).unwrap();
+    let intent = BakePreviewIntent {
+        project: before.project_id,
+        revision: c.live_revision(),
+        target,
+        assignment,
+        frames: Range::try_new(SessionFrame::ZERO, SessionFrame::new(3).unwrap()).unwrap(),
+        sample_rate: RATE,
+        max_points: 3,
+    };
+    let command = prepare_bake(intent, &c, || false)
+        .unwrap()
+        .into_command(&c)
+        .unwrap();
+    c.apply(command).unwrap();
+    assert_ne!(routing_fingerprint(c.live()), routing_fingerprint(&before));
+    assert_ne!(
+        canonical_entity_digest(c.live(), &object).unwrap(),
+        prior_digest
+    );
+    let RecipeResolution::Unknown { dependencies } = resolve_live(c.live()) else {
+        panic!("unlowered bake must not certify an old recipe");
+    };
+    assert!(dependencies.iter().any(|row| matches!(&row.cause,
+        UnknownCause::OpaqueDependency { locator } if locator == &target.to_tagged()
+    )));
+    // Freeze admission has its own pre-fader execution route; the
+    // missing baked-control proof must refuse before looking up media.
+    let engine = EngineConfig {
+        sample_rate: RATE,
+        channels: 2,
+        block_frames: 64,
+    };
+    assert!(matches!(
+        FreezeIntent::prepare(
+            &c,
+            std::path::PathBuf::new(),
+            fixture.track,
+            engine,
+            &ruviform_exec::CancellationToken::new()
+        ),
+        Err(FreezeError::BakedControlEvidenceRequired)
+    ));
+    assert!(c.undo().unwrap());
+    assert_eq!(c.live(), &before);
+    assert_eq!(
+        key_with(c.live(), &NoPluginStates, &NoExternalAssets),
+        old_key
+    );
+    assert_eq!(
+        canonical_entity_digest(c.live(), &object).unwrap(),
+        prior_digest
+    );
+}

@@ -35,6 +35,7 @@ pub mod monitor;
 pub mod monitor_engine;
 pub mod monitor_rt;
 pub mod musical_transport;
+pub mod native_clock_sync;
 pub mod nonfinite_output;
 pub mod offline_instrument;
 pub mod picture;
@@ -139,6 +140,7 @@ pub use trace::{
     TraceMetrics,
 };
 pub use verified_import::{
-    PinnedVerifiedImportRequest, VERIFIED_IMPORT_PROVIDER, VerifiedImportOutcome,
-    VerifiedImportRequest, import_verified_local, import_verified_pinned,
+    PinnedVerifiedImportRequest, PreparedAudioClipImport, VERIFIED_IMPORT_PROVIDER,
+    VerifiedImportOutcome, VerifiedImportRequest, import_verified_local, import_verified_pinned,
+    prepare_audio_clip_import,
 };

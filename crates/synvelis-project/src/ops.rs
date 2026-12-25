@@ -32,8 +32,8 @@ use crate::{
     routing::{
         Bus, BusKind, ChannelStrip, ConnectionKind, ExplicitChannelMap, PortBinding, PortDirection,
         PortOwner, PortRole, Processor, ProcessorBinding, ProcessorChain, RoutingConnection,
-        SemanticPort, SendConfig, SignalDomain, StripOwner, is_issuable_raw,
-        validate_connection_channel_shape,
+        SemanticPort, SendConfig, SendMuteFollow, SendTap, SignalDomain, SoloRoutingPolicy,
+        StripOwner, is_issuable_raw, validate_connection_channel_shape,
     },
     smf::SmfDocument,
     tempo::SignatureDto,
@@ -508,6 +508,13 @@ pub enum ProjectOp {
         /// New tap.
         tap: crate::routing::SendTap,
     },
+    /// Set the explicit source-mute rule for an individual send.
+    SetSendMuteFollow {
+        /// Target send.
+        send_id: SendId,
+        /// New source-mute rule.
+        mute_follow: SendMuteFollow,
+    },
     /// Enable or disable a connection — a disabled connection carries
     /// no signal and forms no graph edge.
     SetConnectionEnabled {
@@ -611,6 +618,13 @@ pub enum ProjectOp {
         /// Soloed flag.
         soloed: bool,
     },
+    /// Set the strip's non-automatable solo-safety routing policy.
+    SetStripSoloSafe {
+        /// Target strip.
+        strip_id: StripId,
+        /// Exempt from implicit solo suppression (never explicit mute).
+        solo_safe: bool,
+    },
     /// Set a strip's persisted pan — the `ControlOwner::Strip` +
     /// `ParameterRole::Pan` continuous target is the authority. `Pan`
     /// is intentionally absent from newly created strips because its
@@ -652,6 +666,18 @@ pub enum ProjectOp {
         punch_in: Option<MusicalTick>,
         /// Punch-out tick.
         punch_out: Option<MusicalTick>,
+    },
+    /// Install a separate, validated bake result. Never replaces an existing one.
+    InstallBakedAutomation {
+        /// Named internal target.
+        target: ParameterTargetId,
+        /// The canonical preview-derived result.
+        region: crate::control::bake::BakedAutomationRegion,
+    },
+    /// Remove the separately authored result, exposing the original control graph.
+    RemoveBakedAutomation {
+        /// Target whose installed result is removed.
+        target: ParameterTargetId,
     },
     /// Atomic routing transaction (issue #105 / SF-02): a whole
     /// routing gesture — temporary references resolved to stable IDs,
@@ -1504,12 +1530,45 @@ impl Operation for ProjectOp {
                 }
                 Ok(())
             }
-            Self::RemoveSend { send_id } | Self::SetSendTap { send_id, .. } => project
+            Self::RemoveSend { send_id } => project
                 .routing
                 .sends
                 .contains_key(send_id)
                 .then_some(())
                 .ok_or_else(|| Error::NotFound(format!("send {send_id}"))),
+            Self::SetSendTap { send_id, tap } => {
+                let send = project
+                    .routing
+                    .sends
+                    .get(send_id)
+                    .ok_or_else(|| Error::NotFound(format!("send {send_id}")))?;
+                if send.mute_follow == SendMuteFollow::IgnoreSourceMute && *tap != SendTap::PreFader
+                {
+                    return Err(Error::Validation(
+                        "restore Follow before selecting a post-fader tap".into(),
+                    ));
+                }
+                Ok(())
+            }
+            Self::SetSendMuteFollow {
+                send_id,
+                mute_follow,
+            } => {
+                let send = project
+                    .routing
+                    .sends
+                    .get(send_id)
+                    .ok_or_else(|| Error::NotFound(format!("send {send_id}")))?;
+                if *mute_follow == SendMuteFollow::IgnoreSourceMute
+                    && (send.tap != SendTap::PreFader
+                        || project.routing.solo_policy != SoloRoutingPolicy::InPlacePaths)
+                {
+                    return Err(Error::Validation(
+                        "IgnoreSourceMute requires a pre-fader send and InPlacePaths".into(),
+                    ));
+                }
+                Ok(())
+            }
             Self::SetConnectionEnabled { connection_id, .. } => project
                 .routing
                 .connections
@@ -1678,6 +1737,18 @@ impl Operation for ProjectOp {
                 .contains_key(strip_id)
                 .then_some(())
                 .ok_or_else(|| Error::NotFound(format!("strip {strip_id}"))),
+            Self::SetStripSoloSafe {
+                strip_id,
+                solo_safe,
+            } => {
+                if !project.routing.strips.contains_key(strip_id) {
+                    return Err(Error::NotFound(format!("strip {strip_id}")));
+                }
+                if *solo_safe && project.routing.solo_policy != SoloRoutingPolicy::InPlacePaths {
+                    return Err(Error::Validation("Solo Safe requires InPlacePaths".into()));
+                }
+                Ok(())
+            }
             Self::SetStripPan { strip_id, pan } => {
                 if !project.routing.strips.contains_key(strip_id) {
                     return Err(Error::NotFound(format!("strip {strip_id}")));
@@ -1711,6 +1782,14 @@ impl Operation for ProjectOp {
                 .contains_key(track)
                 .then_some(())
                 .ok_or_else(|| Error::NotFound(format!("track {track}"))),
+            Self::InstallBakedAutomation { target, region } => {
+                crate::control::bake::validate_install_baked_automation(project, *target, region)
+            }
+            Self::RemoveBakedAutomation { target } => project
+                .baked_automation
+                .contains_key(target)
+                .then_some(())
+                .ok_or_else(|| Error::NotFound(format!("baked automation {target}"))),
             Self::Routing { intent } => {
                 // Whole-transaction staging on a dry generator: the
                 // watermark seed issues non-colliding raws so every
@@ -2418,6 +2497,7 @@ impl Operation for ProjectOp {
                         connection: conn,
                         tap: *tap,
                         gain_target: *gain_target,
+                        mute_follow: SendMuteFollow::Follow,
                     },
                 );
                 // The send owns its gain target by construction: a
@@ -2440,6 +2520,14 @@ impl Operation for ProjectOp {
             Self::SetSendTap { send_id, tap } => {
                 if let Some(send) = project.routing.sends.get_mut(send_id) {
                     send.tap = *tap;
+                }
+            }
+            Self::SetSendMuteFollow {
+                send_id,
+                mute_follow,
+            } => {
+                if let Some(send) = project.routing.sends.get_mut(send_id) {
+                    send.mute_follow = *mute_follow;
                 }
             }
             Self::SetConnectionEnabled {
@@ -2636,6 +2724,14 @@ impl Operation for ProjectOp {
             Self::SetStripMute { strip_id, muted } => {
                 set_strip_bool(project, ids, *strip_id, ParameterRole::Mute, *muted);
             }
+            Self::SetStripSoloSafe {
+                strip_id,
+                solo_safe,
+            } => {
+                if let Some(strip) = project.routing.strips.get_mut(strip_id) {
+                    strip.solo_safe = *solo_safe;
+                }
+            }
             Self::SetStripSolo { strip_id, soloed } => {
                 set_strip_bool(project, ids, *strip_id, ParameterRole::Solo, *soloed);
             }
@@ -2656,6 +2752,12 @@ impl Operation for ProjectOp {
                     punch_in: *punch_in,
                     punch_out: *punch_out,
                 };
+            }
+            Self::InstallBakedAutomation { target, region } => {
+                project.baked_automation.insert(*target, region.clone());
+            }
+            Self::RemoveBakedAutomation { target } => {
+                project.baked_automation.remove(target);
             }
             Self::Routing { intent } => {
                 // One preflight stages the whole intent; the validated
@@ -2746,6 +2848,7 @@ fn insert_strip(
             owner,
             chain: chain_id,
             port_ids: vec![port_in, port_out],
+            solo_safe: false,
         },
     );
     for (id, direction) in [

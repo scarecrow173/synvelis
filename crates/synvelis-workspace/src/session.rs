@@ -428,6 +428,42 @@ impl ProjectSession {
         self.control.cancel_automation_merge(candidate.approval())
     }
 
+    /// Explicitly confirms a non-destructive bake via the ordinary single
+    /// writer. The raw automation and original source/assignment stay authored.
+    ///
+    /// # Errors
+    /// Foreign or stale approval, a pending recording, or a controller refusal
+    /// leaves the active Project and Undo unchanged.
+    pub fn control_confirm_bake(
+        &mut self,
+        prepared: synvelis_project::control::bake::PreparedBake,
+    ) -> Result<
+        synvelis_project::control::bake::BakeApplyReceipt,
+        synvelis_project::control::bake::BakeApplyError,
+    > {
+        use synvelis_project::control::bake::{BakeApplyError, BakeApplyReceipt};
+        if self.control.recording().is_some() {
+            return Err(BakeApplyError::Busy);
+        }
+        let intent = *prepared.preview().intent();
+        let range = prepared.baked().region().range;
+        let sample_rate = prepared.baked().sample_rate();
+        let point_count = prepared.baked().region().points.len();
+        let command = prepared.into_command(&self.controller)?;
+        let revision = self
+            .apply(command.op, command.expected_revision)
+            .map_err(BakeApplyError::Project)?;
+        Ok(BakeApplyReceipt {
+            revision,
+            target: intent.target,
+            assignment: intent.assignment,
+            range,
+            frames: intent.frames,
+            sample_rate,
+            point_count,
+        })
+    }
+
     /// Commits the open recording transaction as **one undo step**
     /// through the PC-C1 protocol (issue #98):
     /// [`ControlSession::prepare_record_commit`] snapshots the columns

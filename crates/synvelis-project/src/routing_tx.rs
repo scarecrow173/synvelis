@@ -33,7 +33,8 @@ use crate::{
     project::Project,
     routing::{
         BusKind, ChannelMapShapeError, ConnectionKind, ExplicitChannelMap, PortBinding,
-        PortDirection, PortRole, ProcessorBinding, SendTap, validate_connection_channel_shape,
+        PortDirection, PortRole, ProcessorBinding, SendMuteFollow, SendTap,
+        validate_connection_channel_shape,
     },
 };
 
@@ -262,6 +263,13 @@ pub enum RoutingEdit {
         /// New tap.
         tap: SendTap,
     },
+    /// Set the source-mute policy of an individual send.
+    SetSendMuteFollow {
+        /// Target send.
+        send: SendRef,
+        /// Explicit mute-follow policy.
+        mute_follow: SendMuteFollow,
+    },
     /// Rebind a send's level target.
     SetSendGainTarget {
         /// Target send.
@@ -291,6 +299,13 @@ pub enum RoutingEdit {
         strip: StripRef,
         /// Soloed flag.
         soloed: bool,
+    },
+    /// Set the strip's non-automatable solo-safety routing policy.
+    SetSoloSafe {
+        /// Target strip.
+        strip: StripRef,
+        /// Exempt from implicit solo suppression.
+        solo_safe: bool,
     },
     /// Change a bus's persisted configuration (name/kind).
     ChangeBusConfiguration {
@@ -965,6 +980,16 @@ fn apply_edit(
             let send_id = staging.send(*send)?;
             staging.apply_op(&ProjectOp::SetSendTap { send_id, tap: *tap }, ids)?;
         }
+        RoutingEdit::SetSendMuteFollow { send, mute_follow } => {
+            let send_id = staging.send(*send)?;
+            staging.apply_op(
+                &ProjectOp::SetSendMuteFollow {
+                    send_id,
+                    mute_follow: *mute_follow,
+                },
+                ids,
+            )?;
+        }
         RoutingEdit::SetSendGainTarget { send, target } => {
             let send_id = staging.send(*send)?;
             staging.apply_op(
@@ -1005,6 +1030,16 @@ fn apply_edit(
                 &ProjectOp::SetStripSolo {
                     strip_id,
                     soloed: *soloed,
+                },
+                ids,
+            )?;
+        }
+        RoutingEdit::SetSoloSafe { strip, solo_safe } => {
+            let strip_id = staging.strip(*strip)?;
+            staging.apply_op(
+                &ProjectOp::SetStripSoloSafe {
+                    strip_id,
+                    solo_safe: *solo_safe,
                 },
                 ids,
             )?;

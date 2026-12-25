@@ -220,6 +220,44 @@ fn restore_job_entry(
         tracing::warn!(job_key = %wire.job_key, "skipping job with unrestorable view id");
         return;
     };
+    if let Some(intent) = intent
+        && intent.target.is_some()
+    {
+        // A published byte manifest cannot restore an in-memory decoder
+        // receipt. Preserve the exact intent and let import.retry perform
+        // the non-RT decode again against the freshly loaded owner.
+        if let LibraryJobBegin::Spawn { .. } = ledger.begin(
+            wire.job_key.clone(),
+            wire.kind,
+            view,
+            wire.import_id.clone(),
+            Some(intent.clone()),
+        ) {
+            if wire.cancel_requested {
+                let _ = ledger.request_cancel(&wire.job_key);
+            }
+            let stage = manifests
+                .get(&intent.import_id.raw())
+                .copied()
+                .map(recovery_stage_name)
+                .map(str::to_string);
+            let terminal = if wire.cancel_requested {
+                LibraryJobTerminal::Cancelled {
+                    resumable: stage.is_some(),
+                    stage,
+                }
+            } else {
+                LibraryJobTerminal::Recoverable {
+                    reason: "decode-required".to_string(),
+                    stage: stage.unwrap_or_else(|| "published".to_string()),
+                    detail: "audio placement decoder receipt did not survive restart; retry import"
+                        .to_string(),
+                }
+            };
+            ledger.finish(&wire.job_key, terminal);
+        }
+        return;
+    }
     if let Some(intent) = intent {
         match ledger.restore_pending_commit(
             wire.job_key.clone(),
