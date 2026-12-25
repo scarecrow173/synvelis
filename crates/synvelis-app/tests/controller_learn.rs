@@ -304,6 +304,7 @@ fn revision(app: &SynvelisApp) -> ProjectRevision {
 fn create_reviewed_mapping(
     app: &mut SynvelisApp,
     callback: &mut synvelis_app::SessionRoutingCallback,
+    device: synvelis_player::PortId,
     a: ControllerSourceId,
     master: ParameterTargetId,
     pa: &ruviform_audio_core::midi_input::mock::MockPort,
@@ -348,6 +349,20 @@ fn create_reviewed_mapping(
     assert_eq!(revision(app), rev);
     assert_eq!(app.workspace().session().project(), &before);
     assert_eq!(app.controller_last_read(a).unwrap().not_routed, 0);
+    // The selected CC was observed while the actual product master
+    // emitted the next block. Learn must not alter even runtime-only
+    // fader values before an explicit authored mapping confirmation.
+    {
+        let pcm = callback.rt().output_reader(device).unwrap();
+        for ch in 0..2 {
+            for (offset, &sample) in pcm.data.channel(ch).unwrap()[..BLOCK].iter().enumerate() {
+                assert_eq!(
+                    sample.to_bits(),
+                    fixture_sample_f32(ch, BLOCK + offset).to_bits()
+                );
+            }
+        }
+    }
     let applied = app
         .confirm_controller_learn(&review, ControllerLearnChoice::Create)
         .unwrap();
@@ -405,6 +420,7 @@ fn explicit_app_learn_commits_one_mapping_and_conflict_replace_preserves_identit
     for _ in 0..4 {
         let _ = split.control.pump_prefetch();
     }
+    let device = split.control.device_input().unwrap();
     let mut callback = split.callback;
     callback.process(BLOCK).unwrap();
     let mut backend = MockBackend::new();
@@ -424,7 +440,7 @@ fn explicit_app_learn_commits_one_mapping_and_conflict_replace_preserves_identit
         app.controller_slot_status(a),
         ControllerSlotStatus::Connected { .. }
     ));
-    let original = create_reviewed_mapping(&mut app, &mut callback, a, master, &pa, &pb);
+    let original = create_reviewed_mapping(&mut app, &mut callback, device, a, master, &pa, &pb);
 
     callback.process(BLOCK).unwrap();
     let now = app.controller_observed_clock().unwrap().0.frame();
