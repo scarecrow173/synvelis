@@ -70,11 +70,21 @@ fn export_master(
     path: PathBuf,
     oracle: Option<Vec<Vec<f32>>>,
 ) -> ExportOutcome {
+    export_master_range(session, media, path, oracle, 16)
+}
+
+fn export_master_range(
+    session: &ProjectSession,
+    media: &std::path::Path,
+    path: PathBuf,
+    oracle: Option<Vec<Vec<f32>>>,
+    range_end: u64,
+) -> ExportOutcome {
     let snapshot = RenderSnapshot::freeze(session.controller(), media);
     let request = ExportRequest {
         engine: ENGINE,
         range_start: 0,
-        range_end: 16,
+        range_end,
         tail: Some(TailPolicy::None),
         preroll: 0,
         destination: path,
@@ -918,3 +928,6 @@ fn assert_frozen_solo_safe_history(
 
 #[path = "track_freeze/baked_controls.rs"]
 mod baked_controls;
+
+#[path = "track_freeze/multi_clip.rs"]
+mod multi_clip;
