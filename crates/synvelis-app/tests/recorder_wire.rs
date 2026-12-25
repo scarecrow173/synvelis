@@ -308,7 +308,19 @@ struct Fixture {
 }
 
 fn fixture() -> Fixture {
-    let app = SynvelisApp::new(BackendReport::available("webview2", "test-1.0".into()));
+    fixture_with_app(SynvelisApp::new(BackendReport::available(
+        "webview2",
+        "test-1.0".into(),
+    )))
+}
+
+fn bundle_fixture() -> Fixture {
+    fixture_with_app(SynvelisApp::new_with_local_bundle_imports(
+        BackendReport::available("webview2", "test-1.0".into()),
+    ))
+}
+
+fn fixture_with_app(app: SynvelisApp) -> Fixture {
     let svc = Rc::new(RefCell::new(AppService::new(app)));
     let mut rt = UiRuntime::new(DataRegistry::new());
     rt.register_service(SharedService(svc.clone()))
@@ -1389,4 +1401,217 @@ fn recorder_wire_stop_retries_after_partial_finalize_failure() {
     let committed = ok(&mut f.rt, "syn.recorder.commit", json!({}));
     assert_eq!(committed["outcome"], "applied");
     assert_eq!(recorder_status(&mut f)["state"], "idle");
+}
+
+// Independent RIFF chunk inspection; compare actual captured interleaved
+// float bytes, not the encoder's receipt or a separately generated WAV.
+fn recording_wav_pcm(bytes: &[u8]) -> &[u8] {
+    assert_eq!(&bytes[..4], b"RIFF");
+    assert_eq!(&bytes[8..12], b"WAVE");
+    let mut offset = 12;
+    while offset + 8 <= bytes.len() {
+        let len = usize::try_from(u32::from_le_bytes(
+            bytes[offset + 4..offset + 8].try_into().unwrap(),
+        ))
+        .unwrap();
+        let start = offset + 8;
+        let end = start.checked_add(len).unwrap();
+        assert!(end <= bytes.len());
+        if &bytes[offset..offset + 4] == b"data" {
+            return &bytes[start..end];
+        }
+        offset = end + len % 2;
+    }
+    panic!("canonical recording WAV has no data chunk");
+}
+
+#[test]
+#[allow(clippy::too_many_lines)] // one recorded session, selected publication refusal and marker retry
+fn recorder_selected_bundle_publishes_exact_pcm_and_retries_its_own_root() {
+    for channels in [1_u32, 2] {
+        let dir = tmp_dir(&format!("selected-recording-{channels}"));
+        let bundle = dir.join("project");
+        let media_a = bundle.join("media");
+        let media_b = dir.join("other-media");
+        let staging = dir.join("capture");
+        let mut f = bundle_fixture();
+        project_new(&mut f, &dir);
+        seed_substrate(&f);
+        let lane = first_lane(&f);
+        let device = inject_device(&f, 2);
+        let mut params = start_params(lane, &staging);
+        params["targets"][0]["channels"] = json!(channels);
+        params["streams"][0]["taps"][0]["channel_map"] = json!((0..channels).collect::<Vec<_>>());
+        let start = ok(&mut f.rt, "syn.recorder.start", params);
+        let session_id = synvelis_project::RecordingSessionId::from_tagged(
+            start["session_id"].as_str().unwrap(),
+        )
+        .unwrap();
+        device.stream(0).lock().unwrap().deliver(512);
+        ok(&mut f.rt, "syn.recorder.pump", json!({}));
+        ok(&mut f.rt, "syn.recorder.stop", json!({}));
+
+        let area = synvelis_recording::StagingArea::open(&staging, session_id).unwrap();
+        let pcm = MockPcm { seed: 7 };
+        let expected: Vec<u8> = (0..512_u64)
+            .flat_map(|frame| (0..channels).flat_map(move |ch| pcm.sample(frame, ch).to_le_bytes()))
+            .collect();
+        assert_eq!(std::fs::read(area.media_path(0)).unwrap(), expected);
+
+        // Another ordinary publication of the SAME stopped capture is
+        // valid in its own store. Its receipt is not proof of publication
+        // in the currently selected Project's media root.
+        let (other, report_b) =
+            synvelis_player::publish::publish_recorded(&area, &media_b).unwrap();
+        assert_eq!(report_b.published.len(), 1);
+        let digest = report_b.published[0].digest.clone();
+        assert!(other.covers_media_root(&media_b));
+        assert!(!other.covers_media_root(&media_a));
+        let blob_b = report_b.published[0].blob.clone();
+        let bytes_b = std::fs::read(&blob_b).unwrap();
+        assert_eq!(recording_wav_pcm(&bytes_b), expected);
+        assert_eq!(digest, format!("sha256:{:x}", Sha256::digest(&bytes_b)));
+
+        // An unavailable selected media directory is an ordinary I/O
+        // failure, not permission to adopt the other store's receipt.
+        let held_media = dir.join("held-media");
+        let existed = media_a.exists();
+        if existed {
+            std::fs::rename(&media_a, &held_media).unwrap();
+        }
+        std::fs::write(&media_a, b"not a media directory").unwrap();
+        let before = with_live(&f, Clone::clone);
+        let error = err(&mut f.rt, "syn.recorder.commit", json!({}));
+        assert_eq!(error.code, "service_error");
+        assert_eq!(with_live(&f, Clone::clone), before);
+        assert_eq!(recorder_status(&mut f)["state"], "stopped");
+        assert!(
+            synvelis_recording::read_commit_manifest(&area)
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(std::fs::read(&blob_b).unwrap(), bytes_b);
+        assert_eq!(std::fs::read(area.media_path(0)).unwrap(), expected);
+
+        std::fs::remove_file(&media_a).unwrap();
+        if existed {
+            std::fs::rename(&held_media, &media_a).unwrap();
+        }
+
+        // Correct the selected store, then make the post-apply commit
+        // marker unavailable. The canonical Project mutation succeeds
+        // but the wire reports a retryable failure.
+        let marker = synvelis_recording::commit::commit_marker_path(&area);
+        std::fs::create_dir(&marker).unwrap();
+        let error = err(&mut f.rt, "syn.recorder.commit", json!({}));
+        assert_eq!(error.code, "service_error");
+        assert_eq!(recorder_status(&mut f)["state"], "stopped");
+        let (source_id, asset_id) = with_live(&f, |project| {
+            let take = project
+                .recording
+                .takes
+                .values()
+                .find(|take| take.session_id == session_id)
+                .unwrap();
+            let source = &project.sources[&take.source_id];
+            assert_eq!(source.state, SourceState::Committed);
+            assert_eq!(source.content_digest, digest);
+            assert_eq!(project.assets[&source.asset_id].digest, digest);
+            (source.id, source.asset_id)
+        });
+        let manifest = synvelis_recording::read_commit_manifest(&area)
+            .unwrap()
+            .unwrap();
+        assert_eq!(manifest.payload.streams[0].digest, digest);
+        assert_eq!(
+            manifest.payload.streams[0].raw_digest.as_deref(),
+            Some(report_b.published[0].raw_digest.as_str())
+        );
+        let verified_a = synvelis_player::open_blob_verified(&media_a, &digest).unwrap();
+        let bytes_a = std::fs::read(verified_a.path).unwrap();
+        assert_eq!(bytes_a, bytes_b);
+        assert_eq!(recording_wav_pcm(&bytes_a), expected);
+
+        // Once the registry has committed, retry with the original
+        // selected publication even if the finalize sidecar is unavailable.
+        // Do not republish/re-reserve or create a second take.
+        std::fs::remove_dir(&marker).unwrap();
+        let finalized = area.finalized_path(0);
+        let held_finalized = area.session_dir.join("held-finalized.json");
+        std::fs::rename(&finalized, &held_finalized).unwrap();
+        let retry = ok(&mut f.rt, "syn.recorder.commit", json!({}));
+        assert_eq!(retry["outcome"], "already-applied");
+        assert_eq!(retry["content_hash"], manifest.identity.content_hash);
+        assert_eq!(recorder_status(&mut f)["state"], "idle");
+        std::fs::rename(&held_finalized, &finalized).unwrap();
+        assert_eq!(with_live(&f, |p| p.sources.len()), before.sources.len() + 1);
+        assert_eq!(std::fs::read(area.media_path(0)).unwrap(), expected);
+
+        ok(&mut f.rt, "syn.project.save", json!({}));
+        ok(
+            &mut f.rt,
+            "syn.project.open",
+            json!({"path": bundle.to_string_lossy()}),
+        );
+        with_live(&f, |project| {
+            let source = &project.sources[&source_id];
+            assert_eq!(source.asset_id, asset_id);
+            assert_eq!(source.content_digest, digest);
+            assert_eq!(project.assets[&asset_id].digest, digest);
+            assert_eq!(project.sources.len(), before.sources.len() + 1);
+        });
+        let reopened = synvelis_player::open_blob_verified(&media_a, &digest).unwrap();
+        let bytes = std::fs::read(reopened.path).unwrap();
+        assert_eq!(format!("sha256:{:x}", Sha256::digest(&bytes)), digest);
+        assert_eq!(recording_wav_pcm(&bytes), expected);
+        assert_eq!(std::fs::read(&blob_b).unwrap(), bytes_b);
+        assert_eq!(std::fs::read(area.media_path(0)).unwrap(), expected);
+    }
+}
+
+#[test]
+fn recorder_bundle_wider_capture_and_untitled_keep_existing_raw_commit() {
+    // Selected Quad remains the existing raw path because canonical
+    // recording WAV production currently covers mono/stereo only.
+    // An untitled recording has no selected media authority either.
+    for (selected, channels) in [(true, 4_u32), (false, 1)] {
+        let dir = tmp_dir(&format!("raw-existing-{selected}"));
+        let mut f = bundle_fixture();
+        if selected {
+            project_new(&mut f, &dir);
+        }
+        seed_substrate(&f);
+        let lane = first_lane(&f);
+        let device = inject_device(&f, channels.max(2));
+        let staging = dir.join("capture");
+        let mut params = start_params(lane, &staging);
+        params["targets"][0]["channels"] = json!(channels);
+        params["streams"][0]["channels"] = json!(channels.max(2));
+        params["streams"][0]["taps"][0]["channel_map"] = json!((0..channels).collect::<Vec<_>>());
+        let start = ok(&mut f.rt, "syn.recorder.start", params);
+        let session_id = synvelis_project::RecordingSessionId::from_tagged(
+            start["session_id"].as_str().unwrap(),
+        )
+        .unwrap();
+        device.stream(0).lock().unwrap().deliver(512);
+        ok(&mut f.rt, "syn.recorder.pump", json!({}));
+        ok(&mut f.rt, "syn.recorder.stop", json!({}));
+        let area = synvelis_recording::StagingArea::open(&staging, session_id).unwrap();
+        let raw = std::fs::read(area.media_path(0)).unwrap();
+        let finalized = synvelis_recording::load_finalized(&area);
+        let raw_digest = &finalized[0].finalized.as_ref().unwrap().digest;
+        let report = ok(&mut f.rt, "syn.recorder.commit", json!({}));
+        assert_eq!(report["outcome"], "applied");
+        assert!(!area.canonical_path(0).exists());
+        with_live(&f, |p| {
+            let take = p
+                .recording
+                .takes
+                .values()
+                .find(|t| t.session_id == session_id)
+                .unwrap();
+            assert_eq!(&p.sources[&take.source_id].content_digest, raw_digest);
+        });
+        assert_eq!(std::fs::read(area.media_path(0)).unwrap(), raw);
+    }
 }

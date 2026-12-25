@@ -9,8 +9,8 @@
 //! `InputSession::open`/`add` (injected `&dyn Device` +
 //! `InputStreamSpec`) → `StagingArea`/`StreamWriter` → stream start;
 //! `pump`/`stop`/`commit`/`discard` drive the non-RT lifecycle and
-//! `commit` finishes through `commit_session`
-//! (`SynvelisOp::Recording(RecordingOp::CommitRecording)`). Persisted
+//! `commit` finishes through `CommitRecording`, with selected local
+//! mono/stereo bundles using the qualified canonical publication path. Persisted
 //! recording entities stay authoritative in `Project.recording`;
 //! the owner holds only session-scoped runtime state and is reset
 //! when the project session is recreated. Device enumeration/selection
@@ -19,12 +19,19 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 
 use ruviform_audio_core::device::{BufferSize, Device, DeviceError, InputStreamConfig};
 use ruviform_audio_core::{AudioFormat, ChannelLayout, SampleFormat, SampleRate, SpeakerMask};
+use ruviform_io_file::{
+    FileErrorKind,
+    rooted::{FollowMode, RelativePath, RootedDir},
+};
+use synvelis_library::CanonicalPublication;
+use synvelis_player::publish::publish_recorded;
+use synvelis_project::project::{AssetDigest, DigestKind};
 use synvelis_project::{
     CaptureStreamId, ClockEpochId, MusicalTick, Project, RecordingSessionId, SessionState,
     TakeState, TempoMapRef,
@@ -34,8 +41,8 @@ use synvelis_recording::{
     CommitReport, FaultLatch, GateSpec, InputBindError, InputBinding, InputSession,
     InputStreamSpec, InputTapSpec, MonitorState, PreparedRecordingPlan, RecordingOp,
     RecordingRequest, StagingArea, StagingError, StagingSessionConfig, StagingStreamConfig,
-    StreamWriter, SynvelisOp, TapWriterEnds, WriterError, commit_session, finish_all, preflight,
-    stream_config,
+    StreamWriter, SynvelisOp, TapWriterEnds, WriterError, commit_session,
+    commit_session_with_publication, finish_all, preflight, stream_config,
 };
 use synvelis_workspace::ProjectSession;
 
@@ -280,6 +287,183 @@ struct ActiveRecording {
     writers: Vec<(u16, StreamWriter)>,
     /// staging 領域（manifest/media/journal/finalized）。
     area: StagingArea,
+    /// An applied commit whose marker could not be published can retry
+    /// with its original verified publication and selected-directory scope.
+    bundle_publication: Option<BundleRecordingPublication>,
+}
+
+fn recording_bundle_io(error: impl fmt::Display) -> RecorderError {
+    RecorderError::Io(format!("selected recording bundle: {error}"))
+}
+
+fn recording_sha_namespace(media: &RootedDir) -> Result<Option<RootedDir>, RecorderError> {
+    let blobs = match media.open_dir(
+        &RelativePath::new("blobs").map_err(recording_bundle_io)?,
+        FollowMode::NoFollow,
+    ) {
+        Ok(blobs) => blobs,
+        Err(error) if error.kind() == FileErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(recording_bundle_io(error)),
+    };
+    match blobs.open_dir(
+        &RelativePath::new("sha256").map_err(recording_bundle_io)?,
+        FollowMode::NoFollow,
+    ) {
+        Ok(dir) => Ok(Some(dir)),
+        Err(error) if error.kind() == FileErrorKind::NotFound => Ok(None),
+        Err(error) => Err(recording_bundle_io(error)),
+    }
+}
+
+// Like Freeze, maintain the selected directory identities around the
+// portable path-based publisher. This is not an atomic held-parent
+// guarantee. Only create the ordinary media child of the selected bundle.
+struct RecordingBundleAuthority {
+    root: RootedDir,
+    media: RootedDir,
+    sha: Option<RootedDir>,
+}
+
+impl RecordingBundleAuthority {
+    fn open(selected: &Path, media_root: &Path) -> Result<Self, RecorderError> {
+        let root = RootedDir::open(selected).map_err(recording_bundle_io)?;
+        let rel = RelativePath::new("media").map_err(recording_bundle_io)?;
+        let media = match root.open_dir(&rel, FollowMode::NoFollow) {
+            Ok(media) => media,
+            Err(error) if error.kind() == FileErrorKind::NotFound => {
+                match std::fs::create_dir(root.canonical_root().join("media")) {
+                    Ok(()) => {}
+                    Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+                    Err(error) => return Err(recording_bundle_io(error)),
+                }
+                root.open_dir(&rel, FollowMode::NoFollow)
+                    .map_err(recording_bundle_io)?
+            }
+            Err(error) => return Err(recording_bundle_io(error)),
+        };
+        let sha = recording_sha_namespace(&media)?;
+        let scope = Self { root, media, sha };
+        let _ = scope.current_media(selected, media_root)?;
+        Ok(scope)
+    }
+
+    fn current_media(
+        &self,
+        selected: &Path,
+        media_root: &Path,
+    ) -> Result<RootedDir, RecorderError> {
+        let root = RootedDir::open(selected).map_err(recording_bundle_io)?;
+        let expected = root
+            .open_dir(
+                &RelativePath::new("media").map_err(recording_bundle_io)?,
+                FollowMode::NoFollow,
+            )
+            .map_err(recording_bundle_io)?;
+        let media = RootedDir::open(media_root).map_err(recording_bundle_io)?;
+        let original_media = self.media.dir_identity().map_err(recording_bundle_io)?;
+        if root.dir_identity().map_err(recording_bundle_io)?
+            != self.root.dir_identity().map_err(recording_bundle_io)?
+            || expected.dir_identity().map_err(recording_bundle_io)? != original_media
+            || media.dir_identity().map_err(recording_bundle_io)? != original_media
+        {
+            return Err(recording_bundle_io(
+                "selected media directory identity changed",
+            ));
+        }
+        Ok(expected)
+    }
+
+    fn confirm(
+        &mut self,
+        selected: &Path,
+        media_root: &Path,
+        publication: &CanonicalPublication,
+        requires_sha: bool,
+    ) -> Result<(), RecorderError> {
+        let expected = self.current_media(selected, media_root)?;
+        if !publication.covers_media_root(media_root) {
+            return Err(recording_bundle_io(
+                "publication belongs to another media root",
+            ));
+        }
+        let current_sha = recording_sha_namespace(&expected)?;
+        if let Some(previous) = &self.sha {
+            let next = current_sha.as_ref().ok_or_else(|| {
+                recording_bundle_io("selected SHA-256 media directory disappeared")
+            })?;
+            if previous.dir_identity().map_err(recording_bundle_io)?
+                != next.dir_identity().map_err(recording_bundle_io)?
+            {
+                return Err(recording_bundle_io(
+                    "selected SHA-256 directory identity changed",
+                ));
+            }
+        }
+        if let Some(sha) = &current_sha {
+            let through_port = RootedDir::open(&media_root.join("blobs").join("sha256"))
+                .map_err(recording_bundle_io)?;
+            if through_port.dir_identity().map_err(recording_bundle_io)?
+                != sha.dir_identity().map_err(recording_bundle_io)?
+            {
+                return Err(recording_bundle_io(
+                    "publication SHA-256 directory mismatch",
+                ));
+            }
+        } else if requires_sha {
+            return Err(recording_bundle_io(
+                "publication SHA-256 directory is unavailable",
+            ));
+        }
+        self.sha = current_sha;
+        Ok(())
+    }
+}
+
+struct BundleRecordingPublication {
+    authority: RecordingBundleAuthority,
+    publication: CanonicalPublication,
+    requires_sha: bool,
+}
+
+impl BundleRecordingPublication {
+    fn prepare(
+        area: &StagingArea,
+        selected: &Path,
+        media_root: &Path,
+    ) -> Result<Self, RecorderError> {
+        let mut authority = RecordingBundleAuthority::open(selected, media_root)?;
+        let (publication, report) =
+            publish_recorded(area, media_root).map_err(recording_bundle_io)?;
+        let requires_sha = report.published.iter().chain(&report.reused).any(|stream| {
+            matches!(
+                AssetDigest::parse(&stream.digest).kind(),
+                DigestKind::Sha256
+            )
+        });
+        authority.confirm(selected, media_root, &publication, requires_sha)?;
+        Ok(Self {
+            authority,
+            publication,
+            requires_sha,
+        })
+    }
+
+    fn confirm(&mut self, selected: &Path, media_root: &Path) -> Result<(), RecorderError> {
+        self.authority
+            .confirm(selected, media_root, &self.publication, self.requires_sha)
+    }
+}
+
+fn confirmed_recording_publication<'a>(
+    binding: &'a mut Option<BundleRecordingPublication>,
+    selected: &Path,
+    media_root: &Path,
+) -> Result<&'a CanonicalPublication, RecorderError> {
+    let binding = binding
+        .as_mut()
+        .ok_or_else(|| recording_bundle_io("recording has no selected publication"))?;
+    binding.confirm(selected, media_root)?;
+    Ok(&binding.publication)
 }
 
 /// `syn.recorder.*` の失敗分類 —
@@ -639,6 +823,29 @@ fn apply_recording(session: &mut ProjectSession, op: RecordingOp) -> Result<(), 
         .map_err(|e| RecorderError::Project(e.to_string()))
 }
 
+// A marker/write failure may leave a closed or already-finalized
+// session. Only close an Open session; let commit's registry decide retries.
+fn close_recording_for_commit(
+    session: &mut ProjectSession,
+    session_id: RecordingSessionId,
+) -> Result<(), RecorderError> {
+    let state = session
+        .project()
+        .recording
+        .sessions
+        .get(&session_id)
+        .map(|s| s.state);
+    match state {
+        Some(SessionState::Open) => {
+            apply_recording(session, RecordingOp::CloseSession { session_id })
+        }
+        Some(SessionState::Closed | SessionState::Finalized) => Ok(()),
+        _ => Err(RecorderError::Project(format!(
+            "recording session {session_id} missing or not open"
+        ))),
+    }
+}
+
 /// apply 直後の project map に新規追加された key を返す
 /// （id generator は単調増加のため最新 = 最大 key）。
 fn newest_key<K: Ord + Copy, V>(map: &BTreeMap<K, V>) -> Option<K> {
@@ -888,6 +1095,7 @@ impl RecorderOwner {
                     input,
                     writers,
                     area,
+                    bundle_publication: None,
                 });
                 Ok(RecorderStartOutcome { session_id })
             }
@@ -998,7 +1206,60 @@ impl RecorderOwner {
     /// commit の失敗（失敗時は session を `Stopped` のまま保持し
     /// retry 可能にする）。
     pub fn commit(&mut self, session: &mut ProjectSession) -> Result<CommitReport, RecorderError> {
-        let active = self.active.take().ok_or(RecorderError::NoSession)?;
+        self.commit_inner(session, None)
+    }
+
+    // Native bundle-following composition. The canonical recorder publisher
+    // currently handles mono/stereo; do not change a valid wider capture's
+    // existing raw commit contract, including mixed-width sessions.
+    pub(crate) fn commit_local_bundle(
+        &mut self,
+        session: &mut ProjectSession,
+        selected: &Path,
+        media_root: &Path,
+    ) -> Result<CommitReport, RecorderError> {
+        let active = self.active.as_mut().ok_or(RecorderError::NoSession)?;
+        if active.phase != RecorderPhase::Stopped {
+            return Err(RecorderError::Phase(
+                "commit requires a stopped recorder session",
+            ));
+        }
+        if active
+            .area
+            .manifest
+            .streams
+            .iter()
+            .any(|stream| !matches!(stream.channels, 1 | 2))
+        {
+            return self.commit(session);
+        }
+        if active.bundle_publication.is_none() {
+            active.bundle_publication = Some(BundleRecordingPublication::prepare(
+                &active.area,
+                selected,
+                media_root,
+            )?);
+        }
+        self.commit_inner(session, Some((selected, media_root)))
+    }
+
+    fn clear_unapplied_bundle_publication(active: &mut ActiveRecording, session: &ProjectSession) {
+        if !session
+            .project()
+            .recording
+            .applied_commits
+            .contains_key(&active.session_id)
+        {
+            active.bundle_publication = None;
+        }
+    }
+
+    fn commit_inner(
+        &mut self,
+        session: &mut ProjectSession,
+        selected_bundle: Option<(&Path, &Path)>,
+    ) -> Result<CommitReport, RecorderError> {
+        let mut active = self.active.take().ok_or(RecorderError::NoSession)?;
         if active.phase != RecorderPhase::Stopped {
             self.active = Some(active);
             return Err(RecorderError::Phase(
@@ -1006,38 +1267,51 @@ impl RecorderOwner {
             ));
         }
         let session_id = active.session_id;
-        // `CloseSession` は `Open` からのみ validate が通る
-        // （`Closed`/`Finalized` への再適用は reject）。
-        // `commit_session` 失敗後の retry では session が既に
-        // `Closed`/`Finalized` のため、適用済みなら skip して
-        // `commit_session` の冪等経路（`commit_status` →
-        // `AlreadyApplied`/`IntegrityConflict`）に委ねる。
-        let state = session
-            .project()
-            .recording
-            .sessions
-            .get(&session_id)
-            .map(|s| s.state);
-        match state {
-            Some(SessionState::Open) => {
-                if let Err(e) = apply_recording(session, RecordingOp::CloseSession { session_id }) {
-                    self.active = Some(active);
-                    return Err(e);
-                }
-            }
-            Some(SessionState::Closed | SessionState::Finalized) => {}
-            _ => {
-                self.active = Some(active);
-                return Err(RecorderError::Project(format!(
-                    "recording session {session_id} missing or not open"
-                )));
-            }
+        // Reject stale selected-directory evidence before editing the Project.
+        if let Some((selected, media_root)) = selected_bundle
+            && let Err(error) = confirmed_recording_publication(
+                &mut active.bundle_publication,
+                selected,
+                media_root,
+            )
+        {
+            Self::clear_unapplied_bundle_publication(&mut active, session);
+            self.active = Some(active);
+            return Err(error);
+        }
+        if let Err(error) = close_recording_for_commit(session, session_id) {
+            Self::clear_unapplied_bundle_publication(&mut active, session);
+            self.active = Some(active);
+            return Err(error);
         }
         let revision_before = session.revision();
-        let result = commit_session(session.controller_mut(), &active.area);
+        let result = if let Some((selected, media_root)) = selected_bundle {
+            // CloseSession can dispatch host notifications. Recheck the
+            // original publication before passing it to the actual commit.
+            let publication = match confirmed_recording_publication(
+                &mut active.bundle_publication,
+                selected,
+                media_root,
+            ) {
+                Ok(publication) => publication,
+                Err(error) => {
+                    Self::clear_unapplied_bundle_publication(&mut active, session);
+                    self.active = Some(active);
+                    return Err(error);
+                }
+            };
+            commit_session_with_publication(session.controller_mut(), &active.area, publication)
+        } else {
+            commit_session(session.controller_mut(), &active.area)
+        };
         if session.revision() != revision_before {
             session.notify_committed_change();
         }
+        // An unapplied failure may explicitly republish on retry. Once
+        // the Project is committed, keep the same qualified lease through
+        // any marker failure; the registry is authoritative on retry,
+        // even if staging finalization evidence later becomes unavailable.
+        Self::clear_unapplied_bundle_publication(&mut active, session);
         match result {
             Ok(report) => {
                 let terminal = matches!(

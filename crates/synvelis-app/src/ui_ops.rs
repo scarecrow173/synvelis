@@ -14,7 +14,7 @@ pub(crate) mod native_smf_branch_surface;
 
 use std::cell::{Cell, Ref, RefCell};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -103,7 +103,7 @@ use synvelis_workspace::{
     visual_set_zoom,
 };
 
-use crate::app::SynvelisApp;
+use crate::app::{LibraryImportBinding, SynvelisApp};
 use crate::engine::SessionRoutingEngine;
 use crate::monitoring::{MonitorSessionParams, MonitorTransportAction, MonitorUxState, TrackPatch};
 use crate::plugin_dock::{
@@ -9415,10 +9415,21 @@ impl SynvelisApp {
     /// [`ErrorBody`] on no active session, wrong phase, or
     /// CloseSession/commit failure.
     pub fn op_recorder_commit(&mut self, _params: &Value) -> Result<Value, ErrorBody> {
-        let report = self
-            .recorder
-            .commit(self.workspace.session_mut())
-            .map_err(RecorderError::into_body)?;
+        let report = match &self.library_import {
+            LibraryImportBinding::LocalBundle(Some(ports)) => {
+                let selected = self.bundle_path.as_deref().ok_or_else(|| {
+                    RecorderError::Io("selected local recording bundle is unavailable".into())
+                        .into_body()
+                })?;
+                self.recorder.commit_local_bundle(
+                    self.workspace.session_mut(),
+                    Path::new(selected),
+                    ports.store.media_root(),
+                )
+            }
+            _ => self.recorder.commit(self.workspace.session_mut()),
+        }
+        .map_err(RecorderError::into_body)?;
         Ok(json!({
             "action": "commit",
             "session_id": report.session_id.to_tagged(),
