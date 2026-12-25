@@ -1,10 +1,11 @@
 //! Finite stopped multiowner preset adoption. The old control surface is
 //! kept out of the candidate until graph + history have committed together.
 use super::{
-    Arc, BTreeMap, ControlGraph, ControlOwner, GenerationSurface, PluginBindingSession,
-    ProcessOutcomeProvenance, ProcessOutcomeSubstitution, ProcessStatus, ProcessorId, Project,
-    ProjectRevision, QuiescentPresetControlEvidence, ReadbackOwner, RoutingControlDispatch,
-    SurfaceReport, TraceContext, port_capability_generation,
+    Arc, BTreeMap, ControlGraph, ControlOwner, GenerationSurface, NodeSurface,
+    ParameterEnumerationStatus, PluginBindingSession, ProcessOutcomeProvenance,
+    ProcessOutcomeSubstitution, ProcessStatus, ProcessorId, Project, ProjectRevision,
+    QuiescentPresetControlEvidence, ReadbackOwner, RoutingControlDispatch, SurfaceReport,
+    TraceContext, port_capability_generation,
 };
 use crate::routing_engine::{
     RoutingEngine, RoutingPrecommitError,
@@ -14,19 +15,37 @@ use ruviform_plugin_host::{PluginHost, QuiescedStateCapture};
 use std::{cell::RefCell, path::Path, rc::Rc};
 use synvelis_project::{RoutingActivationReceipt, RoutingCompileRequest, RoutingFault};
 
+#[derive(Clone, Copy)]
+pub(super) struct RetainedManualBinding {
+    pub(super) processor: ProcessorId,
+    pub(super) target: synvelis_project::ParameterTargetId,
+    pub(super) invalid: bool,
+}
+
 impl RoutingControlDispatch {
-    /// Exact ordinary two-track scope; active modulation, authored plugin
-    /// parameter bindings, TIM03 and all other graphs keep their existing
-    /// typed refusal. A newly edited project follows the ordinary rebuild.
+    /// Exact ordinary two-track scope. The only retained bound extension
+    /// is one static continuous parameter on the unchanged non-target.
+    /// Selected target bindings, active modulation, TIM03 and other
+    /// shapes keep their existing typed refusal.
     #[doc(hidden)]
     #[must_use]
     pub fn supports_stopped_targeted_preset(project: &Project, processor: ProcessorId) -> bool {
-        project_scope(project, processor)
-            && !project
-                .control
-                .targets
-                .values()
-                .any(|t| matches!(t.owner, ControlOwner::Processor(_)) && t.capability.is_some())
+        if !project_scope(project, processor) {
+            return false;
+        }
+        let mut bindings =
+            project.control.targets.values().filter(|t| {
+                matches!(t.owner, ControlOwner::Processor(_)) && t.capability.is_some()
+            });
+        let Some(binding) = bindings.next() else {
+            return true;
+        };
+        bindings.next().is_none()
+            && matches!(binding.owner, ControlOwner::Processor(owner) if owner != processor)
+            && binding.role == synvelis_project::ParameterRole::ProcessorParam
+            && binding.time_scope == synvelis_project::AutomationTimeScope::ProjectMusical
+            && binding.kind == synvelis_project::ValueKind::Continuous
+            && binding.mapping == synvelis_project::ParamMapping::Linear
     }
 
     /// Same-attachment settled controls for both actual nodes. No state
@@ -47,14 +66,26 @@ impl RoutingControlDispatch {
         surface.generation == generation
             && !surface.clock_epoch_diverged
             && !Self::targeted_window_unverified(surface)
+            && surface
+                .retained_manual_binding
+                .is_none_or(|pin| !pin.invalid)
             && surface.nodes.len() == 2
             && surface.nodes.contains_key(&processor)
             && surface.report.without_control.is_empty()
             && surface.report.unbound.is_empty()
             && surface.report.musical_refresh_errors.is_empty()
-            && surface.nodes.values().all(|node| {
+            && surface.report.bound_targets <= 1
+            && surface.nodes.iter().all(|(owner, node)| {
+                let count = node.session.bindings().count();
                 node.boundary.is_none()
-                    && node.session.bindings().next().is_none()
+                    && count <= 1
+                    && (*owner != processor || count == 0)
+                    && node.report_targets.len() == count
+                    && node.write_rejections.is_empty()
+                    && node
+                        .session
+                        .bindings()
+                        .all(|binding| node.report_targets.contains(&binding.synvelis_target))
                     && node.staged_transport.is_empty()
                     && node.scheduled_transport.is_empty()
                     && node.transport.is_quiescent_preset_origin()
@@ -132,6 +163,65 @@ impl RoutingControlDispatch {
                 ))
             })
             .collect()
+    }
+
+    // Qualify an unchanged retained control against the actual same physical
+    // dispatcher. The existing valid token is checked before bind; bind
+    // with that exact token only constructs the new local session record.
+    // No queue/plan, old session or live parameter is modified.
+    fn prepare_retained_session(
+        node: &mut NodeSurface,
+        candidate: &Project,
+        generation: u64,
+        capability: u64,
+    ) -> Option<PluginBindingSession> {
+        let old = node.session.bindings().next().cloned();
+        let processor = node.session.processor();
+        let plugin = node.session.plugin().clone();
+        let instance = node.session.instance_id();
+        let mut expected =
+            candidate.control.targets.values().filter(|t| {
+                t.owner == ControlOwner::Processor(processor) && t.capability.is_some()
+            });
+        if expected.next().map(|t| t.id) != old.as_ref().map(|binding| binding.synvelis_target)
+            || expected.next().is_some()
+        {
+            return None;
+        }
+        let graph_node = node.dispatch.node();
+        let mut session = PluginBindingSession::attach(
+            node.dispatch.control(),
+            graph_node,
+            processor,
+            plugin,
+            generation,
+            capability,
+            instance,
+        );
+        let Some(old) = old else {
+            return Some(session);
+        };
+        let observed = node.parameter_snapshot.as_ref()?.query().ok()?;
+        let dispatch = node.dispatch.boundary_dispatch_mut();
+        if !matches!(&observed, ParameterEnumerationStatus::Current(_))
+            || dispatch.parameter_status() != Some(&observed)
+            || dispatch.resolve_write(old.synvelis_target).ok()?.param != old.plugin_param
+        {
+            return None;
+        }
+        let fresh = session
+            .bind(dispatch, candidate, old.synvelis_target, &[])
+            .ok()?;
+        if fresh.plugin != old.plugin
+            || fresh.instance_id != old.instance_id
+            || fresh.node != old.node
+            || fresh.plugin_param != old.plugin_param
+            || fresh.capability_generation != old.capability_generation
+            || fresh.graph_generation == old.graph_generation
+        {
+            return None;
+        }
+        Some(session)
     }
 
     /// Prepare the isolated new target and its full control surface before
@@ -214,6 +304,7 @@ impl RoutingControlDispatch {
             capability_generation: port_capability_generation(candidate),
             clock_epoch_diverged: false,
             targeted_window_invalid: false,
+            retained_manual_binding: None,
             trace_context,
             nodes: BTreeMap::new(),
             catalogs: surface.catalogs.clone(),
@@ -245,6 +336,28 @@ impl RoutingControlDispatch {
         let controls = self
             .targeted_attachments(old_generation, target)
             .ok_or_else(refuse)?;
+        // Prepare the extra bound record locally against the actual unchanged
+        // non-target snapshot. Querying the selected old handle after
+        // capture remains forbidden.
+        let retained_session = Self::prepare_retained_session(
+            self.surface
+                .as_mut()
+                .and_then(|s| s.nodes.get_mut(&retained_id))
+                .ok_or_else(refuse)?,
+            candidate,
+            generation,
+            next.capability_generation,
+        )
+        .ok_or_else(refuse)?;
+        next.retained_manual_binding =
+            retained_session
+                .bindings()
+                .next()
+                .map(|binding| RetainedManualBinding {
+                    processor: retained_id,
+                    target: binding.synvelis_target,
+                    invalid: false,
+                });
         let receipt = engine
             .publish_targeted_preset_with(
                 prepared,
@@ -276,18 +389,8 @@ impl RoutingControlDispatch {
             .nodes
             .remove(&retained_id)
             .expect("checked non-target owner");
-        let plugin = retained.session.plugin().clone();
-        let instance = retained.session.instance_id();
-        let graph_node = retained.dispatch.node();
-        retained.session = PluginBindingSession::attach(
-            retained.dispatch.control(),
-            graph_node,
-            retained_id,
-            plugin,
-            generation,
-            next.capability_generation,
-            instance,
-        );
+        retained.session = retained_session;
+        next.report.bound_targets += retained.session.bindings().count();
         retained.dispatch.update_context(trace_context);
         // Readback authority is generation-specific; Do not relabel an old
         // accepted report after the same physical attachment is retained.
@@ -318,6 +421,55 @@ impl RoutingControlDispatch {
         self.surface
             .as_ref()
             .is_some_and(Self::targeted_window_unverified)
+    }
+
+    /// Whether this surface contains a retained static processor binding
+    /// whose only qualified delivery is an explicit manual-origin write.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn targeted_bound_manual_only(&self) -> bool {
+        self.surface
+            .as_ref()
+            .is_some_and(Self::targeted_bound_surface)
+    }
+
+    pub(super) fn targeted_bound_surface(surface: &GenerationSurface) -> bool {
+        surface.retained_manual_binding.is_some()
+    }
+
+    pub(super) fn current_targeted_manual_node(
+        node: &mut NodeSurface,
+        target: synvelis_project::ParameterTargetId,
+        position: ruviform_media_core::MediaTime,
+    ) -> bool {
+        if node.targeted_offset.is_none()
+            || position != ruviform_media_core::MediaTime::new(0, node.session.frame_base())
+            || !node.transport.is_quiescent_preset_origin()
+            || !node.staged_transport.is_empty()
+            || !node.scheduled_transport.is_empty()
+            || !node.dispatch.is_quiescent_for_preset()
+            || node.observed_end != Some(node.preset_outcomes.physical_end)
+            || !node
+                .preset_outcomes
+                .fully_observed(&node.dispatch.control().status().snapshot())
+        {
+            return false;
+        }
+        let Some(binding) = node.session.binding(target) else {
+            return false;
+        };
+        let Some(endpoint) = &node.parameter_snapshot else {
+            return false;
+        };
+        let Ok(observed) = endpoint.query() else {
+            return false;
+        };
+        let dispatch = node.dispatch.boundary_dispatch_mut();
+        matches!(&observed, ParameterEnumerationStatus::Current(_))
+            && dispatch.parameter_status() == Some(&observed)
+            && dispatch
+                .resolve_write(target)
+                .is_ok_and(|resolved| resolved.param == binding.plugin_param)
     }
 
     pub(super) fn targeted_window_unverified(surface: &GenerationSurface) -> bool {

@@ -550,9 +550,8 @@ pub struct TickReport {
     pub attached: bool,
     /// The surface's routing plan generation.
     pub generation: u64,
-    /// `true` when `active_generation` did not match the surface —
-    /// the tick dispatched nothing (automation self-corrects next
-    /// tick; queued fast controls stay queued).
+    /// `true` when this surface does not currently authorize a tick —
+    /// inactive generation or retained manual-only control. No batch was staged.
     pub gated: bool,
     /// `true` when capability/graph pins drifted — the surface is
     /// stale and requires [`RoutingControlDispatch::sync`].
@@ -897,6 +896,8 @@ struct GenerationSurface {
     // A retained local node's generation-relative window must be proven by
     // its first actual physical receipt before any new control authority.
     targeted_window_invalid: bool,
+    // Exact single retained manual binding (never re-armed by ordinary sync).
+    retained_manual_binding: Option<targeted_preset::RetainedManualBinding>,
     /// Source-map-backed trace key context for this exact routing
     /// generation. Every adapter evidence write refreshes from this
     /// pin; it is never caller-fabricated.
@@ -1857,6 +1858,17 @@ impl RoutingControlDispatch {
             if Self::targeted_window_unverified(surface) {
                 return Ok(SyncOutcome::Current(surface.report.clone()));
             }
+            if let Some(pin) = surface.retained_manual_binding.as_mut() {
+                if surface.trace_context != trace_context || surface.plan.is_stale(project) {
+                    pin.invalid = true;
+                    surface.report.bound_targets = 0;
+                    surface
+                        .report
+                        .unbound
+                        .insert(pin.target, "retained manual binding requires rebuild".into());
+                }
+                return Ok(SyncOutcome::Current(surface.report.clone()));
+            }
             surface.trace_context = trace_context;
             for (processor, node) in &mut surface.nodes {
                 node.dispatch.update_context(trace_context);
@@ -1875,6 +1887,7 @@ impl RoutingControlDispatch {
             capability_generation: port_capability_generation(project),
             clock_epoch_diverged: false,
             targeted_window_invalid: false,
+            retained_manual_binding: None,
             trace_context,
             nodes: BTreeMap::new(),
             catalogs: catalogs.clone(),
@@ -2016,6 +2029,13 @@ impl RoutingControlDispatch {
             report.clock_epochs = ClockEpochSurfaceState::Diverged;
             return;
         }
+        if Self::targeted_bound_surface(surface) {
+            // A retained local node offset is not a general transport
+            // timestamp authority. Only the explicit stopped origin
+            // path below may send this finite static control.
+            report.gated = true;
+            return;
+        }
         if surface.plan.is_stale(project) {
             let catalogs = surface.catalogs.clone();
             Self::refresh_surface(surface, project, &catalogs);
@@ -2074,6 +2094,19 @@ impl RoutingControlDispatch {
                 rejection: "clock_epoch_diverged".into(),
             }));
         }
+        let targeted_manual = surface.retained_manual_binding;
+        if let Some(pin) = targeted_manual
+            && (pin.invalid
+                || write.target != pin.target
+                || write.project_revision != surface.trace_context.project_revision
+                || project.project_id != surface.trace_context.project_id
+                || surface.plan.is_stale(project)
+                || active_generation != Some(surface.generation)
+                || write.transport_generation.is_some()
+                || write.means != ParamWriteMeans::TimedEvent)
+        {
+            return self.block(FastControlBlock::StaleSurface);
+        }
         if surface.plan.is_stale(project) {
             let catalogs = surface.catalogs.clone();
             Self::refresh_surface(surface, project, &catalogs);
@@ -2091,6 +2124,12 @@ impl RoutingControlDispatch {
         let Some(node) = surface.nodes.get_mut(&processor) else {
             return self.block(FastControlBlock::UnboundTarget);
         };
+        if let Some(pin) = targeted_manual
+            && (processor != pin.processor
+                || !Self::current_targeted_manual_node(node, write.target, write.position))
+        {
+            return self.block(FastControlBlock::StaleSurface);
+        }
         let writes = [(entry.binding, entry.event, entry.transport_generation)];
         match Self::dispatch_batch(node, &writes) {
             Ok(_) => {
@@ -2105,7 +2144,7 @@ impl RoutingControlDispatch {
                 // Node channel full — retain the write for the next
                 // active drain only while the consumer queue has space.
                 // Older accepted writes keep their place when it is full.
-                if self.queue.len() >= self.queue_capacity {
+                if targeted_manual.is_some() || self.queue.len() >= self.queue_capacity {
                     return self.block(FastControlBlock::QueueFull);
                 }
                 self.queue.push_front(write);
@@ -4438,6 +4477,17 @@ impl RoutingControlDispatch {
         project: &Project,
         catalogs: &ParamCatalog,
     ) {
+        if let Some(pin) = surface.retained_manual_binding.as_mut() {
+            // Re-enumeration, explicit refresh or other changed authority
+            // cannot expand a retained manual binding. Require rebuild.
+            pin.invalid = true;
+            surface.report.bound_targets = 0;
+            surface.report.unbound.insert(
+                pin.target,
+                "retained manual binding requires rebuild".into(),
+            );
+            return;
+        }
         surface.catalogs = catalogs.clone();
         if surface.plan.is_stale(project)
             && let Ok(plan) = ControlGraph::compile(project)
@@ -4482,6 +4532,9 @@ impl RoutingControlDispatch {
     fn surface_is_current(surface: &GenerationSurface, project: &Project) -> bool {
         let capability = port_capability_generation(project);
         !Self::targeted_window_unverified(surface)
+            && surface
+                .retained_manual_binding
+                .is_none_or(|pin| !pin.invalid)
             && surface
                 .nodes
                 .values()

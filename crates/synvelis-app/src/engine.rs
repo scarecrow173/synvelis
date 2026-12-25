@@ -647,6 +647,12 @@ struct Inner<B> {
 pub trait SessionRoutingBackend {
     /// Latest activation receipt.
     fn receipt(&self) -> Option<RoutingActivationReceipt>;
+    /// Finite actual unified manual-origin authority; split backends do
+    /// not imply the same node cursor relationship.
+    #[doc(hidden)]
+    fn retained_manual_control_origin(&self) -> bool {
+        false
+    }
     /// Point-in-time RT status snapshot.
     fn rt_status(&self) -> SharedStatusSnapshot;
     /// Latest published source map.
@@ -718,6 +724,9 @@ pub trait SessionRoutingBackend {
 impl SessionRoutingBackend for ProbeTraceBridge {
     fn receipt(&self) -> Option<RoutingActivationReceipt> {
         self.engine().receipt().cloned()
+    }
+    fn retained_manual_control_origin(&self) -> bool {
+        self.engine().state() == DriverState::Stopped && self.engine().cursor() == 0
     }
     fn rt_status(&self) -> SharedStatusSnapshot {
         self.engine().rt_status()
@@ -2413,7 +2422,20 @@ impl<B: SessionRoutingBackend + ProbeTracePort> SessionRoutingEngine<B> {
     ) -> Option<FastControlOutcome> {
         let mut inner = self.inner.borrow_mut();
         let active = observed_active_generation(&inner.bridge.rt_status());
+        let manual_origin = inner.bridge.retained_manual_control_origin()
+            && inner.config.mode == BuildMode::Realtime
+            && inner.inputs.is_empty()
+            && inner.bridge.input_bindings().is_empty()
+            && inner
+                .published_baseline
+                .as_ref()
+                .is_some_and(|(_, revision)| *revision == write.project_revision);
         let dispatch = inner.dispatch.as_mut()?;
+        if dispatch.targeted_bound_manual_only() && !manual_origin {
+            return Some(FastControlOutcome::Blocked(
+                synvelis_player::routing_control::FastControlBlockKind::StaleSurface,
+            ));
+        }
         Some(dispatch.fast_control(project, write, active))
     }
 
