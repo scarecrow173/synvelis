@@ -35,6 +35,7 @@ pub mod monitor;
 pub mod monitor_engine;
 pub mod monitor_rt;
 pub mod musical_transport;
+pub mod native_clock_sync;
 pub mod nonfinite_output;
 pub mod offline_instrument;
 pub mod picture;
