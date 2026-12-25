@@ -25,11 +25,11 @@ jobs:
       - name: Checkout exact stacked product candidate
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: e4fec7fc4d0a95843b59345d2bb4b0e28344adb7
+          ref: c674b4fb885ef122c7c2199a067f9603b586d2f5
           persist-credentials: false
       - name: Check exact revision
         shell: bash
-        run: test "$(git rev-parse HEAD)" = 'e4fec7fc4d0a95843b59345d2bb4b0e28344adb7'
+        run: test "$(git rev-parse HEAD)" = 'c674b4fb885ef122c7c2199a067f9603b586d2f5'
       - name: Set up locked CI tools
         uses: scarecrow173/actions/actions/setup-ci-toolchain@d6d1f54d19dac43678409b2626738dc922953ee1
         with:
@@ -60,4 +60,4 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          cargo nextest run --locked --no-tests=fail --cargo-profile ci -p synvelis-project -p synvelis-gateway -p synvelis-workspace -p synvelis-app --lib --test controller_mapping --test cb06_strip_gateway --test tim02_live_midi_input_app --test cb01_variant --test md_a --test preset_state_domain --test solo_send_policy --test tim_02_smf --test tim_02_smf_clip_velocity --test tim_02_smf_native_preview --test tim_02_smf_time_signature --test track_freeze_metadata --test vcs06_render_policy_matrix --test aut_f05_bake_preview --features synvelis-app/native
+          cargo nextest run --locked --no-tests=fail --no-fail-fast --cargo-profile ci -p synvelis-project -p synvelis-gateway -p synvelis-workspace -p synvelis-app -p synvelis-render --lib --test controller_mapping --test cb06_strip_gateway --test tim02_live_midi_input_app --test cb01_variant --test md_a --test preset_state_domain --test solo_send_policy --test tim_02_smf --test tim_02_smf_clip_velocity --test tim_02_smf_native_preview --test tim_02_smf_time_signature --test track_freeze_metadata --test vcs06_render_policy_matrix --test aut_f05_bake_preview --test vcs01_snapshot --test vcs02_diff --test vcs05_apply --test vcs05_restore --test vcs06_variant_matrix --test vcs07_variant_diff --test vcs04_history --test freeze_snapshot_publish --test track_freeze --test rcp01_recipe --test rcp05_branch_render --features synvelis-app/native
