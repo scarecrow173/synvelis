@@ -1,6 +1,7 @@
 //! Non-RT explicit controller feedback output and current App reference
 //! projection. Accepted output is not a physical delivery receipt.
-//! The finite path does not use plugin reports or rolling transport.
+//! Stopped internal references and separately attested initial-host plugin
+//! reports use distinct authorities; no rolling transport claim.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -10,6 +11,7 @@ use ruviform_audio_core::{
     midi_output::{MidiOutput, MidiOutputEnumerator, MidiOutputInfo, MidiOutputPort},
 };
 use ruviform_media_core::{MidiChannel, MidiController, MidiEvent, MidiGroup, MidiKind, MidiValue};
+use synvelis_player::routing_control::CurrentPluginReadback;
 use synvelis_project::{
     ControlOwner, ControllerCcAddress, ControllerMapping, ControllerMappingId, ControllerSourceId,
     ParameterTarget, Project, ProjectRevision, ValueKind, control::quantize_value,
@@ -55,7 +57,7 @@ pub enum OutputFault {
     NoFeedbackAddress,
     /// The address is not proven distinct from eligible input/other output.
     FeedbackCollision,
-    /// The current stopped internal reference is unavailable or outside this capability.
+    /// The current stopped reference or actual initial-host report is unavailable.
     UnprovenReference,
     /// The internal reference has no legal seven-bit representation.
     ValueOutsideRange,
@@ -123,8 +125,14 @@ struct ObservedReference {
     generation: u64,
     row: ControllerMapping,
     target: ParameterTarget,
-    normalized: f64,
+    source: ReferenceSource,
     cause: ReferenceCause,
+}
+
+#[derive(Copy, Clone, Debug, PartialEq)]
+enum ReferenceSource {
+    Internal(f64),
+    Plugin(CurrentPluginReadback),
 }
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -397,8 +405,8 @@ impl OutputOwner {
                     .filter_map(|row| {
                         self.grants.get(&row.source)?;
                         let target = ctx.project.control.targets.get(&row.target)?;
-                        if target.capability.is_some()
-                            || matches!(target.owner, ControlOwner::Processor(_))
+                        if !internal_reference_target(target)
+                            && !plugin_feedback_target(ctx, target)
                         {
                             return None;
                         }
@@ -533,12 +541,21 @@ fn qualify(
     if *target != observation.target {
         return Err(OutputFault::StaleObservation);
     }
-    // This private slice qualifies only internal reference values. An
-    // actual plugin report requires its distinct production authority.
-    if target.capability.is_some() || matches!(target.owner, ControlOwner::Processor(_)) {
-        return Err(OutputFault::UnprovenReference);
-    }
-    let code = inverse_code(row, target, observation.normalized)?;
+    let normalized = match observation.source {
+        ReferenceSource::Internal(value) if internal_reference_target(target) => value,
+        ReferenceSource::Plugin(report)
+            if plugin_feedback_target(ctx, target)
+                && report.target() == target.id
+                && report.revision() == ctx.revision
+                && report.graph_generation() == ctx.generation
+                && report.capability_generation().get() == 1
+                && observation.cause == ReferenceCause::Independent =>
+        {
+            report.value()
+        }
+        _ => return Err(OutputFault::UnprovenReference),
+    };
+    let code = inverse_code(row, target, normalized)?;
     Ok((
         FeedbackKey {
             row: row.clone(),
@@ -548,6 +565,24 @@ fn qualify(
         address,
         code,
     ))
+}
+
+fn internal_reference_target(target: &ParameterTarget) -> bool {
+    target.capability.is_none() && !matches!(target.owner, ControlOwner::Processor(_))
+}
+
+fn plugin_feedback_target(ctx: &FeedbackContext<'_>, target: &ParameterTarget) -> bool {
+    matches!(target.owner, ControlOwner::Processor(_))
+        && target.capability.is_some()
+        && !target.is_readonly()
+        // The SDK's initial actual report has no producer-origin token.
+        // Until controller-authored plugin input and its report can be
+        // causally correlated, this finite slice allows output-only on
+        // that target. Any current eligible input mapping to it blocks.
+        && !ctx.project.control.controller_mappings.values().any(|mapping| {
+            mapping.enabled && mapping.target == target.id
+                && ctx.input_grants.contains_key(&mapping.source)
+        })
 }
 
 fn eligible_address(
@@ -796,7 +831,7 @@ mod tests {
             generation: 10,
             target: c.live().control.targets[&row.target].clone(),
             row,
-            normalized: value,
+            source: ReferenceSource::Internal(value),
             cause,
         }
     }

@@ -12,6 +12,9 @@
 //! `fast_control` + observe/drain) and `SynvelisApp`
 //! (`ui_pump`/`control_fast_control`/`feed_control_cycle`).
 
+#[path = "pc_c4_04_app_composition/controller_feedback.rs"]
+mod controller_feedback;
+
 use std::cell::RefCell;
 use std::fs;
 use std::path::{Path, PathBuf};
