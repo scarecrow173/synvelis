@@ -2368,6 +2368,82 @@ fn directory_store_roundtrip_and_head_file() {
 }
 
 #[test]
+fn directory_store_exact_republish_cleans_only_its_completed_stage() {
+    let root = synvelis_test_support::test_tmp_dir()
+        .join(format!("synvelis-tim04-repeat-{}-dir", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let mut store = DirectoryPluginStateStore::create(&root).unwrap();
+    let original = b"completed opaque capture";
+    let digest = ContentDigest::sha256(original);
+    store.put_blob(&digest, original).unwrap();
+
+    let mut c = controller();
+    let processor = add_processor(&mut c, "repeat", resolved("repeat"));
+    let mut port = MockPort::default();
+    port.bind_all(c.live(), &[processor]);
+    port.captures.insert(
+        processor,
+        Ok(MockPort::capture_ok(
+            original,
+            StateCaptureQuality::Coordinated,
+        )),
+    );
+    let mut session = PluginStateSession::new(port, store);
+    let receipt = session
+        .save(&save_request(&c, StateQualityPolicy::Standard))
+        .unwrap();
+    let name = receipt.manifest_name.unwrap();
+    let (_, mut store) = session.into_parts();
+
+    // An unrelated already-retained fixture is not owned by this call.
+    // The successful replay must never scan/delete existing siblings.
+    let previous = root.join("blobs/older-stage.fixture");
+    std::fs::write(&previous, b"previous retained fixture").unwrap();
+    let manifest = PluginStateStore::read_manifest(&store, &name).unwrap();
+    let head = std::fs::read(root.join("HEAD")).unwrap();
+    store.put_blob(&digest, original).unwrap();
+    assert_eq!(store.publish_manifest(&manifest).unwrap(), name);
+    assert_eq!(
+        PluginStateStore::read_blob(&store, &digest).unwrap(),
+        original
+    );
+    assert_eq!(
+        PluginStateStore::read_manifest(&store, &name).unwrap(),
+        manifest
+    );
+    assert_eq!(std::fs::read(root.join("HEAD")).unwrap(), head);
+    assert_eq!(
+        std::fs::read(&previous).unwrap(),
+        b"previous retained fixture"
+    );
+
+    let names = |dir: &str| {
+        std::fs::read_dir(root.join(dir))
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect::<BTreeSet<_>>()
+    };
+    assert_eq!(
+        names("blobs"),
+        BTreeSet::from([digest_hex(&digest), "older-stage.fixture".into()])
+    );
+    assert_eq!(names("manifests"), BTreeSet::from([name]));
+
+    // Differing bytes are still a collision, never an idempotent success.
+    assert!(store.put_blob(&digest, b"different bytes").is_err());
+    assert_eq!(
+        PluginStateStore::read_blob(&store, &digest).unwrap(),
+        original
+    );
+    assert_eq!(std::fs::read(root.join("HEAD")).unwrap(), head);
+    assert_eq!(
+        std::fs::read(&previous).unwrap(),
+        b"previous retained fixture"
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
 fn manifest_name_is_content_derived_and_validated() {
     let bytes = br#"{"schema_version":1}"#;
     let name = plugin_state_manifest_name(bytes);

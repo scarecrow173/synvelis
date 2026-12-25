@@ -1099,3 +1099,6 @@ fn sf03_l2_11_offline_ignores_unused_instances() {
     let deps = deps_default(c.live(), &media);
     eng.prepare(&offline_req, c.live(), rev, deps).unwrap();
 }
+
+#[path = "sf03_l2/publish_queue_pcm.rs"]
+mod publish_queue_pcm;
