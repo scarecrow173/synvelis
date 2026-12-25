@@ -122,9 +122,10 @@ impl SemanticLowerError {
     #[must_use]
     pub const fn fault(&self) -> RoutingFault {
         match self {
-            Self::ChannelMismatch { .. } | Self::UnsupportedDomain { .. } => {
-                RoutingFault::UnsupportedFormatOrTimeMap
-            }
+            Self::ChannelMismatch { .. }
+            | Self::UnsupportedDomain { .. }
+            | Self::OutputFormat { .. }
+            | Self::UnsupportedSoloSafeRelay { .. } => RoutingFault::UnsupportedFormatOrTimeMap,
             Self::PortUnresolved { .. } => RoutingFault::PortUnresolved,
             Self::PresetStateInvalid { .. } => RoutingFault::InvalidRouting,
             Self::FrozenUnavailable { reason, .. } => match reason {
@@ -138,9 +139,6 @@ impl SemanticLowerError {
                 RoutingFault::InvalidRouting
             }
             Self::BudgetExceeded { .. } => RoutingFault::CompileResourceExceeded,
-            Self::OutputFormat { .. } | Self::UnsupportedSoloSafeRelay { .. } => {
-                RoutingFault::UnsupportedFormatOrTimeMap
-            }
         }
     }
 }
