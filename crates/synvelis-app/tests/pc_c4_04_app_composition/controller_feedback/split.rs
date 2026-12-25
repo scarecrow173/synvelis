@@ -82,6 +82,11 @@ fn activate_with_queued_control(
     let status = app.op_control_status();
     assert_eq!(status["active_generation"], json!(active));
     assert_eq!(status["generation"], json!(active));
+    // No fabricated physical window for the actual split callback.
+    // The existing external observe operation is unavailable without
+    // the separate node-call provenance integration.
+    let refusal = app.op_control_observe(&json!({})).unwrap_err();
+    assert_eq!(refusal.code, ruviform_ui::ipc::codes::UNAVAILABLE);
     active
 }
 

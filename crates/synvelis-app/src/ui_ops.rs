@@ -8597,16 +8597,23 @@ impl SynvelisApp {
     /// surface, a generation mismatch, or a processor with no control
     /// node on the surface.
     pub fn op_control_observe(&mut self, params: &Value) -> Result<Value, ErrorBody> {
+        if matches!(self.control_route(), Some(AppControlRoute::Split(_))) {
+            return Err(ErrorBody::new(
+                codes::UNAVAILABLE,
+                "split explicit observation requires verified physical node-call window",
+            ));
+        }
         let request: ObserveParams =
             serde_json::from_value(params.clone()).map_err(|e| invalid(format!("params: {e}")))?;
         let processor = ProcessorId::from_tagged(&request.processor)
             .map_err(|e| invalid(format!("params.processor: {e}")))?;
         let span = transport_span_param(&request.span)?;
         let engine = self
-            .control_route()
+            .routing_engine
+            .clone()
             .ok_or_else(|| internal("no routing engine attached"))?;
         let surface_generation = engine
-            .generation()
+            .control_generation()
             .ok_or_else(|| internal("no control surface attached"))?;
         if request.generation != surface_generation {
             return Err(internal(format!(
@@ -8619,7 +8626,7 @@ impl SynvelisApp {
             request.call.frame,
         );
         let cycle = engine
-            .observe_cycle(
+            .control_observe_cycle(
                 processor,
                 request.generation,
                 &span,

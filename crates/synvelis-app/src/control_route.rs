@@ -2,12 +2,12 @@
 //! engine or split callback's control half. The RT callback, device clock
 //! and host report ownership remain with the existing session engine.
 //! No physical call window or RT applied receipt is inferred here.
-use ruviform_media_core::{EngineFrame, MediaTime, TimeBase, TransportSpan};
+use ruviform_media_core::{MediaTime, TimeBase};
 use synvelis_player::{
     DispatchCycle, FastControlOutcome, FastControlWrite, ParamNoticeDrainReport, PluginReportDrain,
     ReportDrainReport, RoutingControlDispatch, SurfaceReport, TickReport,
 };
-use synvelis_project::{BeatPoint, ControlTraceKey, ParameterTargetId, ProcessorId, Project};
+use synvelis_project::{BeatPoint, ControlTraceKey, ParameterTargetId, Project};
 
 use crate::{SessionRoutingControl, SessionRoutingEngine};
 
@@ -123,24 +123,6 @@ impl AppControlRoute<'_> {
         }
         .active_generation;
         (actual != 0).then_some(actual)
-    }
-
-    pub(crate) fn observe_cycle(
-        self,
-        processor: ProcessorId,
-        generation: u64,
-        span: &TransportSpan,
-        call_start: EngineFrame,
-        call_frames: u32,
-    ) -> Option<DispatchCycle> {
-        match self {
-            Self::Legacy(engine) => {
-                engine.control_observe_cycle(processor, generation, span, call_start, call_frames)
-            }
-            Self::Split(control) => {
-                control.control_observe_cycle(processor, generation, span, call_start, call_frames)
-            }
-        }
     }
 
     pub(crate) fn with_dispatch<R>(
