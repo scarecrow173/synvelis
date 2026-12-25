@@ -26,8 +26,17 @@ mod connections;
 #[cfg(all(feature = "gpui-test", feature = "uitest"))]
 #[path = "library_native_mount/gpui_delivery.rs"]
 mod gpui_delivery;
+#[cfg(any(
+    all(feature = "gpui-test", feature = "uitest"),
+    all(windows, feature = "real-os-scenario")
+))]
+#[path = "library_native_mount/local_widget_fixture.rs"]
+mod local_widget_fixture;
 #[path = "library_native_mount/provider_origin.rs"]
 mod provider_origin;
+#[cfg(all(windows, feature = "real-os-scenario"))]
+#[path = "library_native_mount/real_os_import.rs"]
+mod real_os_import;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};

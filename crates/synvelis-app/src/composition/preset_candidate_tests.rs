@@ -919,3 +919,7 @@ fn real_vst3_distributed_processing_preset_transaction_apply_undo_redo_reopen() 
 
 #[path = "preset_candidate_tests/targeted.rs"]
 mod targeted;
+
+#[cfg(target_os = "linux")]
+#[path = "preset_candidate_tests/file_exchange.rs"]
+mod file_exchange;
