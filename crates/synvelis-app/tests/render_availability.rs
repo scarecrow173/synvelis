@@ -47,7 +47,7 @@ fn fixture(root: &Path) -> (SynvelisApp, SessionRoutingEngine) {
     fixture_with_app(app, root)
 }
 
-fn fixture_with_app(mut app: SynvelisApp, root: &Path) -> (SynvelisApp, SessionRoutingEngine) {
+fn seed_fixture(mut app: SynvelisApp, root: &Path) -> SynvelisApp {
     let source = {
         let wav = root.join("tiny.wav");
         write_fixture(&wav, 2, 48_000, 4_800).unwrap();
@@ -98,7 +98,11 @@ fn fixture_with_app(mut app: SynvelisApp, root: &Path) -> (SynvelisApp, SessionR
             session.revision(),
         )
         .unwrap();
-    let engine = SessionRoutingEngine::new(SessionEngineConfig {
+    app
+}
+
+fn fixture_config(root: &Path) -> SessionEngineConfig {
+    SessionEngineConfig {
         media_root: root.join("media"),
         engine: synvelis_player::lowering::EngineConfig {
             sample_rate: 48_000,
@@ -120,7 +124,12 @@ fn fixture_with_app(mut app: SynvelisApp, root: &Path) -> (SynvelisApp, SessionR
         runtime_instance: synvelis_project::RuntimeInstanceId(1),
         device_clock_epoch: synvelis_project::RuntimeClockEpochRef(1),
         engine_config_generation: 1,
-    });
+    }
+}
+
+fn fixture_with_app(app: SynvelisApp, root: &Path) -> (SynvelisApp, SessionRoutingEngine) {
+    let mut app = seed_fixture(app, root);
+    let engine = SessionRoutingEngine::new(fixture_config(root));
     app.attach_routing_engine(engine.clone());
     let session = app.workspace_mut().session_mut();
     session
@@ -569,3 +578,6 @@ fn unresolved_display_cap_has_exact_count_and_refreshes_on_rebind() {
     assert_eq!(unresolved_names(&screen), missing_names(2..34));
     assert!(!projection(&screen).contains("additional unresolved plugin bindings not shown"));
 }
+
+#[path = "render_availability/split.rs"]
+mod split;

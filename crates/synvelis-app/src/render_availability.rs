@@ -13,7 +13,7 @@ use synvelis_project::{
 use synvelis_workspace::{ProjectSession, RenderValidity};
 
 use crate::{
-    SessionRoutingEngine,
+    control_route::AppControlRoute,
     screens::{key, panel},
 };
 
@@ -115,14 +115,15 @@ pub(crate) fn runtime(
     }
 }
 
-/// Read only the activation receipt and map identity on the non-RT UI pump.
-/// The graph map and its data stay borrowed in the existing bridge scope.
-pub(crate) fn runtime_from_engine(
+/// Read only the actual attached route's activation receipt and map identity
+/// on the non-RT UI pump. The legacy graph map stays borrowed in its bridge;
+/// the split owner exposes the same evidence through its control-side getters.
+pub(crate) fn runtime_from_route(
     session: &ProjectSession,
-    engine: Option<&SessionRoutingEngine>,
+    route: Option<AppControlRoute<'_>>,
 ) -> Runtime {
-    engine.map_or(Runtime::Unverified, |engine| {
-        engine.with_probe_bridge(|bridge| {
+    match route {
+        Some(AppControlRoute::Legacy(engine)) => engine.with_probe_bridge(|bridge| {
             let engine = bridge.engine();
             runtime(
                 session,
@@ -130,8 +131,15 @@ pub(crate) fn runtime_from_engine(
                 engine.source_map(),
                 engine.rt_status().active_generation,
             )
-        })
-    })
+        }),
+        Some(AppControlRoute::Split(control)) => runtime(
+            session,
+            control.receipt().as_ref(),
+            control.source_map().as_ref(),
+            control.rt_status().active_generation,
+        ),
+        None => Runtime::Unverified,
+    }
 }
 
 /// Refresh runtime evidence on any pump; only rebuild design-time rows for
