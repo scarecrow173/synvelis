@@ -150,28 +150,20 @@ fn entry_kind(name: &str) -> Option<NodeKind> {
             | "plugin-docks.json"
             | RECORDING_RETIREMENTS_SIDECAR,
         ] => Some(NodeKind::File),
-        ["snapshots" | "media" | "staging"]
-        | ["media", "blobs"]
-        | ["media", "blobs", "sha256"] => Some(NodeKind::Dir),
-        ["snapshots", snapshot] if snapshot_revision(snapshot).is_some() => {
-            Some(NodeKind::File)
+        ["snapshots" | "media" | "staging"] | ["media", "blobs"] | ["media", "blobs", "sha256"] => {
+            Some(NodeKind::Dir)
         }
+        ["snapshots", snapshot] if snapshot_revision(snapshot).is_some() => Some(NodeKind::File),
         ["media", "blobs", "sha256", hex] if lower_hex(hex, 64) => Some(NodeKind::File),
         ["staging", job] if import_key(job).is_some() => Some(NodeKind::Dir),
-        ["staging", job, "source.bin" | "import-manifest.json"]
-            if import_key(job).is_some() =>
-        {
+        ["staging", job, "source.bin" | "import-manifest.json"] if import_key(job).is_some() => {
             Some(NodeKind::File)
         }
         _ => plugin_profile::entry_kind(name),
     }
 }
 
-fn inventory(
-    root: &RootedDir,
-    source: bool,
-    cancelled: &dyn Fn() -> bool,
-) -> Result<Inventory> {
+fn inventory(root: &RootedDir, source: bool, cancelled: &dyn Fn() -> bool) -> Result<Inventory> {
     let mut entries = BTreeMap::new();
     let mut directories = vec![String::new()];
     while let Some(dir) = directories.pop() {
@@ -266,11 +258,7 @@ struct Roots {
 }
 
 impl Roots {
-    fn add(
-        &mut self,
-        project: &Project,
-        ledger: Option<&RecordingRetirementLedger>,
-    ) -> Result<()> {
+    fn add(&mut self, project: &Project, ledger: Option<&RecordingRetirementLedger>) -> Result<()> {
         self.add_for_profile(project, ledger, false)
     }
 
@@ -309,8 +297,7 @@ impl Roots {
             if remainder != RecordingRegistry::default()
                 || sessions.is_empty()
                 || sessions.values().any(|session| {
-                    session.state != SessionState::Closed
-                        || !ledger.contains_session(session.id)
+                    session.state != SessionState::Closed || !ledger.contains_session(session.id)
                 })
             {
                 return Err(Failure::new("unsupported-project-profile"));
@@ -454,8 +441,8 @@ fn check_sidecars(
     let tagged = project_id.to_tagged();
     if entries.contains_key("library-jobs.json") {
         let bytes = read_small(root, "library-jobs.json", SMALL_LIMIT, cancelled)?;
-        let ledger: LibraryJobsSidecar = serde_json::from_slice(&bytes)
-            .map_err(|_| Failure::new("invalid-library-ledger"))?;
+        let ledger: LibraryJobsSidecar =
+            serde_json::from_slice(&bytes).map_err(|_| Failure::new("invalid-library-ledger"))?;
         if ledger.format != crate::library_jobs::LIBRARY_JOBS_FORMAT
             || ledger.project_id != tagged
             || ledger.jobs.iter().any(|job| {
@@ -989,8 +976,8 @@ fn backup_from_root(
         let head = FileProof::of(&head_bytes);
         check_proof(&plan, "HEAD", &head)?;
         interrupted(cancelled)?;
-        let mut stage = StagedFile::create(target.join("HEAD"))
-            .map_err(|_| Failure::new("stage-failed"))?;
+        let mut stage =
+            StagedFile::create(target.join("HEAD")).map_err(|_| Failure::new("stage-failed"))?;
         stage
             .write_all(&head_bytes)
             .map_err(|_| Failure::new("write-failed"))?;
@@ -1132,8 +1119,7 @@ impl SynvelisApp {
             .ok_or_else(|| Failure::new("no-saved-project").wire())?
             .clone();
         let project_id = controller.live().project_id;
-        if params.get("project_id").and_then(Value::as_str)
-            != Some(project_id.to_tagged().as_str())
+        if params.get("project_id").and_then(Value::as_str) != Some(project_id.to_tagged().as_str())
             || params.get("expected_head").and_then(Value::as_str) != Some(saved.head.as_str())
             || params
                 .get("expected_saved_revision")
@@ -1227,8 +1213,7 @@ mod tests {
         assert_eq!(current.live().project_id, id);
         assert_eq!(current.saved().unwrap().head, saved.head);
         assert_eq!(current.saved().unwrap().revision, saved.revision);
-        let error =
-            backup_from_root(&admitted, &path, &dest, id, &saved, &|| false).unwrap_err();
+        let error = backup_from_root(&admitted, &path, &dest, id, &saved, &|| false).unwrap_err();
         assert_eq!(error.reason, "source-changed");
         assert!(!error.destination_created);
         assert!(!dest.exists());
@@ -1399,8 +1384,7 @@ mod retirement_profile {
             })
             .unwrap();
         let saved = owner.save(&mut store).unwrap();
-        let ledger =
-            RecordingRetirementLedger::from_bytes(&legitimate.ledger_bytes, id).unwrap();
+        let ledger = RecordingRetirementLedger::from_bytes(&legitimate.ledger_bytes, id).unwrap();
         assert!(ledger.validate_project(owner.live()).is_ok());
         fs::write(
             source.join(RECORDING_RETIREMENTS_SIDECAR),

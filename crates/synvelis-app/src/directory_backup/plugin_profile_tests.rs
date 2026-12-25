@@ -417,13 +417,12 @@ fn opaque_backup_keeps_current_and_historical_verified_state() {
     let revision = f.controller.live_revision();
     let history = f.controller.history_states().cloned().collect::<Vec<_>>();
     let target = root.0.join("copied");
-    let receipt =
-        backup(&f.source, &target, f.id, &f.current, &|| false).unwrap_or_else(|error| {
-            panic!(
-                "{error:?}; synthetic fixture entries: {:?}",
-                original.keys().collect::<Vec<_>>()
-            )
-        });
+    let receipt = backup(&f.source, &target, f.id, &f.current, &|| false).unwrap_or_else(|error| {
+        panic!(
+            "{error:?}; synthetic fixture entries: {:?}",
+            original.keys().collect::<Vec<_>>()
+        )
+    });
     assert_eq!(receipt["state"], "verified");
     assert_eq!(receipt["profile"], "opaque-saved-directory/1");
     assert_eq!(receipt["switched"], false);
