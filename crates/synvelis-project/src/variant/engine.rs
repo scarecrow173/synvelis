@@ -912,16 +912,7 @@ pub(crate) fn plan_adopt_writes(
         }
         let mut cval = scope::scope_value(candidate, cref)?;
         let lval = scope::scope_value(live, cref)?;
-        // Solo Safe is a routing policy, not the StripField::Solo
-        // Boolean parameter. Existing strip masks cannot author it.
-        // The render composition uses this same plan, so it must retain
-        // the live policy rather than copy a historical candidate's.
-        let preserve_safe = cref.kind == ObjectKind::Strip
-            && matches!(scope, VariantScope::StripFields { .. })
-            && lval.is_some();
-        if preserve_safe && let (Some(value), Some(live_value)) = (&mut cval, &lval) {
-            preserve_strip_solo_safe(value, live_value);
-        }
+        preserve_strip_solo_safe(scope, cref, cval.as_mut(), lval.as_ref());
         if cval == lval {
             continue;
         }
@@ -944,9 +935,7 @@ pub(crate) fn plan_adopt_writes(
         };
         let mut payload = entity::payload_for(live, candidate, cref, change_kind, is_added)
             .map_err(VariantError::from)?;
-        if preserve_safe && let Some(live_value) = &lval {
-            preserve_strip_solo_safe(&mut payload, live_value);
-        }
+        preserve_strip_solo_safe(scope, cref, Some(&mut payload), lval.as_ref());
         writes.push(PlannedWrite {
             object: cref.clone(),
             change_id: ChangeId(format!("adopt-{:04}", writes.len())),
@@ -957,8 +946,19 @@ pub(crate) fn plan_adopt_writes(
     Ok(writes)
 }
 
-fn preserve_strip_solo_safe(value: &mut serde_json::Value, live: &serde_json::Value) {
-    if let Some(fields) = value.as_object_mut() {
+// Solo Safe is a routing policy, not the StripField::Solo Boolean
+// parameter. Current strip masks cannot author it. Both candidate
+// rendering and adoption must retain the live policy.
+fn preserve_strip_solo_safe(
+    scope: &VariantScope,
+    object: &SemanticObjectRef,
+    value: Option<&mut serde_json::Value>,
+    live: Option<&serde_json::Value>,
+) {
+    if object.kind == ObjectKind::Strip
+        && matches!(scope, VariantScope::StripFields { .. })
+        && let (Some(fields), Some(live)) = (value.and_then(serde_json::Value::as_object_mut), live)
+    {
         if let Some(safe) = live.get("solo_safe") {
             fields.insert("solo_safe".into(), safe.clone());
         } else {
