@@ -21,6 +21,7 @@ pub mod media_probe;
 pub mod midi_stage;
 pub mod mock;
 pub mod monitor;
+pub mod native;
 pub mod ops;
 pub mod plan;
 pub mod real_input;

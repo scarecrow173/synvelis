@@ -24,7 +24,7 @@ use ruviform_io_file::{
     PublishMode, PublishOptions, StagedFile,
 };
 use serde::{Deserialize, Serialize};
-use synvelis_project::{CaptureStreamId, LaneId, RecordingSessionId};
+use synvelis_project::{CaptureStreamId, ClockEpochId, LaneId, ProjectId, RecordingSessionId};
 
 use crate::faultinj::PublishFaults;
 
@@ -104,6 +104,25 @@ pub struct ManifestStream {
     pub finalized: String,
 }
 
+/// NativeOnly capture identity. The project epoch denotes this opening of
+/// the device stream; the SDK reports discontinuity rather than an epoch ID.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NativeStageClock {
+    /// Originating project identity (not a timeline placement).
+    pub project_id: ProjectId,
+    /// Observed device clock domain.
+    pub domain: u64,
+    /// Independent capture epoch assigned for this stream lifetime.
+    pub epoch: ClockEpochId,
+    /// Explicitly authorized maximum retained native frames.
+    pub max_frames: u64,
+    /// Full opened input channel count.
+    pub input_channels: u32,
+    /// Exact ordered selection of input channels stored in this native source.
+    pub channel_map: Vec<u32>,
+}
+
 /// manifest.json（session 単位・作成時に確定）。
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -120,6 +139,9 @@ pub struct StagingManifest {
     pub streams: Vec<ManifestStream>,
     /// 検出した FS capability。
     pub capabilities: StagingCapabilities,
+    /// Present only for an explicitly selected unplaced NativeOnly capture.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub native_clock: Option<NativeStageClock>,
 }
 
 /// `streams/stream-0000` 形式のファイル stem。
@@ -464,6 +486,22 @@ impl StagingArea {
     /// dir 作成・manifest 書込み・stream file 作成の失敗。
     /// manifest が既に存在する場合 `AlreadyExists`。
     pub fn create(root: &Path, cfg: &StagingSessionConfig) -> Result<Self, StagingError> {
+        Self::create_with_clock(root, cfg, None)
+    }
+
+    pub(crate) fn create_native(
+        root: &Path,
+        cfg: &StagingSessionConfig,
+        clock: NativeStageClock,
+    ) -> Result<Self, StagingError> {
+        Self::create_with_clock(root, cfg, Some(clock))
+    }
+
+    fn create_with_clock(
+        root: &Path,
+        cfg: &StagingSessionConfig,
+        native_clock: Option<NativeStageClock>,
+    ) -> Result<Self, StagingError> {
         let session_dir = root.join(cfg.session_id.to_tagged());
         let manifest_path = session_dir.join("manifest.json");
         if manifest_path.exists() {
@@ -510,6 +548,7 @@ impl StagingArea {
             pcm_format: PCM_FORMAT.to_string(),
             streams,
             capabilities,
+            native_clock,
         };
         let bytes = serde_json::to_vec_pretty(&manifest)
             .map_err(|e| StagingError::ManifestInvalid(e.to_string()))?;

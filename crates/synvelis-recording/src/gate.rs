@@ -205,6 +205,23 @@ fn push_template(
 }
 
 impl GateScheduler {
+    // Only used by NativeOnly staging. The zero-length tick interval is an
+    // explicit no-placement sentinel, not a mapping to Project tick zero.
+    pub(crate) fn native(session_end: SessionFrame) -> Self {
+        Self {
+            templates: vec![Template {
+                off_in: 0,
+                off_out: session_end.value(),
+                project_in: MusicalTick::new(0),
+                project_out: MusicalTick::new(0),
+            }],
+            pass_base: 0,
+            pass_len: 0,
+            repeating: false,
+            session_end,
+        }
+    }
+
     /// Gate 仕様を session-frame オフセットのテンプレート列へコンパイルする。
     ///
     /// `tempo_ticks` は tempo event の tick 列（順不同可。内部で sort/dedup）。
