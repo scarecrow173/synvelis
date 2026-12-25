@@ -1,0 +1,68 @@
+name: dot-qa-syn1832-controller-real-windows
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened]
+permissions:
+  contents: read
+jobs:
+  qualify:
+    if: github.event.pull_request.head.ref == 'dot-qa/syn1832-controller-real-windows' && github.event.pull_request.draft
+    runs-on: windows-latest
+    timeout-minutes: 45
+    env:
+      MISE_ENV: ci
+      CARGO_INCREMENTAL: '0'
+      CARGO_BUILD_JOBS: '2'
+      CARGO_NET_GIT_FETCH_WITH_CLI: 'true'
+      GIT_LFS_SKIP_SMUDGE: '1'
+      GIT_TERMINAL_PROMPT: '0'
+      SYNVELIS_TEST_TMP: 'C:/t/svcontroller1832'
+    steps:
+      - name: Checkout exact product test source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: a5807129fc1009d42df5e4b6ad046517a475c7a3
+          persist-credentials: false
+      - name: Verify exact checkout
+        shell: bash
+        run: test "$(git rev-parse HEAD)" = 'a5807129fc1009d42df5e4b6ad046517a475c7a3'
+      - name: Set up locked CI tools
+        uses: scarecrow173/actions/actions/setup-ci-toolchain@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          tools: rust sccache git-lfs node
+          mise_version: 2026.12.13
+          cache_save: false
+      - name: Verify locked dependency contract
+        uses: scarecrow173/actions/actions/ruviform-dep-access@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          verify_lockfile: 'true'
+      - name: Restore compiler cache only
+        uses: scarecrow173/actions/actions/compiler-cache@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          namespace: synvelis-v1-${{ runner.os }}
+          mode: read-only
+      - name: Strict Windows real scenario test
+        shell: bash
+        run: |
+          set -euo pipefail
+          mise run fmt-check
+          cargo clippy --locked -p synvelis-app --features real-os-scenario --test controller_learn --profile ci -- -D warnings
+      - name: Bounded actual Windows foreground and mock Learn case
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p /c/t/svcontroller1832
+          shared=(--locked -p synvelis-app --features real-os-scenario --profile ci --test controller_learn)
+          cargo test "${shared[@]}" -- --list | tee selected.log
+          grep -Fx 'playback::controller_screen::learn::real_window::real_windows_foreground_learn_retains_fixed_target_and_one_undo: test' selected.log
+          cargo test "${shared[@]}" 'playback::controller_screen::learn::real_window::real_windows_foreground_learn_retains_fixed_target_and_one_undo' -- --exact --ignored --nocapture 2>&1 | tee result.log
+          if grep -Fxq 'CONTROLLER_LEARN_REAL_WINDOW: PASS real Windows HWND focus; semantic UI, RF mock MIDI' result.log; then
+            echo 'Observed actual Windows foreground transitions; semantic control / RF mock only.'
+          elif grep -Fq 'CONTROLLER_LEARN_REAL_WINDOW: NOT_RUN ' result.log; then
+            echo '::notice::Native desktop/focus unavailable, NotRun not acceptance.'
+          else
+            echo 'Missing explicit native verdict' >&2
+            exit 1
+          fi
+          git diff --exit-code -- Cargo.lock
