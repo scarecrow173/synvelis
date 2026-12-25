@@ -117,6 +117,41 @@ fn match_payload(
     Ok(())
 }
 
+fn require_retained_raw(held: &RootedDir, payload: &CommitPayload) -> Result<(), CommitError> {
+    for stream in &payload.streams {
+        let expected = stream
+            .verified_sha256
+            .as_deref()
+            .ok_or_else(|| refused("reserved capture has no verified raw SHA-256"))?;
+        let relative = RelativePath::new(&stream.media).map_err(refused)?;
+        let mut file = held
+            .open_regular(&relative, FollowMode::NoFollow)
+            .map_err(refused)?;
+        if file
+            .metadata()
+            .map_err(io_err("stat retained recording"))?
+            .len()
+            != stream.media_byte_len
+        {
+            return Err(refused(
+                "retained recording size differs from finalized evidence",
+            ));
+        }
+        let digest = crate::writer::verified_prefix_sha256_reader(&mut file, stream.media_byte_len)
+            .map_err(refused)?;
+        if digest != expected
+            || file
+                .metadata()
+                .map_err(io_err("restat retained recording"))?
+                .len()
+                != stream.media_byte_len
+        {
+            return Err(refused("retained recording SHA-256 or size changed"));
+        }
+    }
+    Ok(())
+}
+
 fn require_reserved_journal(
     receipt: &CommitReceipt,
     payload: &CommitPayload,
@@ -192,6 +227,7 @@ pub fn inspect_recording_reservation(
     )?;
     require_reserved_journal(&receipt, &manifest.payload)?;
     match_payload(project, area, session_id, &manifest.payload)?;
+    require_retained_raw(held, &manifest.payload)?;
     let ids = reserved_ids(&manifest.payload)?;
     if ids
         .iter()
