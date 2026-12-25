@@ -1,0 +1,83 @@
+name: dot-qa-syn1466-track-freeze-gpui
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened]
+permissions:
+  contents: read
+jobs:
+  qualify:
+    if: github.event.pull_request.head.ref == 'dot-qa/syn1466-track-freeze-gpui' && github.event.pull_request.draft
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            mode: lint
+          - os: ubuntu-latest
+            mode: actual
+          - os: windows-latest
+            mode: actual
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    env:
+      MISE_ENV: ci
+      CARGO_INCREMENTAL: "0"
+      CARGO_BUILD_JOBS: "2"
+      CARGO_NET_GIT_FETCH_WITH_CLI: "true"
+      GIT_LFS_SKIP_SMUDGE: "1"
+      GIT_TERMINAL_PROMPT: "0"
+    steps:
+      - name: Checkout exact product source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 83fa83bd8a16604798b8cdb8f545ca606d3825a0
+          persist-credentials: false
+      - name: Verify exact checkout
+        shell: bash
+        run: test "$(git rev-parse HEAD)" = '83fa83bd8a16604798b8cdb8f545ca606d3825a0'
+      - name: Set up locked CI tools
+        uses: scarecrow173/actions/actions/setup-ci-toolchain@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          tools: rust sccache git-lfs node
+          mise_version: 2026.12.13
+          cache_save: false
+      - name: Verify locked dependency contract
+        uses: scarecrow173/actions/actions/ruviform-dep-access@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          verify_lockfile: 'true'
+      - name: Install existing Linux GPUI dependencies
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends pkg-config libfontconfig-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev libasound2-dev libvulkan1 mesa-vulkan-drivers
+      - name: Restore compiler cache only
+        uses: scarecrow173/actions/actions/compiler-cache@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          namespace: synvelis-v1-${{ runner.os }}
+          mode: read-only
+      - name: Strict changed GPUI product and test targets
+        if: matrix.mode == 'lint'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo fmt --all -- --check
+          cargo clippy --locked -p synvelis-app --features gpui-test --lib --test track_freeze --profile ci -- -D warnings
+      - name: Establish short existing Windows test root
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force 'C:/t/syn1466' | Out-Null
+          "SYNVELIS_TEST_TMP=C:/t/syn1466" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+      - name: Actual GPUI simulated Track Freeze and existing backend lifecycle
+        if: matrix.mode == 'actual'
+        shell: bash
+        run: |
+          set -euo pipefail
+          selection=$(cargo test --locked -p synvelis-app --features gpui-test --profile ci --test track_freeze -- --list)
+          printf '%s\n' "$selection" | grep -Fx 'freeze_gpui::selected_track_freeze_gpui_uses_actual_binding_pcm_and_refusal: test'
+          cargo test --locked -p synvelis-app --features gpui-test --profile ci --test track_freeze -- --nocapture 2>&1 | tee freeze-tests.log
+          grep -F 'freeze_gpui::selected_track_freeze_gpui_uses_actual_binding_pcm_and_refusal ... ok' freeze-tests.log
+          grep -F 'freeze_adopts_verified_media_and_rejects_missing_original_restoration_without_edit ... ok' freeze-tests.log
+          git diff --exit-code -- Cargo.lock
