@@ -137,7 +137,7 @@ fn legacy_baked_bundle_and_same_target_controller_mapping_roundtrip_without_audi
     assert_eq!(store.read_snapshot(&old_head).unwrap(), old_bytes);
     let current: SnapshotEnvelope =
         serde_json::from_slice(&store.read_snapshot(&saved.head).unwrap()).unwrap();
-    assert_eq!(current.schema_version, 30);
+    assert_eq!(current.schema_version, synvelis_project::SCHEMA_VERSION);
     assert_eq!(current.project, mapped);
     drop(store);
     let store = DirectoryBundleStore::open_existing(bundle.clone()).unwrap();
@@ -146,6 +146,6 @@ fn legacy_baked_bundle_and_same_target_controller_mapping_roundtrip_without_audi
     assert_eq!(reopened.live(), &mapped);
     assert_eq!(store.read_snapshot(&old_head).unwrap(), old_bytes);
     assert_eq!(routing_fingerprint(reopened.live()), fingerprint);
-    assert_actual_unchanged(&reopened, &bundle, "v30-reopened.wav", &before_pcm);
+    assert_actual_unchanged(&reopened, &bundle, "current-reopened.wav", &before_pcm);
     fs::remove_dir_all(root).unwrap();
 }
