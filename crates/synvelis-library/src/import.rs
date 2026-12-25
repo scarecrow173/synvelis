@@ -178,7 +178,7 @@ pub enum DirectorySync {
 /// point resumes from the last recorded stage. Unknown fields are
 /// rejected: additive manifest changes must advance `format_version`
 /// rather than being silently dropped at this integrity boundary.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ImportManifest {
     /// Manifest format version.
@@ -888,9 +888,8 @@ pub struct ImportOutcome {
     /// An indeterminate publish was observed and reconciled during
     /// this run — recorded, never hidden.
     pub publish_indeterminate: bool,
-    /// The committed source state — always `Imported`: byte
-    /// integrity is verified here; media decode verification is a
-    /// separate consumer stage.
+    /// The committed source state. Byte-only imports report `Imported`;
+    /// the decoded audio placement path reports its verified state.
     pub source_state: SourceState,
 }
 
@@ -2079,7 +2078,6 @@ fn outcome_from(
 /// [`ImportError`] — typed per stage; no variant leaves a partial
 /// project mutation. A published-but-uncommitted blob is a
 /// protected orphan resumable by retrying this call.
-#[allow(clippy::too_many_lines)] // linear pipeline; stages must stay ordered
 pub fn import_verified(
     provider: &dyn AssetProvider,
     intent: &ImportIntent,
@@ -2091,11 +2089,66 @@ pub fn import_verified(
 ) -> Result<ImportOutcome, ImportError> {
     cx.check_interrupts()?;
     validate_intent(provider, intent)?;
-
-    // Verified-import writers share one permanent inode. Explicit orphan
-    // collection must take the complementary exclusive lease before it may
-    // sweep, so a manifest/publish/commit sequence cannot race its root scan.
     let _import_write_lease = lock_import_write_shared(store)?;
+    let (mut manifest, replay) = prepare_import_stage(
+        provider, intent, store, blobs, publisher, controller, cx, false,
+    )?;
+    if let Some(outcome) = replay {
+        return Ok(outcome);
+    }
+    let stage_dir = store.staging_dir(intent.import_id);
+    // ---- Live commit --------------------------------------------------
+    // Last cooperative checkpoint before the point of no return: a
+    // cancel that landed during the publish tail or the blob re-stat
+    // parks the job at `Published` — the verified blob stays
+    // manifest-protected and a retry converges without re-publishing.
+    // Once `apply` returns the commit is a fact, so no checkpoint may
+    // follow it (a `Cancelled` there would misreport a committed
+    // import); a crash between apply and the manifest write is
+    // reconciled by `applied_replay` on the next call.
+    cx.check_interrupts()?;
+    let op = commit_op(&manifest)?;
+    let revision = controller
+        .apply(Command {
+            expected_revision: ProjectRevision(manifest.expected_project_revision.0),
+            op,
+        })
+        .map_err(|e| match e {
+            synvelis_project::Error::StaleRevision { expected, actual } => {
+                ImportError::StaleRevision { expected, actual }
+            }
+            other => ImportError::CommitRejected {
+                import_id: manifest.import_id,
+                source: other,
+            },
+        })?;
+    manifest.stage = ImportStage::Committed;
+    write_manifest(&stage_dir, &manifest)?;
+
+    Ok(outcome_from(
+        &manifest,
+        store,
+        manifest.asset_id,
+        manifest.source_id,
+        manifest.clip_id,
+        revision,
+        false,
+    ))
+}
+
+/// Staging/publishing is shared by byte imports and decoded placements.
+/// The caller holds the shared writer lease through its terminal commit.
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+fn prepare_import_stage(
+    provider: &dyn AssetProvider,
+    intent: &ImportIntent,
+    store: &ImportStore,
+    blobs: &dyn ProjectBlobStore,
+    publisher: &dyn BlobPublisher,
+    controller: &mut ProjectController,
+    cx: &ProviderContext,
+    audio: bool,
+) -> Result<(ImportManifest, Option<ImportOutcome>), ImportError> {
     let stage_dir = store.staging_dir(intent.import_id);
     let manifest_file = manifest_path(&stage_dir);
     let mut manifest = match fs::metadata(&manifest_file) {
@@ -2112,6 +2165,7 @@ pub fn import_verified(
             // under the same ImportId is an integrity conflict.
             if manifest.source.object_identity != intent.source.object_identity
                 || manifest.source.asset != intent.source.asset
+                || (audio && (manifest.source != intent.source || manifest.target != intent.target))
             {
                 return Err(ImportError::IntegrityConflict {
                     import_id: intent.import_id,
@@ -2156,6 +2210,9 @@ pub fn import_verified(
     };
 
     // Registry fast-path: digest already measured → replay cheaply.
+    if audio {
+        validate_audio_replay(controller.live(), &manifest)?;
+    }
     if let Some(outcome) = applied_replay(
         controller.live(),
         controller.live_revision(),
@@ -2163,7 +2220,7 @@ pub fn import_verified(
         &stage_dir,
         store,
     )? {
-        return Ok(outcome);
+        return Ok((manifest, Some(outcome)));
     }
 
     // ---- Staging -----------------------------------------------------
@@ -2173,6 +2230,9 @@ pub fn import_verified(
     }
     // Post-staging replay check: catches a manifest-less replay whose
     // digest only became known after streaming.
+    if audio {
+        validate_audio_replay(controller.live(), &manifest)?;
+    }
     if let Some(outcome) = applied_replay(
         controller.live(),
         controller.live_revision(),
@@ -2180,7 +2240,7 @@ pub fn import_verified(
         &stage_dir,
         store,
     )? {
-        return Ok(outcome);
+        return Ok((manifest, Some(outcome)));
     }
 
     // ---- Verify ------------------------------------------------------
@@ -2212,43 +2272,275 @@ pub fn import_verified(
         }
     }
 
-    // ---- Live commit --------------------------------------------------
-    // Last cooperative checkpoint before the point of no return: a
-    // cancel that landed during the publish tail or the blob re-stat
-    // parks the job at `Published` — the verified blob stays
-    // manifest-protected and a retry converges without re-publishing.
-    // Once `apply` returns the commit is a fact, so no checkpoint may
-    // follow it (a `Cancelled` there would misreport a committed
-    // import); a crash between apply and the manifest write is
-    // reconciled by `applied_replay` on the next call.
-    cx.check_interrupts()?;
-    let op = commit_op(&manifest)?;
-    let revision = controller
-        .apply(Command {
-            expected_revision: ProjectRevision(manifest.expected_project_revision.0),
-            op,
-        })
-        .map_err(|e| match e {
-            synvelis_project::Error::StaleRevision { expected, actual } => {
-                ImportError::StaleRevision { expected, actual }
-            }
-            other => ImportError::CommitRejected {
-                import_id: manifest.import_id,
-                source: other,
-            },
-        })?;
-    manifest.stage = ImportStage::Committed;
-    write_manifest(&stage_dir, &manifest)?;
+    Ok((manifest, None))
+}
 
-    Ok(outcome_from(
-        &manifest,
-        store,
-        manifest.asset_id,
-        manifest.source_id,
-        manifest.clip_id,
-        revision,
-        false,
-    ))
+fn validate_audio_replay(project: &Project, manifest: &ImportManifest) -> Result<(), ImportError> {
+    let (Some(applied), Some(digest)) = (
+        project.applied_imports.get(&manifest.import_id),
+        &manifest.content_digest,
+    ) else {
+        return Ok(());
+    };
+    let Some(target) = manifest.target else {
+        return Err(ImportError::IntegrityConflict {
+            import_id: manifest.import_id,
+        });
+    };
+    let digest = digest.to_string();
+    let matches = applied.asset_id == manifest.asset_id
+        && applied.source_id == manifest.source_id
+        && applied.content_hash == digest
+        && project
+            .assets
+            .get(&manifest.asset_id)
+            .is_some_and(|a| a.digest == digest)
+        && project.sources.get(&manifest.source_id).is_some_and(|s| {
+            s.asset_id == manifest.asset_id
+                && s.content_digest == digest
+                && s.state >= SourceState::Verified
+        })
+        && manifest
+            .clip_id
+            .and_then(|id| project.clips.get(&id))
+            .is_some_and(|clip| {
+                clip.source_id == manifest.source_id
+                    && clip.lane_id == target.lane_id
+                    && clip.placement == target.placement
+                    && clip.playback == target.playback
+            })
+        && project
+            .lanes
+            .get(&target.lane_id)
+            .is_some_and(|lane| lane.track_id == target.track_id);
+    if !matches {
+        return Err(ImportError::IntegrityConflict {
+            import_id: manifest.import_id,
+        });
+    }
+    Ok(())
+}
+
+/// A staged, byte-verified audio placement. It carries no claim of
+/// decodability and keeps the original writer lease until consumed.
+/// The media consumer must verify the actual blob before committing it.
+#[derive(Debug)]
+pub struct PreparedImportBytes {
+    manifest: ImportManifest,
+    lease: BlobWriteLease,
+    project_id: ProjectId,
+    replayed: bool,
+    digest: ContentDigest,
+    target: ImportTarget,
+    staging_root: PathBuf,
+}
+
+impl PreparedImportBytes {
+    /// The published content identity.
+    #[must_use]
+    pub const fn content_digest(&self) -> &ContentDigest {
+        &self.digest
+    }
+
+    /// Measured byte count.
+    #[must_use]
+    pub const fn byte_len(&self) -> u64 {
+        self.manifest.byte_len
+    }
+
+    /// Reserved source to which the decoder's evidence applies.
+    #[must_use]
+    pub const fn source_id(&self) -> SourceId {
+        self.manifest.source_id
+    }
+
+    /// Fixed source/placement window.
+    #[must_use]
+    pub const fn target(&self) -> ImportTarget {
+        self.target
+    }
+
+    /// Publication evidence, not project-commit evidence.
+    #[must_use]
+    pub fn durability(&self) -> String {
+        format!(
+            "{} dirsync={:?}",
+            self.manifest.durability.as_deref().unwrap_or_default(),
+            self.manifest
+                .directory_sync
+                .unwrap_or(DirectorySync::NotRequested),
+        )
+    }
+
+    /// Actual media root covered by the live publication lease.
+    #[must_use]
+    pub fn media_root(&self) -> &Path {
+        self.lease.media_root()
+    }
+
+    /// Commit a placement after the media consumer has decoded this exact
+    /// prepared object. This is a trusted non-RT consumer API, not a
+    /// deserializable proof or a directly callable IPC operation. The
+    /// player's opaque decoded receipt fences the decoder and owner.
+    ///
+    /// # Errors
+    /// A changed manifest/blob, foreign project/store, stale revision,
+    /// rejected target, or interrupted context leaves the project unchanged.
+    pub fn commit_decoded_audio(
+        self,
+        store: &ImportStore,
+        controller: &mut ProjectController,
+        cx: &ProviderContext,
+    ) -> Result<ImportOutcome, ImportError> {
+        cx.check_interrupts()?;
+        let staging_root = fs::canonicalize(store.staging_root())
+            .map_err(|e| io_import("resolve staging root", e))?;
+        if controller.live().project_id != self.project_id
+            || !self.lease.covers_media_root(store.media_root())
+            || staging_root != self.staging_root
+        {
+            return Err(ImportError::JobState {
+                detail: "prepared placement belongs to another project or media store".into(),
+            });
+        }
+        let mut manifest = read_import_recovery(store, self.manifest.import_id)?.manifest;
+        if manifest != self.manifest {
+            return Err(ImportError::IntegrityConflict {
+                import_id: self.manifest.import_id,
+            });
+        }
+        let digest = self.content_digest();
+        // Verify the canonical filesystem object (not an arbitrary
+        // supplied read port) again at the commit boundary.
+        verify_existing_blob(
+            &LocalBlobDir::new(store.blob_dir()),
+            &store.blob_identity(digest),
+            digest,
+            manifest.byte_len,
+            cx,
+        )?;
+        let stage_dir = store.staging_dir(manifest.import_id);
+        validate_audio_replay(controller.live(), &manifest)?;
+        if self.replayed {
+            let mut outcome = applied_replay(
+                controller.live(),
+                controller.live_revision(),
+                &mut manifest,
+                &stage_dir,
+                store,
+            )?
+            .ok_or_else(|| ImportError::JobState {
+                detail: "applied audio placement retired before replay".into(),
+            })?;
+            outcome.source_state = controller.live().sources[&outcome.commit.source_id].state;
+            return Ok(outcome);
+        }
+        cx.check_interrupts()?;
+        let op = CommitDecodedImport(commit_op(&manifest)?);
+        let revision = controller
+            .apply(Command {
+                expected_revision: manifest.expected_project_revision,
+                op,
+            })
+            .map_err(|e| match e {
+                synvelis_project::Error::StaleRevision { expected, actual } => {
+                    ImportError::StaleRevision { expected, actual }
+                }
+                other => ImportError::CommitRejected {
+                    import_id: manifest.import_id,
+                    source: other,
+                },
+            })?;
+        manifest.stage = ImportStage::Committed;
+        // A completed live apply cannot be reported as rejected just
+        // because its manifest update failed. The applied registry
+        // is authoritative; replay repairs the durable stage.
+        let _ = write_manifest(&stage_dir, &manifest);
+        let mut outcome = outcome_from(
+            &manifest,
+            store,
+            manifest.asset_id,
+            manifest.source_id,
+            manifest.clip_id,
+            revision,
+            false,
+        );
+        outcome.source_state = SourceState::Verified;
+        Ok(outcome)
+    }
+}
+
+#[derive(Debug)]
+struct CommitDecodedImport(CommitVerifiedImport);
+
+impl Operation for CommitDecodedImport {
+    fn validate(&self, project: &Project) -> Result<(), synvelis_project::Error> {
+        self.0.validate(project)
+    }
+
+    fn apply(
+        &self,
+        project: &mut Project,
+        ids: &mut dyn IdGenerator,
+    ) -> Result<(), synvelis_project::Error> {
+        self.0.apply(project, ids)?;
+        let transition = synvelis_project::ProjectOp::SetSourceState {
+            source_id: self.0.source_id,
+            state: SourceState::Verified,
+        };
+        transition.validate(project)?;
+        transition.apply(project, ids)
+    }
+}
+
+/// Prepare the durable byte stage of an explicit audio placement.
+/// The caller may pass a detached controller for ID reservation; no
+/// operation is applied to it or to the live project. The returned
+/// capability must remain live during media verification and commit.
+///
+/// # Errors
+/// Provider, manifest, byte verification, scope, or publication errors.
+pub fn prepare_audio_import_bytes(
+    provider: &dyn AssetProvider,
+    intent: &ImportIntent,
+    store: &ImportStore,
+    blobs: &dyn ProjectBlobStore,
+    publisher: &dyn BlobPublisher,
+    controller: &mut ProjectController,
+    cx: &ProviderContext,
+) -> Result<PreparedImportBytes, ImportError> {
+    let target = intent.target.ok_or_else(|| ImportError::JobState {
+        detail: "audio placement requires an explicit target".into(),
+    })?;
+    cx.check_interrupts()?;
+    validate_intent(provider, intent)?;
+    let lease = lock_import_write_shared(store)?;
+    let (manifest, replay) = prepare_import_stage(
+        provider, intent, store, blobs, publisher, controller, cx, true,
+    )?;
+    if replay.is_none() && controller.live_revision() != manifest.expected_project_revision {
+        return Err(ImportError::StaleRevision {
+            expected: manifest.expected_project_revision.0,
+            actual: controller.live_revision().0,
+        });
+    }
+    let digest = manifest
+        .content_digest
+        .clone()
+        .ok_or_else(|| ImportError::JobState {
+            detail: "prepared placement has no measured digest".into(),
+        })?;
+    let staging_root =
+        fs::canonicalize(store.staging_root()).map_err(|e| io_import("resolve staging root", e))?;
+    Ok(PreparedImportBytes {
+        manifest,
+        lease,
+        project_id: controller.live().project_id,
+        replayed: replay.is_some(),
+        digest,
+        target,
+        staging_root,
+    })
 }
 
 /// Explicitly moves an import's project-revision expectation — the
