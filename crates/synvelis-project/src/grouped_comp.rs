@@ -89,14 +89,10 @@ impl Correspondence {
     }
 }
 
-// The source window may span several contiguous captured fragments. Every
-// consumed portion must map one-to-one to contiguous *actual* session frames.
-// Coincident Project ranges alone cannot establish this correspondence.
-fn session_coordinates(
+fn committed_take(
     project: &Project,
     take_id: TakeId,
-    window: crate::SourceRange,
-) -> Result<ReadCoordinate, Error> {
+) -> Result<(&crate::Take, &crate::CaptureStream), Error> {
     let take = project
         .recording
         .takes
@@ -130,14 +126,34 @@ fn session_coordinates(
         || !AssetDigest::parse(&source.content_digest).is_content_addressed()
         || !applied.take_ids.contains(&take_id)
         || !applied.source_ids.contains(&take.source_id)
+        || project
+            .recording
+            .passes
+            .get(&take.pass_id)
+            .is_none_or(|pass| pass.session_id != take.session_id)
+        || !project.clock_epochs.contains_key(&stream.clock_epoch_id)
         || stream.session_id != take.session_id
         || stream.lane_id != take.lane_id
-        || window.is_empty()
     {
         return Err(invalid(
             "actual verified recording/commit or source identity differs",
         ));
     }
+    Ok((take, stream))
+}
+
+// The source window may span several contiguous captured fragments. Every
+// consumed portion must map one-to-one to contiguous *actual* session frames.
+// Coincident Project ranges alone cannot establish this correspondence.
+fn session_coordinates(
+    project: &Project,
+    take_id: TakeId,
+    window: crate::SourceRange,
+) -> Result<ReadCoordinate, Error> {
+    if window.is_empty() {
+        return Err(invalid("empty source coverage"));
+    }
+    let (take, stream) = committed_take(project, take_id)?;
     let mut segments = take
         .segment_ids
         .iter()

@@ -279,6 +279,7 @@ fn actual_grouped_comp_adopts_two_recorded_tracks_together_with_one_undo() {
     }
     assert_pcm(&f, &media, 7);
     let initial = with_live(&f, Clone::clone);
+    verify_coordinate_rejections(&initial, new, second[1]);
 
     // Geometry, sample rate and shared epoch are equal; the concrete
     // Session/Pass differs. This must not switch either Track.
@@ -309,6 +310,16 @@ fn actual_grouped_comp_adopts_two_recorded_tracks_together_with_one_undo() {
     assert_eq!(result["revision"], before + 1);
     assert_eq!(result["members"], 2);
     assert!(selected(&f, new));
+    let mut expected = initial.clone();
+    for member in new {
+        expected
+            .comp
+            .take_groups
+            .get_mut(&member.take_group_id)
+            .unwrap()
+            .active_comp_id = Some(member.comp_id);
+    }
+    assert_eq!(with_live(&f, Clone::clone), expected);
     assert_pcm(&f, &media, 9);
     assert_media_unchanged(&f, &initial, &media);
     ok(&mut f.rt, "syn.project.undo", json!({}));
@@ -326,6 +337,57 @@ fn actual_grouped_comp_adopts_two_recorded_tracks_together_with_one_undo() {
     assert!(selected(&f, new));
     assert_pcm(&f, &media, 9);
     assert_media_unchanged(&f, &initial, &media);
+}
+
+// Test the explicit correspondence oracle on the real captured Project.
+// Each candidate still references its normal committed unchanged source;
+// only the receipt coordinate differs or becomes unavailable.
+fn verify_coordinate_rejections(
+    original: &synvelis_project::Project,
+    selected: [GroupedCompMember; 2],
+    altered: TakeId,
+) {
+    let request = ActivateGroupedComp {
+        members: selected.to_vec(),
+    };
+    assert_eq!(request.required_media(original).unwrap().len(), 2);
+    let take = &original.recording.takes[&altered];
+
+    let mut changed = original.clone();
+    let segment = changed
+        .recording
+        .segments
+        .get_mut(&take.segment_ids[0])
+        .unwrap();
+    segment.session_range = SessionRange::try_new(
+        segment.session_range.start().checked_add(1).unwrap(),
+        segment.session_range.end().checked_add(1).unwrap(),
+    )
+    .unwrap();
+    assert!(request.required_media(&changed).is_err());
+
+    let mut changed = original.clone();
+    changed.recording.takes.get_mut(&altered).unwrap().state = synvelis_project::TakeState::Raw;
+    assert!(request.required_media(&changed).is_err());
+
+    // Unknown clock identity is not a usable correspondence, even
+    // when every selected stream carries the same now-unavailable ID.
+    let mut changed = original.clone();
+    let epoch = changed.recording.streams[&take.stream_id].clock_epoch_id;
+    changed.clock_epochs.remove(&epoch).unwrap();
+    assert!(request.required_media(&changed).is_err());
+
+    // A duplicated captured segment is ambiguous, even if its byte range
+    // is identical. Normal single-group Comp semantics are untouched.
+    let mut changed = original.clone();
+    changed
+        .recording
+        .takes
+        .get_mut(&altered)
+        .unwrap()
+        .segment_ids
+        .push(take.segment_ids[0]);
+    assert!(request.required_media(&changed).is_err());
 }
 
 fn transitioned(
