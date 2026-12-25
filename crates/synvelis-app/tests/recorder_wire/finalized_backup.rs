@@ -282,7 +282,12 @@ fn finalized_recording_directory_backup_reopens_actual_canonical_pcm_without_ori
         // transfer it to the independent backup owner.
         let guard = Path::new("media/.synvelis-import-write.guard");
         let mut expected = source_before.clone();
-        let _ = expected.remove(guard);
+        assert!(
+            expected
+                .remove(guard)
+                .expect("source writer guard must exist")
+                .is_empty()
+        );
         let copied = files(&target);
         assert!(!copied.contains_key(guard));
         assert!(
