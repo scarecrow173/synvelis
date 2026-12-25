@@ -512,3 +512,56 @@ fn directory_backup_does_not_follow_alias_or_source_symlink() {
     assert!(!dest.exists());
     assert_eq!(fs::read(outside).unwrap(), b"outside");
 }
+
+fn old_owner(f: &mut Fixture) -> Value {
+    for event in
+        f.rt.dispatch_op("old-owner", "syn.project.save.status", json!({}))
+    {
+        if let Event::Result {
+            id,
+            ok: true,
+            data: Some(scope),
+            ..
+        } = event
+            && id == "old-owner"
+        {
+            return scope["owner_epoch"].clone();
+        }
+    }
+    panic!("missing owner")
+}
+fn select_other_bundle(f: &Fixture, path: &Path) {
+    let mut service = f.service.borrow_mut();
+    let app = service.app_mut();
+    app.project_new(path.to_str().unwrap(), Some("other-base"))
+        .unwrap();
+    rename(app, "other saved");
+    app.project_save().unwrap();
+    rename(app, "other unsaved");
+}
+
+fn same_saved_numbers(a: &Value, b: &Value) {
+    for key in ["project_id", "expected_saved_revision", "expected_head"] {
+        assert_eq!(a[key], b[key], "{key}");
+    }
+}
+
+#[test]
+fn directory_backup_stale_owner_baseline_wrong_bundle() {
+    let mut f = Fixture::new(false);
+    let target = f.root.0.join("stale");
+    let mut old = f.params(&target);
+    old["owner_epoch"] = old_owner(&mut f);
+    let other = f.root.0.join("other");
+    select_other_bundle(&f, &other);
+    let current = f.params(&target);
+    same_saved_numbers(&old, &current);
+    assert_ne!(old["owner_epoch"], old_owner(&mut f));
+    assert_eq!(f.backup(old).unwrap()["state"], "verified");
+    let mut reopened = make_app();
+    assert_eq!(
+        reopened.project_open(target.to_str().unwrap()).unwrap()["name"],
+        "other saved"
+    );
+    panic!("STALE_BACKUP_OWNER_COPIED_OTHER_BUNDLE");
+}
