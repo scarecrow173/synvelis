@@ -7,9 +7,9 @@
 //! `https` transport end to end. Real network hosts, OS credential
 //! stores, and the GUI are NotRun/Unsupported by design.
 
-mod common;
 #[path = "webdav/cache_refresh.rs"]
 mod cache_refresh;
+mod common;
 
 use std::fmt::Write as _;
 use std::io::{Read, Write};

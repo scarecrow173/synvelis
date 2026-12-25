@@ -1,4 +1,4 @@
-//! Real loopback WebDAV + actual disk catalog cache. An explicit
+//! Real loopback `WebDAV` + actual disk catalog cache. An explicit
 //! re-observation failure cannot be hidden by a still-fresh TTL.
 use super::*;
 use synvelis_library::{
