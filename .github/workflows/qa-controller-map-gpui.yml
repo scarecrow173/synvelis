@@ -64,4 +64,4 @@ jobs:
           cargo clippy --locked -p synvelis-app --features gpui-test --test controller_learn --profile ci -- -D warnings
           selected='playback::controller_screen::controller_map_real_app_projection_mounts_in_gpui_simulated_window'
           cargo test --locked -p synvelis-app --features gpui-test --profile ci --test controller_learn -- --list | grep -Fx "$selected: test"
-          mise run test-app-gpui --test controller_learn -- --exact "$selected" --nocapture
+          node tools/run-fixture-test.mjs app-gpui ci --test controller_learn -- --exact "$selected" --nocapture
