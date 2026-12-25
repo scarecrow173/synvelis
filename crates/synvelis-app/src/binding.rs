@@ -1000,6 +1000,16 @@ fn validate_random_hold_action(w: &RvfActionIntent) -> Result<bool, WireTranslat
     Ok(random_hold)
 }
 
+fn validate_controller_learn_action(w: &RvfActionIntent) -> Result<bool, WireTranslateError> {
+    use crate::controller_screen::learn::{owns_target, valid_action};
+
+    let controller = owns_target(&w.target);
+    if controller && !valid_action(&w.target, &w.control_id, &w.action, w.params.as_ref()) {
+        return Err(werr("invalid Controller Map Learn command"));
+    }
+    Ok(controller)
+}
+
 fn validate_native_smf_branch_action(w: &RvfActionIntent) -> Result<bool, WireTranslateError> {
     use crate::ui_ops::native_smf_branch_surface::{owns_target, valid_command};
 
@@ -1084,11 +1094,13 @@ pub fn decode_view_command(params: &Value) -> Result<ViewCommand, WireTranslateE
             }
             let picture_cut = validate_picture_cut_action(&w)?;
             let random_hold = validate_random_hold_action(&w)?;
+            let controller_learn = validate_controller_learn_action(&w)?;
             let native_smf_branch = validate_native_smf_branch_action(&w)?;
             if w.params.is_some()
                 && !listing
                 && !picture_cut
                 && !random_hold
+                && !controller_learn
                 && !native_smf_branch
                 && w.target != VIEW_STATE_TARGET
                 && w.target != LIBRARY_TARGET
