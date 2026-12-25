@@ -373,7 +373,7 @@ impl NativeClockDerivation {
             .ok_or_else(|| invalid("missing last measurement"))?;
         let error = u32::try_from(self.fit.error_frames)
             .map_err(|_| invalid("fit error outside reported threshold"))?;
-        if residual.ceil() != f64::from(error)
+        if residual.ceil().to_bits() != f64::from(error).to_bits()
             || u128::from(self.fit.ratio_num) * u128::from(self.source.sample_rate)
                 != u128::from(self.fit.ratio_den) * u128::from(self.reference.sample_rate)
             || self.pairs.iter().any(|pair| {

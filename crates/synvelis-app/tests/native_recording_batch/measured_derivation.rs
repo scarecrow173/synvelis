@@ -8,11 +8,12 @@ use ruviform_media_core::{
 };
 use synvelis_player::{
     native_clock_sync::{
-        MeasuredClockPair, NativeClockSource, OfflineClockRequest, StreamDirection, StreamRef,
-        derive_native_stages,
+        MeasuredClockPair, NativeClockSource, OfflineClockError, OfflineClockRequest,
+        StreamDirection, StreamRef, derive_native_stages,
     },
     native_derivation::{
-        NativeDerivationPrepare, commit_native_derivation, prepare_native_derivation,
+        NativeDerivationError, NativeDerivationPrepare, commit_native_derivation,
+        prepare_native_derivation,
     },
     resolver::open_verified,
 };
@@ -78,14 +79,12 @@ fn capture_pair(c: &mut ProjectController, lanes: [LaneId; 2], stage: &Path) -> 
         batch.pump();
     }
     assert!(batch.stop().unwrap().iter().all(Result::is_ok));
-    let areas = NativeBatchManifest::load(stage, session)
-        .unwrap()
-        .areas(stage)
-        .unwrap();
+    let manifest = NativeBatchManifest::load(stage, session).unwrap();
+    let areas = manifest.areas(stage).unwrap();
     let streams = std::array::from_fn(|i| {
         let actual = inspect_native(&areas[i]).unwrap();
         NativeClockSource {
-            stream_id: batch.manifest().streams[i].stream_id,
+            stream_id: manifest.streams[i].stream_id,
             capture_epoch: actual.clock.epoch,
             reported: StreamRef {
                 device: None,
@@ -238,6 +237,48 @@ fn persisted_derivation_validation(
     );
 }
 
+fn verify_derived_publication(
+    prepared: &synvelis_player::native_derivation::PreparedNativeDerivation,
+    native: &NativeRecording,
+    media: &Path,
+    expected_pcm: &[u8],
+) -> synvelis_project::native_derivation_data::NativeClockDerivation {
+    let receipt = prepared.receipt().clone();
+    assert_eq!(receipt.source.backend_epoch, 301);
+    assert_eq!(receipt.reference.backend_epoch, 402);
+    assert_eq!(receipt.pairs.len(), 4);
+    assert_eq!(receipt.grid_error_frames, 0);
+    assert_eq!(
+        receipt.derived_pcm_sha256,
+        format!("sha256:{:x}", Sha256::digest(expected_pcm))
+    );
+    assert_ne!(
+        receipt.derived_canonical_sha256,
+        native.streams[0]
+            .observation
+            .canonical_sha256
+            .as_ref()
+            .unwrap()
+            .as_str()
+    );
+    let blob = fs::read(
+        media.join("blobs/sha256").join(
+            receipt
+                .derived_canonical_sha256
+                .strip_prefix("sha256:")
+                .unwrap(),
+        ),
+    )
+    .unwrap();
+    assert_eq!(
+        receipt.derived_canonical_sha256,
+        format!("sha256:{:x}", Sha256::digest(&blob))
+    );
+    let (channels, rate, samples) = wav_chunks(&blob);
+    assert_eq!((channels, rate, samples), (1, 48_000, expected_pcm));
+    receipt
+}
+
 #[test]
 fn measured_native_derivative_keeps_raw_sources_uses_exact_receipt_and_commits_once() {
     let root = synvelis_test_support::test_tmp_dir().join("measured-native-derivative");
@@ -278,42 +319,7 @@ fn measured_native_derivative_keeps_raw_sources_uses_exact_receipt_and_commits_o
     let prepared = prepare_native_derivation(&c, &request, &|| false).unwrap();
     assert_eq!(*c.live(), before);
     assert_eq!(c.live_revision(), before_revision);
-    let receipt = prepared.receipt().clone();
-    assert_eq!(receipt.source.backend_epoch, 301);
-    assert_eq!(receipt.reference.backend_epoch, 402);
-    assert_eq!(receipt.pairs.len(), 4);
-    assert_eq!(receipt.grid_error_frames, 0);
-    assert_eq!(
-        receipt.derived_pcm_sha256,
-        format!("sha256:{:x}", Sha256::digest(&expected_pcm))
-    );
-    assert_ne!(
-        receipt.derived_canonical_sha256,
-        native.streams[0]
-            .observation
-            .canonical_sha256
-            .as_ref()
-            .unwrap()
-            .as_str()
-    );
-    let blob = fs::read(
-        media.join("blobs/sha256").join(
-            receipt
-                .derived_canonical_sha256
-                .strip_prefix("sha256:")
-                .unwrap(),
-        ),
-    )
-    .unwrap();
-    assert_eq!(
-        receipt.derived_canonical_sha256,
-        format!("sha256:{:x}", Sha256::digest(&blob))
-    );
-    let (channels, rate, samples) = wav_chunks(&blob);
-    assert_eq!(
-        (channels, rate, samples),
-        (1, 48_000, expected_pcm.as_slice())
-    );
+    let receipt = verify_derived_publication(&prepared, &native, &media, &expected_pcm);
     // Same actual publication cannot be adopted into an independently
     // selected different bundle. The retained token remains retryable.
     let other = root.join("different");
@@ -428,22 +434,44 @@ fn measured_native_derivation_refuses_absent_consent_mixed_epoch_gap_and_stale_p
     let count = fs::read_dir(media.join("blobs/sha256")).unwrap().count();
     let mut no = conversion(&pair, &raw);
     no.consent = false;
-    assert!(attempt(&no).is_err());
+    assert!(matches!(
+        attempt(&no),
+        Err(NativeDerivationError::ConsentOrPolicy)
+    ));
     let mut mixed = conversion(&pair, &raw);
     mixed.pairs = &wrong;
-    assert!(attempt(&mixed).is_err());
+    assert!(matches!(
+        attempt(&mixed),
+        Err(NativeDerivationError::Conversion(
+            OfflineClockError::Identity
+        ))
+    ));
     let mut unknown = conversion(&pair, &raw);
     let mut target = pair.streams[1].clone();
     target.reported.epoch = None;
     unknown.target = &target;
-    assert!(attempt(&unknown).is_err());
+    assert!(matches!(
+        attempt(&unknown),
+        Err(NativeDerivationError::Identity)
+    ));
     let mut gap = conversion(&pair, &raw);
     gap.gap = Some(ClockGap {
         at_source_ticks: 247,
         ticks: 1,
         kind: ClockGapKind::EpochReset,
     });
-    assert!(attempt(&gap).is_err());
+    assert!(matches!(
+        attempt(&gap),
+        Err(NativeDerivationError::Conversion(OfflineClockError::Gap))
+    ));
+    let wrong_raw = conversion(
+        &pair,
+        "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+    );
+    assert!(matches!(
+        attempt(&wrong_raw),
+        Err(NativeDerivationError::Identity)
+    ));
     assert_eq!(
         fs::read_dir(media.join("blobs/sha256")).unwrap().count(),
         count
