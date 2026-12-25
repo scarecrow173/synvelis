@@ -40,12 +40,18 @@ impl LiveAccess<'_> {
     }
 }
 
+/// Why an actual read was refused by the stopped controller domain path.
 #[derive(Clone, Debug, PartialEq)]
-pub(super) enum PlaybackBlock {
+pub enum PlaybackBlock {
+    /// The grant, authored owner, revision or clock changed.
     StaleAuthority,
+    /// Invalid MIDI1 absolute CC address.
     InvalidAddress,
+    /// The authored mapping is disabled.
     Disabled,
+    /// The current semantic target no longer exists.
     UnavailableTarget,
+    /// The target is no longer writable.
     ReadOnly,
     /// A rolling position must come from an actual qualified transport
     /// span, not the device reservation cursor or a GUI poll time.
@@ -53,10 +59,15 @@ pub(super) enum PlaybackBlock {
     /// This finite domain bridge cannot establish actual RT delivery.
     /// Never persist a plugin value as a substitute for that delivery.
     DeliveryUnproven,
+    /// A different UI or controller writer already owns the target.
     Busy,
+    /// Non-RT idle-group time moved backwards.
     ClockRegressed,
+    /// The current service cadence has not completed its idle boundary.
     CadenceRequired,
+    /// The existing Project evaluation or writer rejected the operation.
     Project(Error),
+    /// The existing gesture writer rejected the operation.
     Gesture(ControllerGestureError),
 }
 
@@ -71,23 +82,38 @@ impl From<ControllerGestureError> for PlaybackBlock {
         match error {
             ControllerGestureError::Busy => Self::Busy,
             ControllerGestureError::Retired => Self::StaleAuthority,
-            other => Self::Gesture(other),
+            other @ ControllerGestureError::Project(_) => Self::Gesture(other),
         }
     }
 }
 
+/// Latest stopped controller domain observation, never an RT receipt.
 #[derive(Clone, Debug, PartialEq)]
-pub(super) enum SampleOutcome {
+pub enum SampleOutcome {
+    /// No authored mapping at the qualified slot and address.
     Unmapped,
+    /// The current domain operation was refused.
     Blocked(PlaybackBlock),
+    /// The physical control has not reached/crossed the reference.
     PickupWaiting,
+    /// The current reference is outside the effective mapped range.
     OutOfRange,
+    /// The control matches the reference; no value point was emitted.
     MatchedReference,
     /// The existing domain writer updated one preview point. This is
     /// deliberately *not* a delivered or applied engine receipt.
     Previewed {
+        /// Current authored mapping.
         mapping: ControllerMappingId,
+        /// Legally quantized normalized reference.
         value: f64,
+    },
+    /// One idle group released via the normal project/session writer.
+    Ended {
+        /// Current authored mapping.
+        mapping: ControllerMappingId,
+        /// Existing domain result, not engine delivery.
+        end: GestureEnd,
     },
 }
 
@@ -152,9 +178,12 @@ struct BindingOwner {
 
 impl BindingOwner {
     fn matches(&self, session: &ProjectSession, access: &LiveAccess<'_>) -> bool {
+        session.revision() == self.revision && self.matches_current_content(session, access)
+    }
+
+    fn matches_current_content(&self, session: &ProjectSession, access: &LiveAccess<'_>) -> bool {
         let project = session.project();
         access.permits(self.mapping.source, self.grant)
-            && session.revision() == self.revision
             && self.clock.baseline.matches(session.controller())
             && access
                 .clock
@@ -295,12 +324,22 @@ impl BindingState {
         Ok(result)
     }
 
-    fn finish(self, session: &mut ProjectSession) -> Result<GestureEnd, PlaybackBlock> {
-        let Some(lease) = self.lease else {
+    fn finish(&mut self, session: &mut ProjectSession) -> Result<GestureEnd, PlaybackBlock> {
+        let Some(lease) = self.lease.take() else {
             return Err(PlaybackBlock::StaleAuthority);
         };
+        self.idle.clear();
         match session.control_controller_gesture_end(&lease) {
-            Ok(result) => Ok(result),
+            Ok(result) => {
+                // Off/Read are the only admitted modes here; neither
+                // leaves a held writer. The pickup latch itself can stay
+                // only while the *current* reference is still matched.
+                if session.control().owns_controller_gesture(&lease) {
+                    let _ = session.control_mut().retire_controller_gesture(&lease);
+                    return Err(PlaybackBlock::DeliveryUnproven);
+                }
+                Ok(result)
+            }
             Err(error) => {
                 let _ = session.control_mut().retire_controller_gesture(&lease);
                 Err(error.into())
@@ -378,12 +417,12 @@ impl ControllerPlayback {
             let Some(mut state) = self.bindings.remove(&mapping) else {
                 continue;
             };
-            let stale = !state.basis.matches(session, access)
+            let retired = !state.basis.matches(session, access)
                 || state
                     .lease
                     .as_ref()
                     .is_some_and(|lease| !session.control().owns_controller_gesture(lease));
-            if regressed || stale {
+            if regressed || retired {
                 state.retire(session);
                 outcomes.push(EndOutcome {
                     mapping,
@@ -394,10 +433,22 @@ impl ControllerPlayback {
                     }),
                 });
             } else if state.idle.boundary(now_ms) == IdleBoundary::End {
-                outcomes.push(EndOutcome {
-                    mapping,
-                    result: state.finish(session),
-                });
+                let before = session.revision();
+                let edited = state.basis.target.id;
+                let result = state.finish(session);
+                if let Ok(GestureEnd::BaseEdit { value }) = &result
+                    && before.0.checked_add(1) == Some(session.revision().0)
+                {
+                    self.revalidate_stopped_off_siblings(session, access, before, edited);
+                    state.basis.target.base = *value;
+                    state.basis.revision = session.revision();
+                }
+                if result.is_ok() && state.basis.matches(session, access) {
+                    // The group ended, not the absolute pickup binding.
+                    // The next input always evaluates the new reference.
+                    self.bindings.insert(mapping, state);
+                }
+                outcomes.push(EndOutcome { mapping, result });
             } else if let Some(clock) = access.clock {
                 // Subsequent observations must be nondecreasing relative
                 // to the latest verified witness, not only the first read.
@@ -406,6 +457,35 @@ impl ControllerPlayback {
             }
         }
         outcomes
+    }
+
+    // A successful existing SetParameterBase changes only that target.
+    // Revalidate an already admitted *different* stopped Off preview
+    // against the new revision; do not rebase a recording writer, a
+    // stale input packet, or any ordinary foreign revision. A pending
+    // pickup still re-evaluates the reference on its next actual read.
+    fn revalidate_stopped_off_siblings(
+        &mut self,
+        session: &ProjectSession,
+        access: &LiveAccess<'_>,
+        prior: ProjectRevision,
+        edited: synvelis_project::ParameterTargetId,
+    ) {
+        for state in self.bindings.values_mut() {
+            if state.basis.revision == prior
+                && state.basis.target.id != edited
+                && state.basis.transport.mode == AutomationMode::Off
+                && state.basis.transport.status == PlaybackStatus::Stopped
+                && state.basis.transport.recording.is_none()
+                && state
+                    .lease
+                    .as_ref()
+                    .is_none_or(|lease| session.control().owns_controller_gesture(lease))
+                && state.basis.matches_current_content(session, access)
+            {
+                state.basis.revision = session.revision();
+            }
+        }
     }
 
     /// Accept only an already-read sample from the current grant owner.

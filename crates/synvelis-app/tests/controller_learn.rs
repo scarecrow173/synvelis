@@ -1,5 +1,5 @@
 //! AUT-F03-B: actual App slot/endpoint/Learn/project transaction and
-//! device-boundary clock. RF MockBackend and callback-driven finite PCM;
+//! device-boundary clock. RF `MockBackend` and callback-driven finite PCM;
 //! not a physical MIDI/Windows/GPUI measurement.
 
 use ruviform_audio_core::midi_input::{
@@ -99,6 +99,18 @@ fn config(root: &Path, epoch: u64) -> SessionEngineConfig {
     }
 }
 
+// The composition attaches before the first revision. Start the real
+// current Project through the same EnginePort bootstrap used by loaded
+// production projects, without manufacturing a Project edit/clock.
+fn publish_current(app: &SynvelisApp, mut engine: impl synvelis_workspace::EnginePort) {
+    let session = app.workspace().session();
+    engine.on_project_revision_for_owner(
+        session.project(),
+        session.revision(),
+        &session.controller().baseline_identity(),
+    );
+}
+
 fn apply(c: &mut ProjectController, op: ProjectOp) {
     c.apply(Command {
         expected_revision: c.live_revision(),
@@ -186,6 +198,8 @@ fn both_actual_callback_paths_expose_reserved_device_timeline_for_finite_pcm() {
     finite_clip(&mut legacy, &root.0);
     let engine = compose_routing_engine(&mut legacy, config(&root.0, 4), Vec::new());
     assert!(legacy.controller_observed_clock().is_none());
+    publish_current(&legacy, engine.clone());
+    assert!(engine.last_prepare_error().is_none());
     let report = engine.run(2, PumpPolicy::Every(1)).unwrap();
     assert_eq!(report.frames, (2 * BLOCK) as u64);
     for (channel, plane) in report.pcm.iter().enumerate() {
@@ -209,7 +223,9 @@ fn both_actual_callback_paths_expose_reserved_device_timeline_for_finite_pcm() {
     finite_clip(&mut split_app, &root.0);
     let split =
         compose_split_routing_engine(&mut split_app, config(&root.0, 9), Vec::new()).unwrap();
+    publish_current(&split_app, split.control.clone());
     let control = split.control;
+    assert!(control.last_prepare_error().is_none());
     let mut callback = split.callback;
     let device = control.device_input().unwrap();
     for _ in 0..4 {
@@ -384,6 +400,8 @@ fn explicit_app_learn_commits_one_mapping_and_conflict_replace_preserves_identit
     };
     let master = ParameterTargetId::new(MASTER_FADER_RAW);
     let split = compose_split_routing_engine(&mut app, config(&root.0, 4), Vec::new()).unwrap();
+    publish_current(&app, split.control.clone());
+    assert!(split.control.last_prepare_error().is_none());
     for _ in 0..4 {
         let _ = split.control.pump_prefetch();
     }
@@ -468,6 +486,8 @@ fn real_app_stale_candidate_timeout_and_clock_replacement_leave_project_unchange
     let a = slot(app.workspace_mut().session_mut().controller_mut(), "slot");
     let master = ParameterTargetId::new(MASTER_FADER_RAW);
     let split = compose_split_routing_engine(&mut app, config(&root.0, 4), Vec::new()).unwrap();
+    publish_current(&app, split.control.clone());
+    assert!(split.control.last_prepare_error().is_none());
     for _ in 0..4 {
         let _ = split.control.pump_prefetch();
     }
@@ -519,6 +539,8 @@ fn real_app_stale_candidate_timeout_and_clock_replacement_leave_project_unchange
     assert_eq!(app.workspace().session().project(), &after_edit);
     drop(callback);
     let split = compose_split_routing_engine(&mut app, config(&root.0, 5), Vec::new()).unwrap();
+    publish_current(&app, split.control.clone());
+    assert!(split.control.last_prepare_error().is_none());
     assert!(port.is_closed());
     assert!(app.controller_observed_clock().is_none());
     assert_eq!(app.controller_slot_status(a), ControllerSlotStatus::Unbound);
@@ -565,6 +587,8 @@ fn app_readonly_target_and_removed_target_never_become_authored_mapping() {
         (slot_id, writable, readonly)
     };
     let split = compose_split_routing_engine(&mut app, config(&root.0, 4), Vec::new()).unwrap();
+    publish_current(&app, split.control.clone());
+    assert!(split.control.last_prepare_error().is_none());
     let mut callback = split.callback;
     callback.process(BLOCK).unwrap();
     let mut backend = MockBackend::new();
@@ -606,6 +630,8 @@ fn app_project_replacement_releases_current_grant_and_old_review() {
     let slot_id = slot(app.workspace_mut().session_mut().controller_mut(), "slot");
     let master = ParameterTargetId::new(MASTER_FADER_RAW);
     let split = compose_split_routing_engine(&mut app, config(&root.0, 4), Vec::new()).unwrap();
+    publish_current(&app, split.control.clone());
+    assert!(split.control.last_prepare_error().is_none());
     let mut callback = split.callback;
     callback.process(BLOCK).unwrap();
     let mut backend = MockBackend::new();
@@ -647,6 +673,8 @@ fn actual_app_cancel_expiry_and_reenumeration_do_not_reuse_permission_or_sample(
     let slot_id = slot(app.workspace_mut().session_mut().controller_mut(), "slot");
     let master = ParameterTargetId::new(MASTER_FADER_RAW);
     let split = compose_split_routing_engine(&mut app, config(&root.0, 4), Vec::new()).unwrap();
+    publish_current(&app, split.control.clone());
+    assert!(split.control.last_prepare_error().is_none());
     let mut callback = split.callback;
     callback.process(BLOCK).unwrap();
     let mut first = MockBackend::new();
@@ -731,3 +759,6 @@ fn actual_app_cancel_expiry_and_reenumeration_do_not_reuse_permission_or_sample(
     );
     assert_eq!(revision(&app), rev);
 }
+
+#[path = "controller_learn/playback.rs"]
+mod playback;

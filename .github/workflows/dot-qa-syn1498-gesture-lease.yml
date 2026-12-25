@@ -17,7 +17,7 @@ jobs:
       MISE_ENV: ci
       CARGO_INCREMENTAL: "0"
       CARGO_BUILD_JOBS: "2"
-      PRODUCT_SHA: d8c81ac38311b5ce58f9ee252174219d6ab2559c
+      PRODUCT_SHA: e4340c3167e88ab322bdf025c9443ab280b7fb48
     steps:
       - name: Checkout exact independent candidate
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -60,4 +60,10 @@ jobs:
         run: |
           set -euo pipefail
           cargo test --locked --profile ci -p synvelis-app --lib controller_input::playback -- --nocapture |& tee "$RUNNER_TEMP/controller-domain.log"
-          grep -F 'test result: ok. 9 passed; 0 failed; 0 ignored' "$RUNNER_TEMP/controller-domain.log"
+          grep -F 'test result: ok. 10 passed; 0 failed; 0 ignored' "$RUNNER_TEMP/controller-domain.log"
+      - name: Actual App callback and stopped domain integration (no rolling or ABI)
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --locked --profile ci -p synvelis-app --test controller_learn -- --nocapture |& tee "$RUNNER_TEMP/controller-app.log"
+          grep -F 'test result: ok. 9 passed; 0 failed; 0 ignored' "$RUNNER_TEMP/controller-app.log"

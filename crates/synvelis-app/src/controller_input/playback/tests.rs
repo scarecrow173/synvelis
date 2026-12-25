@@ -293,7 +293,7 @@ fn actual_read_two_slots_same_cc_keep_independent_read_owners_and_revoke() {
     assert_eq!(f.reference(f.tb), 0.25_f64.to_bits());
     assert_eq!(f.session.control().writer_state(f.ta), WriterState::Idle);
     assert_eq!(f.session.control().writer_state(f.tb), WriterState::Gesture);
-    assert!(f.poll(253).is_empty());
+    assert_eq!(f.poll(253), [] as [EndOutcome; 0]);
     assert_eq!(
         f.poll(254),
         [EndOutcome {
@@ -327,7 +327,7 @@ fn stopped_off_crossing_one_group_one_undo_retired_revision_does_not_write() {
         }
     );
     assert_eq!(f.sample(f.a, 127, 2), SampleOutcome::MatchedReference);
-    assert!(f.poll(251).is_empty());
+    assert_eq!(f.poll(251), [] as [EndOutcome; 0]);
     assert_eq!(f.session.project(), &baseline);
     assert_eq!(
         f.poll(252),
@@ -356,7 +356,14 @@ fn stopped_off_crossing_one_group_one_undo_retired_revision_does_not_write() {
         },
     );
     let prior = f.session.project().clone();
-    assert!(f.poll(300).is_empty());
+    let retired = f.poll(300);
+    assert_eq!(
+        retired,
+        [EndOutcome {
+            mapping: f.ma,
+            result: Err(PlaybackBlock::StaleAuthority)
+        }]
+    );
     assert_eq!(
         f.handoff(f.b, &sample, 300),
         SampleOutcome::Blocked(PlaybackBlock::StaleAuthority)
@@ -382,7 +389,7 @@ fn active_ui_rolling_or_wrong_slot_never_gain_controller_authority() {
     assert_eq!(f.reference(f.ta), 0.75_f64.to_bits());
     f.session.control_mut().gesture_cancel(f.ta).unwrap();
     let sample = f.push_read(f.a, 0, 1);
-    assert!(f.poll(1).is_empty());
+    assert_eq!(f.poll(1), [] as [EndOutcome; 0]);
     assert_eq!(
         f.handoff(f.b, &sample, 1),
         SampleOutcome::Blocked(PlaybackBlock::StaleAuthority)
@@ -396,4 +403,75 @@ fn active_ui_rolling_or_wrong_slot_never_gain_controller_authority() {
     assert_eq!(f.reference(f.ta), 0.5_f64.to_bits());
     f.playback.clear(&mut f.session);
     assert_eq!(f.session.revision(), rev);
+}
+
+#[test]
+fn two_stopped_off_groups_keep_separate_undo_and_pickup_after_own_commit() {
+    let mut f = Fixture::new(AutomationMode::Off);
+    let before = f.session.project().clone();
+    let history = f.session.controller().history_states().count();
+    assert_eq!(f.sample(f.a, 0, 0), SampleOutcome::PickupWaiting);
+    assert_eq!(f.sample(f.b, 0, 0), SampleOutcome::PickupWaiting);
+    assert_eq!(
+        f.sample(f.a, 127, 1),
+        SampleOutcome::Previewed {
+            mapping: f.ma,
+            value: 1.0
+        }
+    );
+    assert_eq!(
+        f.sample(f.b, 95, 2),
+        SampleOutcome::Previewed {
+            mapping: f.mb,
+            value: 0.75
+        }
+    );
+    assert_eq!(
+        f.poll(251),
+        [EndOutcome {
+            mapping: f.ma,
+            result: Ok(GestureEnd::BaseEdit { value: 1.0 })
+        }]
+    );
+    // A's separate edit cannot invalidate B's already qualified writer.
+    assert_eq!(f.reference(f.tb), 0.75_f64.to_bits());
+    assert_eq!(f.session.control().writer_state(f.tb), WriterState::Gesture);
+    assert_eq!(
+        f.poll(252),
+        [EndOutcome {
+            mapping: f.mb,
+            result: Ok(GestureEnd::BaseEdit { value: 0.75 })
+        }]
+    );
+    assert_eq!(f.session.controller().history_states().count(), history + 2);
+    assert_eq!(
+        f.session.project().control.targets[&f.ta].base.to_bits(),
+        1.0_f64.to_bits()
+    );
+    assert_eq!(
+        f.session.project().control.targets[&f.tb].base.to_bits(),
+        0.75_f64.to_bits()
+    );
+    // A subsequent actual knob move still owns its pickup (the exact
+    // same target reference), without fabricating a first value event.
+    let moved = 64.0_f64 / 127.0;
+    assert_eq!(
+        f.sample(f.a, 64, 253),
+        SampleOutcome::Previewed {
+            mapping: f.ma,
+            value: moved
+        }
+    );
+    assert_eq!(
+        f.poll(503),
+        [EndOutcome {
+            mapping: f.ma,
+            result: Ok(GestureEnd::BaseEdit { value: moved })
+        }]
+    );
+    assert_eq!(f.session.controller().history_states().count(), history + 3);
+    assert!(f.session.undo().unwrap());
+    assert!(f.session.undo().unwrap());
+    assert!(f.session.undo().unwrap());
+    assert_eq!(f.session.project(), &before);
 }

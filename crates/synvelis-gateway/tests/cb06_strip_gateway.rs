@@ -1974,7 +1974,7 @@ fn send_removal_and_unbind_do_not_silently_retire_authored_controller_mapping() 
             .expect_err("this gateway surface has no observable controller mapping deletion");
         match err.code {
             GatewayError::PreparationRejected { reason } => {
-                assert!(reason.contains("unverifiable"), "{reason:?}")
+                assert!(reason.contains("unverifiable"), "{reason:?}");
             }
             other => panic!("expected typed preparation rejection, got {other:?}"),
         }

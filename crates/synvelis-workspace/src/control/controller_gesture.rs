@@ -3,9 +3,13 @@
 
 use std::sync::Arc;
 
-use synvelis_project::{BeatPoint, Error, ParameterTargetId, Project, ProjectRevision};
+use synvelis_project::{
+    BeatPoint, ControlOwner, Error, ParameterTargetId, Project, ProjectRevision,
+};
 
-use super::{ControlSession, GestureEnd, WriterCloseReason, WriterState};
+use super::{
+    AutomationMode, ControlSession, GestureEnd, PlaybackStatus, WriterCloseReason, WriterState,
+};
 
 /// An opaque lease minted by the current control session. A stale or
 /// foreign lease cannot update, end or retire a replacement writer.
@@ -162,6 +166,37 @@ impl ControlSession {
         }
         self.close_target_runtime(lease.target, WriterCloseReason::ControllerAuthorityChanged);
         true
+    }
+
+    /// Only a successful, exact stopped internal Off base edit by this
+    /// path can preserve another in-flight stopped internal Off preview.
+    /// The App still has to revalidate its current mapping row and grant
+    /// against the advanced revision before using the retained lease.
+    pub(crate) fn note_stopped_controller_base_applied(
+        &mut self,
+        project: &Project,
+        edited: ParameterTargetId,
+    ) {
+        if self.playback.status != PlaybackStatus::Stopped || self.recording.is_some() {
+            self.note_project_changed(project);
+            return;
+        }
+        let retired: Vec<_> = self
+            .controller_owners
+            .keys()
+            .copied()
+            .filter(|target| {
+                *target == edited
+                    || self.mode(*target) != AutomationMode::Off
+                    || !self.gestures.contains_key(target)
+                    || !project.control.targets.get(target).is_some_and(|row| {
+                        !matches!(row.owner, ControlOwner::Processor(_)) && row.capability.is_none()
+                    })
+            })
+            .collect();
+        for target in retired {
+            self.close_target_runtime(target, WriterCloseReason::ControllerAuthorityChanged);
+        }
     }
 
     pub(super) fn require_ui_gesture_owner(&self, target: ParameterTargetId) -> Result<(), Error> {

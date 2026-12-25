@@ -282,9 +282,31 @@ impl ProjectSession {
         &mut self,
         lease: &crate::control::ControllerGestureLease,
     ) -> Result<GestureEnd, crate::control::ControllerGestureError> {
+        let target = lease.target();
+        let preserve_stopped_off = self.control.playback().status
+            == crate::control::PlaybackStatus::Stopped
+            && self.control.recording().is_none()
+            && self.control.mode(target) == crate::control::AutomationMode::Off
+            && self
+                .project()
+                .control
+                .targets
+                .get(&target)
+                .is_some_and(|row| {
+                    !matches!(row.owner, synvelis_project::ControlOwner::Processor(_))
+                        && row.capability.is_none()
+                });
         let end = self.control_with(|c, p| c.end_owned_controller_gesture(p, lease))?;
-        self.commit_gesture_end(lease.target(), end)
-            .map_err(Into::into)
+        if preserve_stopped_off && let GestureEnd::BaseEdit { value } = end {
+            self.apply_internal(
+                ProjectOp::SetParameterBase { target, value },
+                self.revision(),
+            )?;
+            self.control
+                .note_stopped_controller_base_applied(self.controller.live(), target);
+            return Ok(end);
+        }
+        self.commit_gesture_end(target, end).map_err(Into::into)
     }
 
     fn commit_gesture_end(
