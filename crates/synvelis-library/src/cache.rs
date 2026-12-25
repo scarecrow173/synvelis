@@ -589,19 +589,51 @@ impl CacheCore {
         (count, bytes)
     }
 
-    /// Deletes one entry directory: writes the `.retired` tombstone
-    /// first so a failed delete (open file on Windows) can never be
-    /// resurrected by a later scan, then removes state + files.
-    pub(crate) fn remove_entry(&self, rel_dir: &str) {
+    // A retired marker prevents a failed file deletion from being
+    // admitted again when the cache reopens.
+    fn remove_entry_files(&self, rel_dir: &str) {
         let dir = self.entry_dir(rel_dir);
         let _ = fs::create_dir_all(&dir);
         let _ = fs::write(dir.join(RETIRED_MARKER), b"retired\n");
         let _ = fs::remove_dir_all(&dir);
-        let mut state = self.lock_state();
+    }
+
+    fn remove_entry_state(state: &mut StoreState, rel_dir: &str) {
         if let Some(meta) = state.entries.remove(rel_dir) {
             state.disk_bytes = state.disk_bytes.saturating_sub(meta.payload_bytes);
             state.retired += 1;
         }
+    }
+
+    /// Deletes one entry directory: writes the retired tombstone
+    /// first, then removes state and files.
+    pub(crate) fn remove_entry(&self, rel_dir: &str) {
+        self.remove_entry_files(rel_dir);
+        Self::remove_entry_state(&mut self.lock_state(), rel_dir);
+    }
+
+    /// Retire a failed catalog read only if the observed instance is
+    /// still current and no cooperating flight owns this slot.
+    /// A reader can see the next payload while an active refresh is
+    /// publishing the sidecar: that does not authorize its deletion.
+    pub(crate) fn remove_unavailable_catalog_if_idle(&self, observed: &EntryMeta) {
+        // Match the state→flights order already used by stats_at.
+        let mut state = self.lock_state();
+        let flights = self.lock_flights();
+        if observed.category != CacheCategory::Catalog
+            || flights.contains_key(&observed.rel_dir)
+            || state
+                .entries
+                .get(&observed.rel_dir)
+                .is_none_or(|current| current.instance != observed.instance)
+        {
+            return;
+        }
+        // Hold both guards until exact-state retirement and the
+        // filesystem cleanup are complete. No new flight can enter
+        // this slot between the check and the removal.
+        self.remove_entry_files(&observed.rel_dir);
+        Self::remove_entry_state(&mut state, &observed.rel_dir);
     }
 
     /// All `rel_dir`s belonging to one principal tag (both
@@ -844,7 +876,9 @@ impl CacheCore {
 
     /// Rebuilds in-memory state from the on-disk layout. Entries
     /// with a `.retired` marker or unreadable/corrupt sidecars or a
-    /// missing payload are deleted rather than trusted.
+    /// missing payload are deleted rather than trusted. Catalog metadata
+    /// is only a candidate here; each catalog read verifies its payload
+    /// fingerprint before serving rows or a cursor.
     fn scan(&self) {
         let mut state = self.lock_state();
         for category in [CacheCategory::Catalog, CacheCategory::Preview] {

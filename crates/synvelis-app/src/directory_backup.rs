@@ -1,5 +1,5 @@
-//! Fixed-saved, same-identity Directory backup.  Worker-only I/O; no live
-//! controller, import, render, or plugin authority is transferred to a copy.
+//! Fixed-saved, same-identity Directory backup. Pin the selected root on
+//! admission; copying and verifying never transfer live controller authority.
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -9,7 +9,7 @@ use std::{
 };
 
 use ruviform_io_file::{
-    Durability, PublishMode, PublishOptions, StagedFile,
+    Durability, FileErrorKind, PublishMode, PublishOptions, StagedFile,
     rooted::{EntryFlow, FollowMode, NodeKind, RelativePath, RootedDir},
 };
 use ruviform_ui::{
@@ -22,14 +22,18 @@ use sha2::{Digest as _, Sha256};
 use synvelis_library::{ImportStage, decode_import_recovery};
 use synvelis_project::{
     AppliedImport, DirectoryBundleStore, Error, ImportId, Project, ProjectId, ProjectRevision,
-    ProjectStore, RecordingRegistry, SavedState,
+    ProjectStore, RecordingRegistry, SavedState, SessionState,
     snapshot::{SnapshotCancel, SnapshotLimits, SnapshotLocator, SnapshotResolver},
     snapshot_revision,
+    store::recording_reservations::{RECORDING_RETIREMENTS_SIDECAR, RecordingRetirementLedger},
 };
 use synvelis_workspace::{LibraryJobState, LibraryJobTerminal};
 
 use super::{PLUGIN_DOCKS_FORMAT, PluginDocksSidecar, SynvelisApp};
 use crate::library_jobs::LibraryJobsSidecar;
+
+#[path = "directory_backup/save_as.rs"]
+pub(crate) mod save_as;
 
 const MAX_ENTRIES: usize = 100_000;
 const SMALL_LIMIT: u64 = 16 * 1024 * 1024;
@@ -134,7 +138,13 @@ fn import_key(value: &str) -> Option<ImportId> {
 fn entry_kind(name: &str) -> Option<NodeKind> {
     let parts = name.split('/').collect::<Vec<_>>();
     match parts.as_slice() {
-        ["HEAD" | "main.json" | "library-jobs.json" | "plugin-docks.json"] => Some(NodeKind::File),
+        [
+            "HEAD"
+            | "main.json"
+            | "library-jobs.json"
+            | "plugin-docks.json"
+            | RECORDING_RETIREMENTS_SIDECAR,
+        ] => Some(NodeKind::File),
         ["snapshots" | "media" | "staging"] | ["media", "blobs"] | ["media", "blobs", "sha256"] => {
             Some(NodeKind::Dir)
         }
@@ -243,7 +253,7 @@ struct Roots {
 }
 
 impl Roots {
-    fn add(&mut self, project: &Project) -> Result<()> {
+    fn add(&mut self, project: &Project, ledger: Option<&RecordingRetirementLedger>) -> Result<()> {
         // These profiles have additional domain-specific persisted roots.
         // Do not certify the ordinary media profile until their exact
         // dependency/owner policies are covered by the backup operation.
@@ -252,9 +262,31 @@ impl Roots {
             || !project.frozen_tracks.is_empty()
             || project.picture.is_some()
             || !project.smpte_smf_imports.is_empty()
-            || project.recording != RecordingRegistry::default()
         {
             return Err(Failure::new("unsupported-project-profile"));
+        }
+        if let Some(ledger) = ledger {
+            ledger
+                .validate_project(project)
+                .map_err(|_| Failure::new("invalid-retirement-ledger-project"))?;
+        }
+        if project.recording != RecordingRegistry::default() {
+            let Some(ledger) = ledger else {
+                return Err(Failure::new("unsupported-project-profile"));
+            };
+            // A retired Closed session is metadata, not proof that any
+            // recording, retained stage, raw or derived payload can be
+            // omitted. Every other registry/root stays unsupported.
+            let mut remainder = project.recording.clone();
+            let sessions = std::mem::take(&mut remainder.sessions);
+            if remainder != RecordingRegistry::default()
+                || sessions.is_empty()
+                || sessions.values().any(|session| {
+                    session.state != SessionState::Closed || !ledger.contains_session(session.id)
+                })
+            {
+                return Err(Failure::new("unsupported-project-profile"));
+            }
         }
         for digest in project
             .assets
@@ -445,6 +477,7 @@ struct Plan {
     metadata: BTreeMap<String, FileProof>,
     content: BTreeMap<String, String>,
     lengths: BTreeMap<String, u64>,
+    retirement: Option<RecordingRetirementLedger>,
 }
 
 #[allow(clippy::too_many_lines)] // ordered validation of the single fixed inventory
@@ -452,6 +485,7 @@ fn plan(
     root: &RootedDir,
     project_id: ProjectId,
     saved: &SavedState,
+    extra_live: Option<&Project>,
     cancelled: &dyn Fn() -> bool,
 ) -> Result<Plan> {
     let entries = inventory(root, true, cancelled)?;
@@ -462,6 +496,17 @@ fn plan(
         return Err(Failure::new("saved-basis-changed"));
     }
     let mut metadata = BTreeMap::from([("HEAD".to_owned(), FileProof::of(&head))]);
+    let retirement = if entries.contains_key(RECORDING_RETIREMENTS_SIDECAR) {
+        let bytes = read_small(root, RECORDING_RETIREMENTS_SIDECAR, SMALL_LIMIT, cancelled)?;
+        let ledger = RecordingRetirementLedger::from_bytes(&bytes, project_id)
+            .map_err(|_| Failure::new("invalid-retirement-ledger"))?;
+        // This authority may change with an unchanged HEAD. Include it in
+        // the exact source byte proof before validating any saved body.
+        metadata.insert(RECORDING_RETIREMENTS_SIDECAR.into(), FileProof::of(&bytes));
+        Some(ledger)
+    } else {
+        None
+    };
     let mut roots = Roots::default();
     let resolver = SnapshotResolver::new();
     let view = ReadOnlyStore { root, cancelled };
@@ -491,7 +536,7 @@ fn plan(
         {
             return Err(Failure::new("foreign-snapshot"));
         }
-        roots.add(fixed.projection.project())?;
+        roots.add(fixed.projection.project(), retirement.as_ref())?;
         let bytes = view
             .read_snapshot(name)
             .map_err(|_| Failure::new("invalid-snapshot"))?;
@@ -503,6 +548,12 @@ fn plan(
             actual_head = Some(proof.clone());
         }
         metadata.insert(format!("snapshots/{name}"), proof);
+    }
+    if let Some(live) = extra_live {
+        if live.project_id != project_id {
+            return Err(Failure::new("foreign-live-capture"));
+        }
+        roots.add(live, retirement.as_ref())?;
     }
     let actual_head = actual_head.ok_or(Failure::new("missing-saved-snapshot"))?;
     if entries.contains_key("main.json") {
@@ -580,7 +631,30 @@ fn plan(
         metadata,
         content,
         lengths,
+        retirement,
     })
+}
+
+fn check_retirement_source(
+    root: &RootedDir,
+    plan: &Plan,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<()> {
+    interrupted(cancelled)?;
+    if let Some(expected) = plan.metadata.get(RECORDING_RETIREMENTS_SIDECAR) {
+        if file_proof(root, RECORDING_RETIREMENTS_SIDECAR, cancelled, None)? != *expected {
+            return Err(Failure::new("retirement-ledger-changed"));
+        }
+    } else {
+        match root.metadata(
+            &relative(RECORDING_RETIREMENTS_SIDECAR)?,
+            FollowMode::NoFollow,
+        ) {
+            Err(error) if error.kind() == FileErrorKind::NotFound => {}
+            _ => return Err(Failure::new("retirement-ledger-changed")),
+        }
+    }
+    Ok(())
 }
 
 fn publish(mut stage: StagedFile) -> Result<()> {
@@ -709,7 +783,17 @@ fn destination(source: &RootedDir, requested: &Path) -> Result<PathBuf> {
     Ok(target)
 }
 
-#[allow(clippy::too_many_lines)] // one ordered publication transaction; HEAD is deliberately last
+fn open_backup_source(source_path: &Path) -> Result<RootedDir> {
+    if !source_path
+        .symlink_metadata()
+        .is_ok_and(|metadata| metadata.file_type().is_dir())
+    {
+        return Err(Failure::new("invalid-source"));
+    }
+    rooted(source_path)
+}
+
+#[cfg(test)]
 fn backup(
     source_path: &Path,
     target_path: &Path,
@@ -718,14 +802,30 @@ fn backup(
     cancelled: &dyn Fn() -> bool,
 ) -> Result<Value> {
     interrupted(cancelled)?;
-    if !source_path
-        .symlink_metadata()
-        .is_ok_and(|metadata| metadata.file_type().is_dir())
-    {
-        return Err(Failure::new("invalid-source"));
+    backup_from_root(
+        &open_backup_source(source_path)?,
+        source_path,
+        target_path,
+        project_id,
+        saved,
+        cancelled,
+    )
+}
+
+#[allow(clippy::too_many_lines)] // one ordered publication transaction; HEAD is deliberately last
+fn backup_from_root(
+    source: &RootedDir,
+    source_path: &Path,
+    target_path: &Path,
+    project_id: ProjectId,
+    saved: &SavedState,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<Value> {
+    interrupted(cancelled)?;
+    if !same_directory(source, source_path)? {
+        return Err(Failure::new("source-changed"));
     }
-    let source = rooted(source_path)?;
-    let target = destination(&source, target_path)?;
+    let target = destination(source, target_path)?;
     let store = DirectoryBundleStore::open_existing(source.canonical_root())
         .map_err(|_| Failure::new("source-unavailable"))?;
     // Existing cooperating Saved writer fence, never a promise that external
@@ -734,7 +834,10 @@ fn backup(
         .try_acquire_raw_asset_maintenance_lease()
         .map_err(|_| Failure::new("source-busy"))?
         .ok_or(Failure::new("source-busy"))?;
-    let plan = plan(&source, project_id, saved, cancelled)?;
+    let plan = plan(source, project_id, saved, None, cancelled)?;
+    if !lease.still_ours() || !same_directory(source, source_path)? {
+        return Err(Failure::new("source-changed"));
+    }
     interrupted(cancelled)?;
     fs::create_dir(&target).map_err(|_| Failure::new("destination-reservation-failed"))?;
 
@@ -748,7 +851,7 @@ fn backup(
                 fs::create_dir(target.join(name))
                     .map_err(|_| Failure::new("destination-directory-failed"))?;
             } else if name != "HEAD" {
-                let proof = copy_file(&source, &dest, &target, name, cancelled)?;
+                let proof = copy_file(source, &dest, &target, name, cancelled)?;
                 check_proof(&plan, name, &proof)?;
                 proofs.insert(name.clone(), proof);
             }
@@ -758,19 +861,19 @@ fn backup(
         let mut expected_dest = plan.entries.clone();
         expected_dest.remove("HEAD");
         if inventory(&dest, false, cancelled)? != expected_dest
-            || inventory(&source, true, cancelled)? != plan.entries
+            || inventory(source, true, cancelled)? != plan.entries
         {
             return Err(Failure::new("inventory-changed"));
         }
         for (name, proof) in &proofs {
-            if file_proof(&source, name, cancelled, None)? != *proof
+            if file_proof(source, name, cancelled, None)? != *proof
                 || file_proof(&dest, name, cancelled, None)? != *proof
             {
                 return Err(Failure::new("content-changed"));
             }
         }
         if !lease.still_ours()
-            || !same_directory(&source, source_path)?
+            || !same_directory(source, source_path)?
             || !same_directory(&dest, &target)?
             || store
                 .head()
@@ -780,7 +883,8 @@ fn backup(
         {
             return Err(Failure::new("saved-basis-changed"));
         }
-        let head_bytes = read_small(&source, "HEAD", 1024, cancelled)?;
+        check_retirement_source(source, &plan, cancelled)?;
+        let head_bytes = read_small(source, "HEAD", 1024, cancelled)?;
         let head = FileProof::of(&head_bytes);
         check_proof(&plan, "HEAD", &head)?;
         interrupted(cancelled)?;
@@ -819,13 +923,52 @@ fn backup(
         {
             return Err(Failure::new("reopen-mismatch"));
         }
+        // The existing Controller load is the authority for reopening
+        // retirement metadata and initializing the live allocator. It
+        // cannot be replaced by mere successful byte serialization.
+        let mut reopened_controller = synvelis_project::ProjectController::new(
+            Project::new(project_id, "backup verification"),
+            Box::new(synvelis_project::CounterIdGenerator::new(1)),
+        );
+        reopened_controller
+            .load(&reopened)
+            .map_err(|_| Failure::new("retirement-reopen-failed"))?;
+        let reopened_ledger = RecordingRetirementLedger::read(&reopened, project_id)
+            .map_err(|_| Failure::new("retirement-reopen-failed"))?;
+        if reopened_controller.live_revision() != saved.revision {
+            return Err(Failure::new("retirement-reopen-mismatch"));
+        }
+        let retirement_floor = if let Some(expected) = &plan.retirement {
+            if &reopened_ledger != expected
+                || reopened_controller.peek_raw_id() < expected.allocator_floor()
+                || expected.entries().iter().any(|entry| {
+                    !reopened_controller
+                        .recording_reservation_retired(entry.session_id(), entry.content_hash())
+                })
+            {
+                return Err(Failure::new("retirement-reopen-mismatch"));
+            }
+            Some(expected.allocator_floor().to_string())
+        } else {
+            if !reopened_ledger.entries().is_empty()
+                || target.join(RECORDING_RETIREMENTS_SIDECAR).exists()
+            {
+                return Err(Failure::new("retirement-reopen-mismatch"));
+            }
+            None
+        };
+        check_retirement_source(source, &plan, cancelled)?;
+        if !lease.still_ours() {
+            return Err(Failure::new("saved-basis-changed"));
+        }
         let bytes = proofs
             .values()
             .try_fold(0u64, |sum, proof| sum.checked_add(proof.bytes))
             .ok_or(Failure::new("size-overflow"))?;
         Ok(json!({
             "state": "verified",
-            "profile": "ordinary-saved-directory/1",
+            "profile": if plan.retirement.is_some() { "retired-closed-directory/1" } else { "ordinary-saved-directory/1" },
+            "retirement_allocator_floor": retirement_floor,
             "project_id": project_id.to_tagged(),
             "saved_revision": saved.revision.0,
             "head": saved.head,
@@ -844,12 +987,32 @@ fn backup(
 }
 
 impl SynvelisApp {
-    /// Capture the selected Saved basis on the service thread; all copying
-    /// and verification run on the existing asynchronous job boundary.
+    /// Read the selected bundle's fixed Saved admission basis. The existing
+    /// application owner epoch changes on New, Open and Reload, even if the
+    /// saved identity and revision are numerically identical.
+    pub(crate) fn directory_backup_scope(&self) -> std::result::Result<Value, ErrorBody> {
+        let owner = self.frozen_save_status(&json!({}))?;
+        let controller = self.workspace.session().controller();
+        let saved = controller.saved();
+        Ok(json!({
+            "owner_epoch": owner["owner_epoch"],
+            "project_id": controller.live().project_id.to_tagged(),
+            "expected_head": saved.map(|state| &state.head),
+            "expected_saved_revision": saved.map(|state| state.revision.0),
+            "available": self.store.is_some() && saved.is_some(),
+        }))
+    }
+
+    /// Capture the selected Saved basis and root on the service thread;
+    /// copying and verification run on the asynchronous job boundary.
     pub(crate) fn directory_backup_call(
         &self,
         params: &Value,
     ) -> std::result::Result<CallOutcome, ErrorBody> {
+        let scope = self.directory_backup_scope()?;
+        if params.get("owner_epoch").and_then(Value::as_u64) != scope["owner_epoch"].as_u64() {
+            return Err(Failure::new("source-owner-changed").wire());
+        }
         self.ensure_project_import_idle()
             .map_err(super::AppError::into_body)?;
         let controller = self.workspace.session().controller();
@@ -880,11 +1043,19 @@ impl SynvelisApp {
             .ok_or_else(|| {
                 ErrorBody::new(codes::INVALID_PARAMS, "absolute destination required")
             })?;
+        let admitted_root = open_backup_source(&source).map_err(Failure::wire)?;
         Ok(CallOutcome::Job(JobSpec::new(
             "Directory backup",
             move |ctx: &JobContext| {
-                backup(&source, &target, project_id, &saved, &|| ctx.is_cancelled())
-                    .map_err(Failure::wire)
+                backup_from_root(
+                    &admitted_root,
+                    &source,
+                    &target,
+                    project_id,
+                    &saved,
+                    &|| ctx.is_cancelled(),
+                )
+                .map_err(Failure::wire)
             },
         )))
     }
@@ -904,6 +1075,50 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn directory_backup_pinned_root_refuses_path_replacement_before_copy() {
+        let parent = fs::canonicalize(synvelis_test_support::test_tmp_dir()).unwrap();
+        let root = Temp(loop {
+            let nonce = SEQ.fetch_add(1, Ordering::Relaxed);
+            let path = parent.join(format!("syn1745-owner-{}-{nonce}", std::process::id()));
+            match fs::create_dir(&path) {
+                Ok(()) => break path,
+                Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
+                Err(error) => panic!("claim root: {error}"),
+            }
+        });
+        let path = root.0.join("source");
+        let old_path = root.0.join("old-source");
+        let dest = root.0.join("destination");
+        let mut app = SynvelisApp::new(ruviform_ui::BackendReport::available(
+            "backup-owner",
+            "test".into(),
+        ));
+        app.project_new(path.to_str().unwrap(), Some("old"))
+            .unwrap();
+        let controller = app.workspace.session().controller();
+        let saved = controller.saved().unwrap().clone();
+        let id = controller.live().project_id;
+        let admitted = open_backup_source(&path).unwrap();
+        fs::rename(&path, &old_path).unwrap();
+        let mut other = SynvelisApp::new(ruviform_ui::BackendReport::available(
+            "backup-owner-other",
+            "test".into(),
+        ));
+        other
+            .project_new(path.to_str().unwrap(), Some("new"))
+            .unwrap();
+        let current = other.workspace.session().controller();
+        assert_eq!(current.live().project_id, id);
+        assert_eq!(current.saved().unwrap().head, saved.head);
+        assert_eq!(current.saved().unwrap().revision, saved.revision);
+        let error = backup_from_root(&admitted, &path, &dest, id, &saved, &|| false).unwrap_err();
+        assert_eq!(error.reason, "source-changed");
+        assert!(!error.destination_created);
+        assert!(!dest.exists());
     }
 
     #[test]
@@ -943,5 +1158,191 @@ mod tests {
         );
         assert!(!source.join("HEAD.lock").exists());
         assert_eq!(app.workspace.session().controller().saved(), Some(&saved));
+    }
+}
+
+#[cfg(test)]
+#[path = "directory_backup/retirement_fixture.rs"]
+pub(crate) mod retirement_fixture;
+
+#[cfg(test)]
+mod retirement_profile {
+    use super::retirement_fixture::{
+        RetiredFixture, SESSION, Temp, assert_retired_replay_refused, selected_closed_project,
+    };
+    use super::*;
+    use std::cell::Cell;
+    use synvelis_project::{Command, CounterIdGenerator, ProjectController, ProjectOp};
+
+    #[test]
+    fn retirement_backup_exact_same_id_reopen_retires_old_ids() {
+        let root = Temp::new();
+        let f = RetiredFixture::new(&root.0, "source", ProjectId::new(1), 1);
+        let destination = root.0.join("backup");
+        let live = f.owner.live().clone();
+        let revision = f.owner.live_revision();
+        let history = f.owner.history_states().cloned().collect::<Vec<_>>();
+        let receipt = backup(&f.source, &destination, f.id, &f.saved, &|| false).unwrap();
+        assert_eq!(receipt["state"], "verified");
+        assert_eq!(receipt["profile"], "retired-closed-directory/1");
+        assert_eq!(receipt["project_id"], f.id.to_tagged());
+        assert_eq!(receipt["retirement_allocator_floor"], f.floor.to_string());
+        assert_eq!(
+            fs::read(destination.join(RECORDING_RETIREMENTS_SIDECAR)).unwrap(),
+            f.ledger_bytes
+        );
+        assert_eq!(fs::read(destination.join("HEAD")).unwrap(), f.head_bytes);
+        let store = DirectoryBundleStore::open_existing(&destination).unwrap();
+        assert_eq!(
+            store.read_snapshot(&f.saved.head).unwrap(),
+            f.snapshot_bytes
+        );
+        let mut reopened = f.reopen(&destination);
+        assert!(reopened.recording_reservation_retired(SESSION, f.retired.content_hash()));
+        assert_retired_replay_refused(&mut reopened, f.retired.reserved_ids()[0], f.floor);
+        let mut app = SynvelisApp::new(ruviform_ui::BackendReport::available(
+            "retired-backup-reopen",
+            "test".into(),
+        ));
+        app.project_open(destination.to_str().unwrap()).unwrap();
+        let actual = app.workspace_mut().session_mut().controller_mut();
+        assert_eq!(actual.live().project_id, f.id);
+        assert_eq!(actual.live_revision(), f.saved.revision);
+        assert!(actual.recording_reservation_retired(SESSION, f.retired.content_hash()));
+        assert_retired_replay_refused(actual, f.retired.reserved_ids()[0], f.floor);
+        assert_eq!(f.owner.live(), &live);
+        assert_eq!(f.owner.live_revision(), revision);
+        assert_eq!(
+            f.owner.history_states().cloned().collect::<Vec<_>>(),
+            history
+        );
+        f.assert_original_bytes();
+    }
+
+    #[test]
+    fn retirement_backup_rejects_mixed_ledger_with_unchanged_head_and_cancel_after_copy() {
+        let root = Temp::new();
+        let f = RetiredFixture::new(&root.0, "source", ProjectId::new(1), 1);
+        let alternate = RetiredFixture::new(&root.0, "alternate", f.id, 2);
+        assert_eq!(alternate.head_bytes, f.head_bytes);
+        assert_eq!(alternate.snapshot_bytes, f.snapshot_bytes);
+        assert_ne!(alternate.ledger_bytes, f.ledger_bytes);
+        let target = root.0.join("mixed");
+        let changed = Cell::new(false);
+        let ledger_path = f.source.join(RECORDING_RETIREMENTS_SIDECAR);
+        // A real, separately persisted valid ledger is introduced only after
+        // the destination copied the old ledger. This controlled external
+        // fixture writer intentionally does not acquire the cooperating lock.
+        let error = backup(&f.source, &target, f.id, &f.saved, &|| {
+            if target.join(RECORDING_RETIREMENTS_SIDECAR).is_file() && !changed.replace(true) {
+                fs::write(&ledger_path, &alternate.ledger_bytes).unwrap();
+            }
+            false
+        })
+        .unwrap_err();
+        assert!(changed.get());
+        assert_eq!(error.reason, "content-changed");
+        assert!(error.destination_created);
+        assert!(!target.join("HEAD").exists());
+        assert_eq!(fs::read(f.source.join("HEAD")).unwrap(), f.head_bytes);
+        assert_eq!(fs::read(&ledger_path).unwrap(), alternate.ledger_bytes);
+        fs::write(&ledger_path, &f.ledger_bytes).unwrap();
+        f.assert_original_bytes();
+
+        let cancelled = root.0.join("cancelled");
+        let error = backup(&f.source, &cancelled, f.id, &f.saved, &|| {
+            cancelled.join(RECORDING_RETIREMENTS_SIDECAR).is_file()
+        })
+        .unwrap_err();
+        assert_eq!(error.reason, "cancelled");
+        assert!(error.destination_created);
+        assert!(!cancelled.join("HEAD").exists());
+        f.assert_original_bytes();
+    }
+
+    #[test]
+    fn retirement_backup_refuses_a_healthy_current_ledger_that_collides_with_saved_history() {
+        let root = Temp::new();
+        let id = ProjectId::new(1);
+        let legitimate = RetiredFixture::new(&root.0, "ledger-owner", id, 0);
+        let source = root.0.join("history");
+        let mut store = DirectoryBundleStore::create(&source).unwrap();
+        let mut owner = selected_closed_project(id);
+        owner
+            .apply(Command {
+                expected_revision: owner.live_revision(),
+                op: ProjectOp::AddTrack {
+                    name: "historical only".into(),
+                },
+            })
+            .unwrap();
+        let track = *owner.live().tracks.keys().next_back().unwrap();
+        assert!(legitimate.retired.reserved_ids().contains(&track.raw()));
+        owner.save(&mut store).unwrap();
+        owner
+            .apply(Command {
+                expected_revision: owner.live_revision(),
+                op: ProjectOp::RemoveTrack { track_id: track },
+            })
+            .unwrap();
+        let saved = owner.save(&mut store).unwrap();
+        let ledger = RecordingRetirementLedger::from_bytes(&legitimate.ledger_bytes, id).unwrap();
+        assert!(ledger.validate_project(owner.live()).is_ok());
+        fs::write(
+            source.join(RECORDING_RETIREMENTS_SIDECAR),
+            &legitimate.ledger_bytes,
+        )
+        .unwrap();
+        let head = fs::read(source.join("HEAD")).unwrap();
+        let target = root.0.join("refused");
+        let error = backup(&source, &target, id, &saved, &|| false).unwrap_err();
+        assert_eq!(error.reason, "invalid-retirement-ledger-project");
+        assert!(!target.exists());
+        assert_eq!(fs::read(source.join("HEAD")).unwrap(), head);
+        assert_eq!(
+            fs::read(source.join(RECORDING_RETIREMENTS_SIDECAR)).unwrap(),
+            legitimate.ledger_bytes
+        );
+    }
+
+    #[test]
+    fn retirement_backup_refuses_foreign_or_missing_claim_and_does_not_synthesize_ledger() {
+        let root = Temp::new();
+        let f = RetiredFixture::new(&root.0, "source", ProjectId::new(1), 1);
+        let foreign = RetiredFixture::new(&root.0, "foreign", ProjectId::new(99), 3);
+        let target = root.0.join("reject");
+        let ledger_path = f.source.join(RECORDING_RETIREMENTS_SIDECAR);
+        fs::write(&ledger_path, &foreign.ledger_bytes).unwrap();
+        let error = backup(&f.source, &target, f.id, &f.saved, &|| false).unwrap_err();
+        assert_eq!(error.reason, "invalid-retirement-ledger");
+        assert!(!target.exists());
+        assert_eq!(fs::read(&ledger_path).unwrap(), foreign.ledger_bytes);
+
+        fs::write(&ledger_path, b"{malformed ledger").unwrap();
+        let error = backup(&f.source, &target, f.id, &f.saved, &|| false).unwrap_err();
+        assert_eq!(error.reason, "invalid-retirement-ledger");
+        assert!(!target.exists());
+        assert_eq!(fs::read(&ledger_path).unwrap(), b"{malformed ledger");
+
+        fs::remove_file(&ledger_path).unwrap();
+        let error = backup(&f.source, &target, f.id, &f.saved, &|| false).unwrap_err();
+        assert_eq!(error.reason, "unsupported-project-profile");
+        assert!(!target.exists());
+        assert!(!ledger_path.exists());
+
+        let ordinary = root.0.join("ordinary");
+        let mut store = DirectoryBundleStore::create(&ordinary).unwrap();
+        let id = f.id;
+        let mut project = ProjectController::new(
+            Project::new(id, "ordinary"),
+            Box::new(CounterIdGenerator::new(1)),
+        );
+        let saved = project.save(&mut store).unwrap();
+        let target = root.0.join("ordinary-copy");
+        let receipt = backup(&ordinary, &target, id, &saved, &|| false).unwrap();
+        assert_eq!(receipt["state"], "verified");
+        assert_eq!(receipt["profile"], "ordinary-saved-directory/1");
+        assert!(!ordinary.join(RECORDING_RETIREMENTS_SIDECAR).exists());
+        assert!(!target.join(RECORDING_RETIREMENTS_SIDECAR).exists());
     }
 }
