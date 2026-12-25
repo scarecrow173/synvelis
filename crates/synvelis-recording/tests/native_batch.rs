@@ -101,12 +101,12 @@ fn device(
         .unwrap();
     (handle, fixture)
 }
-fn selection<'a>(
-    device: &'a dyn Device,
+fn selection(
+    device: &dyn Device,
     lane_id: LaneId,
     format: AudioFormat,
     max_frames: u64,
-) -> NativeInputSelection<'a> {
+) -> NativeInputSelection<'_> {
     NativeInputSelection {
         device,
         lane_id,
