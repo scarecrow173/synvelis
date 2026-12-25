@@ -469,3 +469,6 @@ mod smooth;
 
 #[path = "baked_recipe/depth.rs"]
 mod depth;
+
+#[path = "baked_recipe/random_hold.rs"]
+mod random_hold;
