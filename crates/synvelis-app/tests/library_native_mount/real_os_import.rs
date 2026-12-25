@@ -293,7 +293,7 @@ fn capture(
         CaptureOutcome::Captured(image) => {
             assert!(image.pixel_count() > 0);
             let (pixels, remainder) = image.pixels().as_chunks::<4>();
-            assert!(remainder.is_empty());
+            assert_eq!(remainder, []);
             let first = pixels.first().expect("nonempty real capture");
             if !pixels.iter().any(|px| px[..3] != first[..3]) {
                 return Err("actual OS capture is blank".to_owned());
@@ -414,7 +414,8 @@ fn actual_flow(
     );
     let (before_pixels, before_remainder) = before.pixels().as_chunks::<4>();
     let (after_pixels, after_remainder) = after.pixels().as_chunks::<4>();
-    assert!(before_remainder.is_empty() && after_remainder.is_empty());
+    assert_eq!(before_remainder, []);
+    assert_eq!(after_remainder, []);
     let changed_pixels = before_pixels
         .iter()
         .zip(after_pixels)
