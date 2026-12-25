@@ -1903,6 +1903,305 @@ mod native_wire {
             );
         }
     }
+
+    fn measured_derive_request(
+        f: &Fixture,
+        session: RecordingSessionId,
+        lane: synvelis_project::LaneId,
+        staging: &std::path::Path,
+        source_clock: &VirtualClock,
+        reference_clock: &VirtualClock,
+    ) -> Value {
+        let (source, reference) = with_live(f, |p| {
+            let streams = &p.recording.native_recordings[&session].streams;
+            let selected = |i: usize, epoch| {
+                json!({
+                    "session_id": session, "stream_id": streams[i].observation.stream_id,
+                    "source_id": streams[i].source_id.unwrap(),
+                    "expected_raw_sha256": streams[i].observation.raw_sha256,
+                    "backend_epoch": epoch,
+                })
+            };
+            (
+                selected(1, source_clock.epoch()),
+                selected(0, reference_clock.epoch()),
+            )
+        });
+        let pairs = (0..=3)
+            .map(|i| {
+                let b = 160 * i;
+                let a = 147 * i;
+                assert_eq!(
+                    source_clock.config().monotonic_nanos_at(b),
+                    reference_clock.config().monotonic_nanos_at(a)
+                );
+                json!({
+                    "source_frame": source_clock.config().tick_at(b),
+                    "target_frame": reference_clock.config().tick_at(a),
+                    "source_backend_epoch": source_clock.epoch(),
+                    "target_backend_epoch": reference_clock.epoch(),
+                })
+            })
+            .collect::<Vec<_>>();
+        json!({
+            "staging_root":staging.to_string_lossy(),
+            "source":source,"reference":reference,
+            "source_start":10000,"source_end":10480,"pairs":pairs,
+            "gap_observed":false,"reported_latency_frames":7,"consent":true,
+            "budget":{"max_drift_ppm":200,"max_latency_frames":100,"max_buffer_frames":1024,
+                "max_relation_error_frames":2,"required_error_frames":2,"max_fit_error_frames":2,
+                "max_grid_error_frames":2,"max_source_frames":1024,"max_output_frames":1024,
+                "chunk_frames":73},
+            "destination_lane":lane,"project_anchor_frame":128
+        })
+    }
+
+    fn assert_derivative_master(f: &Fixture, media: &std::path::Path, wav_pcm: &[u8]) {
+        use synvelis_app::{SessionEngineConfig, SessionRoutingEngine};
+        use synvelis_player::{EngineConfig, PumpPolicy};
+        use synvelis_project::{BuildBudget, BuildMode};
+        use synvelis_workspace::EnginePort;
+        let mut engine = SessionRoutingEngine::new(SessionEngineConfig {
+            media_root: media.to_owned(),
+            engine: EngineConfig {
+                sample_rate: 44100,
+                channels: 2,
+                block_frames: 64,
+            },
+            prefetch: ruviform_media_reader::PrefetchConfig {
+                channels: 2,
+                sample_rate: 44100,
+                block_frames: 64,
+                block_count: 8,
+            },
+            budget: BuildBudget {
+                max_nodes: 4096,
+                max_connections: 16384,
+                max_frames: 64,
+            },
+            mode: BuildMode::Realtime,
+            runtime_instance: synvelis_project::RuntimeInstanceId(1),
+            device_clock_epoch: synvelis_project::RuntimeClockEpochRef(1),
+            engine_config_generation: 1,
+        });
+        {
+            let s = f.svc.borrow();
+            let session = s.app().workspace().session();
+            engine.on_project_revision_for_owner(
+                session.project(),
+                session.revision(),
+                &session.controller().baseline_identity(),
+            );
+        }
+        let actual = engine.run(10, PumpPolicy::Every(1)).unwrap().pcm;
+        assert_eq!(actual.len(), 2);
+        for (ch, plane) in actual.iter().enumerate() {
+            assert_eq!(plane.len(), 640);
+            for (frame, v) in plane.iter().enumerate() {
+                let expected = frame
+                    .checked_sub(128)
+                    .filter(|i| *i < 441)
+                    .map_or(0.0, |i| {
+                        let at = (i * 2 + ch) * 4;
+                        f32::from_le_bytes(wav_pcm[at..at + 4].try_into().unwrap())
+                    });
+                assert_eq!(
+                    v.to_bits(),
+                    expected.to_bits(),
+                    "master frame {frame}, channel {ch}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    #[allow(clippy::too_many_lines)] // Full actual App recording, separately measured derivation and reload.
+    fn native_wire_explicit_measured_derive_preserves_originals_and_plays_absolute_source() {
+        use synvelis_project::{ClipExtent, MediaDuration, MediaTimeValue, TimeAnchor};
+        let dir = tmp_dir("native-wire-measured-derive");
+        let bundle = dir.join("project");
+        let media = bundle.join("media");
+        let staging = dir.join("native");
+        let mut f = bundle_fixture();
+        project_new(&mut f, &dir);
+        apply_project(
+            &f,
+            ProjectOp::AddTrack {
+                name: "measured derivative".into(),
+            },
+        );
+        let track = with_live(&f, |p| *p.tracks.keys().next_back().unwrap());
+        apply_project(&f, ProjectOp::AddLane { track_id: track });
+        if with_live(&f, |p| p.routing.strip_of_track(track).is_none()) {
+            apply_project(&f, ProjectOp::AddTrackStrip { track_id: track });
+        }
+        let lane = with_live(&f, |p| p.tracks[&track].lane_ids[0]);
+        let ca = clock(44_100, 503, 0);
+        let cb = clock(48_000, 604, 0);
+        let mut backend = ScriptedBackend::new(Arc::clone(&ca));
+        let (a, fa) = input(&mut backend, Arc::clone(&ca), 44_100, 1, 71, 10000);
+        let (b, fb) = input(&mut backend, Arc::clone(&cb), 48_000, 2, 81, 10000);
+        f.svc
+            .borrow_mut()
+            .app_mut()
+            .set_recorder_devices(vec![Box::new(a.clone()), Box::new(b.clone())]);
+        let began = ok(
+            &mut f.rt,
+            "syn.recorder.native.start",
+            params(lane, &staging),
+        );
+        let session =
+            RecordingSessionId::from_tagged(began["session_id"].as_str().unwrap()).unwrap();
+        feed(
+            &mut f,
+            &a,
+            &b,
+            &mut VirtualClockDriver::new(Arc::clone(&ca)),
+            &mut VirtualClockDriver::new(Arc::clone(&cb)),
+        );
+        ok(&mut f.rt, "syn.recorder.stop", json!({}));
+        ok(&mut f.rt, "syn.recorder.commit", json!({}));
+        let before = with_live(&f, Clone::clone);
+        let request = measured_derive_request(&f, session, lane, &staging, &cb, &ca);
+        let count = std::fs::read_dir(media.join("blobs/sha256"))
+            .unwrap()
+            .count();
+        for (field, value) in [("consent", json!(false)), ("gap_observed", json!(true))] {
+            let mut bad = request.clone();
+            bad[field] = value;
+            assert_eq!(
+                err(&mut f.rt, "syn.recorder.native.derive", bad).code,
+                ruviform_ui::ipc::codes::INVALID_PARAMS,
+            );
+        }
+        let mut bad = request.clone();
+        bad["source"]["backend_epoch"] = Value::Null;
+        assert_eq!(
+            err(&mut f.rt, "syn.recorder.native.derive", bad).code,
+            ruviform_ui::ipc::codes::INVALID_PARAMS,
+        );
+        let mut bad = request.clone();
+        bad["pairs"][1]["target_backend_epoch"] = json!(999);
+        assert_eq!(
+            err(&mut f.rt, "syn.recorder.native.derive", bad).code,
+            ruviform_ui::ipc::codes::INVALID_PARAMS,
+        );
+        let mut bad = request.clone();
+        bad["reference"]["expected_raw_sha256"] = json!("sha256:wrong");
+        assert_eq!(
+            err(&mut f.rt, "syn.recorder.native.derive", bad).code,
+            ruviform_ui::ipc::codes::INVALID_PARAMS,
+        );
+        assert_eq!(with_live(&f, Clone::clone), before);
+        assert_eq!(
+            std::fs::read_dir(media.join("blobs/sha256"))
+                .unwrap()
+                .count(),
+            count
+        );
+        let held_staging = dir.join("held-staging");
+        std::fs::rename(&staging, &held_staging).unwrap();
+        assert_eq!(
+            err(&mut f.rt, "syn.recorder.native.derive", request.clone()).code,
+            ruviform_ui::ipc::codes::SERVICE_ERROR,
+        );
+        std::fs::rename(&held_staging, &staging).unwrap();
+        let held = dir.join("held-media");
+        std::fs::rename(&media, &held).unwrap();
+        std::fs::write(&media, b"not selected media").unwrap();
+        assert_eq!(
+            err(&mut f.rt, "syn.recorder.native.derive", request.clone()).code,
+            ruviform_ui::ipc::codes::SERVICE_ERROR,
+        );
+        std::fs::remove_file(&media).unwrap();
+        std::fs::rename(&held, &media).unwrap();
+        assert_eq!(with_live(&f, Clone::clone), before);
+        let response = ok(&mut f.rt, "syn.recorder.native.derive", request.clone());
+        assert_eq!(response["outcome"], "applied");
+        let row: synvelis_project::native_derivation_data::NativeDerivedRecording =
+            serde_json::from_value(response["recording"].clone()).unwrap();
+        assert_eq!(row.derivation.source.backend_epoch, 604);
+        assert_eq!(row.derivation.reference.backend_epoch, 503);
+        assert_eq!(row.derivation.output.start, 10000);
+        assert_eq!(row.derivation.output.end, 10441);
+        assert_eq!(row.derivation.input_step, (160, 147));
+        assert_eq!(row.derivation.grid_error_frames, 0);
+        let verified =
+            synvelis_player::open_blob_verified(&media, &row.derivation.derived_canonical_sha256)
+                .unwrap();
+        let wav = std::fs::read(verified.path).unwrap();
+        let samples = recording_wav_pcm(&wav);
+        assert_eq!(samples.len(), 441 * 8);
+        assert_eq!(
+            row.derivation.derived_pcm_sha256,
+            format!("sha256:{:x}", Sha256::digest(samples))
+        );
+        with_live(&f, |p| {
+            assert_eq!(
+                p.recording.native_recordings,
+                before.recording.native_recordings
+            );
+            assert_eq!(p.sources.len(), before.sources.len() + 1);
+            let clip = &p.clips[&row.initial_clip_id];
+            assert_eq!(clip.source_id, row.source_id);
+            assert_eq!(
+                clip.placement.anchor,
+                TimeAnchor::Absolute(MediaTimeValue::new(128, 1, 44100).unwrap())
+            );
+            assert_eq!(
+                clip.placement.extent,
+                ClipExtent::Absolute(MediaDuration::new(441, 1, 44100).unwrap())
+            );
+        });
+        assert_derivative_master(&f, &media, samples);
+        let again = ok(&mut f.rt, "syn.recorder.native.derive", request.clone());
+        assert_eq!(again["outcome"], "already_applied");
+        assert_eq!(again["revision"], response["revision"]);
+        assert_eq!(again["recording"], response["recording"]);
+        ok(&mut f.rt, "syn.project.undo", json!({}));
+        assert_eq!(with_live(&f, Clone::clone), before);
+        ok(&mut f.rt, "syn.project.redo", json!({}));
+        assert_derivative_master(&f, &media, samples);
+        ok(&mut f.rt, "syn.project.save", json!({}));
+        ok(
+            &mut f.rt,
+            "syn.project.open",
+            json!({"path":bundle.to_string_lossy()}),
+        );
+        assert_eq!(
+            recording_info(&mut f)["native_derivations"][0],
+            response["recording"]
+        );
+        assert_derivative_master(&f, &media, samples);
+        assert_eq!(
+            ok(&mut f.rt, "syn.recorder.native.derive", request)["outcome"],
+            "already_applied"
+        );
+        let expected = [pcm(&fa, 10000, 501, 1), pcm(&fb, 10000, 701, 2)];
+        let areas = NativeBatchManifest::load(&staging, session)
+            .unwrap()
+            .areas(&staging)
+            .unwrap();
+        for (i, stream) in before.recording.native_recordings[&session]
+            .streams
+            .iter()
+            .enumerate()
+        {
+            assert_eq!(
+                std::fs::read(areas[i].media_path(stream.observation.stream_index)).unwrap(),
+                expected[i]
+            );
+            let blob = synvelis_player::open_blob_verified(
+                &media,
+                stream.observation.canonical_sha256.as_deref().unwrap(),
+            )
+            .unwrap();
+            assert_eq!(
+                recording_wav_pcm(&std::fs::read(blob.path).unwrap()),
+                expected[i]
+            );
+        }
+    }
 }
 
 // The new layer uses the existing track/lane/source/clip graph. This is
@@ -2668,6 +2967,195 @@ mod punch_handle_wire {
         assert_eq!(
             std::fs::read(short_area.media_path(0)).unwrap(),
             raw(200, 550)
+        );
+    }
+
+    fn retained_comp_group(
+        f: &Fixture,
+        lane: synvelis_project::LaneId,
+        take: synvelis_project::TakeId,
+        rate: u32,
+    ) -> (synvelis_project::TakeGroupId, synvelis_project::CompId) {
+        use synvelis_project::{CompOp, MusicalRange, ProjectRange};
+        apply_synvelis(
+            f,
+            SynvelisOp::Comp(CompOp::RegisterTakeGroup {
+                lane_id: lane,
+                target_range: ProjectRange::Musical(
+                    MusicalRange::try_new(MusicalTick::new(8), MusicalTick::new(36)).unwrap(),
+                ),
+                take_ids: vec![take],
+                source_rate: rate,
+            }),
+        );
+        let group = with_live(f, |p| *p.comp.take_groups.keys().next_back().unwrap());
+        apply_synvelis(
+            f,
+            SynvelisOp::Comp(CompOp::CreateComp {
+                take_group_id: group,
+            }),
+        );
+        (
+            group,
+            with_live(f, |p| *p.comp.comps.keys().next_back().unwrap()),
+        )
+    }
+
+    fn reject_comp_candidate(f: &Fixture, op: synvelis_project::CompOp) {
+        let before = with_live(f, Clone::clone);
+        {
+            let mut svc = f.svc.borrow_mut();
+            let session = svc.app_mut().workspace_mut().session_mut();
+            let revision = session.revision();
+            assert!(session.apply(SynvelisOp::Comp(op), revision).is_err());
+            assert_eq!(session.revision(), revision);
+        }
+        assert_eq!(with_live(f, Clone::clone), before);
+    }
+
+    #[test]
+    #[allow(clippy::too_many_lines)] // Actual recorded receipt, Comp activation and one Undo/Save/reopen.
+    fn explicit_punch_existing_source_comp_respects_actual_handles_and_rate() {
+        use synvelis_project::{
+            CompCandidateRef, CompOp, MusicalRange, PlaybackMapping, ProjectRange,
+        };
+        let dir = tmp_dir("explicit-punch-comp");
+        let bundle = dir.join("project");
+        let media = bundle.join("media");
+        let staging = dir.join("captures");
+        let mut f = bundle_fixture();
+        project_new(&mut f, &dir);
+        let lane = seed(&f);
+        let (session, device) = start(&mut f, lane, &staging);
+        feed(&mut f, &device, &[197, 303, 500]);
+        ok(&mut f.rt, "syn.recorder.stop", json!({}));
+        let raw_area = expect_raw(&staging, session, 200, 700);
+        ok(&mut f.rt, "syn.recorder.commit", json!({}));
+        let clip = assert_source(&f, session, &media, 700);
+        let original = with_live(&f, Clone::clone);
+        let source = original.clips[&clip].source_id;
+        let take = *original.recording.takes.keys().next().unwrap();
+        assert_player_pcm(&f, &media, 300..700);
+        let mr = |a, b| {
+            ProjectRange::Musical(
+                MusicalRange::try_new(MusicalTick::new(a), MusicalTick::new(b)).unwrap(),
+            )
+        };
+        let handle =
+            |end| SourceRange::try_new(SourceFrame::ZERO, SourceFrame::new(end).unwrap()).unwrap();
+        let candidate = |end| CompCandidateRef::ExistingSource {
+            source_id: source,
+            handle: handle(end),
+            play_from: SourceFrame::ZERO,
+        };
+        let region = |comp_id, range, source| CompOp::AddCompRegion {
+            comp_id,
+            project_range: range,
+            candidate: source,
+            mapping: PlaybackMapping::Natural,
+        };
+        let (wrong_group, wrong_comp) = retained_comp_group(&f, lane, take, 44100);
+        reject_comp_candidate(&f, region(wrong_comp, mr(8, 36), candidate(700)));
+        reject_comp_candidate(
+            &f,
+            region(
+                wrong_comp,
+                mr(12, 28),
+                CompCandidateRef::Take {
+                    take_id: take,
+                    source_offset: SourceFrame::new(100).unwrap(),
+                },
+            ),
+        );
+        apply_synvelis(
+            &f,
+            SynvelisOp::Comp(CompOp::RemoveComp {
+                comp_id: wrong_comp,
+            }),
+        );
+        apply_synvelis(
+            &f,
+            SynvelisOp::Comp(CompOp::UnregisterTakeGroup {
+                take_group_id: wrong_group,
+            }),
+        );
+        let (group, body_comp) = retained_comp_group(&f, lane, take, 48000);
+        // The ordinary Take retains Body-only coverage; it cannot claim
+        // earlier or later captured handles by enlarging its region.
+        reject_comp_candidate(
+            &f,
+            region(
+                body_comp,
+                mr(8, 36),
+                CompCandidateRef::Take {
+                    take_id: take,
+                    source_offset: SourceFrame::ZERO,
+                },
+            ),
+        );
+        apply_synvelis(
+            &f,
+            SynvelisOp::Comp(region(
+                body_comp,
+                mr(12, 28),
+                CompCandidateRef::Take {
+                    take_id: take,
+                    source_offset: SourceFrame::new(100).unwrap(),
+                },
+            )),
+        );
+        apply_synvelis(
+            &f,
+            SynvelisOp::Comp(CompOp::SetActiveComp {
+                take_group_id: group,
+                comp_id: Some(body_comp),
+            }),
+        );
+        assert_player_pcm(&f, &media, 300..700);
+        apply_synvelis(
+            &f,
+            SynvelisOp::Comp(CompOp::CreateComp {
+                take_group_id: group,
+            }),
+        );
+        let full = with_live(&f, |p| *p.comp.comps.keys().next_back().unwrap());
+        // The invalid overclaim is refused even when the requested region
+        // only plays a shorter subset and would not immediately read the tail.
+        reject_comp_candidate(&f, region(full, mr(8, 12), candidate(701)));
+        apply_synvelis(
+            &f,
+            SynvelisOp::Comp(region(full, mr(8, 36), candidate(700))),
+        );
+        let before_activation = with_live(&f, Clone::clone);
+        apply_synvelis(
+            &f,
+            SynvelisOp::Comp(CompOp::SetActiveComp {
+                take_group_id: group,
+                comp_id: Some(full),
+            }),
+        );
+        assert_player_pcm(&f, &media, 200..900);
+        with_live(&f, |p| {
+            assert_eq!(p.clips, original.clips);
+            assert_eq!(p.sources, original.sources);
+            assert_eq!(p.recording, original.recording);
+        });
+        ok(&mut f.rt, "syn.project.undo", json!({}));
+        assert_eq!(with_live(&f, Clone::clone), before_activation);
+        assert_player_pcm(&f, &media, 300..700);
+        ok(&mut f.rt, "syn.project.redo", json!({}));
+        assert_player_pcm(&f, &media, 200..900);
+        ok(&mut f.rt, "syn.project.save", json!({}));
+        ok(
+            &mut f.rt,
+            "syn.project.open",
+            json!({"path":bundle.to_string_lossy()}),
+        );
+        assert_eq!(assert_source(&f, session, &media, 700), clip);
+        assert_player_pcm(&f, &media, 200..900);
+        assert_eq!(
+            std::fs::read(raw_area.media_path(0)).unwrap(),
+            raw(200, 700)
         );
     }
 }

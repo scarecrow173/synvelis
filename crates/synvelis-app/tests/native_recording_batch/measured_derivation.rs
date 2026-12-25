@@ -301,6 +301,84 @@ fn verify_derived_publication(
     receipt
 }
 
+fn verify_derivative_branch_and_retired_clip(
+    before: &Project,
+    controller: &ProjectController,
+    media: &Path,
+    id: synvelis_project::SourceId,
+) {
+    use synvelis_project::{
+        InMemoryStore,
+        diff::{ComparisonDomain, ComparisonDomains, ComparisonIssue},
+        merge::{MergeBudget, MergeInput, MergeOverall, plan_merge},
+        snapshot::{SnapshotCancel, SnapshotResolver},
+    };
+    let base = SnapshotResolver::new()
+        .capture_project(
+            before,
+            controller.live_revision(),
+            &SnapshotCancel::new(),
+            Some(&RawBlobProbe(media)),
+        )
+        .unwrap();
+    let changed = SnapshotResolver::new()
+        .capture_live(
+            controller,
+            controller.live_revision(),
+            &SnapshotCancel::new(),
+            Some(&RawBlobProbe(media)),
+        )
+        .unwrap();
+    for (ours, theirs) in [(&changed, &base), (&base, &changed)] {
+        let plan = plan_merge(&MergeInput {
+            base: &base,
+            ours,
+            theirs,
+            domains: ComparisonDomains([ComparisonDomain::Recording].into_iter().collect()),
+            budget: MergeBudget::default(),
+        })
+        .unwrap();
+        assert_ne!(plan.overall(), MergeOverall::Clean);
+        assert!(plan.unresolved().iter().any(|row| matches!(&row.issue,
+            ComparisonIssue::PartialProjection { domain: ComparisonDomain::Recording, detail }
+            if detail == "native-derivative-provenance")));
+    }
+    let original = controller.live();
+    let record = &original.recording.native_derivations[&id];
+    let mut removed = ProjectController::new(
+        original.clone(),
+        Box::new(CounterIdGenerator::new(original.id_watermark)),
+    );
+    removed
+        .apply(Command {
+            expected_revision: removed.live_revision(),
+            op: ProjectOp::RemoveClip {
+                clip_id: record.initial_clip_id,
+            },
+        })
+        .unwrap();
+    assert!(!removed.live().clips.contains_key(&record.initial_clip_id));
+    assert!(
+        removed
+            .live()
+            .contains_issued_raw_id(record.initial_clip_id.raw())
+    );
+    assert_eq!(removed.live().recording.native_derivations[&id], *record);
+    let mut store = InMemoryStore::new();
+    removed.save(&mut store).unwrap();
+    let mut reopened = ProjectController::new(
+        before.clone(),
+        Box::new(CounterIdGenerator::new(before.id_watermark)),
+    );
+    reopened.load(&store).unwrap();
+    assert!(
+        reopened
+            .live()
+            .contains_issued_raw_id(record.initial_clip_id.raw())
+    );
+    assert_eq!(reopened.live().recording.native_derivations[&id], *record);
+}
+
 #[test]
 #[allow(clippy::too_many_lines)] // Complete actual publication, adoption, one Undo and fresh reload.
 fn measured_native_derivative_keeps_raw_sources_uses_exact_receipt_and_commits_once() {
@@ -382,6 +460,7 @@ fn measured_native_derivative_keeps_raw_sources_uses_exact_receipt_and_commits_o
         &receipt.derived_canonical_sha256,
     );
     persisted_derivation_validation(&before, c.live(), id);
+    verify_derivative_branch_and_retired_clip(&before, &c, &media, id);
     let retry = commit_native_derivation(&mut c, &media, &prepared).unwrap();
     assert!(retry.already_applied);
     assert_eq!(retry.revision, commit.revision);

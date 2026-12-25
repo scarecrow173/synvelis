@@ -458,6 +458,21 @@ pub fn commit_native_derivation(
     expected_media_root: &Path,
     prepared: &PreparedNativeDerivation,
 ) -> Result<NativeDerivationCommit, NativeDerivationError> {
+    commit_native_derivation_with_root_check(controller, expected_media_root, prepared, |_| Ok(()))
+}
+
+/// The product App may additionally prove its independently selected bundle
+/// and media directory identities immediately before the actual adoption.
+/// The callback borrows the same publish-time lease and cannot consume it.
+/// # Errors
+/// Same as [`commit_native_derivation`] or the selected root authority's
+/// refusal. The Project is unchanged if the callback refuses.
+pub fn commit_native_derivation_with_root_check(
+    controller: &mut ProjectController,
+    expected_media_root: &Path,
+    prepared: &PreparedNativeDerivation,
+    check_root: impl FnOnce(&CanonicalPublication) -> Result<(), NativeDerivationError>,
+) -> Result<NativeDerivationCommit, NativeDerivationError> {
     if !prepared.publication.covers_media_root(expected_media_root)
         || prepared.project_id != controller.live().project_id
     {
@@ -469,6 +484,7 @@ pub fn commit_native_derivation(
     verify_media(root, &receipt.source)?;
     verify_media(root, &receipt.reference)?;
     open_blob_verified(root, &receipt.derived_canonical_sha256).map_err(media_error)?;
+    check_root(&prepared.publication)?;
     let digest = receipt.provenance_digest().map_err(project_error)?;
     if let Some(row) = controller
         .live()
