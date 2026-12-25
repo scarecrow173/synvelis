@@ -149,14 +149,11 @@ impl MonitorAdapter {
         });
         let (effective, input_missing) = match block.route {
             MonitorRoute::Input if input.is_none() => (MonitorRoute::Muted, true),
+            MonitorRoute::InputAndPlayback if input.is_none() => (MonitorRoute::Playback, true),
             route => (route, false),
         };
-        let in_target = if effective == MonitorRoute::Input {
-            1.0
-        } else {
-            0.0
-        };
-        let pb_target = if effective == MonitorRoute::Playback {
+        let in_target = if effective.includes_input() { 1.0 } else { 0.0 };
+        let pb_target = if effective.includes_playback() {
             1.0
         } else {
             0.0

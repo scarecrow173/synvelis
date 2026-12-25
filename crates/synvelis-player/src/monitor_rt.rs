@@ -783,10 +783,10 @@ impl MonitorRtNode {
         let playback_supplied = playback.is_some();
         let input_needed = schedule.segments[..len]
             .iter()
-            .any(|segment| segment.route == MonitorRoute::Input);
+            .any(|segment| segment.route.includes_input());
         let playback_needed = schedule.segments[..len]
             .iter()
-            .any(|segment| segment.route == MonitorRoute::Playback);
+            .any(|segment| segment.route.includes_playback());
         if input_needed && !input_supplied {
             self.status.flag(MONITOR_RT_STATUS_INPUT_MISSING);
             MonitorRtStatus::add(&self.status.input_missing_blocks, 1);
@@ -806,12 +806,12 @@ impl MonitorRtNode {
                 segment_index += 1;
             }
             let route = schedule.segments[segment_index].route;
-            let input_target = if route == MonitorRoute::Input && input_supplied {
+            let input_target = if route.includes_input() && input_supplied {
                 1.0
             } else {
                 0.0
             };
-            let playback_target = if route == MonitorRoute::Playback && playback_supplied {
+            let playback_target = if route.includes_playback() && playback_supplied {
                 1.0
             } else {
                 0.0
@@ -905,16 +905,26 @@ impl GraphProcessor for MonitorRtNode {
 
         let playback = io.input(0);
         let monitor_input = io.input(1);
+        let invalid_input = monitor_input
+            .as_ref()
+            .is_some_and(|view| !Self::input_shape_valid(view, self.channels, frames));
+        let explicit_mix = schedule.segments[..usize::from(schedule.len)]
+            .iter()
+            .any(|segment| segment.route == MonitorRoute::InputAndPlayback);
         if playback
             .as_ref()
             .is_some_and(|view| !Self::input_shape_valid(view, self.channels, frames))
-            || monitor_input
-                .as_ref()
-                .is_some_and(|view| !Self::input_shape_valid(view, self.channels, frames))
+            || (invalid_input && !explicit_mix)
         {
             self.status.flag(MONITOR_RT_FAULT_IO_CONTRACT);
             self.ramp_muted(&mut output, frames);
             return;
+        }
+        // A malformed input is absent for every segment of an explicitly
+        // mixed block: never leak its partially supplied channel or prefix.
+        // Exclusive schedules retain their existing fail-closed behaviour.
+        if invalid_input {
+            self.status.flag(MONITOR_RT_FAULT_IO_CONTRACT);
         }
         if audition != 0 && playback.is_none() {
             self.status.flag(MONITOR_RT_STATUS_PLAYBACK_MISSING);
@@ -922,7 +932,7 @@ impl GraphProcessor for MonitorRtNode {
             self.ramp_muted(&mut output, frames);
             return;
         }
-        let input_for_mix = if audition == 0 {
+        let input_for_mix = if audition == 0 && !invalid_input {
             monitor_input.as_ref()
         } else {
             None

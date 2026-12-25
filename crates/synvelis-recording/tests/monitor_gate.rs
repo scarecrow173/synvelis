@@ -19,9 +19,13 @@ use ruviform_media_core::ClockDomainId;
 use synvelis_project::{MusicalTick, SessionFrame, TempoEventDto, TempoMapRef};
 use synvelis_recording::{
     ArmState, BoundedVec, CaptureBlockHeader, CaptureSpan, ChannelMap, ChunkValidity,
-    HardwareDirectMonitor, HardwareDirectState, MonitorProbe, MonitorRoute, MonitorRoute::Input,
-    MonitorRoute::Muted, MonitorRoute::Playback, MonitorSegment, MonitorState, RecordingRequest,
-    TrackMonitorContext, TransportPhase, decide, preflight,
+    HardwareDirectMonitor, HardwareDirectState, MonitorProbe, MonitorRoute,
+    MonitorRoute::Input,
+    MonitorRoute::Muted,
+    MonitorRoute::Playback,
+    MonitorSegment, MonitorState, RecordingRequest, TrackMonitorContext, TransportPhase, decide,
+    monitor::{MonitorMixMode, decide_with_mix},
+    preflight,
 };
 
 // ---------- helpers ----------
@@ -150,6 +154,26 @@ fn capture_with_monitor_map(
     channels: u32,
     map: ChannelMap,
 ) -> Captured {
+    capture_with_monitor_policy(
+        plan,
+        epoch,
+        (monitor, MonitorMixMode::Exclusive),
+        frames,
+        block,
+        channels,
+        map,
+    )
+}
+
+fn capture_with_monitor_policy(
+    plan: &synvelis_recording::PreparedRecordingPlan,
+    epoch: synvelis_project::ClockEpochId,
+    (monitor, mix): (MonitorState, MonitorMixMode),
+    frames: u32,
+    block: u32,
+    channels: u32,
+    map: ChannelMap,
+) -> Captured {
     let device = FakeInputDevice::new(channels, ClockDomainId::SAMPLE_CLOCK);
     let spec = synvelis_recording::InputStreamSpec {
         config: input_config(channels),
@@ -164,7 +188,33 @@ fn capture_with_monitor_map(
     let (mut adapter, mut writers) = into_writers(opened, &fault);
     assert_eq!(writers.len(), 1);
     let stream = device.stream(0);
-    drive(&stream, &mut adapter, &mut writers, plan, frames, block);
+    let mut probe = MonitorProbe::new(
+        plan,
+        TrackMonitorContext {
+            arm: ArmState::On,
+            monitor,
+            input_output_ready: true,
+            ..ctx()
+        },
+    );
+    probe.set_mix_mode(mix);
+    let mut segments = BoundedVec::with_capacity(64);
+    let mut remaining = frames;
+    let mut mixed = false;
+    while remaining > 0 {
+        let n = remaining.min(block);
+        drive(&stream, &mut adapter, &mut writers, plan, n, block);
+        probe.feed(n, TransportPhase::Playing, &mut segments);
+        mixed |= segments
+            .as_slice()
+            .iter()
+            .any(|seg| seg.route == MonitorRoute::InputAndPlayback);
+        remaining -= n;
+    }
+    if mix == MonitorMixMode::SoundOnSound {
+        assert!(mixed);
+    }
+    assert!(!probe.faulted());
     assert!(!fault.is_faulted(), "fault bits: {:x}", fault.bits());
     let mut out = Captured {
         headers: Vec::new(),
@@ -950,4 +1000,86 @@ fn mono_binding_capture_and_probe_match_channel_agnostic_contract() {
     for (_, _, g, r) in &segs {
         assert_eq!(*r, if *g { Input } else { Playback });
     }
+}
+
+#[test]
+fn explicit_mix_selection_keeps_monitor_default_and_preserves_capture() {
+    use synvelis_recording::GateSpec;
+    let mut context = TrackMonitorContext {
+        arm: ArmState::On,
+        monitor: MonitorState::Auto,
+        input_output_ready: true,
+        ..ctx()
+    };
+    context.hardware_direct = HardwareDirectMonitor {
+        state: HardwareDirectState::UserReported,
+        observed_active: Some(true),
+    };
+    let mode = MonitorMixMode::SoundOnSound;
+    let decision = decide_with_mix(&context, TransportPhase::Playing, true, mode);
+    assert_eq!(decision.route, MonitorRoute::InputAndPlayback);
+    assert!(decision.notices.double_monitoring);
+    for phase in [
+        TransportPhase::Stopped,
+        TransportPhase::CountIn,
+        TransportPhase::PreRoll,
+        TransportPhase::PunchWait,
+        TransportPhase::PostRoll,
+    ] {
+        assert_eq!(
+            decide_with_mix(&context, phase, true, mode),
+            decide(&context, phase, true)
+        );
+    }
+    assert_eq!(
+        decide_with_mix(&context, TransportPhase::Playing, false, mode),
+        decide(&context, TransportPhase::Playing, false)
+    );
+    context.input_output_ready = false;
+    let decision = decide_with_mix(&context, TransportPhase::Playing, true, mode);
+    assert_eq!(decision.route, Playback);
+    assert!(decision.notices.input_unavailable);
+    assert!(!decision.notices.double_monitoring);
+    context.muted = true;
+    assert_eq!(
+        decide_with_mix(&context, TransportPhase::Playing, true, mode).route,
+        Muted
+    );
+    context.input_output_ready = true;
+    assert_eq!(
+        decide_with_mix(&context, TransportPhase::Playing, true, mode).route,
+        Input
+    );
+    context.muted = false;
+    context.any_solo = true;
+    assert_eq!(
+        decide_with_mix(&context, TransportPhase::Playing, true, mode).route,
+        Input
+    );
+    context.monitor = MonitorState::Off;
+    assert_eq!(
+        decide_with_mix(&context, TransportPhase::Playing, true, mode),
+        decide(&context, TransportPhase::Playing, true)
+    );
+    let (plan, epoch) = plan_with_gate(
+        GateSpec::Punch {
+            punch_in: MusicalTick::new(12),
+            punch_out: MusicalTick::new(28),
+        },
+        200,
+        500,
+    );
+    let frames = u32::try_from(plan.session_end.value()).unwrap();
+    let legacy = capture_with_monitor(&plan, epoch, MonitorState::Auto, frames, 500);
+    let mixed = capture_with_monitor_policy(
+        &plan,
+        epoch,
+        (MonitorState::Auto, mode),
+        frames,
+        500,
+        2,
+        ChannelMap::stereo(0, 1),
+    );
+    assert!(!legacy.pcm.is_empty());
+    assert_eq!(legacy, mixed);
 }
