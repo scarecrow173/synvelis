@@ -113,9 +113,9 @@ fn sf03_publish_queue_full_observes_last_accepted_distinct_pcm_not_rejected_revi
     // plan have a different exact value at frame 0 on both channels.
     let observed = eng.run(1, PumpPolicy::Every(1)).unwrap();
     assert_offset(&observed, last_offset);
-    for channel in 0..2 {
+    for (channel, plane) in observed.pcm.iter().enumerate() {
         assert_ne!(
-            observed.pcm[channel][0].to_bits(),
+            plane[0].to_bits(),
             fixture_sample_f32(channel, rejected_offset).to_bits()
         );
     }
