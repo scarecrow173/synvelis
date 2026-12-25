@@ -1,6 +1,6 @@
 //! Actual same-clock input/writer path for explicitly authorized Punch
 //! handles. Durable stage evidence is distinct from Project placement. The
-//! ordinary `CommitRecording` and canonical publisher cannot adopt this mode.
+//! ordinary aligned commit and publisher cannot adopt this mode.
 
 use std::{
     collections::BTreeMap,
@@ -18,13 +18,14 @@ use ruviform_media_core::ClockDomainId;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 use synvelis_project::{
-    CaptureStreamId, ClockEpochId, MusicalTick, ProjectId, SessionFrame, SessionRange,
+    CaptureStreamId, ClockEpochId, LaneId, MusicalTick, ProjectId, SessionFrame, SessionRange,
 };
 
 use crate::{
     ArmState, ChunkSink, FAULT_CONTRACT, FAULT_EPOCH_DISCONTINUITY, FinalizedOutcome,
     FinalizedSourceRef, InputBindError, InputSession, InputStreamSpec, PreparedRecordingPlan,
-    RecordPayload, StagingArea, StagingError, StagingSessionConfig, StreamWriter, WriterError,
+    RecordPayload, StagingArea, StagingError, StagingSessionConfig, StreamWriter, TapWriterEnds,
+    WriterError,
     crc32::IntegrityDigest,
     load_finalized,
     punch_handles::{
@@ -184,13 +185,9 @@ fn manifest_sha(area: &StagingArea) -> Result<String, HandleCaptureError> {
 
 fn selected_targets(
     body: &PreparedRecordingPlan,
-    cfg: &StagingSessionConfig,
     inputs: &[HandleInput<'_>],
 ) -> Result<Vec<HandleStageTarget>, HandleCaptureError> {
-    if inputs.is_empty()
-        || cfg.sample_rate != body.sample_rate
-        || cfg.streams.len() != body.targets.len()
-    {
+    if inputs.is_empty() || body.targets.is_empty() {
         return Err(HandleCaptureError::Invalid(
             "handle capture selection mismatch",
         ));
@@ -215,17 +212,9 @@ fn selected_targets(
                 .targets
                 .get(index)
                 .ok_or(HandleCaptureError::Invalid("unknown handle target"))?;
-            let staged = cfg
-                .streams
-                .get(index)
-                .ok_or(HandleCaptureError::Invalid("missing staged handle target"))?;
             if tap.session_end != body.session_end
                 || tap.budget != body.budget
-                || staged.stream_index != tap.stream_index
-                || CaptureStreamId::from_tagged(&staged.capture_stream_id).is_err()
-                || staged.lane_id != target.lane_id.to_tagged()
                 || usize::try_from(target.channels).ok() != Some(tap.binding.channel_map.len())
-                || target.channels != staged.channels
             {
                 return Err(HandleCaptureError::Invalid(
                     "handle target identity mismatch",
@@ -308,6 +297,139 @@ fn validate_manifest(area: &StagingArea) -> Result<&HandleStageManifest, HandleC
     Ok(stage)
 }
 
+/// Opened, but never authorized, handle inputs. This allows the App to
+/// retain its existing device-open-before-Project-mutation contract while
+/// binding the actual stable Project session/stream IDs afterward.
+pub struct PreparedPunchCapture {
+    input: InputSession,
+    ends: Vec<TapWriterEnds>,
+    plan: PunchHandlePlan,
+    enabled: Arc<AtomicBool>,
+    targets: Vec<HandleStageTarget>,
+    project_targets: Vec<(LaneId, u32)>,
+    clock_epoch: ClockEpochId,
+    sample_rate: u32,
+}
+
+impl PreparedPunchCapture {
+    /// Validate consent and open all selected same-clock inputs with the
+    /// shared Record gate closed. No writer or raw stage is created.
+    /// # Errors
+    /// Invalid plan/selection or actual input open/format/domain.
+    pub fn prepare(
+        body: &PreparedRecordingPlan,
+        request: HandleRequest,
+        inputs: &[HandleInput<'_>],
+    ) -> Result<Self, HandleCaptureError> {
+        let plan = PunchHandlePlan::prepare(body, request)
+            .map_err(HandleCaptureError::Gate)?
+            .ok_or(HandleCaptureError::Invalid(
+                "zero handles use ordinary recording",
+            ))?;
+        let targets = selected_targets(body, inputs)?;
+        let first = inputs
+            .first()
+            .ok_or(HandleCaptureError::Invalid("no handle input"))?;
+        let enabled = Arc::new(AtomicBool::new(false));
+        let (mut input, mut ends) =
+            InputSession::open_handle_capture(first.device, first.spec, Arc::clone(&enabled))
+                .map_err(HandleCaptureError::Bind)?;
+        for next in &inputs[1..] {
+            ends.extend(
+                input
+                    .add(next.device, next.spec)
+                    .map_err(HandleCaptureError::Bind)?,
+            );
+        }
+        if input.adapters()[0].stream().clock_domain() == ClockDomainId::UNKNOWN {
+            return Err(HandleCaptureError::Invalid(
+                "unknown Punch input clock domain",
+            ));
+        }
+        let project_targets = body
+            .targets
+            .iter()
+            .map(|target| (target.lane_id, target.channels))
+            .collect();
+        Ok(Self {
+            input,
+            ends,
+            plan,
+            enabled,
+            targets,
+            project_targets,
+            clock_epoch: body.clock_epoch,
+            sample_rate: body.sample_rate,
+        })
+    }
+
+    /// Bind the actual registered Project recording IDs, create the durable
+    /// immutable stage and existing writers. Record remains unauthorized.
+    /// # Errors
+    /// Stage identity/configuration mismatch, stage/writer/IO failure.
+    pub fn bind_stage(
+        self,
+        project_id: ProjectId,
+        root: &Path,
+        cfg: &StagingSessionConfig,
+    ) -> Result<PunchCaptureSession, HandleCaptureError> {
+        if cfg.sample_rate != self.sample_rate
+            || cfg.streams.len() != self.project_targets.len()
+            || cfg
+                .streams
+                .iter()
+                .zip(&self.project_targets)
+                .zip(&self.targets)
+                .any(|((stream, (lane, channels)), selected)| {
+                    stream.stream_index != selected.stream_index
+                        || CaptureStreamId::from_tagged(&stream.capture_stream_id).is_err()
+                        || stream.lane_id != lane.to_tagged()
+                        || stream.channels != *channels
+                })
+        {
+            return Err(HandleCaptureError::Invalid(
+                "handle staged target identity mismatch",
+            ));
+        }
+        let stage = HandleStageManifest {
+            project_id,
+            clock_epoch: self.clock_epoch,
+            domain: self.input.adapters()[0].stream().clock_domain().get(),
+            request: self.plan.request(),
+            window: self.plan.window(),
+            pcm_bytes: self.plan.pcm_bytes(),
+            targets: self.targets,
+        };
+        let area = StagingArea::create_punch_handles(root, cfg, stage)
+            .map_err(HandleCaptureError::Stage)?;
+        validate_manifest(&area)?;
+        let mut writers = BTreeMap::new();
+        for end in self.ends {
+            let config = cfg.streams.get(usize::from(end.stream_index)).ok_or(
+                HandleCaptureError::Invalid("handle writer selection missing"),
+            )?;
+            let writer =
+                StreamWriter::create(&area, config.clone(), end.ends, self.input.fault().clone())
+                    .map_err(HandleCaptureError::Writer)?;
+            writers.insert(end.stream_index, writer);
+        }
+        if writers.len() != cfg.streams.len() {
+            return Err(HandleCaptureError::Invalid(
+                "handle writer set is incomplete",
+            ));
+        }
+        Ok(PunchCaptureSession {
+            area,
+            input: self.input,
+            plan: self.plan,
+            writers,
+            enabled: self.enabled,
+            attempted: false,
+            stopped: false,
+        })
+    }
+}
+
 /// Non-RT owner of the existing same-clock input/session/engine/writers.
 /// Only its explicit Record authorization can admit callback work.
 pub struct PunchCaptureSession {
@@ -334,63 +456,28 @@ impl PunchCaptureSession {
         cfg: &StagingSessionConfig,
         inputs: &[HandleInput<'_>],
     ) -> Result<Self, HandleCaptureError> {
-        let plan = PunchHandlePlan::prepare(body, request)
-            .map_err(HandleCaptureError::Gate)?
-            .ok_or(HandleCaptureError::Invalid(
-                "zero handles use ordinary recording",
-            ))?;
-        let targets = selected_targets(body, cfg, inputs)?;
-        let first = inputs
-            .first()
-            .ok_or(HandleCaptureError::Invalid("no handle input"))?;
-        let enabled = Arc::new(AtomicBool::new(false));
-        let (mut input, mut ends) =
-            InputSession::open_handle_capture(first.device, first.spec, Arc::clone(&enabled))
-                .map_err(HandleCaptureError::Bind)?;
-        for next in &inputs[1..] {
-            ends.extend(
-                input
-                    .add(next.device, next.spec)
-                    .map_err(HandleCaptureError::Bind)?,
-            );
-        }
-        let domain = input.adapters()[0].stream().clock_domain().get();
-        let stage = HandleStageManifest {
-            project_id,
-            clock_epoch: body.clock_epoch,
-            domain,
-            request,
-            window: plan.window(),
-            pcm_bytes: plan.pcm_bytes(),
-            targets,
-        };
-        let area = StagingArea::create_punch_handles(root, cfg, stage)
-            .map_err(HandleCaptureError::Stage)?;
-        validate_manifest(&area)?;
-        let mut writers = BTreeMap::new();
-        for end in ends {
-            let config = cfg.streams.get(usize::from(end.stream_index)).ok_or(
-                HandleCaptureError::Invalid("handle writer selection missing"),
-            )?;
-            let writer =
-                StreamWriter::create(&area, config.clone(), end.ends, input.fault().clone())
-                    .map_err(HandleCaptureError::Writer)?;
-            writers.insert(end.stream_index, writer);
-        }
-        if writers.len() != cfg.streams.len() {
+        // Preserve the existing direct worker entry's no-open-on-invalid
+        // staged identity contract. The split App entry obtains its actual
+        // Project IDs after prepare, never by guessing them.
+        if cfg.sample_rate != body.sample_rate
+            || cfg.streams.len() != body.targets.len()
+            || cfg
+                .streams
+                .iter()
+                .zip(&body.targets)
+                .enumerate()
+                .any(|(i, (stream, target))| {
+                    usize::from(stream.stream_index) != i
+                        || CaptureStreamId::from_tagged(&stream.capture_stream_id).is_err()
+                        || stream.lane_id != target.lane_id.to_tagged()
+                        || stream.channels != target.channels
+                })
+        {
             return Err(HandleCaptureError::Invalid(
-                "handle writer set is incomplete",
+                "handle staged target identity mismatch",
             ));
         }
-        Ok(Self {
-            area,
-            input,
-            plan,
-            writers,
-            enabled,
-            attempted: false,
-            stopped: false,
-        })
+        PreparedPunchCapture::prepare(body, request, inputs)?.bind_stage(project_id, root, cfg)
     }
 
     /// Explicit Record. The callback gate is shared by every input.
@@ -436,6 +523,12 @@ impl PunchCaptureSession {
         for writer in self.writers.values_mut() {
             writer.pump();
         }
+    }
+
+    /// Current capture fault bits, without clearing the latch.
+    #[must_use]
+    pub fn fault_bits(&self) -> u32 {
+        self.input.fault().bits()
     }
 
     /// Durable checkpoint of all selected streams.

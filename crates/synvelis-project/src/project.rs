@@ -420,6 +420,14 @@ pub struct RecordingRegistry {
     )]
     pub native_recordings:
         BTreeMap<RecordingSessionId, crate::native_recording_data::NativeRecording>,
+    /// Explicit retained Punch handles, distinct from the originally placed Body.
+    #[serde(
+        default,
+        deserialize_with = "crate::punch_handle_data::deserialize_recordings",
+        skip_serializing_if = "BTreeMap::is_empty"
+    )]
+    pub punch_handle_recordings:
+        BTreeMap<RecordingSessionId, crate::punch_handle_data::PunchHandleRecording>,
     /// Applied recording commits by session ID. `#[serde(default)]`
     /// keeps snapshots written before VS-D loadable.
     #[serde(default)]
@@ -825,6 +833,7 @@ impl Project {
         }
         self.validate_recorded_midi()?;
         self.validate_native_recordings()?;
+        self.validate_punch_handle_recordings()?;
         self.validate_smf_clip_note_velocities()?;
         let rec = &self.recording;
         for pass in rec.passes.values() {

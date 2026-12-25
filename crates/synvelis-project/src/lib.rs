@@ -36,6 +36,7 @@ pub mod preset_state;
 pub mod probe;
 pub mod probe_trace;
 pub mod project;
+pub mod punch_handle_data;
 pub mod range;
 pub mod recipe_eligibility;
 pub mod recorded_midi;

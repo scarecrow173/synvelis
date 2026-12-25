@@ -328,7 +328,7 @@ fn schema_v28_default_migrates_exactly_and_cannot_claim_new_bake_authority() {
             .unwrap();
         store
     };
-    assert_eq!(SCHEMA_VERSION, 31);
+    assert_eq!(SCHEMA_VERSION, 32);
     assert!(
         serde_json::to_value(&original)
             .unwrap()

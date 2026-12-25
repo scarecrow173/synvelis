@@ -20,6 +20,10 @@ use std::{
 use serde::{Deserialize, Serialize};
 use synvelis_library::CanonicalPublication;
 use synvelis_project::project::{AssetDigest, DigestKind};
+use synvelis_project::punch_handle_data::{
+    PunchHandleCapture, PunchHandleOrigin, PunchHandleRecording, PunchHandleStream,
+    PunchRetainedRole, PunchRetainedSpan, PunchRetention,
+};
 use synvelis_project::{
     AppliedRecordingCommit, Asset, AssetId, CaptureSegment, CaptureSegmentId, CaptureStreamId,
     Clip, ClipExtent, ClipId, ClipPlacement, ClipPlayback, ClockEpochId, Command, Error,
@@ -33,6 +37,8 @@ use crate::{
     crc32::crc32,
     journal::{FinalizeOutcome, RecordPayload, StopReason, replay_journal},
     ops::{RecordingOp, SynvelisOp},
+    punch_capture::{CaptureRole, HandleCaptureStatus, HandleStreamReceipt, inspect_punch_capture},
+    punch_handles::HandleRetention,
     staging::{CanonicalSourceRef, DirSyncCapability, StagingArea, StagingError, publish_atomic},
     writer::{FinalizedOutcome, FinalizedSourceRef, FinalizedSpan, stream_paths},
 };
@@ -185,6 +191,10 @@ pub struct StreamEntry {
     /// recording and omitted to retain legacy payload hashes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub layer: Option<LayerPlacement>,
+    /// Explicit verified full retained Punch media and exact owned Body.
+    /// Absent in ordinary and explicit layered recording manifests.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub punch_origin: Option<PunchHandleOrigin>,
     /// `ClockEpochId` tagged（project の stream entity から確定）。
     pub clock_epoch_id: String,
     /// 新規 `AssetId` tagged（commit 前に確保）。
@@ -238,6 +248,10 @@ pub struct StreamEntry {
 pub struct CommitPayload {
     /// `RecordingSessionId` tagged。
     pub session_id: String,
+    /// Explicit per-recording Punch authorization. Ordinary payload bytes
+    /// and their hashes remain unchanged when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub punch_capture: Option<PunchHandleCapture>,
     /// 新規 pass 予約（index 昇順）。
     pub passes: Vec<PassEntry>,
     /// commit 対象 stream（Complete のみ・`stream_index` 昇順）。
@@ -613,12 +627,18 @@ struct StreamSpec {
     raw_digest: Option<String>,
     /// merge 済み論理区間。
     segments: Vec<FinalizedSpan>,
+    punch_origin: Option<PunchHandleOrigin>,
 }
 
 /// payload の内容 fingerprint（ID 文字列を除いた構造一致判定）。
 /// 既存 manifest 再利用時に refs/project 由来の再構成と照合する。
 fn fingerprint(payload: &CommitPayload) -> Vec<String> {
     let mut lines = vec![format!("session:{}", payload.session_id)];
+    // This contains no reserved IDs, and the stream origins below are
+    // likewise independent of the probe's temporary Source ID.
+    if let Some(capture) = &payload.punch_capture {
+        lines.push(format!("punch:{capture:?}"));
+    }
     let mut passes: Vec<u32> = payload.passes.iter().map(|p| p.index).collect();
     passes.sort_unstable();
     for i in &passes {
@@ -642,6 +662,9 @@ fn fingerprint(payload: &CommitPayload) -> Vec<String> {
         ));
         if let Some(layer) = &s.layer {
             lines.push(format!("layer:{}", layer.track_id.to_tagged()));
+        }
+        if let Some(origin) = &s.punch_origin {
+            lines.push(format!("punch-origin:{origin:?}"));
         }
         for g in &s.segments {
             lines.push(format!(
@@ -750,6 +773,85 @@ fn require_ordinary_stage(area: &StagingArea, native_reason: &str) -> Result<(),
     Ok(())
 }
 
+fn handle_origin(
+    area: &StagingArea,
+    entry: &FinalizedSourceRef,
+    digest: &str,
+    raw_digest: Option<&str>,
+    receipts: &[HandleStreamReceipt],
+) -> Result<(Vec<FinalizedSpan>, PunchHandleOrigin), CommitError> {
+    let receipt = receipts
+        .iter()
+        .find(|r| r.finalized.stream_index == entry.stream_index)
+        .ok_or_else(|| CommitError::Manifest("explicit Punch stream receipt missing".into()))?;
+    let target = area
+        .manifest
+        .punch_handles
+        .as_ref()
+        .and_then(|stage| stage.targets.get(usize::from(entry.stream_index)))
+        .ok_or_else(|| CommitError::Manifest("explicit Punch target missing".into()))?;
+    if receipt.finalized != *entry
+        || receipt.finalized.spans.len() != receipt.spans.len()
+        || receipt.status != HandleCaptureStatus::BodyComplete
+        || raw_digest != Some(entry.digest.as_str())
+        || AssetDigest::parse(digest).kind() != DigestKind::Sha256
+        || !matches!(entry.channels, 1 | 2)
+    {
+        return Err(CommitError::Manifest(
+            "explicit Punch canonical publication differs from verified capture".into(),
+        ));
+    }
+    let fail = |e: Error| CommitError::Manifest(e.to_string());
+    let spans = receipt
+        .spans
+        .iter()
+        .map(|retained| {
+            let frame =
+                |value: u64| SourceFrame::new(i64::try_from(value).map_err(|_| Error::Overflow)?);
+            Ok(PunchRetainedSpan {
+                role: match retained.role {
+                    CaptureRole::Pre => PunchRetainedRole::Pre,
+                    CaptureRole::Body => PunchRetainedRole::Body,
+                    CaptureRole::Post => PunchRetainedRole::Post,
+                },
+                session: retained.session,
+                source: SourceRange::try_new(
+                    frame(retained.source.start)?,
+                    frame(retained.source.end)?,
+                )?,
+                body_ticks: retained
+                    .body_ticks
+                    .map(|(start, end)| synvelis_project::MusicalRange::try_new(start, end))
+                    .transpose()?,
+            })
+        })
+        .collect::<Result<Vec<_>, Error>>()
+        .map_err(fail)?;
+    let body = entry
+        .spans
+        .iter()
+        .zip(&receipt.spans)
+        .filter(|(_, retained)| retained.role == CaptureRole::Body)
+        .map(|(span, _)| span.clone())
+        .collect::<Vec<_>>();
+    let origin = PunchHandleOrigin {
+        stream_id: CaptureStreamId::from_tagged(&entry.capture_stream_id)
+            .map_err(|_| CommitError::Manifest("bad Punch capture stream tag".into()))?,
+        lane_id: LaneId::from_tagged(&entry.lane_id)
+            .map_err(|_| CommitError::Manifest("bad Punch capture lane tag".into()))?,
+        input_channels: target.input_channels,
+        input_speaker_mask: target.input_speaker_mask,
+        channel_map: target.channel_map.clone(),
+        source_frames: entry.source_frames,
+        raw_sha256: entry.verified_sha256.clone().ok_or_else(|| {
+            CommitError::Manifest("explicit Punch verified raw SHA-256 missing".into())
+        })?,
+        canonical_sha256: digest.to_owned(),
+        spans,
+    };
+    Ok((merge_spans(&body), origin))
+}
+
 /// payload が要求する新規 ID 数（pass + segment + take + clip +
 /// asset + source）。
 fn count_new_ids(payload: &CommitPayload) -> usize {
@@ -775,17 +877,85 @@ fn count_new_ids(payload: &CommitPayload) -> usize {
 /// [`CommitError::Manifest`]: session/stream の参照不整合。
 /// # Panics
 /// take が存在しない segment id を指す内部不整合時（merge 後は起こらない）。
-#[allow(clippy::too_many_lines)] // stream 単位の直列構成
 pub fn build_payload(
     project: &Project,
     area: &StagingArea,
     session_id: RecordingSessionId,
     draw: &mut dyn FnMut() -> u128,
 ) -> Result<(CommitPayload, Vec<RecoverableStream>), CommitError> {
-    require_ordinary_stage(
-        area,
-        "NativeOnly capture cannot enter aligned recording commit",
-    )?;
+    build_payload_in_mode(project, area, session_id, draw, CommitMode::Ordinary)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CommitMode {
+    Ordinary,
+    PunchHandle,
+}
+
+fn selected_punch_window(
+    project: &Project,
+    area: &StagingArea,
+) -> Result<PunchHandleCapture, CommitError> {
+    let stage = area.manifest.punch_handles.as_ref().ok_or_else(|| {
+        CommitError::Manifest("explicit Punch handle mode requires a handle stage".into())
+    })?;
+    if stage.project_id != project.project_id
+        || stage.request.retention != Some(HandleRetention::KeepForReview)
+        || area.manifest.native_clock.is_some()
+        || area.manifest.layered_track.is_some()
+    {
+        return Err(CommitError::Manifest(
+            "explicit Punch stage identity or mode mismatch".into(),
+        ));
+    }
+    let window = stage.window;
+    Ok(PunchHandleCapture {
+        clock_epoch: stage.clock_epoch,
+        clock_domain: stage.domain,
+        sample_rate: area.manifest.sample_rate,
+        requested_pre: stage.request.pre_frames,
+        requested_post: stage.request.post_frames,
+        max_pcm_bytes: stage.request.max_pcm_bytes,
+        retention: PunchRetention::KeepForReview,
+        capture: SessionRange::try_new(window.capture_start, window.capture_end)
+            .map_err(|e| CommitError::Manifest(e.to_string()))?,
+        body: SessionRange::try_new(window.body_start, window.body_end)
+            .map_err(|e| CommitError::Manifest(e.to_string()))?,
+    })
+}
+
+#[allow(clippy::too_many_lines)] // existing per-stream payload construction
+fn build_payload_in_mode(
+    project: &Project,
+    area: &StagingArea,
+    session_id: RecordingSessionId,
+    draw: &mut dyn FnMut() -> u128,
+    mode: CommitMode,
+) -> Result<(CommitPayload, Vec<RecoverableStream>), CommitError> {
+    let (punch_capture, handle_receipts) = match mode {
+        CommitMode::Ordinary => {
+            require_ordinary_stage(
+                area,
+                "NativeOnly capture cannot enter aligned recording commit",
+            )?;
+            (None, None)
+        }
+        CommitMode::PunchHandle => {
+            let selection = selected_punch_window(project, area)?;
+            let receipts =
+                inspect_punch_capture(area).map_err(|e| CommitError::Manifest(e.to_string()))?;
+            if receipts
+                .iter()
+                .any(|r| r.status != HandleCaptureStatus::BodyComplete)
+            {
+                return Err(CommitError::Manifest(
+                    "incomplete Punch Body must remain in explicit review, not Project adoption"
+                        .into(),
+                ));
+            }
+            (Some(selection), Some(receipts))
+        }
+    };
     let fins = load_finalized(area);
     let cans = load_canonical(area);
     // session スコープの capture fault marker（RT/engine 側 fault の
@@ -892,7 +1062,13 @@ pub fn build_payload(
         }
         let (digest, raw_digest) =
             adopt_canonical_digest(&entry, can.and_then(|c| c.canonical.as_ref()))?;
-        let segments = merge_spans(&entry.spans);
+        let (segments, punch_origin) = if let Some(receipts) = &handle_receipts {
+            let (body, origin) =
+                handle_origin(area, &entry, &digest, raw_digest.as_deref(), receipts)?;
+            (body, Some(origin))
+        } else {
+            (merge_spans(&entry.spans), None)
+        };
         for g in &segments {
             pass_indexes.insert(g.pass_index);
         }
@@ -902,6 +1078,7 @@ pub fn build_payload(
             digest,
             raw_digest,
             segments,
+            punch_origin,
         });
     }
 
@@ -928,6 +1105,7 @@ pub fn build_payload(
         digest,
         raw_digest,
         segments,
+        punch_origin,
     } in stream_specs
     {
         let stream_id = CaptureStreamId::from_tagged(&r.capture_stream_id)
@@ -1047,6 +1225,7 @@ pub fn build_payload(
             capture_stream_id: r.capture_stream_id.clone(),
             lane_id: r.lane_id.clone(),
             layer,
+            punch_origin,
             clock_epoch_id: stream.clock_epoch_id.to_tagged(),
             asset_id: AssetId::new(draw()).to_tagged(),
             source_id: SourceId::new(draw()).to_tagged(),
@@ -1070,8 +1249,17 @@ pub fn build_payload(
         });
     }
 
+    if handle_receipts
+        .as_ref()
+        .is_some_and(|receipts| receipts.len() != streams.len())
+    {
+        return Err(CommitError::Manifest(
+            "explicit Punch stream receipts were not all adopted".into(),
+        ));
+    }
     let payload = CommitPayload {
         session_id: session_id.to_tagged(),
+        punch_capture,
         passes: pass_indexes
             .iter()
             .map(|&i| PassEntry {
@@ -1107,7 +1295,7 @@ pub fn prepare_manifest(
     controller: &mut ProjectController,
     area: &StagingArea,
 ) -> Result<PreparedCommit, CommitError> {
-    prepare_manifest_checked(controller, area, |_| Ok(()))
+    prepare_manifest_checked(controller, area, CommitMode::Ordinary, |_| Ok(()))
 }
 
 fn check_layer_selection(area: &StagingArea, payload: &CommitPayload) -> Result<(), CommitError> {
@@ -1121,35 +1309,57 @@ fn check_layer_selection(area: &StagingArea, payload: &CommitPayload) -> Result<
     Ok(())
 }
 
+fn check_manifest_header(
+    existing: &RecordingCommitManifest,
+    session_id: RecordingSessionId,
+    expected_punch: Option<PunchHandleCapture>,
+    area: &StagingArea,
+) -> Result<(), CommitError> {
+    if existing.schema_version != COMMIT_SCHEMA_VERSION {
+        return Err(CommitError::Manifest(format!(
+            "unsupported manifest schema {}",
+            existing.schema_version
+        )));
+    }
+    if existing.identity.session_id != session_id.to_tagged() {
+        return Err(CommitError::Manifest(
+            "commit manifest session mismatch".into(),
+        ));
+    }
+    if payload_hash(&existing.payload)? != existing.identity.content_hash {
+        return Err(CommitError::Manifest(
+            "commit manifest content hash mismatch".into(),
+        ));
+    }
+    if existing.payload.punch_capture != expected_punch {
+        return Err(CommitError::Manifest(
+            "stored Punch authorization differs from the selected stage".into(),
+        ));
+    }
+    check_layer_selection(area, &existing.payload)?;
+    Ok(())
+}
+
 // Explicit preparation remains a reservation. A commit, in contrast, must
 // validate the proposed media before consuming IDs or publishing a reservation.
 fn prepare_manifest_checked(
     controller: &mut ProjectController,
     area: &StagingArea,
+    mode: CommitMode,
     check_media: impl Fn(&CommitPayload) -> Result<(), CommitError>,
 ) -> Result<PreparedCommit, CommitError> {
-    require_ordinary_stage(area, "NativeOnly capture cannot reserve an aligned commit")?;
+    let expected_punch = match mode {
+        CommitMode::Ordinary => {
+            require_ordinary_stage(area, "NativeOnly capture cannot reserve an aligned commit")?;
+            None
+        }
+        CommitMode::PunchHandle => Some(selected_punch_window(controller.live(), area)?),
+    };
     let session_id = RecordingSessionId::from_tagged(&area.manifest.session_id)
         .map_err(|_| CommitError::Manifest("bad session_id tag".into()))?;
 
     if let Some(existing) = read_commit_manifest(area)? {
-        if existing.schema_version != COMMIT_SCHEMA_VERSION {
-            return Err(CommitError::Manifest(format!(
-                "unsupported manifest schema {}",
-                existing.schema_version
-            )));
-        }
-        if existing.identity.session_id != session_id.to_tagged() {
-            return Err(CommitError::Manifest(
-                "commit manifest session mismatch".into(),
-            ));
-        }
-        if payload_hash(&existing.payload)? != existing.identity.content_hash {
-            return Err(CommitError::Manifest(
-                "commit manifest content hash mismatch".into(),
-            ));
-        }
-        check_layer_selection(area, &existing.payload)?;
+        check_manifest_header(&existing, session_id, expected_punch, area)?;
         // registry（applied_commits）は commit 判定の authority。
         // 既に commit 済みなら staging drift（finalized.json の
         // 削除・改ざん・再 finalize・marker 追記）に関わらず stored
@@ -1163,8 +1373,9 @@ fn prepare_manifest_checked(
         ) {
             CommitStatus::AlreadyApplied | CommitStatus::IntegrityConflict => {
                 check_media(&existing.payload)?;
-                let recoverable = build_payload(controller.live(), area, session_id, &mut || 0)
-                    .map_or_default(|(_, r)| r);
+                let recoverable =
+                    build_payload_in_mode(controller.live(), area, session_id, &mut || 0, mode)
+                        .map_or_default(|(_, r)| r);
                 return Ok(PreparedCommit {
                     manifest: existing,
                     recoverable,
@@ -1174,7 +1385,8 @@ fn prepare_manifest_checked(
         }
         // 未適用 manifest は refs/project との整合を検査する。
         // fingerprint 照合用に ID 不使用で再構成（recoverable もここで得る）。
-        let (probe, recoverable) = build_payload(controller.live(), area, session_id, &mut || 0)?;
+        let (probe, recoverable) =
+            build_payload_in_mode(controller.live(), area, session_id, &mut || 0, mode)?;
         // 整合すれば再利用（Restart/Retry で再採番しない）。不整合
         // なら予約 ID は一度も Project に入っていないので stale
         // manifest を安全に破棄して再構築する（lane 非空化・undo 後の
@@ -1206,7 +1418,8 @@ fn prepare_manifest_checked(
     }
 
     // fingerprint 照合用に ID 不使用で再構成（recoverable もここで得る）。
-    let (probe, recoverable) = build_payload(controller.live(), area, session_id, &mut || 0)?;
+    let (probe, recoverable) =
+        build_payload_in_mode(controller.live(), area, session_id, &mut || 0, mode)?;
 
     // 新規 ID の必要数を probe（ID 不使用の fingerprint 用構成）から
     // 確定し、controller から先にまとめて採番して build へ供給する。
@@ -1219,12 +1432,18 @@ fn prepare_manifest_checked(
         reserved.push(controller.draw_raw_id());
     }
     let mut iter = reserved.into_iter();
-    let (payload, _) = build_payload(controller.live(), area, session_id, &mut || {
-        // probe と build の間で staging が変化した場合、過剰 draw に
-        // なり得る。sentinel は manifest validation で必ず失敗する
-        // 値にし、build 後の個数検査で明示的に検出する。
-        iter.next().unwrap_or(u128::MAX)
-    })?;
+    let (payload, _) = build_payload_in_mode(
+        controller.live(),
+        area,
+        session_id,
+        &mut || {
+            // probe と build の間で staging が変化した場合、過剰 draw に
+            // なり得る。sentinel は manifest validation で必ず失敗する
+            // 値にし、build 後の個数検査で明示的に検出する。
+            iter.next().unwrap_or(u128::MAX)
+        },
+        mode,
+    )?;
     if iter.next().is_some() {
         return Err(CommitError::Manifest(
             "staging refs drifted during manifest build".into(),
@@ -1310,7 +1529,7 @@ pub fn commit_session(
     controller: &mut ProjectController,
     area: &StagingArea,
 ) -> Result<CommitReport, CommitError> {
-    commit_session_inner(controller, area, None)
+    commit_session_inner(controller, area, None, CommitMode::Ordinary)
 }
 
 /// [`commit_session`] の canonical-media 版。`publication` は同じ
@@ -1326,7 +1545,28 @@ pub fn commit_session_with_publication(
     area: &StagingArea,
     publication: &CanonicalPublication,
 ) -> Result<CommitReport, CommitError> {
-    commit_session_inner(controller, area, Some(publication))
+    commit_session_inner(controller, area, Some(publication), CommitMode::Ordinary)
+}
+
+/// Adopt the full published PCM but create only the original Punch Body
+/// segments/takes/clips. The caller provides the independently selected
+/// media root, under the held actual recording publication authority.
+///
+/// # Errors
+/// Unselected mode/root, incomplete Body or inconsistent stage/receipt,
+/// incompatible Project state or publication.
+pub fn commit_punch_session_with_publication(
+    controller: &mut ProjectController,
+    area: &StagingArea,
+    publication: &CanonicalPublication,
+    expected_media_root: &std::path::Path,
+) -> Result<CommitReport, CommitError> {
+    if !publication.covers_media_root(expected_media_root) {
+        return Err(CommitError::Manifest(
+            "explicit Punch publication is for a different media root".into(),
+        ));
+    }
+    commit_session_inner(controller, area, Some(publication), CommitMode::PunchHandle)
 }
 
 fn validate_publication_payload(
@@ -1368,10 +1608,11 @@ fn commit_session_inner(
     controller: &mut ProjectController,
     area: &StagingArea,
     publication: Option<&CanonicalPublication>,
+    mode: CommitMode,
 ) -> Result<CommitReport, CommitError> {
     let session_id = RecordingSessionId::from_tagged(&area.manifest.session_id)
         .map_err(|_| CommitError::Manifest("bad session_id tag".into()))?;
-    let prepared = prepare_manifest_checked(controller, area, |payload| {
+    let prepared = prepare_manifest_checked(controller, area, mode, |payload| {
         validate_publication_payload(area, session_id, payload, publication)
     })?;
     let manifest = prepared.manifest;
@@ -1681,6 +1922,136 @@ fn parse_id<T>(
     parse(tag).map_err(|_| Error::Validation(format!("bad {what} tag: {tag}")))
 }
 
+fn punch_recording(
+    payload: &CommitPayload,
+    session_id: RecordingSessionId,
+) -> Result<Option<PunchHandleRecording>, Error> {
+    let Some(capture) = payload.punch_capture else {
+        if payload
+            .streams
+            .iter()
+            .any(|stream| stream.punch_origin.is_some())
+        {
+            return Err(Error::Validation(
+                "Punch stream without explicit authorization".into(),
+            ));
+        }
+        return Ok(None);
+    };
+    let streams = payload
+        .streams
+        .iter()
+        .map(|stream| {
+            Ok(PunchHandleStream {
+                source_id: parse_id(&stream.source_id, SourceId::from_tagged, "Punch source ID")?,
+                origin: stream
+                    .punch_origin
+                    .clone()
+                    .ok_or_else(|| Error::Validation("Punch stream origin missing".into()))?,
+            })
+        })
+        .collect::<Result<Vec<_>, Error>>()?;
+    PunchHandleRecording::new(session_id, capture, streams).map(Some)
+}
+
+fn expected_punch_body(origin: &PunchHandleOrigin) -> Result<Vec<FinalizedSpan>, Error> {
+    let frame_bytes = u64::try_from(origin.channel_map.len())
+        .map_err(|_| Error::Overflow)?
+        .checked_mul(BYTES_PER_SAMPLE)
+        .ok_or(Error::Overflow)?;
+    let bytes = |n: i64| {
+        n.cast_unsigned()
+            .checked_mul(frame_bytes)
+            .ok_or(Error::Overflow)
+    };
+    let mut body = Vec::new();
+    for retained in &origin.spans {
+        if let Some(ticks) = retained.body_ticks {
+            body.push(FinalizedSpan {
+                pass_index: 0,
+                session_start: retained.session.start().value(),
+                session_end: retained.session.end().value(),
+                source_start: retained.source.start().value(),
+                source_end: retained.source.end().value(),
+                project_in: ticks.start().value(),
+                project_out: ticks.end().value(),
+                media_offset: bytes(retained.source.start().value())?,
+                media_len: bytes(
+                    retained
+                        .source
+                        .end()
+                        .frames_since(retained.source.start())?,
+                )?,
+            });
+        }
+    }
+    Ok(merge_spans(&body))
+}
+
+fn validate_punch_payload(
+    payload: &CommitPayload,
+    session_id: RecordingSessionId,
+) -> Result<(), Error> {
+    let Some(recording) = punch_recording(payload, session_id)? else {
+        return Ok(());
+    };
+    if payload.passes.len() != 1 || payload.passes[0].index != 0 {
+        return Err(Error::Validation(
+            "explicit Punch recording is non-loop and single pass".into(),
+        ));
+    }
+    for (stream, retained) in payload.streams.iter().zip(&recording.streams) {
+        let origin = &retained.origin;
+        let frame_bytes = u64::from(stream.channels) * BYTES_PER_SAMPLE;
+        if stream.layer.is_some()
+            || stream.capture_stream_id != origin.stream_id.to_tagged()
+            || stream.lane_id != origin.lane_id.to_tagged()
+            || stream.clock_epoch_id != recording.capture.clock_epoch.to_tagged()
+            || stream.sample_rate != recording.capture.sample_rate
+            || usize::try_from(stream.channels).ok() != Some(origin.channel_map.len())
+            || stream.digest != origin.canonical_sha256
+            || stream.verified_sha256.as_deref() != Some(origin.raw_sha256.as_str())
+            || !stream_adopts_canonical_sha256(stream)
+            || stream.raw_digest.is_none()
+            || stream.digest_scheme != DigestScheme::ContentDigest
+            || stream.source_frames != origin.source_frames
+            || stream.source_frames.checked_mul(frame_bytes) != Some(stream.media_byte_len)
+        {
+            return Err(Error::Validation(
+                "Punch retained source identity differs from commit payload".into(),
+            ));
+        }
+        let body = expected_punch_body(origin)?;
+        if body.len() != stream.segments.len()
+            || !body
+                .iter()
+                .zip(&stream.segments)
+                .all(|(expected, segment)| {
+                    expected.pass_index == segment.pass_index
+                        && expected.session_start == segment.session_start
+                        && expected.session_end == segment.session_end
+                        && expected.source_start == segment.source_start
+                        && expected.source_end == segment.source_end
+                        && expected.project_in == segment.project_in
+                        && expected.project_out == segment.project_out
+                        && expected.media_offset == segment.media_offset
+                        && expected.media_len == segment.media_len
+                })
+            || stream.takes.len() != 1
+            || stream.takes[0].segment_ids.len() != body.len()
+            || stream.takes[0]
+                .segment_ids
+                .iter()
+                .ne(stream.segments.iter().map(|seg| &seg.id))
+        {
+            return Err(Error::Validation(
+                "only the exact Punch Body may become capture segments/take/clip".into(),
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// `CommitRecording` の全検査（純粋・副作用なし）。manifest の hash・
 /// session 状態・参照解決・新規 ID 衝突・範囲・Clock Evidence・
 /// lane 空判定を全て確認する。失敗は project を不変のまま拒否する。
@@ -1711,6 +2082,7 @@ pub fn validate_commit(project: &Project, manifest: &RecordingCommitManifest) ->
     if manifest.identity.session_id != manifest.payload.session_id {
         return Err(Error::Validation("commit identity session mismatch".into()));
     }
+    validate_punch_payload(&manifest.payload, session_id)?;
     let session = project
         .recording
         .sessions
@@ -1739,6 +2111,13 @@ pub fn validate_commit(project: &Project, manifest: &RecordingCommitManifest) ->
     // 新規 ID は全 map・applied registry・payload 内で一意であること。
     let mut new_ids: BTreeSet<u128> = BTreeSet::new();
     let mut claim = |raw: u128, what: &str| -> Result<(), Error> {
+        if manifest.payload.punch_capture.is_some()
+            && (!is_issuable_raw(raw) || project.contains_issued_raw_id(raw))
+        {
+            return Err(Error::Validation(format!(
+                "invalid or used Punch {what} identity {raw}"
+            )));
+        }
         if !new_ids.insert(raw) {
             return Err(Error::Validation(format!("duplicate {what} id {raw}")));
         }
@@ -2231,6 +2610,12 @@ pub fn apply_commit(
 
     if let Some(session) = project.recording.sessions.get_mut(&session_id) {
         session.state = SessionState::Finalized;
+    }
+    if let Some(recording) = punch_recording(&manifest.payload, session_id)? {
+        project
+            .recording
+            .punch_handle_recordings
+            .insert(session_id, recording);
     }
     project.recording.applied_commits.insert(
         session_id,

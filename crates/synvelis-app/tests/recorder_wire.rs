@@ -2222,3 +2222,452 @@ mod layered_wire {
         assert_eq!(recorder_status(&mut f)["state"], "idle");
     }
 }
+
+// Actual explicitly authorized App input → writer → canonical retained PCM
+// → Body-only Play → one explicit range edit. Synthetic input only.
+mod punch_handle_wire {
+    use super::*;
+    use synvelis_app::{SessionEngineConfig, SessionRoutingEngine};
+    use synvelis_player::{EngineConfig, PumpPolicy};
+    use synvelis_project::{
+        BuildBudget, BuildMode, ClipExtent, ClipId, ClipPlacement, CounterIdGenerator,
+        InMemoryStore, MusicalDuration, MusicalTick, Project, ProjectController, ProjectRevision,
+        ProjectStore, RecordingSessionId, SCHEMA_VERSION, SnapshotEnvelope, TimeAnchor,
+    };
+    use synvelis_recording::{StagingArea, punch_capture::inspect_punch_capture};
+    use synvelis_workspace::EnginePort;
+
+    fn seed(f: &Fixture) -> synvelis_project::LaneId {
+        apply_project(
+            f,
+            ProjectOp::AddTrack {
+                name: "punch".into(),
+            },
+        );
+        let track = with_live(f, |p| *p.tracks.keys().next_back().unwrap());
+        apply_project(f, ProjectOp::AddLane { track_id: track });
+        if with_live(f, |p| p.routing.strip_of_track(track).is_none()) {
+            apply_project(f, ProjectOp::AddTrackStrip { track_id: track });
+        }
+        apply_project(
+            f,
+            ProjectOp::RegisterClockEpoch {
+                description: "handle fixture".into(),
+            },
+        );
+        // At 120 BPM, PPQN 960 and 48 KHz exactly 25 frames/tick.
+        apply_project(
+            f,
+            ProjectOp::SetPunchMarks {
+                punch_in: Some(MusicalTick::new(12)),
+                punch_out: Some(MusicalTick::new(28)),
+            },
+        );
+        with_live(f, |p| p.tracks[&track].lane_ids[0])
+    }
+
+    fn request(lane: synvelis_project::LaneId, staging: &std::path::Path) -> Value {
+        let mut params = start_params(lane, staging);
+        params["stop"] = json!(40); // session frame 1000
+        params["targets"][0]["channels"] = json!(2);
+        params["streams"][0]["taps"][0]["channel_map"] = json!([0, 1]);
+        params["handles"] = json!({
+            "pre_frames":100,"post_frames":200,"max_pcm_bytes":5600,"retention":"keep-for-review"
+        });
+        params
+    }
+
+    fn start(
+        f: &mut Fixture,
+        lane: synvelis_project::LaneId,
+        stage: &std::path::Path,
+    ) -> (RecordingSessionId, FakeInputDevice) {
+        let device = inject_device(f, 2);
+        let started = ok(
+            &mut f.rt,
+            "syn.recorder.handles.start",
+            request(lane, stage),
+        );
+        assert_eq!(started["mode"], "punch_handles");
+        let session =
+            RecordingSessionId::from_tagged(started["session_id"].as_str().unwrap()).unwrap();
+        (session, device)
+    }
+
+    fn feed(f: &mut Fixture, device: &FakeInputDevice, chunks: &[u32]) {
+        let stream = device.stream(0);
+        for &frames in chunks {
+            {
+                let mut state = stream.lock().unwrap();
+                state.pcm = MockPcm { seed: 17 };
+                state.deliver(frames);
+            }
+            assert_eq!(
+                ok(&mut f.rt, "syn.recorder.pump", json!({}))["faulted"],
+                false
+            );
+        }
+    }
+
+    fn raw(begin: u64, frames: u32) -> Vec<u8> {
+        MockPcm { seed: 17 }
+            .block_pcm(begin, frames, 2)
+            .into_iter()
+            .flat_map(f32::to_le_bytes)
+            .collect()
+    }
+
+    fn expect_raw(
+        stage: &std::path::Path,
+        session: RecordingSessionId,
+        begin: u64,
+        frames: u32,
+    ) -> StagingArea {
+        let area = StagingArea::open(stage, session).unwrap();
+        assert_eq!(
+            std::fs::read(area.media_path(0)).unwrap(),
+            raw(begin, frames)
+        );
+        area
+    }
+
+    fn assert_player_pcm(f: &Fixture, media: &std::path::Path, audible: std::ops::Range<usize>) {
+        let mut engine = SessionRoutingEngine::new(SessionEngineConfig {
+            media_root: media.to_owned(),
+            engine: EngineConfig {
+                sample_rate: 48000,
+                channels: 2,
+                block_frames: 64,
+            },
+            prefetch: ruviform_media_reader::PrefetchConfig {
+                channels: 2,
+                sample_rate: 48000,
+                block_frames: 64,
+                block_count: 32,
+            },
+            budget: BuildBudget {
+                max_nodes: 4096,
+                max_connections: 16384,
+                max_frames: 64,
+            },
+            mode: BuildMode::Realtime,
+            runtime_instance: synvelis_project::RuntimeInstanceId(1),
+            device_clock_epoch: synvelis_project::RuntimeClockEpochRef(1),
+            engine_config_generation: 1,
+        });
+        {
+            let service = f.svc.borrow();
+            let session = service.app().workspace().session();
+            engine.on_project_revision_for_owner(
+                session.project(),
+                session.revision(),
+                &session.controller().baseline_identity(),
+            );
+        }
+        let pcm = engine.run(16, PumpPolicy::Every(1)).unwrap().pcm;
+        assert_eq!(pcm.len(), 2);
+        for (ch, plane) in pcm.iter().enumerate() {
+            assert_eq!(plane.len(), 1024);
+            for (frame, sample) in plane.iter().enumerate() {
+                let expected = if audible.contains(&frame) {
+                    MockPcm { seed: 17 }
+                        .sample(u64::try_from(frame).unwrap(), u32::try_from(ch).unwrap())
+                } else {
+                    0.0
+                };
+                assert_eq!(
+                    sample.to_bits(),
+                    expected.to_bits(),
+                    "Master frame {frame}, channel {ch}"
+                );
+            }
+        }
+    }
+
+    fn verify_ordinary_default(
+        f: &mut Fixture,
+        lane: synvelis_project::LaneId,
+        staging: &std::path::Path,
+    ) {
+        let device = inject_device(f, 2);
+        let before = with_live(f, Clone::clone);
+        let mut denied = request(lane, staging);
+        denied["handles"]["retention"] = Value::Null;
+        err(&mut f.rt, "syn.recorder.handles.start", denied);
+        let mut denied = request(lane, staging);
+        denied["handles"]["max_pcm_bytes"] = json!(5599);
+        err(&mut f.rt, "syn.recorder.handles.start", denied);
+        assert_eq!(with_live(f, Clone::clone), before);
+        let mut zero = request(lane, staging);
+        zero.as_object_mut().unwrap().remove("handles");
+        let started = ok(&mut f.rt, "syn.recorder.handles.start", zero);
+        assert!(started.get("mode").is_none());
+        let session =
+            RecordingSessionId::from_tagged(started["session_id"].as_str().unwrap()).unwrap();
+        feed(f, &device, &[197, 303, 500]);
+        ok(&mut f.rt, "syn.recorder.stop", json!({}));
+        let area = expect_raw(staging, session, 300, 400);
+        assert!(area.manifest.punch_handles.is_none());
+        ok(&mut f.rt, "syn.recorder.discard", json!({}));
+        assert!(with_live(f, |p| p.clips.is_empty()
+            && p.recording.punch_handle_recordings.is_empty()));
+    }
+
+    fn assert_source(
+        f: &Fixture,
+        session: RecordingSessionId,
+        media: &std::path::Path,
+        frames: u32,
+    ) -> ClipId {
+        with_live(f, |p| {
+            let record = &p.recording.punch_handle_recordings[&session];
+            assert_eq!(record.capture.requested_pre, 100);
+            assert_eq!(record.capture.requested_post, 200);
+            let row = &record.streams[0];
+            let origin = &row.origin;
+            assert_eq!(origin.source_frames, u64::from(frames));
+            assert_eq!(
+                origin.raw_sha256,
+                format!("sha256:{:x}", Sha256::digest(raw(200, frames)))
+            );
+            let digest = &p.sources[&row.source_id].content_digest;
+            assert_eq!(origin.canonical_sha256, *digest);
+            let blob = synvelis_player::open_blob_verified(media, digest).unwrap();
+            let bytes = std::fs::read(blob.path).unwrap();
+            assert_eq!(format!("sha256:{:x}", Sha256::digest(&bytes)), *digest);
+            assert_eq!(recording_wav_pcm(&bytes), raw(200, frames));
+            let selection_bytes =
+                serde_json::to_vec(&(record.session_id, record.capture, &record.streams)).unwrap();
+            assert_eq!(
+                record.provenance_sha256,
+                format!("sha256:{:x}", Sha256::digest(selection_bytes))
+            );
+            let applied = &p.recording.applied_commits[&session];
+            assert_eq!(applied.source_ids, [row.source_id]);
+            assert_eq!(applied.take_ids.len(), 1);
+            let take = &p.recording.takes[&applied.take_ids[0]];
+            assert_eq!(take.segment_ids.len(), 1);
+            let body = &p.recording.segments[&take.segment_ids[0]];
+            assert_eq!(
+                (
+                    body.session_range.start().value(),
+                    body.session_range.end().value()
+                ),
+                (300, 700)
+            );
+            assert_eq!(
+                (
+                    body.source_range.start().value(),
+                    body.source_range.end().value()
+                ),
+                (100, 500)
+            );
+            assert_eq!(applied.clip_ids.len(), 1);
+            applied.clip_ids[0]
+        })
+    }
+
+    fn edit_params(clip: ClipId, start: i64, end: i64, tick: i64, duration: i64) -> Value {
+        json!({"clip_id":clip.to_tagged(),
+            "source_range":SourceRange::try_new(SourceFrame::new(start).unwrap(),SourceFrame::new(end).unwrap()).unwrap(),
+            "placement":ClipPlacement {
+                anchor:TimeAnchor::Musical(MusicalTick::new(tick)),
+                extent:ClipExtent::Musical(MusicalDuration::new(duration).unwrap()),
+            }
+        })
+    }
+
+    fn assert_version_and_provenance(
+        before: &Project,
+        adopted: &Project,
+        session: RecordingSessionId,
+    ) {
+        assert_eq!(SCHEMA_VERSION, 32);
+        let snapshot = |project: &Project, version: u32| {
+            let mut store = InMemoryStore::new();
+            let envelope = SnapshotEnvelope {
+                schema_version: version,
+                project_id: project.project_id,
+                revision: ProjectRevision(0),
+                project: project.clone(),
+            };
+            store
+                .save(
+                    &project.project_id.to_tagged(),
+                    envelope.revision,
+                    &serde_json::to_vec(&envelope).unwrap(),
+                )
+                .unwrap();
+            store
+        };
+        let mut reopened = ProjectController::new(
+            before.clone(),
+            Box::new(CounterIdGenerator::new(before.id_watermark)),
+        );
+        reopened.load(&snapshot(before, 31)).unwrap();
+        assert_eq!(reopened.live(), before);
+        assert!(matches!(reopened.load(&snapshot(adopted,31)),
+            Err(synvelis_project::Error::Validation(reason)) if reason.contains("explicit retained Punch handles require schema")));
+        assert_eq!(reopened.live(), before);
+        let mut drifted = adopted.clone();
+        drifted
+            .recording
+            .punch_handle_recordings
+            .get_mut(&session)
+            .unwrap()
+            .capture
+            .requested_pre += 1;
+        assert!(matches!(reopened.load(&snapshot(&drifted,SCHEMA_VERSION)),
+            Err(synvelis_project::Error::Validation(reason)) if reason.contains("provenance differs from digest")));
+        assert_eq!(reopened.live(), before);
+    }
+
+    #[test]
+    #[allow(clippy::too_many_lines)] // Complete actual Record and explicit edit lifecycle.
+    fn explicit_punch_handles_keep_full_pcm_but_play_only_body_until_one_undoable_edit() {
+        let dir = tmp_dir("explicit-punch-handles");
+        let bundle = dir.join("project");
+        let media = bundle.join("media");
+        let staging = dir.join("captures");
+        let mut f = bundle_fixture();
+        project_new(&mut f, &dir);
+        let lane = seed(&f);
+        let before = with_live(&f, Clone::clone);
+        verify_ordinary_default(&mut f, lane, &staging);
+        let (session, device) = start(&mut f, lane, &staging);
+        feed(&mut f, &device, &[197, 303, 500]);
+        ok(&mut f.rt, "syn.recorder.stop", json!({}));
+        let area = expect_raw(&staging, session, 200, 700);
+        // A late callback through the actual prior input handle adds nothing.
+        device.stream(0).lock().unwrap().deliver(100);
+        assert_eq!(std::fs::read(area.media_path(0)).unwrap(), raw(200, 700));
+        let stopped = recorder_status(&mut f);
+        assert_eq!(stopped["mode"], "punch_handles");
+        assert_eq!(stopped["streams"][0]["completion"], "body_complete");
+        let held = dir.join("held-media");
+        let existed = media.exists();
+        if existed {
+            std::fs::rename(&media, &held).unwrap();
+        }
+        std::fs::write(&media, b"not a media root").unwrap();
+        let stopped_project = with_live(&f, Clone::clone);
+        err(&mut f.rt, "syn.recorder.commit", json!({}));
+        assert_eq!(with_live(&f, Clone::clone), stopped_project);
+        assert_eq!(recorder_status(&mut f)["state"], "stopped");
+        std::fs::remove_file(&media).unwrap();
+        if existed {
+            std::fs::rename(&held, &media).unwrap();
+        }
+        let committed = ok(&mut f.rt, "syn.recorder.commit", json!({}));
+        assert_eq!(committed["mode"], "punch_handles");
+        assert_eq!(committed["sources_committed"], 1);
+        assert_eq!(committed["clips_committed"], 1);
+        let clip = assert_source(&f, session, &media, 700);
+        assert_eq!(
+            with_live(&f, |p| p.clips[&clip]
+                .playback
+                .source_region
+                .start()
+                .value()),
+            100
+        );
+        assert_eq!(
+            with_live(&f, |p| p.clips[&clip].playback.source_region.end().value()),
+            500
+        );
+        assert_player_pcm(&f, &media, 300..700);
+        ok(&mut f.rt, "syn.project.undo", json!({}));
+        assert!(with_live(&f, |p| p.clips.is_empty()
+            && p.recording.punch_handle_recordings.is_empty()));
+        ok(&mut f.rt, "syn.project.redo", json!({}));
+        assert_eq!(assert_source(&f, session, &media, 700), clip);
+        assert_player_pcm(&f, &media, 300..700);
+        let adopted = with_live(&f, Clone::clone);
+        err(
+            &mut f.rt,
+            "syn.recorder.handles.select",
+            edit_params(clip, 0, 725, 8, 29),
+        );
+        assert_eq!(with_live(&f, Clone::clone), adopted);
+        ok(
+            &mut f.rt,
+            "syn.recorder.handles.select",
+            edit_params(clip, 0, 700, 8, 28),
+        );
+        assert_player_pcm(&f, &media, 200..900);
+        ok(&mut f.rt, "syn.project.undo", json!({}));
+        assert_eq!(with_live(&f, Clone::clone), adopted);
+        assert_player_pcm(&f, &media, 300..700);
+        ok(&mut f.rt, "syn.project.redo", json!({}));
+        assert_player_pcm(&f, &media, 200..900);
+        assert_version_and_provenance(&before, &adopted, session);
+        ok(&mut f.rt, "syn.project.save", json!({}));
+        ok(
+            &mut f.rt,
+            "syn.project.open",
+            json!({"path":bundle.to_string_lossy()}),
+        );
+        assert_eq!(assert_source(&f, session, &media, 700), clip);
+        assert_player_pcm(&f, &media, 200..900);
+        assert_eq!(std::fs::read(area.media_path(0)).unwrap(), raw(200, 700));
+    }
+
+    #[test]
+    fn incomplete_body_and_cancel_are_review_only_short_actual_post_is_adoptable() {
+        let dir = tmp_dir("partial-punch-handles");
+        let media = dir.join("project/media");
+        let staging = dir.join("captures");
+        let mut f = bundle_fixture();
+        project_new(&mut f, &dir);
+        let lane = seed(&f);
+        let (partial, device) = start(&mut f, lane, &staging);
+        feed(&mut f, &device, &[500]);
+        ok(&mut f.rt, "syn.recorder.stop", json!({}));
+        let area = expect_raw(&staging, partial, 200, 300);
+        assert_eq!(
+            recorder_status(&mut f)["streams"][0]["completion"],
+            "recoverable_prefix"
+        );
+        err(&mut f.rt, "syn.recorder.commit", json!({}));
+        assert!(with_live(&f, |p| p.sources.is_empty() && p.clips.is_empty()));
+        ok(&mut f.rt, "syn.recorder.discard", json!({}));
+        assert_eq!(std::fs::read(area.media_path(0)).unwrap(), raw(200, 300));
+
+        let (cancelled, device) = start(&mut f, lane, &staging);
+        feed(&mut f, &device, &[450]);
+        ok(&mut f.rt, "syn.recorder.discard", json!({}));
+        let cancelled_area = expect_raw(&staging, cancelled, 200, 250);
+        assert_eq!(
+            inspect_punch_capture(&cancelled_area).unwrap()[0].status,
+            synvelis_recording::punch_capture::HandleCaptureStatus::RecoverablePrefix
+        );
+        assert!(with_live(&f, |p| p.sources.is_empty() && p.clips.is_empty()));
+
+        let (short, device) = start(&mut f, lane, &staging);
+        feed(&mut f, &device, &[750]);
+        ok(&mut f.rt, "syn.recorder.stop", json!({}));
+        let short_area = expect_raw(&staging, short, 200, 550);
+        assert_eq!(
+            recorder_status(&mut f)["streams"][0]["completion"],
+            "body_complete"
+        );
+        ok(&mut f.rt, "syn.recorder.commit", json!({}));
+        let clip = assert_source(&f, short, &media, 550);
+        assert_player_pcm(&f, &media, 300..700);
+        err(
+            &mut f.rt,
+            "syn.recorder.handles.select",
+            edit_params(clip, 100, 700, 12, 24),
+        );
+        ok(
+            &mut f.rt,
+            "syn.recorder.handles.select",
+            edit_params(clip, 100, 550, 12, 18),
+        );
+        assert_player_pcm(&f, &media, 300..750);
+        assert_eq!(
+            std::fs::read(short_area.media_path(0)).unwrap(),
+            raw(200, 550)
+        );
+    }
+}
