@@ -293,7 +293,17 @@ fn mounted_learn_keeps_fixed_target_through_focus_and_explicit_replace_create_ca
     let rev = f.map_revision();
     f.begin(f.a, f.ta);
     f.instrument(2, f.a);
-    assert!(component(&f.current().root, "controller.learn.confirm").is_some());
+    let cancel_candidate = f.current();
+    assert!(
+        component(&cancel_candidate.root, "controller.learn.confirm").is_some(),
+        "expected fresh cancel candidate; App: {}; screen: {}; notice: {}; slots: {:?}; pending raw A/B: {}/{}",
+        label(&cancel_candidate, "controller.map.learn"),
+        label(&cancel_candidate, "controller.learn.status"),
+        label(&cancel_candidate, "controller.learn.notice"),
+        rows(&cancel_candidate, "controller.map.sources"),
+        f.pa.pending_len(),
+        f.pb.pending_len(),
+    );
     f.press("controller.learn.cancel");
     assert_eq!(f.map_rows(), created);
     assert_eq!(f.map_revision(), rev);
