@@ -58,7 +58,7 @@ fn golden(channel: usize, frame: usize, swapped: bool) -> f32 {
     let key = fixture_sample_f32(key_channel, KEY_OFFSET + frame);
     // The authored strip fader follows the test processor. Its .5
     // leaves ample headroom in the real F32 WAV.
-    (main + 0.5 * key) * 0.5
+    main * 0.5 + key * 0.25
 }
 
 fn assert_wav(path: &Path, swapped: bool) {
