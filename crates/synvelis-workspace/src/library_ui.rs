@@ -529,7 +529,8 @@ pub struct LibraryViewState {
     pub entries: Vec<BrowseEntryWire>,
     /// Continuation cursor for `browse.more` (`null` = exhausted).
     pub next_cursor: Option<String>,
-    /// Coverage of the last browse page.
+    /// Coverage of the accumulated listing. Appending a pinned page
+    /// cannot clear degradation observed before it.
     pub coverage: Option<String>,
     /// Active search text (`None` = plain browse listing).
     pub search_text: Option<String>,
@@ -1227,7 +1228,21 @@ impl LibraryViewModel {
             .entries
             .extend(page.entries.iter().map(entry_wire));
         self.state.next_cursor = page.next_cursor.map(|c| c.to_string());
-        self.state.coverage = Some(coverage_tag(page.coverage).to_string());
+        // A pinned continuation does not re-observe the provider. A
+        // fresh/partial page cannot establish recovery of earlier
+        // degraded rows; TTL expiry also cannot clear observed offline.
+        // A replacement page starts a new listing as before.
+        let preserve_degraded = append
+            && matches!(
+                (self.state.coverage.as_deref(), page.coverage),
+                (
+                    Some("offline-cached"),
+                    Coverage::Complete | Coverage::Partial | Coverage::Stale
+                ) | (Some("stale"), Coverage::Complete | Coverage::Partial)
+            );
+        if !preserve_degraded {
+            self.state.coverage = Some(coverage_tag(page.coverage).to_string());
+        }
     }
 
     /// `browse.refresh` is the explicit revalidation gesture — it
@@ -5459,7 +5474,11 @@ mod tests {
         (cache, dir)
     }
 
-    fn accumulated_catalog_coverage_after_failure(kind: ProviderErrorKind, expected: &str) {
+    fn accumulated_catalog_coverage_after_failure(
+        kind: ProviderErrorKind,
+        expected: &str,
+        expire_before_append: bool,
+    ) {
         let entries = (0..65)
             .map(|i| {
                 let name = format!("asset-{i:02}.wav");
@@ -5472,6 +5491,7 @@ mod tests {
             None,
         )));
         let (cache, dir) = open_test_cache(expected);
+        let cache_root = cache.root().to_owned();
         let mut m = model_with_arc(provider.clone());
         m.set_cache(Some(cache));
         select(&mut m);
@@ -5495,6 +5515,20 @@ mod tests {
         assert_eq!(m.state().coverage.as_deref(), Some(expected));
         assert!(m.state().fault.is_none());
 
+        // Reopen under an explicitly expired TTL, without sleeping,
+        // to exercise the ordinary pinned Stale continuation too.
+        if expire_before_append {
+            let aged = LibraryCache::open(
+                &cache_root,
+                synvelis_library::CachePolicy {
+                    catalog_ttl: std::time::Duration::ZERO,
+                    ..synvelis_library::CachePolicy::default()
+                },
+            )
+            .unwrap();
+            assert_eq!(aged.stats().expired_entries, 1);
+            m.set_cache(Some(Arc::new(aged)));
+        }
         // This is a real pinned cache continuation, not another
         // provider observation. It cannot establish recovery.
         m.apply(&LibraryAction::BrowseMore {}, None, None);
@@ -5503,6 +5537,11 @@ mod tests {
         assert_eq!(provider.browse_calls(), first_hits + 1);
         let accumulated = m.state().coverage.clone();
 
+        if expire_before_append {
+            let fresh =
+                LibraryCache::open(&cache_root, synvelis_library::CachePolicy::default()).unwrap();
+            m.set_cache(Some(Arc::new(fresh)));
+        }
         *provider.browse_fault.lock().unwrap() = None;
         *provider.pages.lock().unwrap() = vec![page(
             vec![entry("reobserved.wav", "reobserved", EntryKind::Asset)],
@@ -5520,12 +5559,25 @@ mod tests {
 
     #[test]
     fn cached_listing_append_preserves_offline_until_reobserved() {
-        accumulated_catalog_coverage_after_failure(ProviderErrorKind::Offline, "offline-cached");
+        accumulated_catalog_coverage_after_failure(
+            ProviderErrorKind::Offline,
+            "offline-cached",
+            false,
+        );
     }
 
     #[test]
     fn cached_listing_append_preserves_stale_until_reobserved() {
-        accumulated_catalog_coverage_after_failure(ProviderErrorKind::TransientIo, "stale");
+        accumulated_catalog_coverage_after_failure(ProviderErrorKind::TransientIo, "stale", false);
+    }
+
+    #[test]
+    fn cached_listing_append_preserves_offline_when_pinned_index_expires() {
+        accumulated_catalog_coverage_after_failure(
+            ProviderErrorKind::Offline,
+            "offline-cached",
+            true,
+        );
     }
 
     #[test]
