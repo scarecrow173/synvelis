@@ -1221,3 +1221,532 @@ fn aut_f01_repeated_touch_applies_only_certified_intervals_as_one_edit() {
         assert_eq!(ws.session().project(), &after);
     }
 }
+
+fn begin_many(ws: &mut Ws, count: usize, loop_end: i64) {
+    ws.session_mut()
+        .control_with(|c, p| c.set_loop(p, Some((bp(0), bp(loop_end)))))
+        .unwrap();
+    ws.session_mut()
+        .control_with(ControlSession::transport_play);
+    ws.session_mut()
+        .control_begin_automation_takes(AutomationTakeLimits::new(count, 262_144).unwrap())
+        .unwrap();
+}
+
+fn record_spans(
+    ws: &mut Ws,
+    target: ParameterTargetId,
+    lane: AutomationLaneId,
+    loop_end: i64,
+    spans: &[(i64, i64, f64, f64)],
+) -> RecordingTransactionId {
+    let id = open_recording(ws, target, lane, AutomationMode::Touch);
+    for &(first, last, x, y) in spans {
+        touch_span(ws, target, first, last, x, y);
+    }
+    assert!(advance(ws, loop_end).wrapped);
+    ws.session_mut().control_retain_automation_take(id).unwrap();
+    id
+}
+
+fn five_take_fixture() -> (
+    Ws,
+    ParameterTargetId,
+    AutomationLaneId,
+    [RecordingTransactionId; 5],
+) {
+    let mut ws = fresh_ws();
+    let (_, target) = add_track_target(&mut ws, "many comp", 0.4);
+    let lane = add_automation_lane(&mut ws, target);
+    region(&mut ws, lane, (0, 12), Interpolation::Step, &[(0, 0.5)]);
+    apply(
+        &mut ws,
+        ProjectOp::RegisterAsset {
+            digest: "many-comp-source".into(),
+        },
+    );
+    let asset_id = *ws.session().project().assets.keys().next().unwrap();
+    apply(
+        &mut ws,
+        ProjectOp::RegisterSource {
+            asset_id,
+            content_digest: "many-comp-source".into(),
+        },
+    );
+    begin_many(&mut ws, 5, 12);
+    let ids = [
+        record_spans(
+            &mut ws,
+            target,
+            lane,
+            12,
+            &[(0, 1, 0.0, 0.125), (8, 9, 0.75, 0.875)],
+        ),
+        record_spans(&mut ws, target, lane, 12, &[(3, 4, 0.9, 0.95)]),
+        record_spans(
+            &mut ws,
+            target,
+            lane,
+            12,
+            &[(2, 3, 0.25, 0.375), (6, 7, 0.625, 0.75)],
+        ),
+        record_spans(&mut ws, target, lane, 12, &[(5, 6, 0.9, 0.95)]),
+        record_spans(&mut ws, target, lane, 12, &[(4, 5, 0.375, 0.625)]),
+    ];
+    select(&mut ws, ids[2]);
+    stop(&mut ws);
+    (ws, target, lane, ids)
+}
+
+#[test]
+fn aut_f01_many_comp_explicit_three_of_five_interleaves_all_spans_as_one_edit() {
+    let (mut ws, target, lane, ids) = five_take_fixture();
+    let before = ws.session().project().clone();
+    let revision = ws.session().revision();
+    let builds = ws.session().engine().graph_builds();
+    let originals = ws
+        .session()
+        .control()
+        .retained_automation_takes()
+        .unwrap()
+        .passes()
+        .clone();
+    let selected = [ids[4], ids[0], ids[2]];
+    let expected_takes = [
+        (ids[0], LoopPassId(1)),
+        (ids[2], LoopPassId(3)),
+        (ids[4], LoopPassId(5)),
+    ];
+    let spans = [
+        (ids[0], 0, 0.0, 0.125),
+        (ids[2], 2, 0.25, 0.375),
+        (ids[4], 4, 0.375, 0.625),
+        (ids[2], 6, 0.625, 0.75),
+        (ids[0], 8, 0.75, 0.875),
+    ];
+    let old = ws
+        .session_mut()
+        .control_prepare_disjoint_automation_comp_many(&selected)
+        .unwrap();
+    assert!(
+        ws.session_mut()
+            .control_cancel_disjoint_automation_comp_many(&old)
+    );
+    assert_eq!(
+        ws.session_mut()
+            .control_confirm_disjoint_automation_comp_many(&old),
+        Err(Refusal::RetiredApproval)
+    );
+    let ticket = ws
+        .session_mut()
+        .control_prepare_disjoint_automation_comp_many(&selected)
+        .unwrap();
+    let plan = ticket.preview();
+    assert_eq!(plan.project, before.project_id);
+    assert_eq!(plan.revision, revision);
+    assert_eq!(plan.selected, ids[2]);
+    assert_eq!(plan.takes, expected_takes);
+    assert_eq!(plan.loop_range, BeatRange::try_new(bp(0), bp(12)).unwrap());
+    let epsilon = BeatPoint::new(1, u32::MAX).unwrap();
+    assert_eq!(
+        plan.writes
+            .iter()
+            .map(|w| (
+                w.take,
+                w.target,
+                w.lane,
+                w.range.start(),
+                w.range.end(),
+                w.point_count
+            ))
+            .collect::<Vec<_>>(),
+        spans.map(|(id, first, _, _)| (
+            id,
+            target,
+            lane,
+            bp(first),
+            bp(first + 1).checked_add(epsilon).unwrap(),
+            2
+        ))
+    );
+    assert_unchanged(&ws, &before, revision, builds);
+    let receipt = ws
+        .session_mut()
+        .control_confirm_disjoint_automation_comp_many(&ticket)
+        .unwrap();
+    assert_eq!(receipt.takes, expected_takes);
+    assert_eq!(receipt.revision.0, revision.0 + 1);
+    assert_eq!(ws.session().engine().graph_builds(), builds + 1);
+    let after = ws.session().project().clone();
+    assert_eq!(after.sources, before.sources);
+    assert_eq!(after.assets, before.assets);
+    assert_eq!(after.recording, before.recording);
+    assert_eq!(synvelis_project::control::detect_conflicts(&after), []);
+    for (_, first, x, y) in spans {
+        let written = after.control.lanes[&lane]
+            .regions
+            .iter()
+            .find(|r| r.range.start() == bp(first))
+            .unwrap();
+        assert_eq!(
+            written.range.end(),
+            bp(first + 1).checked_add(epsilon).unwrap()
+        );
+        assert_eq!(written.interpolation, Interpolation::Linear);
+        assert_eq!(written.points, [pt(bp(first), x), pt(bp(first + 1), y)]);
+        for (at, expected) in [(bp(first), x), (bp(first + 1), y)] {
+            assert_eq!(
+                evaluate_control(&after, target, at, None)
+                    .unwrap()
+                    .reference
+                    .to_bits(),
+                expected.to_bits()
+            );
+        }
+        let gap = BeatPoint::new(first * 2 + 3, 2).unwrap();
+        assert_eq!(
+            evaluate_control(&after, target, gap, None)
+                .unwrap()
+                .reference
+                .to_bits(),
+            evaluate_control(&before, target, gap, None)
+                .unwrap()
+                .reference
+                .to_bits()
+        );
+    }
+    assert_eq!(
+        ws.session()
+            .control()
+            .retained_automation_takes()
+            .unwrap()
+            .passes(),
+        &originals
+    );
+    assert_eq!(
+        ws.session_mut()
+            .control_confirm_disjoint_automation_comp_many(&ticket),
+        Err(Refusal::RetiredApproval)
+    );
+    assert!(ws.session_mut().undo().unwrap());
+    assert_eq!(ws.session().project(), &before);
+    assert!(ws.session_mut().redo().unwrap());
+    assert_eq!(ws.session().project(), &after);
+    assert_eq!(ws.session().engine().graph_builds(), builds + 3);
+    assert_eq!(
+        ws.session()
+            .control()
+            .retained_automation_takes()
+            .unwrap()
+            .passes(),
+        &originals
+    );
+}
+
+#[test]
+fn aut_f01_many_comp_invalid_late_pass_rejects_every_write_and_legacy_ticket() {
+    let (mut ws, _, _, ids) = multi_span_comp_fixture();
+    select(&mut ws, ids[0]);
+    let before = ws.session().project().clone();
+    let revision = ws.session().revision();
+    let builds = ws.session().engine().graph_builds();
+    let originals = ws
+        .session()
+        .control()
+        .retained_automation_takes()
+        .unwrap()
+        .passes()
+        .clone();
+    let legacy = ws
+        .session_mut()
+        .control_prepare_disjoint_automation_comp(ids[1])
+        .unwrap();
+    for (bad, expected) in [
+        (ids[2], Refusal::InvalidComp), // overlap/shared recorded endpoint in late pass
+        (ids[3], Refusal::InvalidComp), // another target/lane
+        (ids[4], Refusal::UnsupportedCoverage), // ambiguous point-only deliveries
+        (ids[1], Refusal::InvalidComp), // duplicated earlier ID
+        (RecordingTransactionId(999), Refusal::InvalidComp),
+    ] {
+        assert_eq!(
+            ws.session_mut()
+                .control_prepare_disjoint_automation_comp_many(&[ids[0], ids[1], bad])
+                .unwrap_err(),
+            expected
+        );
+        assert_unchanged(&ws, &before, revision, builds);
+        assert_eq!(
+            ws.session()
+                .control()
+                .retained_automation_takes()
+                .unwrap()
+                .passes(),
+            &originals
+        );
+    }
+    assert_retired(&mut ws, &legacy);
+    assert_eq!(
+        ws.session_mut()
+            .control_prepare_disjoint_automation_comp_many(&ids[1..4])
+            .unwrap_err(),
+        Refusal::InvalidComp
+    );
+    assert_eq!(
+        ws.session_mut()
+            .control_prepare_disjoint_automation_comp_many(&ids[..2])
+            .unwrap_err(),
+        Refusal::InvalidComp
+    );
+    assert_unchanged(&ws, &before, revision, builds);
+}
+
+#[test]
+fn aut_f01_many_comp_foreign_and_legacy_authorities_are_mutually_exclusive() {
+    let (mut a, _, _, ids) = five_take_fixture();
+    let (mut b, _, _, _) = five_take_fixture();
+    let selected = [ids[0], ids[2], ids[4]];
+    let before = b.session().project().clone();
+    let revision = b.session().revision();
+    let builds = b.session().engine().graph_builds();
+    let a_ticket = a
+        .session_mut()
+        .control_prepare_disjoint_automation_comp_many(&selected)
+        .unwrap();
+    let b_ticket = b
+        .session_mut()
+        .control_prepare_disjoint_automation_comp_many(&selected)
+        .unwrap();
+    // Same value-identities but not the same approval.
+    assert_eq!(a_ticket.preview().takes, b_ticket.preview().takes);
+    assert_eq!(
+        b.session_mut()
+            .control_confirm_disjoint_automation_comp_many(&a_ticket),
+        Err(Refusal::RetiredApproval)
+    );
+    assert!(
+        !b.session_mut()
+            .control_cancel_disjoint_automation_comp_many(&a_ticket)
+    );
+    let legacy = b
+        .session_mut()
+        .control_prepare_disjoint_automation_comp(ids[0])
+        .unwrap();
+    assert_eq!(
+        b.session_mut()
+            .control_confirm_disjoint_automation_comp_many(&b_ticket),
+        Err(Refusal::RetiredApproval)
+    );
+    let again = b
+        .session_mut()
+        .control_prepare_disjoint_automation_comp_many(&selected)
+        .unwrap();
+    assert_retired(&mut b, &legacy);
+    assert!(
+        !b.session_mut()
+            .control_cancel_selected_automation_merge(&legacy)
+    );
+    select(&mut b, ids[4]);
+    select(&mut b, ids[2]);
+    assert_eq!(
+        b.session_mut()
+            .control_confirm_disjoint_automation_comp_many(&again),
+        Err(Refusal::RetiredApproval)
+    );
+    let stale = b
+        .session_mut()
+        .control_prepare_disjoint_automation_comp_many(&selected)
+        .unwrap();
+    assert_unchanged(&b, &before, revision, builds);
+    let current = apply(
+        &mut b,
+        ProjectOp::SetProjectName {
+            name: "changed revision".into(),
+        },
+    );
+    assert_eq!(
+        b.session_mut()
+            .control_confirm_disjoint_automation_comp_many(&stale),
+        Err(Refusal::RetiredApproval)
+    );
+    assert_eq!(
+        b.session_mut()
+            .control_prepare_disjoint_automation_comp_many(&selected)
+            .unwrap_err(),
+        Refusal::RevisionConflict {
+            captured: revision,
+            current
+        }
+    );
+    assert!(b.session_mut().undo().unwrap());
+    assert_eq!(b.session().project(), &before);
+    // Rejects foreign epoch/loop even when logical project identity is unchanged.
+    a.session_mut()
+        .control_with(|c, p| c.set_loop(p, Some((bp(0), bp(13)))))
+        .unwrap();
+    assert_eq!(
+        a.session_mut()
+            .control_confirm_disjoint_automation_comp_many(&a_ticket),
+        Err(Refusal::RetiredApproval)
+    );
+    assert_eq!(
+        a.session_mut()
+            .control_prepare_disjoint_automation_comp_many(&selected)
+            .unwrap_err(),
+        Refusal::ContextChanged
+    );
+    a.session_mut()
+        .control_with(|c, p| c.set_loop(p, Some((bp(0), bp(12)))))
+        .unwrap();
+    let epoch_ticket = a
+        .session_mut()
+        .control_prepare_disjoint_automation_comp_many(&selected)
+        .unwrap();
+    let anchor = ClockAnchor {
+        domain: ClockDomainId::MONOTONIC,
+        stamp_ticks: 0,
+        stamp_base: TimeBase::COMMON_90K,
+        frame: EngineFrame::new(ClockEpochId::new(81), 0),
+        calibration: TimestampProvenance::Carried,
+    };
+    a.session_mut()
+        .control_with(|c, p| c.install_clock_anchor(p, anchor));
+    assert_eq!(
+        a.session_mut()
+            .control_confirm_disjoint_automation_comp_many(&epoch_ticket),
+        Err(Refusal::RetiredApproval)
+    );
+    assert_eq!(
+        a.session_mut()
+            .control_prepare_disjoint_automation_comp_many(&selected)
+            .unwrap_err(),
+        Refusal::ContextChanged
+    );
+    assert_unchanged(&a, &before, revision, builds);
+}
+
+#[test]
+fn aut_f01_many_comp_64_explicit_passes_accepted_65_rejected() {
+    let mut ws = fresh_ws();
+    let (_, target) = add_track_target(&mut ws, "64 take comp", 0.4);
+    let lane = add_automation_lane(&mut ws, target);
+    begin_many(&mut ws, 64, 128);
+    let ids = (0..64)
+        .map(|i| {
+            record_spans(
+                &mut ws,
+                target,
+                lane,
+                128,
+                &[(i * 2, i * 2 + 1, 0.25, 0.75)],
+            )
+        })
+        .collect::<Vec<_>>();
+    stop(&mut ws);
+    select(&mut ws, ids[32]);
+    let before = ws.session().project().clone();
+    let revision = ws.session().revision();
+    let builds = ws.session().engine().graph_builds();
+    let mut reverse = ids.clone();
+    reverse.reverse();
+    reverse.push(ids[0]);
+    assert_eq!(
+        ws.session_mut()
+            .control_prepare_disjoint_automation_comp_many(&reverse)
+            .unwrap_err(),
+        Refusal::InvalidComp
+    );
+    assert_unchanged(&ws, &before, revision, builds);
+    assert_eq!(reverse.pop(), Some(ids[0]));
+    let ticket = ws
+        .session_mut()
+        .control_prepare_disjoint_automation_comp_many(&reverse)
+        .unwrap();
+    assert_eq!(
+        ticket
+            .preview()
+            .takes
+            .iter()
+            .map(|entry| entry.0)
+            .collect::<Vec<_>>(),
+        ids
+    );
+    assert_eq!(
+        ticket
+            .preview()
+            .writes
+            .iter()
+            .map(|w| w.take)
+            .collect::<Vec<_>>(),
+        ids
+    );
+    let receipt = ws
+        .session_mut()
+        .control_confirm_disjoint_automation_comp_many(&ticket)
+        .unwrap();
+    assert_eq!(receipt.takes.len(), 64);
+    assert_eq!(receipt.revision.0, revision.0 + 1);
+    assert_eq!(
+        ws.session().project().control.lanes[&lane].regions.len(),
+        64
+    );
+    assert!(ws.session_mut().undo().unwrap());
+    assert_eq!(ws.session().project(), &before);
+}
+
+#[test]
+fn aut_f01_many_comp_aggregate_impact_limit_is_not_reset_per_pass() {
+    let mut ws = fresh_ws();
+    let (_, target) = add_track_target(&mut ws, "impact cap", 0.4);
+    let lane = add_automation_lane(&mut ws, target);
+    // A dense but valid pre-existing lane. Construct its immutable fixture
+    // before recording rather than run 4097 unrelated edits in this test.
+    let mut project = ws.session().project().clone();
+    project.control.lanes.get_mut(&lane).unwrap().regions = (0..4097)
+        .map(|i| AutomationRegion {
+            range: BeatRange::try_new(bp(i), bp(i + 1)).unwrap(),
+            interpolation: Interpolation::Step,
+            points: vec![pt(bp(i), 0.5)],
+        })
+        .collect();
+    let generator = Box::new(CounterIdGenerator::new(project.id_watermark));
+    let revision = ws.session().revision();
+    *ws.session_mut().controller_mut() =
+        ProjectController::new_at_revision(project, revision, generator);
+    begin_many(&mut ws, 4, 4100);
+    let ids = [
+        record_spans(&mut ws, target, lane, 4100, &[(0, 1365, 0.125, 0.25)]),
+        record_spans(&mut ws, target, lane, 4100, &[(1366, 2731, 0.25, 0.375)]),
+        record_spans(&mut ws, target, lane, 4100, &[(2732, 4095, 0.375, 0.625)]),
+        record_spans(&mut ws, target, lane, 4100, &[(2732, 4096, 0.375, 0.625)]),
+    ];
+    stop(&mut ws);
+    select(&mut ws, ids[0]);
+    let before = ws.session().project().clone();
+    let revision = ws.session().revision();
+    let builds = ws.session().engine().graph_builds();
+    let exact = ws
+        .session_mut()
+        .control_prepare_disjoint_automation_comp_many(&ids[..3])
+        .unwrap();
+    assert_eq!(
+        exact
+            .preview()
+            .writes
+            .iter()
+            .map(|w| w.impacts.len())
+            .sum::<usize>(),
+        4096
+    );
+    assert_eq!(
+        ws.session_mut()
+            .control_prepare_disjoint_automation_comp_many(&[ids[0], ids[1], ids[3]])
+            .unwrap_err(),
+        Refusal::PreviewLimit
+    );
+    assert_eq!(
+        ws.session_mut()
+            .control_confirm_disjoint_automation_comp_many(&exact),
+        Err(Refusal::RetiredApproval)
+    );
+    assert_unchanged(&ws, &before, revision, builds);
+}
