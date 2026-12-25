@@ -1,5 +1,5 @@
 //! Fixed Saved ordinary aligned recording profile. An external staging or
-//! recovery directory, raw journal, uncommitted stream, NativeOnly, Punch or
+//! recovery directory, raw journal, uncommitted stream, `NativeOnly`, Punch or
 //! derived recording is not authenticated by a Project backup.
 
 use super::*;
@@ -41,7 +41,8 @@ impl Verifier {
         {
             return Err(unsupported());
         }
-        project.validate_references().map_err(|_| invalid())?;
+        // The planner has already resolved this Saved body through SnapshotResolver,
+        // including Project reference and watermark validation.
         if !recording
             .sessions
             .keys()

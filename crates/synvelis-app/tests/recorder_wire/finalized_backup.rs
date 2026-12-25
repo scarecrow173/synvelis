@@ -269,10 +269,8 @@ fn finalized_recording_directory_backup_reopens_actual_canonical_pcm_without_ori
         let stage_before = files(&stage);
         let target = dir.join("backup");
         let request = params(&mut f, &target);
-        let receipt = backup(&mut f, request).unwrap_or_else(|e| {
-            assert_eq!(e.message, "unsupported-project-profile", "{e:?}");
-            panic!("RECORDING_BACKUP_OLD_REFUSED_FINALIZED_CANONICAL: {e:?}")
-        });
+        let receipt = backup(&mut f, request)
+            .unwrap_or_else(|e| panic!("RECORDING_BACKUP_OLD_REFUSED_FINALIZED_CANONICAL: {e:?}"));
         assert_eq!(receipt["state"], "verified");
         assert_eq!(receipt["profile"], "finalized-recording-directory/1");
         assert_eq!(receipt["project_id"], project.project_id.to_tagged());
@@ -404,4 +402,67 @@ fn finalized_recording_directory_backup_refuses_missing_corrupt_and_historical_e
     fs::write(&older, original).unwrap();
     let request = params(&mut f, &target);
     assert_eq!(backup(&mut f, request).unwrap()["state"], "verified");
+}
+
+#[test]
+fn finalized_recording_directory_backup_refuses_actual_partially_adopted_session() {
+    let dir = tmp_dir("saved-recording-partial");
+    let source = dir.join("project");
+    let stage = dir.join("capture");
+    let mut f = bundle_fixture();
+    project_new(&mut f, &dir);
+    let first = seed(&f);
+    let track = with_live(&f, |p| p.lanes[&first].track_id);
+    apply_project(&f, ProjectOp::AddLane { track_id: track });
+    let second = with_live(&f, |p| *p.tracks[&track].lane_ids.last().unwrap());
+    assert_ne!(first, second);
+    let device = inject_device(&f, 2);
+    let mut request = start_params(first, &stage);
+    request["targets"] = json!([
+        {"lane":first.to_tagged(),"channels":1},
+        {"lane":second.to_tagged(),"channels":1},
+    ]);
+    request["streams"][0]["taps"] = json!([
+        {"stream_index":0,"channel_map":[0]},
+        {"stream_index":1,"channel_map":[1]},
+    ]);
+    let started = ok(&mut f.rt, "syn.recorder.start", request);
+    let session = RecordingSessionId::from_tagged(started["session_id"].as_str().unwrap()).unwrap();
+    device.stream(0).lock().unwrap().deliver(FRAMES);
+    ok(&mut f.rt, "syn.recorder.pump", json!({}));
+    assert_eq!(
+        ok(&mut f.rt, "syn.recorder.stop", json!({}))["finalized"],
+        2
+    );
+    let area = synvelis_recording::StagingArea::open(&stage, session).unwrap();
+
+    // An ordinary publication can adopt complete streams while leaving
+    // another stream in the external recovery stage. A Finalized session
+    // then is not proof that all registered capture streams were adopted.
+    let held = dir.join("second-finalized-held");
+    fs::rename(area.finalized_path(1), &held).unwrap();
+    let committed = ok(&mut f.rt, "syn.recorder.commit", json!({}));
+    assert_eq!(committed["outcome"], "applied");
+    fs::rename(held, area.finalized_path(1)).unwrap();
+    with_live(&f, |p| {
+        assert_eq!(
+            p.recording.sessions[&session].state,
+            SessionState::Finalized
+        );
+        assert_eq!(p.recording.streams.len(), 2);
+        assert_eq!(p.recording.takes.len(), 1);
+        assert_eq!(p.recording.applied_commits[&session].source_ids.len(), 1);
+        assert_eq!(
+            p.recording.takes.values().next().unwrap().state,
+            TakeState::Verified
+        );
+    });
+    ok(&mut f.rt, "syn.project.save", json!({}));
+    assert_refusal(
+        &mut f,
+        &source,
+        &stage,
+        &dir.join("refused"),
+        "unsupported-project-profile",
+    );
 }
