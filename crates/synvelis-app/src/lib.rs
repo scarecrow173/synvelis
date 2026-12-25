@@ -38,6 +38,8 @@ pub mod binding;
 pub mod bounce_copy;
 mod bundle_form;
 pub mod composition;
+#[cfg(test)]
+mod controller_input;
 pub mod credentials;
 pub mod engine;
 pub mod error;
