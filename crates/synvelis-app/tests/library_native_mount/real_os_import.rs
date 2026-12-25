@@ -1,7 +1,7 @@
 //! Windows real-OS positive slice for the existing mounted Local Folder path.
 //!
-//! Input is Win32 automation injection to current measured components, not
-//! manual physical input. Product NativeShell is the sole event responder.
+//! Input is `Win32` automation injection to current measured components, not
+//! manual physical input. Product `NativeShell` is the sole event responder.
 
 use std::cell::RefCell;
 use std::fs;
@@ -20,19 +20,19 @@ use ruviform_ui_gpui::{
     GpuiDriver, PaintedComponentStatus, RealOsGuiTest, RealWindowOptions, ViewMountPin,
 };
 use ruviform_ui_test::golden::RgbaImage;
-use ruviform_ui_test::{
-    CaptureOutcome, SemanticGuiTest, TargetQuery, VisualGuiTest, settle_until,
-};
+use ruviform_ui_test::{CaptureOutcome, SemanticGuiTest, TargetQuery, VisualGuiTest, settle_until};
 use sha2::{Digest as _, Sha256};
+use synvelis_app::screens::{MountSpec, PendingMount, mount_library_view};
 use synvelis_app::{
     NativeShell, main_screen_spec, main_view_id, main_view_instance, main_view_targets,
     mount_main_view,
 };
-use synvelis_app::screens::{MountSpec, PendingMount, mount_library_view};
-use synvelis_workspace::{LibraryJobKind, LibraryJobLedger, LibraryJobState, LibraryJobTerminal, LibraryJobWire};
+use synvelis_workspace::{
+    LibraryJobKind, LibraryJobLedger, LibraryJobState, LibraryJobTerminal, LibraryJobWire,
+};
 
-use crate::local_widget_fixture::{Fixture, SELECTED, assert_saved, imported_project};
 use super::{PROVIDER_TAG, instance_of, open_view, proj};
+use crate::local_widget_fixture::{Fixture, SELECTED, assert_saved, imported_project};
 
 #[derive(Default)]
 struct Applied {
@@ -57,12 +57,14 @@ fn window_spec(title: &str) -> WindowSpec {
     }
 }
 
+type RealHandler = Box<dyn FnMut(DriverEvent, &mut dyn WindowDriver)>;
+
 fn setup(
     driver: &mut GpuiDriver,
-    fixture: Arc<Fixture>,
+    fixture: &Fixture,
     applied: Arc<Mutex<Applied>>,
-    startup: mpsc::Sender<Startup>,
-) -> Result<impl FnMut(DriverEvent, &mut dyn WindowDriver), UiError> {
+    startup: &mpsc::Sender<Startup>,
+) -> Result<RealHandler, UiError> {
     let mut app = fixture.app();
     let revision = app.workspace().session().revision().0;
     let name = open_view(&mut app);
@@ -76,7 +78,8 @@ fn setup(
     let library_host = mount_library_view(&epochs, view, spec.clone()).unwrap();
     let (epoch, generation) = (library_host.attach_epoch(), library_host.generation());
     let jobs = app.workspace().library().jobs();
-    let main = driver.create_mounted_window(&window_spec("Synvelis actual Local import Main"), main_host)?;
+    let main = driver
+        .create_mounted_window(&window_spec("Synvelis actual Local import Main"), main_host)?;
     let library = driver.create_mounted_window(
         &window_spec("Synvelis actual Local import Library"),
         library_host,
@@ -102,25 +105,33 @@ fn setup(
         driver.clone(),
         [ViewMountPin::new(library, view, epoch, generation)],
     );
-    shell.install_runtime_mounts(
-        Rc::clone(&mounts),
-        Rc::clone(&state),
-        vcs,
-        automation,
-    );
+    shell.install_runtime_mounts(Rc::clone(&mounts), Rc::clone(&state), vcs, automation);
     let mut applied_main = state.borrow().clone();
-    startup.send(Startup { main, library, view, revision, jobs }).unwrap();
-    Ok(move |event, driver| {
+    startup
+        .send(Startup {
+            main,
+            library,
+            view,
+            revision,
+            jobs,
+        })
+        .unwrap();
+    Ok(Box::new(move |event: DriverEvent, driver: &mut dyn WindowDriver| {
         let ready = match &event {
-            DriverEvent::Windowed { window, event: WindowLifecycle::Ready } => Some(*window),
+            DriverEvent::Windowed {
+                window,
+                event: WindowLifecycle::Ready,
+            } => Some(*window),
             _ => None,
         };
-        shell.handle(event, driver);
+        shell.handle(event, &mut *driver);
         let mut mounts = mounts.borrow_mut();
         let mut newly = Vec::new();
         for (index, mount) in mounts.iter_mut().enumerate() {
             if !mount.attached && Some(mount.window) == ready {
-                shell.attach_view(driver, mount.window, &mount.view_id, &mount.targets).unwrap();
+                shell
+                    .attach_view(driver, mount.window, &mount.view_id, &mount.targets)
+                    .unwrap();
                 mount.attached = true;
                 newly.push(index);
             }
@@ -128,7 +139,9 @@ fn setup(
         let current_main = state.borrow().clone();
         if mounts[0].attached && (ready == Some(main) || current_main != applied_main) {
             applied_main = current_main;
-            driver.update_mounted_window(main, main_screen_spec(&applied_main)).unwrap();
+            driver
+                .update_mounted_window(main, main_screen_spec(&applied_main))
+                .unwrap();
         }
         shell.refresh_library_mounts(&mut mounts, &newly, driver, |_, _| {
             panic!("Local Library must use acknowledged GPUI delivery")
@@ -139,7 +152,7 @@ fn setup(
             panic!("actual Library mount")
         };
         observation.library = Some((**spec).clone());
-    })
+    }))
 }
 
 fn component<'a>(root: &'a ComponentSpec, key: &str) -> Option<&'a ComponentSpec> {
@@ -149,7 +162,10 @@ fn component<'a>(root: &'a ComponentSpec, key: &str) -> Option<&'a ComponentSpec
     let ComponentSpec::Panel(panel) = root else {
         return None;
     };
-    panel.children.iter().find_map(|child| component(child, key))
+    panel
+        .children
+        .iter()
+        .find_map(|child| component(child, key))
 }
 
 fn label<'a>(spec: &'a ViewSpec, key: &str) -> Option<&'a str> {
@@ -175,22 +191,38 @@ fn wait_applied(
     observation: &Mutex<Applied>,
     check: impl Fn(&ViewSpec) -> bool,
 ) {
-    let matched = settle_until(gui, |_| {
-        let observation = observation.lock().unwrap();
-        observation.ready && observation.library.as_ref().is_some_and(&check)
-    }, 90).unwrap();
-    assert!(matched, "actual acknowledged product Library projection did not match");
+    let matched = settle_until(
+        gui,
+        |_| {
+            let observation = observation.lock().unwrap();
+            observation.ready && observation.library.as_ref().is_some_and(&check)
+        },
+        90,
+    )
+    .unwrap();
+    assert!(
+        matched,
+        "actual acknowledged product Library projection did not match"
+    );
 }
 
 fn focus(gui: &mut RealOsGuiTest, window: WindowId) -> Result<(), String> {
     gui.request_focus(window, true).map_err(|e| e.to_string())?;
-    let matched = settle_until(gui, |g| g.window_os_foreground(window).unwrap_or(false), 90)
-        .unwrap();
+    let matched =
+        settle_until(gui, |g| g.window_os_foreground(window).unwrap_or(false), 90).unwrap();
     let foreground = gui.os_foreground_state(window).unwrap();
-    if !matched || !foreground.is_target || foreground.foreground_process_id != Some(std::process::id()) {
-        return Err(format!("real OS window {window} did not obtain owned foreground: {foreground:?}"));
+    if !matched
+        || !foreground.is_target
+        || foreground.foreground_process_id != Some(std::process::id())
+    {
+        return Err(format!(
+            "real OS window {window} did not obtain owned foreground: {foreground:?}"
+        ));
     }
-    eprintln!("ALIB-real foreground {foreground:?} geometry {:?}", gui.window_geometry(window).unwrap());
+    eprintln!(
+        "ALIB-real foreground {foreground:?} geometry {:?}",
+        gui.window_geometry(window).unwrap()
+    );
     Ok(())
 }
 
@@ -204,28 +236,45 @@ fn click(
     gui.settle().unwrap();
     let foreground = gui.os_foreground_state(window).unwrap();
     if !foreground.is_target || foreground.foreground_process_id != Some(std::process::id()) {
-        return Err(format!("real owned foreground lost before {name}: {foreground:?}"));
+        return Err(format!(
+            "real owned foreground lost before {name}: {foreground:?}"
+        ));
     }
     let key = ComponentKey::from(name);
-    let target = gui.resolve_target(&TargetQuery::new(window, view).component(key.clone())).unwrap();
+    let target = gui
+        .resolve_target(&TargetQuery::new(window, view).component(key.clone()))
+        .unwrap();
     let painted = gui.painted_component(&target, &key).unwrap();
-    assert_eq!(painted.status, PaintedComponentStatus::Ready, "actual input target {name}: {painted:?}");
+    assert_eq!(
+        painted.status,
+        PaintedComponentStatus::Ready,
+        "actual input target {name}: {painted:?}"
+    );
     let motion = gui.os_pointer_move_to(&target, &key, frac).unwrap();
     if let OsInputOutcome::Injected {
         commanded: Some(commanded),
         cursor: Some(cursor),
         ..
-    } = &motion {
+    } = &motion
+    {
         if commanded.0.abs_diff(cursor.0) > 1 || commanded.1.abs_diff(cursor.1) > 1 {
-            return Err(format!("actual cursor did not reach measured {name}: {motion:?}"));
+            return Err(format!(
+                "actual cursor did not reach measured {name}: {motion:?}"
+            ));
         }
     } else {
-        return Err(format!("pointer injection unavailable at {name}: {motion:?}"));
+        return Err(format!(
+            "pointer injection unavailable at {name}: {motion:?}"
+        ));
     }
     let down = gui.os_mouse_down(&target).unwrap();
     let up = gui.os_mouse_up(&target).unwrap();
-    if !matches!(down, OsInputOutcome::Injected { .. }) || !matches!(up, OsInputOutcome::Injected { .. }) {
-        return Err(format!("actual pointer click unavailable at {name}: {down:?}, {up:?}"));
+    if !matches!(down, OsInputOutcome::Injected { .. })
+        || !matches!(up, OsInputOutcome::Injected { .. })
+    {
+        return Err(format!(
+            "actual pointer click unavailable at {name}: {down:?}, {up:?}"
+        ));
     }
     eprintln!("ALIB-real pointer {name}: {motion:?} {down:?} {up:?}");
     gui.settle().unwrap();
@@ -241,7 +290,11 @@ fn capture(
     match gui.capture_frame(&target).unwrap() {
         CaptureOutcome::Captured(image) => {
             assert!(image.pixel_count() > 0);
-            if !image.pixels().chunks_exact(4).any(|px| px[..3] != image.pixels()[..3]) {
+            if !image
+                .pixels()
+                .chunks_exact(4)
+                .any(|px| px[..3] != image.pixels()[..3])
+            {
                 return Err("actual OS capture is blank".to_owned());
             }
             eprintln!("ALIB-real capture {:?}", gui.last_capture_meta());
@@ -259,7 +312,13 @@ fn browse_pin(
     let window = startup.library;
     let view = startup.view;
     focus(gui, window)?;
-    click(gui, window, view, &format!("library.provider.{PROVIDER_TAG}"), (0.5, 0.5))?;
+    click(
+        gui,
+        window,
+        view,
+        &format!("library.provider.{PROVIDER_TAG}"),
+        (0.5, 0.5),
+    )?;
     wait_applied(gui, observation, |spec| {
         label(spec, "library.providers.current").is_some_and(|s| s.contains("local fixture"))
     });
@@ -285,14 +344,22 @@ fn committed(gui: &mut RealOsGuiTest, startup: &Startup) -> LibraryJobWire {
         gui.settle().unwrap();
         let jobs = startup.jobs.lock().unwrap().snapshot();
         assert!(jobs.len() <= 1, "one actual import identity");
-        if let Some(job) = jobs.into_iter().next().filter(|job| job.state == LibraryJobState::Done) {
+        if let Some(job) = jobs
+            .into_iter()
+            .next()
+            .filter(|job| job.state == LibraryJobState::Done)
+        {
             assert_eq!(job.kind, LibraryJobKind::ImportSubmit);
             assert_eq!(job.view, startup.view.to_string());
-            assert!(matches!(
-                job.terminal.as_ref(),
-                Some(LibraryJobTerminal::CommittedLive { revision, reused: false, .. })
-                    if *revision == startup.revision + 1
-            ), "actual import terminal: {:?}", job.terminal);
+            assert!(
+                matches!(
+                    job.terminal.as_ref(),
+                    Some(LibraryJobTerminal::CommittedLive { revision, reused: false, .. })
+                        if *revision == startup.revision + 1
+                ),
+                "actual import terminal: {:?}",
+                job.terminal
+            );
             return job;
         }
         assert!(Instant::now() < deadline, "import did not finish");
@@ -308,37 +375,71 @@ struct Completion {
 
 fn actual_flow(
     gui: &mut RealOsGuiTest,
-    startup: Startup,
+    startup: &Startup,
     observation: &Mutex<Applied>,
     fixture: &Fixture,
     digest: &str,
 ) -> Result<Completion, String> {
     let preflight = gui.os_input_preflight(PreflightScope::Pointer);
     if !preflight.effective {
-        return Err(format!("real OS pointer preflight ineffective: {preflight:?}"));
+        return Err(format!(
+            "real OS pointer preflight ineffective: {preflight:?}"
+        ));
     }
     wait_applied(gui, observation, |_| true);
     let initial_head = fs::read(fixture.project.join("HEAD")).unwrap();
-    browse_pin(gui, &startup, observation)?;
+    browse_pin(gui, startup, observation)?;
     let before = capture(gui, startup.library, startup.view)?;
-    click(gui, startup.library, startup.view, "library.import.submit", (0.5, 0.5))?;
-    let job = committed(gui, &startup);
+    click(
+        gui,
+        startup.library,
+        startup.view,
+        "library.import.submit",
+        (0.5, 0.5),
+    )?;
+    let job = committed(gui, startup);
     wait_applied(gui, observation, |spec| {
-        label(spec, "library.import.state").is_some_and(|s| s.starts_with("import: committed-live "))
+        label(spec, "library.import.state")
+            .is_some_and(|s| s.starts_with("import: committed-live "))
     });
-    assert_eq!(fs::read(fixture.project.join("HEAD")).unwrap(), initial_head);
+    assert_eq!(
+        fs::read(fixture.project.join("HEAD")).unwrap(),
+        initial_head
+    );
     let after = capture(gui, startup.library, startup.view)?;
-    assert_eq!((before.width(), before.height()), (after.width(), after.height()));
-    let changed_pixels = before.pixels().chunks_exact(4).zip(after.pixels().chunks_exact(4))
-        .filter(|(a, b)| a[..3] != b[..3]).count();
+    assert_eq!(
+        (before.width(), before.height()),
+        (after.width(), after.height())
+    );
+    let changed_pixels = before
+        .pixels()
+        .chunks_exact(4)
+        .zip(after.pixels().chunks_exact(4))
+        .filter(|(a, b)| a[..3] != b[..3])
+        .count();
     assert!(changed_pixels > 0, "actual Library OS pixels must change");
     focus(gui, startup.main)?;
-    click(gui, startup.main, main_view_instance(), "project.save", (0.5, 0.5))?;
-    let saved = settle_until(gui, |_| fs::read(fixture.project.join("HEAD")).unwrap() != initial_head, 90).unwrap();
+    click(
+        gui,
+        startup.main,
+        main_view_instance(),
+        "project.save",
+        (0.5, 0.5),
+    )?;
+    let saved = settle_until(
+        gui,
+        |_| fs::read(fixture.project.join("HEAD")).unwrap() != initial_head,
+        90,
+    )
+    .unwrap();
     assert!(saved, "actual Save widget must publish HEAD");
     let revision = startup.revision + 1;
     assert_saved(&fixture.project, &job, revision, digest);
-    Ok(Completion { job, revision, changed_pixels })
+    Ok(Completion {
+        job,
+        revision,
+        changed_pixels,
+    })
 }
 
 #[test]
@@ -356,12 +457,12 @@ fn real_windows_local_library_widgets_commit_then_save_and_reopen() {
             startup_settle_ticks: 30,
             ..RealWindowOptions::default()
         },
-        move |driver| setup(driver, setup_fixture, setup_observation, tx),
+        move |driver| setup(driver, &setup_fixture, setup_observation, &tx),
         |gui, ids| {
             body_ran = true;
             let startup = rx.recv_timeout(Duration::from_secs(15)).unwrap();
             assert_eq!(ids, &[startup.main, startup.library]);
-            actual_flow(gui, startup, &observation, &fixture, &digest)
+            actual_flow(gui, &startup, &observation, &fixture, &digest)
         },
     );
     let completion = match result {
@@ -380,9 +481,26 @@ fn real_windows_local_library_widgets_commit_then_save_and_reopen() {
     let mut reopened = synvelis_app::SynvelisApp::new_with_local_bundle_imports(
         BackendReport::available("gpui", "fresh-real-local-import".to_owned()),
     );
-    reopened.project_open(fixture.project.to_str().unwrap()).unwrap();
-    assert_eq!(reopened.workspace().session().revision().0, completion.revision);
-    imported_project(reopened.workspace().session().project(), &completion.job, &digest);
-    assert_saved(&fixture.project, &completion.job, completion.revision, &digest);
-    eprintln!("ALIB_REAL_LOCAL_WINDOW PASS: actual Win32 input, product job and saved blob/fresh reopen, changed_pixels={}", completion.changed_pixels);
+    reopened
+        .project_open(fixture.project.to_str().unwrap())
+        .unwrap();
+    assert_eq!(
+        reopened.workspace().session().revision().0,
+        completion.revision
+    );
+    imported_project(
+        reopened.workspace().session().project(),
+        &completion.job,
+        &digest,
+    );
+    assert_saved(
+        &fixture.project,
+        &completion.job,
+        completion.revision,
+        &digest,
+    );
+    eprintln!(
+        "ALIB_REAL_LOCAL_WINDOW PASS: actual Win32 input, product job and saved blob/fresh reopen, changed_pixels={}",
+        completion.changed_pixels
+    );
 }

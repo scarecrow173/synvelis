@@ -1,4 +1,4 @@
-//! Shared actual LocalFolder and saved-Project oracle for widget tests.
+//! Shared actual `LocalFolder` and saved-Project oracle for widget tests.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -121,7 +121,12 @@ pub(crate) fn imported_project(project: &Project, job: &LibraryJobWire, digest: 
     assert_eq!(source.content_digest, asset.digest);
 }
 
-pub(crate) fn assert_saved(path: &Path, job: &LibraryJobWire, expected_revision: u64, digest: &str) {
+pub(crate) fn assert_saved(
+    path: &Path,
+    job: &LibraryJobWire,
+    expected_revision: u64,
+    digest: &str,
+) {
     let store = DirectoryBundleStore::open_existing(path).unwrap();
     let head = store.head().unwrap().unwrap();
     let snapshot: SnapshotEnvelope =
@@ -133,4 +138,3 @@ pub(crate) fn assert_saved(path: &Path, job: &LibraryJobWire, expected_revision:
         SELECTED
     );
 }
-
