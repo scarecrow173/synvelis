@@ -1,6 +1,7 @@
 //! Actual App native SMF original import / inspection / export.
 //! Synthetic descriptors and nonzero EOTs, no musical work or device use.
 use super::*;
+#[path = "smpte_backup/native_save_as.rs"]
 mod native_save_as;
 
 fn ok(rt: &mut UiRuntime, op: &str, params: Value) -> Value {

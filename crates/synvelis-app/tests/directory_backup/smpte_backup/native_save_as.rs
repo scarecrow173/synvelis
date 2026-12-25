@@ -118,17 +118,16 @@ fn save_as_native_smpte_copies_fixed_live_absolute_clip_and_only_explicit_adopti
     let stale_output = f.root.0.join("stale-owner.mid");
     // Old request must not inherit authority merely because all authored
     // asset and import IDs remain inside the new Project copy.
-    assert!(
-        call(
-            &mut f.rt,
-            "syn.project.export_smpte_original",
-            json!({
-                "path":stale_output,
-                "basis":old_basis,
-            })
-        )
-        .is_err()
-    );
+    let stale = call(
+        &mut f.rt,
+        "syn.project.export_smpte_original",
+        json!({
+            "path":stale_output,
+            "basis":old_basis,
+        }),
+    )
+    .unwrap_err();
+    assert_eq!(stale.details.unwrap()["smf_error"]["kind"], "project_basis");
     assert!(!stale_output.exists());
     assert_exported_original(&mut f.rt, &f.root.0, 0, &first, &first_bytes);
     assert_exported_original(&mut f.rt, &f.root.0, 1, &second, &second_bytes);
