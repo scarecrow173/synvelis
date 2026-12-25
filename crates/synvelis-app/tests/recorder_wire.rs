@@ -51,6 +51,8 @@ use synvelis_recording::{MockPcm, RecordingOp, SynvelisOp};
 
 #[path = "recorder_wire/grouped_comp_wire.rs"]
 mod grouped_comp_wire;
+#[path = "recorder_wire/finalized_backup.rs"]
+mod finalized_backup;
 #[path = "recorder_wire/ordinary_publication_wire.rs"]
 mod ordinary_publication_wire;
 #[path = "recorder_wire/reservation_retirement.rs"]
