@@ -1,4 +1,4 @@
-//! Actual same-clock input Device callbacks, StreamWriter, durable raw
+//! Actual same-clock input Device callbacks, `StreamWriter`, durable raw
 //! journal replay and explicit handle authorization. No Project placement.
 
 #[allow(dead_code)]
@@ -133,6 +133,29 @@ fn assert_receipt(
     assert_eq!(totals, role_counts);
 }
 
+fn assert_ordinary_commit_refusal(
+    project: &Project,
+    area: &StagingArea,
+    session: RecordingSessionId,
+) {
+    let mut controller =
+        ProjectController::new((*project).clone(), Box::new(CounterIdGenerator::new(300)));
+    assert!(
+        build_payload(project, area, session, &mut || 0)
+            .unwrap_err()
+            .to_string()
+            .contains("punch handles")
+    );
+    assert!(
+        prepare_manifest(&mut controller, area)
+            .unwrap_err()
+            .to_string()
+            .contains("punch handles")
+    );
+    assert_eq!(controller.live(), project);
+    assert!(!synvelis_recording::commit_manifest_path(area).exists());
+}
+
 #[test]
 fn actual_handle_device_writer_durable_roles_and_legacy_commit_refusal() {
     let root = common::tmp_dir("explicit-handle-device");
@@ -215,22 +238,7 @@ fn actual_handle_device_writer_durable_roles_and_legacy_commit_refusal() {
     }
     let reopened = StagingArea::open(&root, cfg.session_id).unwrap();
     assert_eq!(inspect_punch_capture(&reopened).unwrap(), receipts);
-    let mut controller =
-        ProjectController::new(project.clone(), Box::new(CounterIdGenerator::new(300)));
-    assert!(
-        build_payload(&project, &area, cfg.session_id, &mut || 0)
-            .unwrap_err()
-            .to_string()
-            .contains("punch handles")
-    );
-    assert!(
-        prepare_manifest(&mut controller, &area)
-            .unwrap_err()
-            .to_string()
-            .contains("punch handles")
-    );
-    assert_eq!(controller.live(), &project);
-    assert!(!synvelis_recording::commit_manifest_path(&area).exists());
+    assert_ordinary_commit_refusal(&project, &area, cfg.session_id);
     for device in [&a, &b] {
         device.stream(0).lock().unwrap().deliver(100);
     }
