@@ -5,6 +5,8 @@
 //! No physical port/permission/candidate is a persisted Project value.
 
 mod app;
+#[cfg(test)]
+mod playback;
 pub(crate) use app::ControllerInputApp;
 pub use app::{
     ControllerAppError, ControllerLearnApplied, ControllerLearnChoice, ControllerLearnProgress,

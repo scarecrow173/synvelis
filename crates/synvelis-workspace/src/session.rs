@@ -270,6 +270,28 @@ impl ProjectSession {
     /// for the `Off`-mode base apply.
     pub fn control_gesture_end(&mut self, target: ParameterTargetId) -> Result<GestureEnd, Error> {
         let end = self.control_with(|c, p| c.gesture_end(p, target))?;
+        self.commit_gesture_end(target, end)
+    }
+
+    /// Releases an exact external controller gesture through the same
+    /// project commit bridge as a UI gesture. No final point is invented.
+    ///
+    /// # Errors
+    /// Retired owner, failed recording write or failed project base edit.
+    pub fn control_controller_gesture_end(
+        &mut self,
+        lease: &crate::control::ControllerGestureLease,
+    ) -> Result<GestureEnd, crate::control::ControllerGestureError> {
+        let end = self.control_with(|c, p| c.end_owned_controller_gesture(p, lease))?;
+        self.commit_gesture_end(lease.target(), end)
+            .map_err(Into::into)
+    }
+
+    fn commit_gesture_end(
+        &mut self,
+        target: ParameterTargetId,
+        end: GestureEnd,
+    ) -> Result<GestureEnd, Error> {
         if let GestureEnd::BaseEdit { value } = end {
             let rev = self.revision();
             self.apply(ProjectOp::SetParameterBase { target, value }, rev)?;
