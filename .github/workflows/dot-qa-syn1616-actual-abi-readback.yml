@@ -1,0 +1,112 @@
+name: dot-qa-syn1616-actual-abi-readback
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened]
+permissions:
+  contents: read
+jobs:
+  actual-abi-readback:
+    if: github.event.pull_request.head.ref == 'dot-qa/syn1616-actual-abi-readback' && github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        fixture: [normal, reporting]
+    env:
+      MISE_ENV: ci
+      CARGO_INCREMENTAL: "0"
+      CARGO_BUILD_JOBS: "2"
+      CARGO_NET_GIT_FETCH_WITH_CLI: "true"
+      GIT_LFS_SKIP_SMUDGE: "1"
+      GIT_TERMINAL_PROMPT: "0"
+      SYN1616_REPORT_FIXTURE: ${{ matrix.fixture == 'reporting' && '1' || '0' }}
+    steps:
+      - name: Checkout exact QA candidate
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify product ancestry and QA-only paths
+        env:
+          QA_HEAD: ${{ github.event.pull_request.head.sha }}
+          PRODUCT: 3b71ba0cefa75ce2ff2e986c5e17e4b7f7c4eddc
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$QA_HEAD"
+          git merge-base --is-ancestor "$PRODUCT" HEAD
+          git diff --name-only "$PRODUCT" HEAD | sort > "$RUNNER_TEMP/actual-qa-paths"
+          printf '%s\n' .github/workflows/dot-qa-syn1616-actual-abi-readback.yml crates/synvelis-app/tests/pc_c4_l1_real_abi_binding.rs crates/synvelis-app/tests/pc_c4_l1_real_abi_binding/verified_readback_qa.rs tools/qa/syn1616-reporting-fixture.py | sort > "$RUNNER_TEMP/expected-qa-paths"
+          diff -u "$RUNNER_TEMP/expected-qa-paths" "$RUNNER_TEMP/actual-qa-paths"
+      - name: Set up locked CI tools
+        uses: scarecrow173/actions/actions/setup-ci-toolchain@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          tools: rust sccache git-lfs node cargo-nextest
+          cache_save: "false"
+          mise_version: '2026.12.13'
+      - name: Verify pinned Ruviform dependency
+        uses: scarecrow173/actions/actions/ruviform-dep-access@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          verify_lockfile: 'true'
+      - name: Read-only compiler cache
+        if: vars.CI_SCCACHE_DISABLE != '1'
+        uses: scarecrow173/actions/actions/compiler-cache@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          mode: read-only
+          namespace: synvelis-v1-${{ runner.os }}
+      - name: Set up selected Linux build prerequisites
+        uses: scarecrow173/actions/actions/setup-gpui-linux-deps@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          profile: build
+      - name: Install ALSA development dependency
+        run: sudo apt-get -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- install --yes --no-install-recommends libasound2-dev
+      - name: Build reporting-only ABI artifacts from disposable locked fixture sources
+        if: matrix.fixture == 'reporting'
+        shell: bash
+        run: |
+          set -euo pipefail
+          RF_SHA=aafd83e6e52ae2ee0fe872c627e481c63e95471a
+          grep -F "#$RF_SHA" Cargo.lock >/dev/null
+          RF_TMP="$RUNNER_TEMP/syn1616-rf-fixture"
+          git init -q "$RF_TMP"
+          git -C "$RF_TMP" remote add origin https://github.com/scarecrow173/ruviform.git
+          git -C "$RF_TMP" fetch --depth=1 origin "$RF_SHA"
+          git -C "$RF_TMP" checkout --detach FETCH_HEAD
+          test "$(git -C "$RF_TMP" rev-parse HEAD)" = "$RF_SHA"
+          printf 'Disposable RF fixture exact base %s\n' "$RF_SHA"
+          sha256sum tools/qa/syn1616-reporting-fixture.py
+          python3 tools/qa/syn1616-reporting-fixture.py "$RF_TMP"
+          git -C "$RF_TMP" diff
+          CARGO_TARGET_DIR="$RUNNER_TEMP/syn1616-rf-target" cargo build --locked --manifest-path "$RF_TMP/Cargo.toml" --profile ci --lib -p ruviform-plugin-test-vst3 -p ruviform-plugin-test-clap --message-format=json-render-diagnostics > "$RUNNER_TEMP/syn1616-artifacts.jsonl"
+          python3 - "$RUNNER_TEMP/syn1616-artifacts.jsonl" <<'PY'
+          import hashlib, json, os, pathlib, sys
+          records = [json.loads(line) for line in pathlib.Path(sys.argv[1]).read_text().splitlines() if line.strip()]
+          for mode in ("vst3", "clap"):
+              name = "ruviform_plugin_test_" + mode
+              files = {pathlib.Path(p).resolve() for event in records if event.get("reason")=="compiler-artifact" and event["target"]["name"].replace("-", "_")==name and "cdylib" in event["target"]["kind"] for p in event["filenames"] if p.endswith(".so")}
+              assert len(files)==1,(mode,files)
+              artifact = files.pop()
+              sha = hashlib.sha256(artifact.read_bytes()).hexdigest()
+              print(f"reporting ABI fixture {mode}: {artifact} sha256={sha}")
+              with open(os.environ["GITHUB_ENV"], "a") as env:
+                  for prefix in ("RUVIFORM_PLUGIN_DOCK_TEST_", "SYNVELIS_TIM03_REAL_ABI_", "SYNVELIS_PLUGIN_REGISTRY_"):
+                      env.write(f"{prefix}{mode.upper()}={artifact}\n")
+          PY
+      - name: Actual locked L1 runner with selected real ABI fixture and current readback
+        shell: bash
+        run: |
+          set -euo pipefail
+          node tools/run-l1-fixture-test.mjs -p synvelis-app --test pc_c4_l1_real_abi_binding -- --ignored --test-threads=1 --nocapture plugin_readback_real_abi | tee "$RUNNER_TEMP/readback-real-abi.log"
+          grep -F 'test result: ok. 2 passed; 0 failed' "$RUNNER_TEMP/readback-real-abi.log"
+          for mode in vst3 clap; do
+            if [ "$SYN1616_REPORT_FIXTURE" = 1 ]; then
+              for proof in positive no-report malformed refresh-refused; do
+                grep -Fx "1616-$proof-complete $mode" "$RUNNER_TEMP/readback-real-abi.log"
+              done
+            else
+              grep -Fx "1616-normal-no-report-complete $mode" "$RUNNER_TEMP/readback-real-abi.log"
+            fi
+          done

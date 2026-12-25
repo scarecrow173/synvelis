@@ -7,6 +7,9 @@
 //! normalized/plain PCM value oracle are in scope; the full automation,
 //! tempo/loop, GUI, fault, and RT/offline parity matrices are not.
 
+#[path = "pc_c4_l1_real_abi_binding/verified_readback_qa.rs"]
+mod verified_readback_qa;
+
 use std::cell::RefCell;
 use std::env;
 use std::ffi::OsString;
