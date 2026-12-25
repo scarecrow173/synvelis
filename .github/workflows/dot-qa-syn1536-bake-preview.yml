@@ -1,0 +1,55 @@
+name: dot-qa-syn1536-bake-preview
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened]
+permissions:
+  contents: read
+jobs:
+  exact-bake-domain:
+    if: github.event.pull_request.head.ref == 'dot-qa/syn1536-bake-v29-preview' && github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      MISE_ENV: ci
+      CARGO_INCREMENTAL: "0"
+      CARGO_BUILD_JOBS: "2"
+      CARGO_NET_GIT_FETCH_WITH_CLI: "true"
+      GIT_LFS_SKIP_SMUDGE: "1"
+      GIT_TERMINAL_PROMPT: "0"
+    steps:
+      - name: Checkout exact stacked product candidate
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ceecd6a25d1987d565214534184420a03ee30758
+          persist-credentials: false
+      - name: Check exact revision
+        shell: bash
+        run: test "$(git rev-parse HEAD)" = 'ceecd6a25d1987d565214534184420a03ee30758'
+      - name: Set up locked CI tools
+        uses: scarecrow173/actions/actions/setup-ci-toolchain@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          tools: rust sccache git-lfs node cargo-nextest
+          cache_save: "false"
+          mise_version: '2026.12.13'
+      - name: Verify pinned Ruviform dependency
+        uses: scarecrow173/actions/actions/ruviform-dep-access@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          verify_lockfile: 'true'
+      - name: Read-only compiler cache
+        if: vars.CI_SCCACHE_DISABLE != '1'
+        uses: scarecrow173/actions/actions/compiler-cache@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          mode: read-only
+          namespace: synvelis-v1-${{ runner.os }}
+      - name: Install ALSA native build prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends pkg-config libasound2-dev
+      - name: Strict targeted lint
+        run: cargo clippy --locked -p synvelis-project -p synvelis-workspace -p synvelis-player -p synvelis-render -p synvelis-app -p synvelis-gateway --all-targets --features synvelis-app/native --profile ci -- -D warnings
+      - name: Execute nonempty domain, audio refusal and real bundle selections
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo nextest run --locked --no-tests=fail --cargo-profile ci -p synvelis-project -p synvelis-player -p synvelis-app --test aut_f05_bake_preview --test bake_audio_unavailable --test aut_f05_bake_save --features synvelis-app/native
