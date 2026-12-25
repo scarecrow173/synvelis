@@ -572,6 +572,14 @@ fn run_engine(
 /// Offline path: `export()` → `ClipRenderer`s → F32 WAV → reopen →
 /// `expect_pcm` captures the decoded planes the file actually holds.
 fn run_export(c: &ProjectController, media_root: &Path, dest: &Path, frames: u64) -> Vec<Vec<f32>> {
+    run_export_evidence(c, media_root, dest, frames).0
+}
+fn run_export_evidence(
+    c: &ProjectController,
+    media_root: &Path,
+    dest: &Path,
+    frames: u64,
+) -> (Vec<Vec<f32>>, synvelis_project::RoutingSourceMap) {
     let snapshot = RenderSnapshot::freeze(c, media_root);
     let req = ExportRequest {
         engine: engine(),
@@ -601,7 +609,8 @@ fn run_export(c: &ProjectController, media_root: &Path, dest: &Path, frames: u64
         panic!("export must complete: {outcome:?}");
     };
     assert!(receipt.verified.reopened, "independent reopen ran");
-    captured.lock().unwrap().clone().unwrap()
+    let planes = captured.lock().unwrap().clone().unwrap();
+    (planes, receipt.source_map.clone())
 }
 
 // ---------- plan-derived anchors (shared authority, not a renderer) ----------
@@ -918,3 +927,6 @@ fn rcd_04_rt_engine_unsupported_mapping_fails_closed() {
         "expected UnrenderableComp, got {error:?}"
     );
 }
+
+#[path = "rcd_04_rt_comp_pcm/solo_relay.rs"]
+mod solo_relay;

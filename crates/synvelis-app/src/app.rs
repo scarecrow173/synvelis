@@ -68,6 +68,7 @@ use crate::composition::{
     PluginStateCaptureComposition, PluginStateCoverageIssue, ProjectEngineStateRestoreReceipt,
     ProjectUndoRedoStateRestoreReceipt,
 };
+use crate::control_route::AppControlRoute;
 use crate::engine::{SessionRoutingControl, SessionRoutingEngine};
 use crate::error::AppError;
 use crate::host::ShellWindowHost;
@@ -540,6 +541,9 @@ pub struct SynvelisApp {
     /// `pub(crate)` so `ui_ops` can reach the probe bridge for the
     /// `syn.probe.*` ops and the `ui_pump` drain hook (SF-04 slice 4).
     pub(crate) routing_engine: Option<SessionRoutingEngine>,
+    // Shares the existing split session control half; does not own or
+    // operate the callback. Exactly one control route may be attached.
+    split_routing_control: Option<SessionRoutingControl>,
     /// Rebuildable production routing policy injected by the process
     /// boundary. `None` means the app was composed through a one-shot
     /// test/legacy path; project switches then expose no fabricated
@@ -775,6 +779,7 @@ impl SynvelisApp {
             attach_epochs: Rc::new(RefCell::new(AttachEpochAllocator::new())),
             bundle_path: None,
             routing_engine: None,
+            split_routing_control: None,
             product_routing_reattach_policy: None,
             live_midi_inputs: LiveMidiInputOwner::default(),
             controller_input: crate::controller_input::ControllerInputApp::default(),
@@ -1375,6 +1380,7 @@ impl SynvelisApp {
     pub fn attach_routing_engine(&mut self, engine: SessionRoutingEngine) {
         engine.bind_smpte_playback(self.smpte_playback_binding());
         self.routing_engine = Some(engine.clone());
+        self.split_routing_control = None;
         self.controller_input
             .attach_legacy(self.workspace.session_mut(), engine.clone());
         self.live_midi_inputs.clear();
@@ -1384,20 +1390,22 @@ impl SynvelisApp {
         self.clear_composition_plugin_editor_host();
         self.ui.last_control_drain = synvelis_player::ReportDrainReport::default();
         self.ui.last_control_notice_drain = None;
+        self.ui.last_control_tick = None;
+        self.ui.control_delivery_writes.clear();
         self.workspace.session_mut().set_engine(Box::new(engine));
     }
 
     /// Attaches the non-RT control half of a split routing adapter to
     /// the current session.
     ///
-    /// The legacy caller-driven engine handle is cleared: app conveniences
-    /// that still require it remain unavailable until the production
-    /// callback owner integration slice wires them to the split control
-    /// surface. Session revision notifications and the returned control
-    /// handle share the same state.
+    /// The legacy caller-driven engine handle is cleared. Non-RT control
+    /// cadence uses the attached control half; caller-driven callback
+    /// and probe conveniences remain separate. Session revision notifications
+    /// and the returned control handle share the same state.
     pub fn attach_split_routing_control(&mut self, control: SessionRoutingControl) {
         control.bind_smpte_playback(self.smpte_playback_binding());
         self.routing_engine = None;
+        self.split_routing_control = Some(control.clone());
         self.controller_input
             .attach_split(self.workspace.session_mut(), control.clone());
         self.live_midi_inputs.clear();
@@ -1407,7 +1415,19 @@ impl SynvelisApp {
         self.clear_composition_plugin_editor_host();
         self.ui.last_control_drain = synvelis_player::ReportDrainReport::default();
         self.ui.last_control_notice_drain = None;
+        self.ui.last_control_tick = None;
+        self.ui.control_delivery_writes.clear();
         self.workspace.session_mut().set_engine(Box::new(control));
+    }
+
+    /// Current mutually exclusive non-RT control route. Both variants
+    /// share the same control surface with the actual session engine.
+    pub(crate) fn control_route(&self) -> Option<AppControlRoute<'_>> {
+        match (&self.routing_engine, &self.split_routing_control) {
+            (Some(engine), None) => Some(AppControlRoute::Legacy(engine)),
+            (None, Some(control)) => Some(AppControlRoute::Split(control)),
+            _ => None,
+        }
     }
 
     /// engine/host compositionと対になった live-input ownerを install
@@ -1973,6 +1993,7 @@ impl SynvelisApp {
         self.bundle_path = Some(path.to_string());
         self.library_import = imports;
         self.routing_engine = None;
+        self.split_routing_control = None;
         self.controller_input.clear(self.workspace.session_mut());
         self.live_midi_inputs.clear();
         self.external_clock.clear();
@@ -2073,6 +2094,7 @@ impl SynvelisApp {
         self.bundle_path = Some(path.to_string());
         self.library_import = imports;
         self.routing_engine = None;
+        self.split_routing_control = None;
         self.controller_input.clear(self.workspace.session_mut());
         self.live_midi_inputs.clear();
         self.external_clock.clear();
