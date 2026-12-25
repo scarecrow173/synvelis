@@ -487,6 +487,204 @@ fn rcp_store_02_partial_write_and_cas_conflict_rejected() {
     assert_eq!(entries, want);
 }
 
+#[derive(Debug, PartialEq, Eq)]
+struct SealedCommitObservation {
+    case: &'static str,
+    integrity_rejected_and_stage_preserved: (bool, bool),
+    index_preserved_and_candidate_manifest_absent: (bool, bool),
+    candidate_blob_and_reference_absent: (bool, bool),
+    blob_count: usize,
+}
+
+struct SealedCommitFixture {
+    store: InMemoryArtifactStore,
+    key: RecipeKey,
+    old_id: RenderArtifactId,
+    old_digest: ContentDigest,
+    old_bytes: Vec<u8>,
+    old_blob: Vec<u8>,
+    old_refs: Vec<synvelis_render::artifact::store::ReferenceRecord>,
+    new_blob: Vec<u8>,
+    new_digest: ContentDigest,
+    artifact: RenderArtifactId,
+    manifest_bytes: Vec<u8>,
+    stage: synvelis_render::artifact::store::StagingId,
+    new_reference: ArtifactReference,
+}
+
+fn sealed_commit_fixture(case: &'static str) -> SealedCommitFixture {
+    let mut store = InMemoryArtifactStore::new();
+    let key = recipe_key(0xD2);
+    let old_blob = sine_blob();
+    let (old_id, old_manifest) = publish_ok(&mut store, key, &old_blob);
+    let old_bytes = store.read_manifest(&old_id).unwrap().unwrap();
+    let old_reference = ArtifactReference::PlaybackLease {
+        lease_id: "active-old-verified".to_owned(),
+    };
+    store.attach_reference(&old_id, old_reference).unwrap();
+    let old_refs = store.references(&old_id).unwrap();
+
+    // New PCM and its manifest are independently verified by the
+    // real publication+reader path in a separate store. The target
+    // store deliberately has no copy of the new PCM.
+    let new_blob = other_blob();
+    let (_, mut candidate) = publish_ok(&mut InMemoryArtifactStore::new(), key, &new_blob);
+    let measured_digest = ContentDigest::sha256(&new_blob);
+    assert_eq!(candidate.content_digest, measured_digest);
+    assert_ne!(measured_digest, old_manifest.content_digest);
+    match case {
+        "foreign-existing-blob" => candidate.content_digest = old_manifest.content_digest,
+        "absent-blob" => candidate.content_digest = ContentDigest::sha256(b"absent-CAS-blob"),
+        "short-length" => candidate.byte_len -= 1,
+        "long-length" => candidate.byte_len += 1,
+        "valid" => {}
+        _ => panic!("unknown case"),
+    }
+    // Keep the receipt internally consistent when the false length
+    // is declared. Only the independent sealed bytes contradict it.
+    candidate.verification.byte_len = candidate.byte_len;
+    let manifest_bytes = candidate.canonical_bytes().unwrap();
+    let artifact = RenderArtifactId::of_manifest_bytes(&manifest_bytes);
+    assert_eq!(
+        verify_manifest(&artifact, &manifest_bytes).unwrap(),
+        candidate
+    );
+    assert_ne!(artifact, old_id);
+
+    let stage = store.stage_begin().unwrap();
+    store.stage_write(&stage, &new_blob).unwrap();
+    store.stage_seal(&stage, new_blob.len() as u64).unwrap();
+    assert_eq!(store.stage_read(&stage).unwrap(), new_blob);
+    let new_reference = ArtifactReference::InFlightJob {
+        job_id: "new-verified-candidate".to_owned(),
+    };
+    SealedCommitFixture {
+        store,
+        key,
+        old_id,
+        old_digest: old_manifest.content_digest,
+        old_bytes,
+        old_blob,
+        old_refs,
+        new_blob,
+        new_digest: measured_digest,
+        artifact,
+        manifest_bytes,
+        stage,
+        new_reference,
+    }
+}
+
+fn sealed_commit_binding_case(case: &'static str) -> SealedCommitObservation {
+    let SealedCommitFixture {
+        mut store,
+        key,
+        old_id,
+        old_digest,
+        old_bytes,
+        old_blob,
+        old_refs,
+        new_blob,
+        new_digest,
+        artifact,
+        manifest_bytes,
+        stage,
+        new_reference,
+    } = sealed_commit_fixture(case);
+    let result = store.commit_publish(&PublishCommit {
+        staging: stage,
+        blob_digest: new_digest,
+        manifest_id: artifact,
+        manifest_bytes: manifest_bytes.clone(),
+        recipe_key: key,
+        expected_index: vec![old_id],
+        reference: Some(new_reference.clone()),
+    });
+    // Prior verified artifact bytes/lease must survive either path.
+    assert_eq!(store.read_manifest(&old_id).unwrap().unwrap(), old_bytes);
+    assert_eq!(store.read_blob(&old_digest).unwrap().unwrap(), old_blob);
+    assert_eq!(store.references(&old_id).unwrap(), old_refs);
+    assert_eq!(store.tombstone(&old_id), None);
+    assert_eq!(store.tombstone(&artifact), None);
+
+    let observed = SealedCommitObservation {
+        case,
+        integrity_rejected_and_stage_preserved: (
+            matches!(result, Err(StoreError::Integrity { .. })),
+            store.staging_count() == 1
+                && store
+                    .stage_read(&stage)
+                    .is_ok_and(|bytes| bytes == new_blob),
+        ),
+        index_preserved_and_candidate_manifest_absent: (
+            store.index_entries(&key).unwrap() == [old_id],
+            store.read_manifest(&artifact).unwrap().is_none(),
+        ),
+        candidate_blob_and_reference_absent: (
+            store.read_blob(&new_digest).unwrap().is_none(),
+            store.references(&artifact).unwrap().is_empty(),
+        ),
+        blob_count: store.blob_count(),
+    };
+
+    if case == "valid" {
+        assert!(result.is_ok());
+        assert_eq!(store.staging_count(), 0);
+        assert_eq!(
+            store.read_manifest(&artifact).unwrap().unwrap(),
+            manifest_bytes
+        );
+        assert_eq!(store.read_blob(&new_digest).unwrap().unwrap(), new_blob);
+        let ids = store.index_entries(&key).unwrap();
+        assert_eq!(ids.len(), 2);
+        assert!(ids.contains(&old_id) && ids.contains(&artifact));
+        let refs = store.references(&artifact).unwrap();
+        assert_eq!(refs.len(), 1);
+        assert_eq!(refs[0].reference, new_reference);
+        assert_eq!(refs[0].state, RefState::Active);
+        store.release_reference(&artifact, &new_reference).unwrap();
+        let collected = sweep(&mut store, &GcPolicy { grace_ticks: 0 }).unwrap();
+        assert_eq!(collected.collected, [artifact]);
+        assert_eq!(collected.blobs_freed, [new_digest]);
+        assert_eq!(collected.kept_reachable, [old_id]);
+        assert_eq!(store.read_blob(&old_digest).unwrap().unwrap(), old_blob);
+    } else if observed.integrity_rejected_and_stage_preserved.0 {
+        // The rejected stage belongs to the caller; cleanup works
+        // without adding any published or referenced content.
+        store.stage_abort(&stage);
+        assert_eq!(store.staging_count(), 0);
+    }
+    observed
+}
+
+#[test]
+fn rcp_store_02_atomic_commit_requires_manifest_to_identify_the_sealed_blob() {
+    // The explicit positive low-level commit also proves that stage
+    // consumption and last-root collection still function.
+    let _ = sealed_commit_binding_case("valid");
+    let mut observed = Vec::new();
+    let mut expected = Vec::new();
+    for case in [
+        "foreign-existing-blob",
+        "absent-blob",
+        "short-length",
+        "long-length",
+    ] {
+        observed.push(sealed_commit_binding_case(case));
+        expected.push(SealedCommitObservation {
+            case,
+            integrity_rejected_and_stage_preserved: (true, true),
+            index_preserved_and_candidate_manifest_absent: (true, true),
+            candidate_blob_and_reference_absent: (true, true),
+            blob_count: 1,
+        });
+    }
+    assert_eq!(
+        observed, expected,
+        "canonical manifest must identify the exact sealed CAS payload before mutation"
+    );
+}
+
 #[test]
 fn rcp_store_02_cancellation_at_stage_boundaries() {
     let cancel = CancellationToken::new();
