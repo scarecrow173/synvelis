@@ -318,7 +318,7 @@ fn advanced_master_mute_remains_authoritative_over_baked_dynamic_gain() {
 }
 
 #[test]
-fn nonzero_latency_strip_control_refuses_wav_publication_instead_of_wrong_coordinate() {
+fn real_processing_latency_on_master_insert_compensates_after_authored_fader() {
     let root = scratch("strip-bake-latency");
     let mut c = controller();
     let source = import_stereo(&mut c, &root, 512);
@@ -332,32 +332,76 @@ fn nonzero_latency_strip_control_refuses_wav_publication_instead_of_wrong_coordi
             value: 0.5,
         },
     );
-    assign_step(&mut c, fader, 0.25);
-    let path = root.join("uncertified.wav");
-    let mut req = export_request(path.clone(), 2);
-    // OnePole declares a real processing latency. Delay is an audible
-    // effect and intentionally declares zero PDC latency.
+    let assignment = assign_step(&mut c, fader, 0.25);
+    let snapshot = RenderSnapshot::freeze(&c, root.join("media"));
+    let mut req = export_request(root.join("pdc.wav"), 2);
+    req.range_start = 73;
+    req.range_end = 201;
+    req.preroll = 17;
+    req.max_block = 32;
+    // This is real applied/declared processing latency, not a Delay effect.
     req.inserts
         .push(synvelis_render::spec::Insert::OnePole { a: 0.0, latency: 8 });
-    let snapshot = RenderSnapshot::freeze(&c, root.join("media"));
-    let outcome = export(&snapshot, &req, OutputHooks::default(), &ExportJob::new());
-    assert!(
-        matches!(
-            &outcome,
-            ExportOutcome::Failed {
-                stage: ExportStage::Preflight,
-                error: synvelis_render::ExportError::Preflight(
-                    PreflightError::RoutingLowering {
-                        fault: RoutingFault::UnsupportedFormatOrTimeMap,
-                        detail,
-                    }
-                ),
-            } if detail.contains("compensated control coordinates")
-        ),
-        "{outcome:?}"
-    );
-    assert!(!path.exists());
+    let (receipt, before) = export_readback(&snapshot, &req, None);
+    assert_eq!(receipt.capability.total_latency, 8);
+    assert_eq!(receipt.render.frames_emitted, 128);
+    assert_single_fader_pcm(&before, 73, 128, 48_000);
+    bake(&mut c, fader, assignment);
+    req.destination = root.join("pdc-baked.wav");
+    req.max_block = 64;
+    let (receipt, after) =
+        export_readback(&RenderSnapshot::freeze(&c, root.join("media")), &req, None);
+    assert_eq!(receipt.capability.total_latency, 8);
+    assert_eq!(after, before);
     fs::remove_dir_all(root).unwrap();
+}
+
+fn export_readback(
+    snapshot: &RenderSnapshot,
+    req: &ExportRequest,
+    host: Option<&mut dyn synvelis_player::ProcessorHost>,
+) -> (synvelis_render::ExportReceipt, Vec<Vec<f32>>) {
+    let pcm = Arc::new(Mutex::new(None));
+    let capture = Arc::clone(&pcm);
+    let hooks = OutputHooks {
+        expect_pcm: Some(Box::new(move |planes: &[Vec<f32>]| {
+            *capture.lock().unwrap() = Some(planes.to_vec());
+            true
+        })),
+        ..OutputHooks::default()
+    };
+    let job = ExportJob::new();
+    let outcome = match host {
+        Some(host) => export_with_host(snapshot, req, hooks, &job, host),
+        None => export(snapshot, req, hooks, &job),
+    };
+    let receipt = completed(outcome);
+    assert!(receipt.verified.reopened);
+    let found = pcm.lock().unwrap().take().unwrap();
+    (receipt, found)
+}
+
+fn is_high(frame: usize, rate: u32) -> bool {
+    ((frame * 1024) / usize::try_from(rate).unwrap()) % 2 == 1
+}
+
+fn assert_single_fader_pcm(pcm: &[Vec<f32>], start: usize, len: usize, rate: u32) {
+    assert_eq!(pcm.len(), 2);
+    for (channel, plane) in pcm.iter().enumerate() {
+        assert_eq!(plane.len(), len);
+        for (i, sample) in plane.iter().enumerate() {
+            let frame = start + i;
+            let gain = if is_high(frame, rate) {
+                0.75_f32
+            } else {
+                0.5_f32
+            };
+            assert_eq!(
+                sample.to_bits(),
+                (fixture_sample_f32(channel, frame) * gain).to_bits()
+            );
+        }
+    }
 }
 
 #[test]
@@ -416,96 +460,5 @@ fn authored_delay_effect_is_not_mistaken_for_pdc_and_keeps_its_audible_tail() {
     fs::remove_dir_all(root).unwrap();
 }
 
-struct NonzeroLatencyProbe;
-
-impl GraphProcessor for NonzeroLatencyProbe {
-    fn latency(&self) -> u32 {
-        8
-    }
-
-    fn process(&mut self, _io: &mut NodeIo<'_>, _ctx: &RtContext) {
-        panic!("a graph requiring unknown compensated control time must not run");
-    }
-
-    fn offline_support(&self) -> OfflineRenderSupport {
-        OfflineRenderSupport::Verified
-    }
-}
-
-#[test]
-fn hosted_nonzero_latency_refuses_both_ordinary_product_modes_before_processing() {
-    let root = scratch("strip-host-latency");
-    let mut c = controller();
-    let source = import_stereo(&mut c, &root, 512);
-    let lane = lane(&mut c);
-    add_clip(&mut c, lane, source, 0, 512);
-    let track = c.live().lanes[&lane].track_id;
-    let strip = c.live().routing.strip_of_track(track).unwrap().id;
-    apply(
-        &mut c,
-        ProjectOp::InsertProcessor {
-            strip_id: strip,
-            index: 0,
-            name: "nonzero latency probe".into(),
-            binding: synvelis_project::ProcessorBinding::Unresolved {
-                descriptor: "test.latency".into(),
-            },
-            sidechain_input: false,
-        },
-    );
-    let processor = *c.live().routing.processors.keys().next().unwrap();
-    let fader = ParameterTargetId::new(MASTER_FADER_RAW);
-    apply(
-        &mut c,
-        ProjectOp::SetParameterBase {
-            target: fader,
-            value: 0.5,
-        },
-    );
-    assign_step(&mut c, fader, 0.25);
-    let mut engine = RoutingEngine::new(
-        engine_config(2),
-        RuntimeInstanceId(1),
-        RuntimeClockEpochRef(1),
-    );
-    let mut host = synvelis_player::StaticProcessorHost::new();
-    host.insert(processor, Box::new(NonzeroLatencyProbe));
-    engine.set_processor_host(Box::new(host));
-    let revision = c.live_revision();
-    let deps = routing_deps(c.live(), &root.join("media"), &|_| Some(canonical_format()));
-    assert_eq!(
-        engine
-            .prepare(&realtime_request(revision), c.live(), revision, deps)
-            .err()
-            .unwrap(),
-        RoutingFault::UnsupportedFormatOrTimeMap,
-    );
-    assert_eq!(engine.rt_status().active_generation, 0);
-    let mut host = synvelis_player::StaticProcessorHost::new();
-    host.insert(processor, Box::new(NonzeroLatencyProbe));
-    let path = root.join("host-latency.wav");
-    let result = export_with_host(
-        &RenderSnapshot::freeze(&c, root.join("media")),
-        &export_request(path.clone(), 2),
-        OutputHooks::default(),
-        &ExportJob::new(),
-        &mut host,
-    );
-    assert!(
-        matches!(
-            &result,
-            ExportOutcome::Failed {
-                stage: ExportStage::Preflight,
-                error: synvelis_render::ExportError::Preflight(
-                    PreflightError::RoutingLowering {
-                        fault: RoutingFault::UnsupportedFormatOrTimeMap,
-                        detail,
-                    }
-                ),
-            } if detail.contains("compensated control coordinates")
-        ),
-        "{result:?}"
-    );
-    assert!(!path.exists());
-    fs::remove_dir_all(root).unwrap();
-}
+#[path = "strip_bake/pdc.rs"]
+mod pdc;

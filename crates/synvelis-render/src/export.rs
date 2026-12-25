@@ -1103,12 +1103,6 @@ fn dispatch(
         ..CompilerConfig::default()
     };
     let budget_latency = decode_latency(validated, &pending, config.max_delay_frames)?;
-    if strip_controls.is_some() && budget_latency != 0 {
-        return Err(failed(ExportStage::Preflight, PreflightError::RoutingLowering {
-            fault: RoutingFault::UnsupportedFormatOrTimeMap,
-            detail: "time-varying strips with nonzero graph latency need compensated control coordinates".into(),
-        }));
-    }
     let invalid_geometry = || {
         failed(
             ExportStage::Preflight,
@@ -1195,6 +1189,19 @@ fn dispatch(
         return Err(graph_failure(format!(
             "compiled graph latency {total_latency} differs from decode budget latency {budget_latency}"
         )));
+    }
+    if let Some(controls) = strip_controls {
+        controls
+            .bind_compiled_time(&lowered, prepared.plan())
+            .map_err(|error| {
+                failed(
+                    ExportStage::Preflight,
+                    PreflightError::RoutingLowering {
+                        fault: RoutingFault::UnsupportedFormatOrTimeMap,
+                        detail: format!("strip control timing: {error}"),
+                    },
+                )
+            })?;
     }
 
     // Bind authored controls only to connected offline runtime nodes. Retain
