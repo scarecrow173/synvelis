@@ -521,12 +521,10 @@ fn split_nonzero_pdc_callback_is_allocation_free_and_sample_exact() {
     fs::remove_dir_all(root).unwrap();
 }
 
-#[test]
-fn baked_generic_depth_only_split_callback_is_allocation_free_and_sample_exact() {
+fn install_baked_depth_for_loop(c: &mut ProjectController) {
     use synvelis_project::{AutomationTimeScope, ParamMapping, ValueKind};
-    let (root, mut c, _) = loop_fixture("baked-depth-rt");
     apply(
-        &mut c,
+        c,
         ProjectOp::AddParameterTarget {
             name: "internal depth".into(),
             owner: ControlOwner::Project,
@@ -546,17 +544,17 @@ fn baked_generic_depth_only_split_callback_is_allocation_free_and_sample_exact()
         .find(|target| target.name == "internal depth")
         .unwrap()
         .id;
-    let assignment = add_step(&mut c, driver);
+    let assignment = add_step(c, driver);
     let fader = ParameterTargetId::new(MASTER_FADER_RAW);
     apply(
-        &mut c,
+        c,
         ProjectOp::SetParameterBase {
             target: fader,
             value: 0.5,
         },
     );
     apply(
-        &mut c,
+        c,
         ProjectOp::AddModulationSource {
             owner: ControlOwner::Project,
             kind: SourceKind::Macro { value: 1.0 },
@@ -564,7 +562,7 @@ fn baked_generic_depth_only_split_callback_is_allocation_free_and_sample_exact()
     );
     let source = *c.live().control.sources.keys().next_back().unwrap();
     apply(
-        &mut c,
+        c,
         ProjectOp::AddModulationAssignment {
             source,
             target: fader,
@@ -588,11 +586,17 @@ fn baked_generic_depth_only_split_callback_is_allocation_free_and_sample_exact()
         sample_rate: 48_000,
         max_points: 75,
     };
-    let command = prepare_bake(intent, &c, || false)
+    let command = prepare_bake(intent, c, || false)
         .unwrap()
-        .into_command(&c)
+        .into_command(c)
         .unwrap();
     c.apply(command).unwrap();
+}
+
+#[test]
+fn baked_generic_depth_only_split_callback_is_allocation_free_and_sample_exact() {
+    let (root, mut c, _) = loop_fixture("baked-depth-rt");
+    install_baked_depth_for_loop(&mut c);
 
     let (mut control, mut runtime) = loop_engine().split_rt_ownership();
     let revision = c.live_revision();
