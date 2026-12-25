@@ -68,6 +68,29 @@ fn window_spec(title: &str) -> WindowSpec {
 
 type RealHandler = Box<dyn FnMut(DriverEvent, &mut dyn WindowDriver)>;
 
+fn observe_applied(mounts: &[PendingMount], shell: &NativeShell, applied: &Mutex<Applied>) {
+    let mut observation = applied.lock().unwrap();
+    observation.ready = mounts.iter().all(|mount| mount.attached);
+    observation.libraries = mounts
+        .iter()
+        .filter_map(|mount| {
+            let MountSpec::Library(view, spec) = &mount.spec_kind else {
+                return None;
+            };
+            if !mount.attached || shell.view_window(&mount.view_id) != Some(mount.window) {
+                return None;
+            }
+            Some((
+                mount.window,
+                LibraryApplied {
+                    view: *view,
+                    spec: (**spec).clone(),
+                },
+            ))
+        })
+        .collect();
+}
+
 fn setup(
     driver: &mut GpuiDriver,
     fixture: &Fixture,
@@ -156,26 +179,7 @@ fn setup(
             shell.refresh_library_mounts(&mut mounts, &newly, driver, |_, _| {
                 panic!("Local Library must use acknowledged GPUI delivery")
             });
-            let mut observation = applied.lock().unwrap();
-            observation.ready = mounts.iter().all(|mount| mount.attached);
-            observation.libraries = mounts
-                .iter()
-                .filter_map(|mount| {
-                    let MountSpec::Library(view, spec) = &mount.spec_kind else {
-                        return None;
-                    };
-                    if !mount.attached || shell.view_window(&mount.view_id) != Some(mount.window) {
-                        return None;
-                    }
-                    Some((
-                        mount.window,
-                        LibraryApplied {
-                            view: *view,
-                            spec: (**spec).clone(),
-                        },
-                    ))
-                })
-                .collect();
+            observe_applied(&mounts, &shell, &applied);
         },
     ))
 }
@@ -451,9 +455,18 @@ fn save_actual(
     job: &LibraryJobWire,
     digest: &str,
 ) -> Result<(), String> {
-    assert_eq!(fs::read(fixture.project.join("HEAD")).unwrap(), initial_head);
+    assert_eq!(
+        fs::read(fixture.project.join("HEAD")).unwrap(),
+        initial_head
+    );
     focus(gui, startup.main)?;
-    click(gui, startup.main, main_view_instance(), "project.save", (0.5, 0.5))?;
+    click(
+        gui,
+        startup.main,
+        main_view_instance(),
+        "project.save",
+        (0.5, 0.5),
+    )?;
     let saved = settle_until(
         gui,
         |_| fs::read(fixture.project.join("HEAD")).unwrap() != initial_head,
@@ -582,6 +595,9 @@ fn run_case(fixture: Fixture, case: LocalCase, marker: &str) {
         &digest,
     );
     if let Some(detail) = completion.visual_detail {
+        eprintln!(
+            "{marker} CORE_PASS: actual Win32 input, product job and saved blob/fresh reopen"
+        );
         eprintln!("{marker} NotRun: actual saved receipt and fresh reopen verified; {detail}");
     } else {
         eprintln!(
