@@ -1,14 +1,18 @@
 //! Non-RT ownership and timestamp qualification for an explicitly
 //! selected MIDI controller input. This module owns physical reads only;
 //! the App binds the opaque grant to a logical Project slot, confirms an
-//! authored mapping by CAS, and later routes authorized samples.
+//! authored mapping by CAS, and routes qualified stopped domain input.
 //! No physical port/permission/candidate is a persisted Project value.
 
 mod app;
+mod playback;
 pub(crate) use app::ControllerInputApp;
 pub use app::{
     ControllerAppError, ControllerLearnApplied, ControllerLearnChoice, ControllerLearnProgress,
     ControllerLearnReview, ControllerReadObservation, ControllerSlotStatus,
+};
+pub use playback::{
+    PlaybackBlock as ControllerDomainBlock, SampleOutcome as ControllerDomainStatus,
 };
 
 use std::collections::BTreeMap;

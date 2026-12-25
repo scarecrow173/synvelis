@@ -683,3 +683,6 @@ fn bounce_copy_refuses_a_midi_destination_without_guessing_an_audio_lane() {
     assert_eq!(c.live_revision(), request.revision);
     fs::remove_dir_all(root).unwrap();
 }
+
+#[path = "stem_delivery/baked_recipe.rs"]
+mod baked_recipe;

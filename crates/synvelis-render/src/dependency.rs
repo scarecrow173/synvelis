@@ -36,15 +36,17 @@ use synvelis_project::render_input::canonical_entity_digest;
 use synvelis_project::routing::{ConnectionKind, PluginRef, ProcessorBinding, StripOwner};
 use synvelis_project::snapshot::ContentDigest;
 use synvelis_project::{
-    AutomationTimeScope, CompCandidateRef, ControlOwner, PortBinding, PortDirection, PortOwner,
-    Project, SemanticPort, SourceState,
+    AutomationTimeScope, BusKind, CompCandidateRef, ControlOwner, LfoShape, ParameterRole,
+    PortBinding, PortDirection, PortOwner, PortRole, Project, SemanticPort, SourceKind,
+    SourceState, control::has_authored_time_control,
 };
 
 use crate::recipe::{
-    AUDIO_SEMANTICS_VERSION, CANONICALIZATION_VERSION, ClockDependency, OutputContract,
-    RECIPE_DOMAIN_TAG, RECIPE_HASH_ALGORITHM, RECIPE_SCHEMA_VERSION, RecipeBranchPin,
-    RecipeResolution, RecipeTarget, RenderBoundary, RenderRecipeV1, RendererProfile,
-    ResolutionProvenance, TemporalDomain, UnknownCause, UnknownDependency, UnsupportedReason,
+    AUDIO_SEMANTICS_VERSION, CANONICALIZATION_VERSION, ClockDependency, DenormalMode,
+    OutputContract, PcmFormat, RECIPE_DOMAIN_TAG, RECIPE_HASH_ALGORITHM, RECIPE_SCHEMA_VERSION,
+    RecipeBranchPin, RecipeResolution, RecipeTarget, RenderBoundary, RenderPrecision,
+    RenderRecipeV1, RendererProfile, ResolutionProvenance, TemporalDomain, UnknownCause,
+    UnknownDependency, UnsupportedReason,
 };
 
 // ---------------------------------------------------------------------------
@@ -286,6 +288,130 @@ pub struct RecipeRequest<'a> {
     pub project_schema_version: u32,
     /// Render-input adapter schema version.
     pub render_input_schema_version: u32,
+}
+
+pub(crate) const NAMED_BOUNCE_RENDERER: &str = "synvelis-offline-post-fader-bounce";
+pub(crate) const NAMED_BOUNCE_BACKEND: &str = "ruviform-render-taps-sequential";
+const STRIP_MUSICAL_CONTROL_SEMANTICS: &str = "strip-musical-control-v1";
+
+// Share the same qualification in the actual named bounce and the recipe
+// resolver. Existing static/hosted bounce admission is not changed.
+pub(crate) fn has_authored_bounce_controls(project: &Project) -> bool {
+    !project.control.lanes.is_empty()
+        || !project.control.assignments.is_empty()
+        || !project.baked_automation.is_empty()
+}
+
+fn internal_musical_strip_target(target: &synvelis_project::ParameterTarget) -> bool {
+    matches!(target.owner, ControlOwner::Strip(_))
+        && target.time_scope == AutomationTimeScope::ProjectMusical
+        && matches!(target.role, ParameterRole::Fader | ParameterRole::Pan)
+        && target.capability.is_none()
+}
+
+pub(crate) fn certified_named_bus_musical_controls(project: &Project, strip: StripId) -> bool {
+    let target_ok = |id: ParameterTargetId| {
+        project.control.targets.get(&id).is_some_and(|target| {
+            target.owner == ControlOwner::Strip(strip) && internal_musical_strip_target(target)
+        })
+    };
+    project.routing.processors.is_empty()
+        && project.comp.take_groups.is_empty()
+        && project.monitoring.tracks.is_empty()
+        && project.control.lanes.is_empty()
+        && project
+            .routing
+            .buses
+            .values()
+            .any(|bus| bus.strip == strip && bus.kind != BusKind::Master)
+        && project.baked_automation.keys().copied().all(&target_ok)
+        && project.control.assignments.values().all(|assignment| {
+            target_ok(assignment.target)
+                && assignment.depth_source.is_none()
+                && project
+                    .control
+                    .sources
+                    .get(&assignment.source)
+                    .is_some_and(|source| {
+                        source.owner == ControlOwner::Project
+                            && matches!(
+                                source.kind,
+                                SourceKind::Macro { .. }
+                                    | SourceKind::StepSeq { .. }
+                                    | SourceKind::Lfo {
+                                        shape: LfoShape::Square,
+                                        ..
+                                    }
+                            )
+                    })
+        })
+}
+
+fn certified_named_bounce_request(request: &RecipeRequest<'_>) -> bool {
+    let [port_id] = request.boundary.ports.as_slice() else {
+        return false;
+    };
+    let Some(port) = request.project.routing.ports.get(port_id) else {
+        return false;
+    };
+    let PortOwner::Strip(strip) = port.owner else {
+        return false;
+    };
+    let Some(bus_strip) = request.project.routing.strips.get(&strip) else {
+        return false;
+    };
+    let [out] = request.output.ports.as_slice() else {
+        return false;
+    };
+    let time = &request.temporal;
+    let renderer = &request.renderer;
+    request.branch.is_none()
+        && renderer.renderer_id == NAMED_BOUNCE_RENDERER
+        && renderer.renderer_version == env!("CARGO_PKG_VERSION")
+        && renderer.backend == NAMED_BOUNCE_BACKEND
+        && renderer.precision == RenderPrecision::F32
+        && renderer.denormal_mode == DenormalMode::Preserve
+        && renderer.seed == 0
+        && port.id == *port_id
+        && bus_strip.port_ids.contains(port_id)
+        && bus_strip
+            .port_ids
+            .iter()
+            .filter(|id| {
+                request
+                    .project
+                    .routing
+                    .ports
+                    .get(id)
+                    .is_some_and(|candidate| {
+                        candidate.owner == PortOwner::Strip(strip)
+                            && candidate.direction == PortDirection::Output
+                            && candidate.role == PortRole::Main
+                            && candidate.binding == PortBinding::Internal
+                    })
+            })
+            .count()
+            == 1
+        && port.direction == PortDirection::Output
+        && port.role == PortRole::Main
+        && port.binding == PortBinding::Internal
+        && request.project.routing.port_channel_count() == Some(port.channels)
+        && time.sample_rate_hz > 0
+        && time.channels == port.channels
+        && time.format == PcmFormat::F32
+        && out.port == *port_id
+        && out.channels == port.channels
+        && out.format == PcmFormat::F32
+        && time.interval.start < time.interval.end
+        && time.preroll_frames == time.interval.start
+        && time.warmup_frames == 0
+        && time.tail_frames == 0
+        && time.lookahead_frames == 0
+        && time.pdc_frames == 0
+        && time.clock == ClockDependency::None
+        && time.loop_region.is_none()
+        && time.seek_boundaries.is_empty()
+        && certified_named_bus_musical_controls(request.project, strip)
 }
 
 struct Resolver<'a> {
@@ -1095,6 +1221,11 @@ impl<'a> Resolver<'a> {
         if let Some(owner_ref) = self.control_owner_ref(target.owner) {
             self.edge(&owner_ref, &tref, DependencyEdgeKind::Parameter, json!({}));
         }
+        if internal_musical_strip_target(target)
+            && has_authored_time_control(self.project, target_id)
+        {
+            self.note_strip_musical_semantics(target_id, &tref);
+        }
         for lane in self
             .project
             .control
@@ -1127,6 +1258,43 @@ impl<'a> Resolver<'a> {
                 );
                 self.visit_parameter_target(depth);
             }
+        }
+    }
+
+    fn note_strip_musical_semantics(
+        &mut self,
+        target_id: ParameterTargetId,
+        tref: &SemanticObjectRef,
+    ) {
+        // The node still carries the ordinary canonical target digest.
+        // This explicit edge distinguishes rendered musical evaluation
+        // from the historical static gain and includes any captured grid
+        // without changing the meaning of a Project/VCS entity digest.
+        let baked = self
+            .project
+            .baked_automation
+            .get(&target_id)
+            .map(|region| serde_json::to_vec(region).map(|bytes| ContentDigest::sha256(&bytes)))
+            .transpose();
+        match baked {
+            Ok(digest) => {
+                let pref = self.node(ObjectKind::Project, self.project.project_id.to_tagged());
+                self.edge(
+                    &pref,
+                    tref,
+                    DependencyEdgeKind::Control,
+                    json!({
+                        "strip_musical_semantics": STRIP_MUSICAL_CONTROL_SEMANTICS,
+                        "baked_region_digest": digest,
+                    }),
+                );
+            }
+            Err(error) => self.unknown(
+                UnknownCause::InvalidValue {
+                    locator: target_id.to_tagged(),
+                },
+                format!("baked control {target_id}: {error}"),
+            ),
         }
     }
 
@@ -1235,11 +1403,22 @@ fn digest_processor_closure(
         .iter()
         .filter(|n| KINDS.contains(&n.object.kind))
         .collect();
-    let payload = json!({
+    let qualifiers: Vec<_> = closure
+        .edges
+        .iter()
+        .filter(|edge| {
+            edge.kind == DependencyEdgeKind::Control
+                && edge.detail.get("strip_musical_semantics").is_some()
+        })
+        .collect();
+    let mut payload = json!({
         "nodes": nodes,
         "plugin_states": closure.plugin_states,
         "external_pins": closure.external_pins,
     });
+    if !qualifiers.is_empty() {
+        payload["strip_musical_control_qualifiers"] = json!(qualifiers);
+    }
     Ok(ContentDigest::sha256(&serde_json::to_vec(&payload)?))
 }
 
@@ -1293,6 +1472,54 @@ fn schema_gates(request: &RecipeRequest<'_>) -> Option<RecipeResolution> {
     }
 }
 
+fn named_bounce_control_gate(request: &RecipeRequest<'_>) -> Option<RecipeResolution> {
+    // Baked controls remain unknown except the exact, currently implemented
+    // zero-delay named bus bounce. Do not let its recipe claim more than
+    // the actual bounce preflight (even for an unbaked assignment).
+    let requires_qualification = !request.project.baked_automation.is_empty()
+        || (request.renderer.renderer_id == NAMED_BOUNCE_RENDERER
+            && has_authored_bounce_controls(request.project));
+    if requires_qualification && !certified_named_bounce_request(request) {
+        let locator = request
+            .project
+            .baked_automation
+            .keys()
+            .next()
+            .copied()
+            .or_else(|| {
+                request
+                    .project
+                    .control
+                    .assignments
+                    .values()
+                    .next()
+                    .map(|a| a.target)
+            })
+            .or_else(|| {
+                request
+                    .project
+                    .control
+                    .lanes
+                    .values()
+                    .next()
+                    .map(|lane| lane.target)
+            })
+            .map_or_else(
+                || "named-bounce-control".to_owned(),
+                ParameterTargetId::to_tagged,
+            );
+        return Some(RecipeResolution::Unknown {
+            dependencies: vec![UnknownDependency {
+                cause: UnknownCause::OpaqueDependency {
+                    locator: locator.clone(),
+                },
+                locator: format!("control {locator} outside certified named bus bounce"),
+            }],
+        });
+    }
+    None
+}
+
 /// Project-oracle gates evaluated before traversal: the routing
 /// model's own cycle/owner validation, the project-wide reference
 /// oracle, and boundary port sanity.
@@ -1330,17 +1557,8 @@ fn input_gates(request: &RecipeRequest<'_>) -> Option<RecipeResolution> {
             },
         });
     }
-    // Until baked control is admitted in the product render path, do not
-    // create an Exact recipe or reuse an old artifact on an unlowered result.
-    if let Some(target) = request.project.baked_automation.keys().next() {
-        return Some(RecipeResolution::Unknown {
-            dependencies: vec![UnknownDependency {
-                cause: UnknownCause::OpaqueDependency {
-                    locator: target.to_tagged(),
-                },
-                locator: format!("baked automation {target} is not yet lowered by RCP"),
-            }],
-        });
+    if let Some(refusal) = named_bounce_control_gate(request) {
+        return Some(refusal);
     }
     // Boundary ports must exist and be outputs.
     for port_id in &request.boundary.ports {

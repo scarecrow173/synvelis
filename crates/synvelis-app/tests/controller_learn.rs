@@ -775,3 +775,6 @@ fn actual_app_cancel_expiry_and_reenumeration_do_not_reuse_permission_or_sample(
     );
     assert_eq!(revision(&app), rev);
 }
+
+#[path = "controller_learn/playback.rs"]
+mod playback;
