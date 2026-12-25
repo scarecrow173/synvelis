@@ -91,8 +91,8 @@ fn actual_too_far_and_unreached_next_callback_retire_exact_grant_only() {
         f.app.controller_slot_status(f.a),
         ControllerSlotStatus::Blocked(ControllerInputFault::FutureStamp)
     );
-    assert!(!f.pa.is_open());
-    assert!(f.pb.is_open());
+    assert!(f.pa.is_closed());
+    assert!(f.pb.is_open() && !f.pb.is_closed());
     assert_eq!(revision(&f.app), rev);
     assert_eq!(f.reference(f.ta), base);
 
@@ -113,8 +113,8 @@ fn actual_too_far_and_unreached_next_callback_retire_exact_grant_only() {
             read: 0
         })
     );
-    assert!(!f.pa.is_open());
-    assert!(f.pb.is_open());
+    assert!(f.pa.is_closed());
+    assert!(f.pb.is_open() && !f.pb.is_closed());
     assert_eq!(revision(&f.app), rev);
     assert_eq!(f.reference(f.ta), base);
 }
