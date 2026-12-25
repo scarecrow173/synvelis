@@ -180,8 +180,9 @@ impl PreparedAuditionSource {
 
     /// Check a fresh authority/material observation before a later queue.
     /// App-prepared sources must still belong to their original negotiated
-    /// monitor output and rolling lifetime. This check does not establish
-    /// Project ownership or a callback/device receipt.
+    /// monitor output and rolling lifetime, and any explicit selection must
+    /// remain live. This check does not establish Project ownership or a
+    /// callback/device receipt.
     #[must_use]
     pub fn matches_preparation(
         &self,
@@ -199,6 +200,10 @@ impl PreparedAuditionSource {
                 .project_lifetime
                 .as_ref()
                 .is_none_or(ProjectRevisionLease::is_live)
+            && self
+                .selection_lifetime
+                .as_ref()
+                .is_none_or(MonitorAuditionPermit::is_live)
             && self.context
                 == (Context {
                     project,
