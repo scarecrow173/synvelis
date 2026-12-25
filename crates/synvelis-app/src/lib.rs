@@ -38,6 +38,7 @@ pub mod binding;
 pub mod bounce_copy;
 mod bundle_form;
 pub mod composition;
+mod control_route;
 pub mod controller_input;
 pub mod credentials;
 pub mod engine;

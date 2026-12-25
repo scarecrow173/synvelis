@@ -2,6 +2,9 @@
 //! uses real product input/output subscription and control report cadence;
 //! it is not a VST3/CLAP or physical device measurement.
 use super::*;
+
+#[path = "controller_feedback/split.rs"]
+mod split;
 use ruviform_audio_core::{
     midi_input::{
         MidiInputInfo, MidiPortCapabilities as InputCapabilities, MidiPortOrigin as InputOrigin,
@@ -126,32 +129,63 @@ fn cc(number: u8, value: u8) -> MidiEvent {
     }
 }
 
+struct FeedbackProject {
+    root: PathBuf,
+    app: SynvelisApp,
+    processor: ProcessorId,
+    target: ParameterTargetId,
+    slot: ControllerSourceId,
+    learn_slot: ControllerSourceId,
+    mapping: ControllerMappingId,
+}
+
+fn feedback_project(name: &str) -> FeedbackProject {
+    let root = scratch(name);
+    let mut app = SynvelisApp::new(BackendReport::available(
+        "gpui",
+        "controller-feedback".into(),
+    ));
+    let (processor, target, slot, learn_slot, mapping) = {
+        let c = app.workspace_mut().session_mut().controller_mut();
+        let out = import_stereo(c, &root, "constant.wav", 4_800);
+        let (_, strip, lane) = add_track_strip(c);
+        add_clip(c, lane, out.commit.source_id, 0, 4_800, 0);
+        let processor = insert_rec_processor(c, strip, "rec");
+        let target = add_gain_target(c, processor);
+        let slot = source(c, "plugin-output");
+        let learn_slot = source(c, "unrelated-learn-input");
+        let mapping = ControllerMappingId::new(c.peek_raw_id());
+        let mut spec = ControllerMappingSpec::new(
+            slot,
+            ControllerCcAddress::absolute7(2, INPUT_CC).unwrap(),
+            target,
+        );
+        spec.feedback_address = Some(ControllerCcAddress::absolute7(2, OUTPUT_CC).unwrap());
+        apply(c, ProjectOp::AddControllerMapping { spec });
+        (processor, target, slot, learn_slot, mapping)
+    };
+    FeedbackProject {
+        root,
+        app,
+        processor,
+        target,
+        slot,
+        learn_slot,
+        mapping,
+    }
+}
+
 impl PluginFeedbackFixture {
     fn new() -> Self {
-        let root = scratch("controller-feedback");
-        let mut app = SynvelisApp::new(BackendReport::available(
-            "gpui",
-            "controller-feedback".into(),
-        ));
-        let (processor, target, slot, learn_slot, mapping) = {
-            let c = app.workspace_mut().session_mut().controller_mut();
-            let out = import_stereo(c, &root, "constant.wav", 4_800);
-            let (_, strip, lane) = add_track_strip(c);
-            add_clip(c, lane, out.commit.source_id, 0, 4_800, 0);
-            let processor = insert_rec_processor(c, strip, "rec");
-            let target = add_gain_target(c, processor);
-            let slot = source(c, "plugin-output");
-            let learn_slot = source(c, "unrelated-learn-input");
-            let mapping = ControllerMappingId::new(c.peek_raw_id());
-            let mut spec = ControllerMappingSpec::new(
-                slot,
-                ControllerCcAddress::absolute7(2, INPUT_CC).unwrap(),
-                target,
-            );
-            spec.feedback_address = Some(ControllerCcAddress::absolute7(2, OUTPUT_CC).unwrap());
-            apply(c, ProjectOp::AddControllerMapping { spec });
-            (processor, target, slot, learn_slot, mapping)
-        };
+        let FeedbackProject {
+            root,
+            mut app,
+            processor,
+            target,
+            slot,
+            learn_slot,
+            mapping,
+        } = feedback_project("controller-feedback");
 
         // Use the production composition's actual host and report drain,
         // not the existing fixture's manually replayed output closure.
