@@ -594,6 +594,40 @@ impl InMemoryArtifactStore {
     }
 }
 
+/// Check the immutable manifest identity and media association before
+/// the atomic commit mutates any store state.
+fn validate_publish_manifest(commit: &PublishCommit, sealed_len: u64) -> Result<(), StoreError> {
+    // Content-addressing invariant: the store key must be the hash
+    // of the stored manifest bytes.
+    if RenderArtifactId::of_manifest_bytes(&commit.manifest_bytes) != commit.manifest_id {
+        return Err(StoreError::Integrity {
+            detail: "manifest id does not match manifest bytes".to_owned(),
+        });
+    }
+    // Manifest decode must succeed for the store to index it —
+    // the store never files unparseable manifests.
+    let manifest = verify_manifest(&commit.manifest_id, &commit.manifest_bytes).map_err(|e| {
+        StoreError::Integrity {
+            detail: format!("manifest verification failed: {e}"),
+        }
+    })?;
+    // The manifest is the source of truth for lookup and GC's
+    // blob reference removal. Bind its media identity and physical
+    // size to the independently sealed CAS payload before any
+    // mutation, not merely to a valid manifest hash.
+    if manifest.content_digest != commit.blob_digest || manifest.byte_len != sealed_len {
+        return Err(StoreError::Integrity {
+            detail: "manifest media identity or length disagrees with sealed staging".to_owned(),
+        });
+    }
+    if manifest.recipe_key != commit.recipe_key {
+        return Err(StoreError::Integrity {
+            detail: "index recipe key disagrees with manifest".to_owned(),
+        });
+    }
+    Ok(())
+}
+
 impl ArtifactStore for InMemoryArtifactStore {
     fn stage_begin(&mut self) -> Result<StagingId, StoreError> {
         self.take_fault(FaultPoint::StageWrite)?;
@@ -688,38 +722,7 @@ impl ArtifactStore for InMemoryArtifactStore {
                 detail: "staged bytes do not match declared blob digest".to_owned(),
             });
         }
-        // Content-addressing invariant: the store key must be the hash
-        // of the stored manifest bytes.
-        if RenderArtifactId::of_manifest_bytes(&commit.manifest_bytes) != commit.manifest_id {
-            return Err(StoreError::Integrity {
-                detail: "manifest id does not match manifest bytes".to_owned(),
-            });
-        }
-        // Manifest decode must succeed for the store to index it —
-        // the store never files unparseable manifests.
-        let manifest =
-            verify_manifest(&commit.manifest_id, &commit.manifest_bytes).map_err(|e| {
-                StoreError::Integrity {
-                    detail: format!("manifest verification failed: {e}"),
-                }
-            })?;
-        // The manifest is the source of truth for lookup and GC's
-        // blob reference removal. Bind its media identity and physical
-        // size to the independently sealed CAS payload before any
-        // mutation, not merely to a valid manifest hash.
-        if manifest.content_digest != commit.blob_digest
-            || manifest.byte_len != slot.bytes.len() as u64
-        {
-            return Err(StoreError::Integrity {
-                detail: "manifest media identity or length disagrees with sealed staging"
-                    .to_owned(),
-            });
-        }
-        if manifest.recipe_key != commit.recipe_key {
-            return Err(StoreError::Integrity {
-                detail: "index recipe key disagrees with manifest".to_owned(),
-            });
-        }
+        validate_publish_manifest(commit, slot.bytes.len() as u64)?;
         let recipe_key = commit.recipe_key;
         if self.quarantine.contains_key(&commit.manifest_id) {
             return Err(StoreError::Conflict {
