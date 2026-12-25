@@ -143,6 +143,10 @@ const STEPS: &[MigrationStep] = &[
         from: 31,
         migrate: migrate_v31_punch_handles,
     },
+    MigrationStep {
+        from: 32,
+        migrate: migrate_v32_native_derivations,
+    },
 ];
 
 /// Runs the ordered ladder from `version` to [`SCHEMA_VERSION`].
@@ -195,6 +199,11 @@ pub(crate) fn migrate_to_current(version: u32, mut project: Project) -> Result<P
     if version < 32 && !project.recording.punch_handle_recordings.is_empty() {
         return Err(Error::Validation(
             "explicit retained Punch handles require schema v32".into(),
+        ));
+    }
+    if version < 33 && !project.recording.native_derivations.is_empty() {
+        return Err(Error::Validation(
+            "measured native derivatives require schema v33".into(),
         ));
     }
     let mut version = version;
@@ -776,5 +785,12 @@ fn migrate_v30_native_recording(project: Project) -> Result<Project, Error> {
 /// v31 → v32: no explicitly retained Punch handles are inferred from old recordings.
 #[allow(clippy::unnecessary_wraps)] // uniform migration registry signature
 fn migrate_v31_punch_handles(project: Project) -> Result<Project, Error> {
+    Ok(project)
+}
+
+/// v32 → v33: old Projects have no measured derivative receipt. Preserve
+/// all explicit Native and Punch observations exactly.
+#[allow(clippy::unnecessary_wraps)] // uniform migration registry signature
+fn migrate_v32_native_derivations(project: Project) -> Result<Project, Error> {
     Ok(project)
 }

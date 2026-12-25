@@ -1055,6 +1055,10 @@ impl DomainAdapter for RecordingAdapter {
             // Typed branch apply does not yet carry explicit retained-role provenance.
             ctx.emit_suppressed(ComparisonDomain::Recording, "punch-handle-provenance")?;
         }
+        if rec_b.native_derivations != rec_a.native_derivations {
+            // Typed branch apply does not yet carry a measured receipt.
+            ctx.emit_suppressed(ComparisonDomain::Recording, "native-derivative-provenance")?;
+        }
         diff_map(
             ctx,
             ObjectKind::ClockEpoch,

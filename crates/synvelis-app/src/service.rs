@@ -448,6 +448,10 @@ pub const OPS: &[OpInfo] = &[
         summary: "explicit independent native input selection — no alignment or automatic clip placement",
     },
     OpInfo {
+        name: "syn.recorder.native.derive",
+        summary: "explicit measured Native derivative with supplied epochs, paired observations and absolute placement",
+    },
+    OpInfo {
         name: "syn.recorder.pump",
         summary: "recorder non-RT drain — input work queues→engines→writers",
     },
@@ -751,6 +755,7 @@ impl AppService {
             "syn.recorder.handles.start" => self.app.op_recorder_handles_start(params),
             "syn.recorder.handles.select" => self.app.op_recorder_handles_select(params),
             "syn.recorder.native.start" => self.app.op_recorder_native_start(params),
+            "syn.recorder.native.derive" => self.app.op_recorder_native_derive(params),
             "syn.recorder.pump" => self.app.op_recorder_pump(params),
             "syn.recorder.stop" => self.app.op_recorder_stop(params),
             "syn.recorder.commit" => self.app.op_recorder_commit(params),
