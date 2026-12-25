@@ -52,6 +52,7 @@ fn context<'a>(
     ReadContext {
         grant,
         revision: c.live_revision(),
+        generation: 1,
         witness: clock,
         anchor: anchor(clock),
         purpose: Purpose::Normal,
@@ -185,7 +186,7 @@ fn actual_raw_read_retains_boundary_and_releases_equal_stamps_in_original_order_
 }
 
 #[test]
-fn revision_learn_and_watermark_retire_pending_without_rebinding() {
+fn revision_generation_learn_and_watermark_retire_pending_without_rebinding() {
     let c = project();
     let grant = ControllerGrantId(1);
     let attach = witness(&c, 100);
@@ -199,6 +200,17 @@ fn revision_learn_and_watermark_retire_pending_without_rebinding() {
     current.revision = ProjectRevision(current.revision.0 + 1);
     let fresh = sample(current, 108, 51);
     let changed = q.observe(current, &[fresh], NO_ECHO).unwrap();
+    assert_eq!(changed.ready, [fresh]);
+    assert_eq!(changed.retired, 1);
+
+    // A graph replacement can occur at the same device epoch and
+    // revision; it invalidates only the retained prior intent.
+    let mut q = PendingCc::new(context(grant, &c, &attach));
+    assert_eq!(q.observe(old, &[held], NO_ECHO).unwrap().held, 1);
+    let mut new_generation = context(grant, &c, &w108);
+    new_generation.generation = 2;
+    let fresh = sample(new_generation, 108, 53);
+    let changed = q.observe(new_generation, &[fresh], NO_ECHO).unwrap();
     assert_eq!(changed.ready, [fresh]);
     assert_eq!(changed.retired, 1);
 
