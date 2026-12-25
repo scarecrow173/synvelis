@@ -1110,6 +1110,17 @@ pub fn prepare_manifest(
     prepare_manifest_checked(controller, area, |_| Ok(()))
 }
 
+fn check_layer_selection(area: &StagingArea, payload: &CommitPayload) -> Result<(), CommitError> {
+    if payload.streams.iter().any(|stream| {
+        stream.layer.as_ref().map(|layer| layer.track_id) != area.manifest.layered_track
+    }) {
+        return Err(CommitError::Manifest(
+            "stored recording layer mode does not match the explicit stage".into(),
+        ));
+    }
+    Ok(())
+}
+
 // Explicit preparation remains a reservation. A commit, in contrast, must
 // validate the proposed media before consuming IDs or publishing a reservation.
 fn prepare_manifest_checked(
@@ -1138,13 +1149,7 @@ fn prepare_manifest_checked(
                 "commit manifest content hash mismatch".into(),
             ));
         }
-        if existing.payload.streams.iter().any(|stream| {
-            stream.layer.as_ref().map(|layer| layer.track_id) != area.manifest.layered_track
-        }) {
-            return Err(CommitError::Manifest(
-                "stored recording layer mode does not match the explicit stage".into(),
-            ));
-        }
+        check_layer_selection(area, &existing.payload)?;
         // registry（applied_commits）は commit 判定の authority。
         // 既に commit 済みなら staging drift（finalized.json の
         // 削除・改ざん・再 finalize・marker 追記）に関わらず stored

@@ -506,7 +506,7 @@ impl StagingArea {
 
     /// Stage explicit single-stream Sound-on-Sound layer capture. The
     /// requested track is frozen and verified against the actual capture
-    /// lane at commit. NativeOnly and aligned ordinary capture are separate.
+    /// lane at commit. `NativeOnly` and aligned ordinary capture are separate.
     ///
     /// # Errors
     /// I/O/manifest failures or selection of multiple capture streams.
