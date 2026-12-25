@@ -664,11 +664,10 @@ impl<'a> Lower<'a> {
 
     // A local-source gate can isolate audio input edges, not an
     // independently generating insert or an ambiguous explicit/key path.
-    // Keep those, frozen/comp substitution and MIDI outside this slice.
+    // Keep those, frozen substitution and MIDI outside this slice.
     fn qualify_safe_relays(&self) -> Result<(), SemanticLowerError> {
         for strip in self.audible.safe_relay_candidates() {
-            if !self.audible.relay_local_sources_excluded(strip)
-                || !self.is_plain_audio_relay(strip)
+            if !self.audible.relay_local_sources_excluded(strip) || !self.is_audio_only_relay(strip)
             {
                 return Err(SemanticLowerError::UnsupportedSoloSafeRelay { strip });
             }
@@ -676,7 +675,7 @@ impl<'a> Lower<'a> {
         Ok(())
     }
 
-    fn is_plain_audio_relay(&self, id: StripId) -> bool {
+    fn is_audio_only_relay(&self, id: StripId) -> bool {
         let Some(strip) = self.routing.strips.get(&id) else {
             return false;
         };
@@ -691,9 +690,6 @@ impl<'a> Lower<'a> {
             .get(&strip.chain)
             .is_some_and(|chain| chain.processors.is_empty())
             && !self.project.frozen_tracks.contains_key(&track_id)
-            && !self.project.comp.take_groups.values().any(|group| {
-                group.active_comp_id.is_some() && track.lane_ids.contains(&group.owner_lane_id)
-            })
             && !self.project.clips.values().any(|clip| {
                 track.lane_ids.contains(&clip.lane_id)
                     && self.project.midi_sources.contains_key(&clip.source_id)
