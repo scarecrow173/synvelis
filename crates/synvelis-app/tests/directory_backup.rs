@@ -2,6 +2,8 @@
 //! ordinary import artifacts, and independently reopened local directory.
 
 mod common;
+#[path = "directory_backup/freeze_backup.rs"]
+mod freeze_backup;
 #[path = "directory_backup/save_as.rs"]
 mod save_as;
 #[path = "directory_backup/smpte_backup.rs"]
