@@ -320,6 +320,10 @@ fn mounted_learn_keeps_fixed_target_through_focus_and_explicit_replace_create_ca
     let closed = f.current();
     assert!(label(&closed, "controller.map.learn").contains("Cancelled"));
     assert!(component(&closed.root, "controller.learn.confirm").is_none());
+    assert!(component(&closed.root, "controller.learn.begin").is_none());
+    assert!(component(&closed.root, "controller.learn.replace").is_none());
+    assert!(rows(&closed, "controller.learn.sources").is_empty());
+    assert!(rows(&closed, "controller.learn.targets").is_empty());
     assert_eq!(f.map_rows(), created);
     assert_eq!(f.map_revision(), rev);
 }

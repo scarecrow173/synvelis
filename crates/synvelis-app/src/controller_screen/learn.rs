@@ -32,6 +32,8 @@ pub(crate) const OP: &str = "syn.control.controller-map.mounted";
 const TARGET: &str = "synvelis.controller-map.";
 const SOURCES: &str = "controller.learn.sources";
 const TARGETS: &str = "controller.learn.targets";
+const SOURCE_COLUMNS: &[&str] = &["ID", "Source", "Input observation", "Selection"];
+const TARGET_COLUMNS: &[&str] = &["ID", "Parameter", "Kind", "Selection"];
 
 pub(crate) fn owns_target(value: &str) -> bool {
     value.starts_with(TARGET)
@@ -335,10 +337,20 @@ impl Screen {
         let mut children = vec![label("controller.learn.notice", self.notice.clone())];
         let current = Basis::current(app);
         if self.exhausted || self.basis != current || self.basis.is_none() {
-            children.push(label(
-                "controller.learn.status",
-                "Learn controls require the current mounted main view.".into(),
-            ));
+            // Keep stable regions mounted across project/view retirement,
+            // but do not retain any selectable row or actionable control.
+            children.extend([
+                label(
+                    "controller.learn.status",
+                    "Learn controls require the current mounted main view.".into(),
+                ),
+                table(SOURCES, "Learn source slot", SOURCE_COLUMNS, Vec::new()),
+                table(TARGETS, "Learn fixed parameter", TARGET_COLUMNS, Vec::new()),
+                label(
+                    "controller.learn.unavailable",
+                    "Attach the current main view to choose a source and parameter.".into(),
+                ),
+            ]);
         } else if let Some(pending) = &self.pending {
             children.extend(self.pending_controls(pending));
         } else {
@@ -409,14 +421,14 @@ impl Screen {
             selectable(
                 SOURCES,
                 "Learn source slot",
-                &["ID", "Source", "Input observation", "Selection"],
+                SOURCE_COLUMNS,
                 source_rows,
                 &target,
             ),
             selectable(
                 TARGETS,
                 "Learn fixed parameter",
-                &["ID", "Parameter", "Kind", "Selection"],
+                TARGET_COLUMNS,
                 target_rows,
                 &target,
             ),
