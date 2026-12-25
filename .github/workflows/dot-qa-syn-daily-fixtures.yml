@@ -16,7 +16,6 @@ jobs:
       CARGO_NET_GIT_FETCH_WITH_CLI: "true"
       GIT_LFS_SKIP_SMUDGE: "1"
       GIT_TERMINAL_PROMPT: "0"
-      SYNVELIS_TEST_TMP: ${{ runner.temp }}/syn-daily-frozen-save-fixtures
     steps:
       - name: Checkout exact product candidate
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -46,6 +45,8 @@ jobs:
         shell: bash
         run: mise run check-ruviform-rev
       - name: Native Windows parallel frozen-save fixtures five repeat runs
+        env:
+          SYNVELIS_TEST_TMP: ${{ runner.temp }}/syn-daily-frozen-save-fixtures
         shell: bash
         run: |
           set -euo pipefail
