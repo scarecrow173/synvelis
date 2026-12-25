@@ -772,7 +772,12 @@ mod tests {
         slots
             .iter()
             .copied()
-            .map(|slot| (slot, ControllerGrantId(slot.raw() + 100)))
+            .map(|slot| {
+                (
+                    slot,
+                    ControllerGrantId(u64::try_from(slot.raw()).unwrap() + 100),
+                )
+            })
             .collect()
     }
 
