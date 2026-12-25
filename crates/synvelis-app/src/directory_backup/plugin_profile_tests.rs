@@ -417,7 +417,13 @@ fn opaque_backup_keeps_current_and_historical_verified_state() {
     let revision = f.controller.live_revision();
     let history = f.controller.history_states().cloned().collect::<Vec<_>>();
     let target = root.0.join("copied");
-    let receipt = backup(&f.source, &target, f.id, &f.current, &|| false).unwrap();
+    let receipt =
+        backup(&f.source, &target, f.id, &f.current, &|| false).unwrap_or_else(|error| {
+            panic!(
+                "{error:?}; synthetic fixture entries: {:?}",
+                original.keys().collect::<Vec<_>>()
+            )
+        });
     assert_eq!(receipt["state"], "verified");
     assert_eq!(receipt["profile"], "opaque-saved-directory/1");
     assert_eq!(receipt["switched"], false);
@@ -615,16 +621,29 @@ fn opaque_saved_profile_is_not_admitted_as_new_identity_save_as() {
     let f = Fixture::new(&root.0, "source");
     let original = files(&f.source);
     let source = super::open_backup_source(&f.source).unwrap();
-    let failure = match super::plan(
+    let Err(failure) = super::plan(
         &source,
         f.id,
         &f.current,
         Some(f.controller.live()),
         &|| false,
-    ) {
-        Ok(_) => panic!("new-identity preparation inherited opaque state"),
-        Err(failure) => failure,
+    ) else {
+        panic!("new-identity preparation inherited opaque state");
     };
     assert_eq!(failure.reason, "unsupported-project-profile");
     assert_eq!(files(&f.source), original);
+}
+
+#[test]
+fn opaque_backup_never_accepts_unresolved_previous_staging_entries() {
+    let root = Temp::new();
+    let f = Fixture::new(&root.0, "source");
+    let previous = f.source.join("plugin-state/blobs/older-stage.fixture");
+    fs::write(&previous, b"previous retained fixture").unwrap();
+    refuses(
+        &f,
+        &root.0.join("unknown-stage-copy"),
+        "unsupported-entry-or-limit",
+    );
+    assert_eq!(fs::read(previous).unwrap(), b"previous retained fixture");
 }
