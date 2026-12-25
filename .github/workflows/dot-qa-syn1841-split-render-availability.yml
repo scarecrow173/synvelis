@@ -1,0 +1,90 @@
+name: dot-qa-syn1841-split-render-availability
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened]
+permissions:
+  contents: read
+jobs:
+  qualify:
+    if: github.event.pull_request.head.ref == 'dot-qa/syn1841-split-render-availability' && github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - mode: baseline
+            source: 567a94aad34e0ee8350955c9a50dec455a6082f1
+          - mode: strict
+            source: f7380d365aade4ffbcb9a3d5d63ed96d6c6725ea
+          - mode: actual
+            source: f7380d365aade4ffbcb9a3d5d63ed96d6c6725ea
+    env:
+      MISE_ENV: ci
+      CARGO_INCREMENTAL: '0'
+      CARGO_BUILD_JOBS: '2'
+      CARGO_NET_GIT_FETCH_WITH_CLI: 'true'
+      GIT_LFS_SKIP_SMUDGE: '1'
+      GIT_TERMINAL_PROMPT: '0'
+    steps:
+      - name: Checkout exact source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ matrix.source }}
+          persist-credentials: false
+      - name: Verify exact checkout
+        shell: bash
+        run: test "$(git rev-parse HEAD)" = '${{ matrix.source }}'
+      - name: Set up locked CI tools
+        uses: scarecrow173/actions/actions/setup-ci-toolchain@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          tools: rust sccache git-lfs node
+          mise_version: 2026.12.13
+          cache_save: false
+      - name: Verify locked dependency contract
+        uses: scarecrow173/actions/actions/ruviform-dep-access@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          verify_lockfile: 'true'
+      - name: Set up Linux GPUI dependencies
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends pkg-config libfontconfig-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev libasound2-dev libvulkan1 mesa-vulkan-drivers
+      - name: Restore compiler cache only
+        uses: scarecrow173/actions/actions/compiler-cache@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          namespace: synvelis-v1-${{ runner.os }}
+          mode: read-only
+      - name: Actual pre-fix split evidence confirms the regression
+        if: matrix.mode == 'baseline'
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +e
+          cargo test --locked -p synvelis-app --profile ci --test render_availability split::split_route_published_active_and_last_good_are_not_unattached -- --exact --nocapture 2>&1 | tee baseline.log
+          code=${PIPESTATUS[0]}
+          set -e
+          test "$code" -ne 0
+          grep -F 'actual split control published revision' baseline.log
+          grep -F 'actual published split route must not be called detached' baseline.log
+          grep -F 'test split::split_route_published_active_and_last_good_are_not_unattached ... FAILED' baseline.log
+          echo 'BASELINE EXPECTED RED: actual split publication but user-facing projection unattached; not a product pass.'
+      - name: Strict changed product and actual GPUI test
+        if: matrix.mode == 'strict'
+        shell: bash
+        run: |
+          set -euo pipefail
+          mise run fmt-check
+          cargo clippy --locked -p synvelis-app --features gpui-test --lib --test render_availability --profile ci -- -D warnings
+      - name: Actual split report, callback PCM and mounted GPUI plus existing regression
+        if: matrix.mode == 'actual'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --locked -p synvelis-app --features gpui-test --profile ci --test render_availability -- --nocapture 2>&1 | tee fixed.log
+          grep -F 'test split::split_route_published_active_and_last_good_are_not_unattached ... ok' fixed.log
+          grep -F 'test split::mounted::actual_split_signal_flow_mount_shows_published_active_and_last_good ... ok' fixed.log
+          grep -F 'test published_plan_is_not_active_and_unprobed_artifact_is_not_missing ... ok' fixed.log
+          grep -F 'test failed_build_keeps_unresolved_plugin_visible_and_distinct_from_last_good ... ok' fixed.log
+          git diff --exit-code -- Cargo.lock
