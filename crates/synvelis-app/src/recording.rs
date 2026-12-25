@@ -1268,16 +1268,16 @@ impl RecorderOwner {
         }
         let session_id = active.session_id;
         // Reject stale selected-directory evidence before editing the Project.
-        if let Some((selected, media_root)) = selected_bundle {
-            if let Err(error) = confirmed_recording_publication(
+        if let Some((selected, media_root)) = selected_bundle
+            && let Err(error) = confirmed_recording_publication(
                 &mut active.bundle_publication,
                 selected,
                 media_root,
-            ) {
-                Self::clear_unapplied_bundle_publication(&mut active, session);
-                self.active = Some(active);
-                return Err(error);
-            }
+            )
+        {
+            Self::clear_unapplied_bundle_publication(&mut active, session);
+            self.active = Some(active);
+            return Err(error);
         }
         if let Err(error) = close_recording_for_commit(session, session_id) {
             Self::clear_unapplied_bundle_publication(&mut active, session);
