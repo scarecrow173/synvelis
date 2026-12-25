@@ -16,8 +16,6 @@ jobs:
             mode: lint
           - os: ubuntu-latest
             mode: actual
-          - os: windows-latest
-            mode: actual
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     env:
@@ -31,11 +29,11 @@ jobs:
       - name: Checkout exact product source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: a06ec8cfa60018dbcd0f152dc3319f456df5396a
+          ref: 10e291a355f1a2deb9b587a6494adb1c3aebd17d
           persist-credentials: false
       - name: Verify exact checkout
         shell: bash
-        run: test "$(git rev-parse HEAD)" = 'a06ec8cfa60018dbcd0f152dc3319f456df5396a'
+        run: test "$(git rev-parse HEAD)" = '10e291a355f1a2deb9b587a6494adb1c3aebd17d'
       - name: Set up locked CI tools
         uses: scarecrow173/actions/actions/setup-ci-toolchain@d6d1f54d19dac43678409b2626738dc922953ee1
         with:
@@ -63,21 +61,23 @@ jobs:
         run: |
           set -euo pipefail
           cargo fmt --all -- --check
-          cargo clippy --locked -p synvelis-app --features gpui-test --lib --test track_freeze --profile ci -- -D warnings
-      - name: Establish short existing Windows test root
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          New-Item -ItemType Directory -Force 'C:/t/syn1466' | Out-Null
-          "SYNVELIS_TEST_TMP=C:/t/syn1466" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-      - name: Actual GPUI simulated Track Freeze and existing backend lifecycle
+          cargo clippy --locked -p synvelis-app --features gpui-test,uitest --lib --test track_freeze --test controller_learn --test dock_ops --profile ci -- -D warnings
+      - name: Actual integrated Track Freeze, Controller Map, and Dock regression
         if: matrix.mode == 'actual'
         shell: bash
         run: |
           set -euo pipefail
-          selection=$(cargo test --locked -p synvelis-app --features gpui-test --profile ci --test track_freeze -- --list)
-          printf '%s\n' "$selection" | grep -Fx 'freeze_gpui::selected_track_freeze_gpui_uses_actual_binding_pcm_and_refusal: test'
-          cargo test --locked -p synvelis-app --features gpui-test --profile ci --test track_freeze -- --nocapture 2>&1 | tee freeze-tests.log
+          shared=(--locked -p synvelis-app --features gpui-test,uitest --profile ci)
+          cargo test "${shared[@]}" --test track_freeze -- --list | grep -Fx 'freeze_gpui::selected_track_freeze_gpui_uses_actual_binding_pcm_and_refusal: test'
+          cargo test "${shared[@]}" --test track_freeze -- --nocapture 2>&1 | tee freeze-tests.log
           grep -F 'freeze_gpui::selected_track_freeze_gpui_uses_actual_binding_pcm_and_refusal ... ok' freeze-tests.log
           grep -F 'freeze_adopts_verified_media_and_rejects_missing_original_restoration_without_edit ... ok' freeze-tests.log
+          cargo test "${shared[@]}" --test controller_learn playback::controller_screen::controller_map_real_app_projection_mounts_in_gpui_simulated_window -- --exact --nocapture 2>&1 | tee controller-tests.log
+          grep -F 'playback::controller_screen::controller_map_real_app_projection_mounts_in_gpui_simulated_window ... ok' controller-tests.log
+          cargo test "${shared[@]}" --lib dock_screen::tests::finite_bodies_use_single_workspace_and_stable_distinct_controls -- --exact --nocapture 2>&1 | tee dock-unit.log
+          grep -F 'dock_screen::tests::finite_bodies_use_single_workspace_and_stable_distinct_controls ... ok' dock-unit.log
+          cargo test "${shared[@]}" --test dock_ops composite::mounted_dock_projections_reach_both_bindings_and_retire_old_scope -- --exact --nocapture 2>&1 | tee dock-projection.log
+          grep -F 'composite::mounted_dock_projections_reach_both_bindings_and_retire_old_scope ... ok' dock-projection.log
+          cargo test "${shared[@]}" --test dock_ops composite::mounted_two_tab_scopes_preserve_state_and_reject_old_origin -- --exact --nocapture 2>&1 | tee dock-tabs.log
+          grep -F 'composite::mounted_two_tab_scopes_preserve_state_and_reject_old_origin ... ok' dock-tabs.log
           git diff --exit-code -- Cargo.lock

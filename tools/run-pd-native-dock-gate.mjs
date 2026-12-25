@@ -9,6 +9,7 @@ import {
 } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { withLockedFixtureEnvironment } from "./run-fixture-test.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -652,58 +653,69 @@ export function runPdNativeDockGate(options = {}) {
     return result;
   };
 
-  if (
-    runStep("build-l1-runners", "cargo", [
-      "build",
-      "--locked",
-      "-p",
-      "synvelis-plugin-test-l1-runner",
-    ]).status !== 0
-  ) {
-    return failureResult(root, outDir, "test-only L1 runner/fixture build failed", commands, [], identity);
-  }
+  // Use the same compiler-artifact fixture environment as the ordinary
+  // app lane. One locked build supplies both real ABI legs and keeps
+  // the private runner copies alive until both legs return.
+  const fixtureEnvironment = options.withFixtureEnvironment ?? withLockedFixtureEnvironment;
+  let legFailure;
+  try {
+    legFailure = fixtureEnvironment(undefined, (fixtureEnv) => {
+      if (
+        runStep(
+          "production-l0-boundary",
+          "cargo",
+          [
+            "test",
+            "--locked",
+            "-p",
+            "synvelis-app",
+            "--test",
+            "tim03_real_abi_process_oracle",
+            "--",
+            "--test-threads=1",
+            "--nocapture",
+          ],
+          { ...fixtureEnv, SYNVELIS_TIM03_REAL_ABI_JSONL_DIR: l0Dir },
+        ).status !== 0
+      ) {
+        return "production L0 endpoint-boundary oracle failed";
+      }
 
-  if (
-    runStep(
-      "production-l0-boundary",
-      "cargo",
-      [
-        "test",
-        "--locked",
-        "-p",
-        "synvelis-app",
-        "--test",
-        "tim03_real_abi_process_oracle",
-        "--",
-        "--test-threads=1",
-        "--nocapture",
-      ],
-      { SYNVELIS_TIM03_REAL_ABI_JSONL_DIR: l0Dir },
-    ).status !== 0
-  ) {
-    return failureResult(root, outDir, "production L0 endpoint-boundary oracle failed", commands, [], identity);
+      if (
+        runStep(
+          "production-l1-same-instance",
+          "cargo",
+          [
+            "test",
+            "--locked",
+            "-p",
+            "synvelis-app",
+            "--test",
+            "plugin_dock_probe",
+            "production_registry_",
+            "--",
+            "--test-threads=1",
+            "--nocapture",
+          ],
+          { ...fixtureEnv, SYNVELIS_PLUGIN_DOCK_PROBE_DIR: l1Dir },
+        ).status !== 0
+      ) {
+        return "production L1 same-instance docked-open oracle failed";
+      }
+      return null;
+    });
+  } catch (error) {
+    return failureResult(
+      root,
+      outDir,
+      "could not resolve locked test fixture/runner artifacts or execute the ABI legs",
+      commands,
+      [error instanceof Error ? error.message : String(error)],
+      identity,
+    );
   }
-
-  if (
-    runStep(
-      "production-l1-same-instance",
-      "cargo",
-      [
-        "test",
-        "--locked",
-        "-p",
-        "synvelis-app",
-        "--test",
-        "plugin_dock_probe",
-        "production_registry_",
-        "--",
-        "--test-threads=1",
-        "--nocapture",
-      ],
-      { SYNVELIS_PLUGIN_DOCK_PROBE_DIR: l1Dir },
-    ).status !== 0
-  ) {
-    return failureResult(root, outDir, "production L1 same-instance docked-open oracle failed", commands, [], identity);
+  if (legFailure !== null) {
+    return failureResult(root, outDir, legFailure, commands, [], identity);
   }
 
   let entries;

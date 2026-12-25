@@ -533,6 +533,10 @@ pub struct MainScreenState {
     pub transport: TransportScreenState,
     /// Inspector breakdown display.
     pub inspector: InspectorScreenState,
+    /// Authored Controller Map and current App observations; read-only.
+    pub controller_map: Option<Rc<ComponentSpec>>,
+    /// Same-revision mappings to the currently inspected parameter.
+    pub controller_inspector: Option<Rc<ComponentSpec>>,
     /// Inspector relation neighborhood display (synvelis#102
     /// UI-C5-01).
     pub relations: RelationScreenState,
@@ -2130,7 +2134,10 @@ fn main_tabs(state: &MainScreenState, seek_range: f64) -> Vec<TabSpec> {
                     inspector_table(&state.inspector),
                     relation_label(&state.relations),
                     relation_table(&state.relations),
-                ],
+                ]
+                .into_iter()
+                .chain(state.controller_inspector.as_deref().cloned())
+                .collect(),
             )),
         },
         TabSpec {
@@ -2151,6 +2158,7 @@ fn main_tabs(state: &MainScreenState, seek_range: f64) -> Vec<TabSpec> {
         crate::plugin_catalog::screen::tab(state.plugin_catalog_panel.as_deref()),
         crate::random_hold_screen::tab(&state.random_hold_entries),
         picture_tab(),
+        crate::controller_screen::tab(state.controller_map.as_deref()),
     ]
 }
 

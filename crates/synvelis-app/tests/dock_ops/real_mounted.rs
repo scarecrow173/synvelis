@@ -85,9 +85,9 @@ fn capture(window: &str) -> Option<RgbaImage> {
 
 /// Resolve the actually painted button through independent OCR of the
 /// X11 client. No semantic element bounds or fixed guessed coordinates
-/// substitute for the rendered control; magnification is undone before
+/// substitute for the rendered word; magnification is undone before
 /// sending a real XTEST mouse action.
-fn detach_center(window: &str) -> Option<(u32, u32)> {
+fn painted_word_center(window: &str, word: &str) -> Option<(u32, u32)> {
     const SCALE: u32 = 3;
     let input = Command::new("import")
         .args([
@@ -111,9 +111,13 @@ fn detach_center(window: &str) -> Option<(u32, u32)> {
         .stderr(Stdio::null())
         .spawn()
         .expect("Tesseract required to resolve actual rendered button");
-    process.stdin.take()?.write_all(&input.stdout).ok()?;
+    // Always close stdin and reap the child, even on a broken pipe.
+    let wrote = process
+        .stdin
+        .take()
+        .is_some_and(|mut stdin| stdin.write_all(&input.stdout).is_ok());
     let output = process.wait_with_output().ok()?;
-    if !output.status.success() {
+    if !wrote || !output.status.success() {
         return None;
     }
     let text = String::from_utf8_lossy(&output.stdout);
@@ -123,7 +127,7 @@ fn detach_center(window: &str) -> Option<(u32, u32)> {
             let columns: Vec<_> = line.split('\t').collect();
             if columns.len() != 12
                 || columns[0] != "5"
-                || !columns[11].eq_ignore_ascii_case("Detach")
+                || !columns[11].eq_ignore_ascii_case(word)
                 || columns[10].parse::<f32>().ok()? < 40.0
             {
                 return None;
@@ -206,6 +210,12 @@ impl DockTrigger {
     }
 }
 
+fn rgba_pixels(image: &RgbaImage) -> Option<&[[u8; 4]]> {
+    let (pixels, remainder) = image.pixels().as_chunks::<4>();
+    (remainder.is_empty() && u64::try_from(pixels.len()).ok()? == image.pixel_count())
+        .then_some(pixels)
+}
+
 /// Count visibly different RGB pixels; ignore alpha and tiny rounding
 /// differences. The same-screen pre-move capture is the reference.
 fn changed(a: &RgbaImage, b: &RgbaImage) -> Option<usize> {
@@ -213,12 +223,53 @@ fn changed(a: &RgbaImage, b: &RgbaImage) -> Option<usize> {
         return None;
     }
     Some(
-        a.pixels()
-            .chunks_exact(4)
-            .zip(b.pixels().chunks_exact(4))
+        rgba_pixels(a)?
+            .iter()
+            .zip(rgba_pixels(b)?)
             .filter(|(a, b)| a[..3].iter().zip(&b[..3]).any(|(x, y)| x.abs_diff(*y) > 16))
             .count(),
     )
+}
+
+fn trigger_native_dock(
+    trigger: DockTrigger,
+    driver: &mut TestDriver,
+    source: u64,
+    source_x: &str,
+    before: &RgbaImage,
+) -> Option<CommandJournal> {
+    match trigger {
+        DockTrigger::Ipc => {
+            let body = json!({
+                "v":1,"kind":"intent","id":"dock-new","op":"syn.window.dock_prepare_new_window",
+                "params":{"view_id":"view-2","title":"Mounted Dock Demo"}
+            })
+            .to_string();
+            driver
+                .prepare_fixture("ipc_emit", None, json!({"window":source,"body":body}))
+                .unwrap();
+            None
+        }
+        DockTrigger::Pointer => {
+            let (x, y) = wait_for("rendered Detach button OCR", || {
+                painted_word_center(source_x, "Detach")
+            });
+            assert!(x < before.width() && y < before.height());
+            eprintln!("actual X11 Detach control at client ({x},{y})");
+            xdo(&["windowraise", source_x]);
+            let journal = CommandJournal::before_click(driver);
+            xdo(&[
+                "mousemove",
+                "--window",
+                source_x,
+                &x.to_string(),
+                &y.to_string(),
+                "click",
+                "1",
+            ]);
+            Some(journal)
+        }
+    }
 }
 
 fn exercise_native_dock(trigger: DockTrigger) {
@@ -262,43 +313,13 @@ fn exercise_native_dock(trigger: DockTrigger) {
     xdo(&["windowmove", &source_x, "0", "900"]);
     let before = wait_for("source pixels before moving", || {
         let image = capture(&source_x)?;
-        let colors: std::collections::HashSet<_> = image
-            .pixels()
-            .chunks_exact(4)
+        let colors: std::collections::HashSet<_> = rgba_pixels(&image)?
+            .iter()
             .map(|pixel| [pixel[0], pixel[1], pixel[2]])
             .collect();
         (colors.len() > 32).then_some(image)
     });
-    let mut journal = match trigger {
-        DockTrigger::Ipc => {
-            let body = json!({
-                "v":1,"kind":"intent","id":"dock-new","op":"syn.window.dock_prepare_new_window",
-                "params":{"view_id":"view-2","title":"Mounted Dock Demo"}
-            })
-            .to_string();
-            driver
-                .prepare_fixture("ipc_emit", None, json!({"window":source,"body":body}))
-                .unwrap();
-            None
-        }
-        DockTrigger::Pointer => {
-            let (x, y) = wait_for("rendered Detach button OCR", || detach_center(&source_x));
-            assert!(x < before.width() && y < before.height());
-            eprintln!("actual X11 Detach control at client ({x},{y})");
-            xdo(&["windowraise", &source_x]);
-            let journal = CommandJournal::before_click(&mut driver);
-            xdo(&[
-                "mousemove",
-                "--window",
-                &source_x,
-                &x.to_string(),
-                &y.to_string(),
-                "click",
-                "1",
-            ]);
-            Some(journal)
-        }
-    };
+    let mut journal = trigger_native_dock(trigger, &mut driver, source, &source_x, &before);
     let destination = wait_for("real new-window saga committed", || {
         if let Some(journal) = &mut journal {
             journal.poll(&mut driver, source);
@@ -364,4 +385,139 @@ fn native_dock_new_window_transfers_rendered_deck() {
 #[ignore = "requires real X11, xvfb 3000x1800, xwininfo/xdotool/import/tesseract, and uitest"]
 fn native_detach_pointer_activates_rendered_button() {
     exercise_native_dock(DockTrigger::Pointer);
+}
+
+fn wait_log_view(logs: &Path, message: &str, field: &str, value: &str) -> bool {
+    fs::read_dir(logs)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .any(|file| {
+            fs::read_to_string(file.path()).is_ok_and(|text| {
+                text.lines().any(|line| {
+                    serde_json::from_str::<Value>(line).is_ok_and(|entry| {
+                        entry["fields"]["message"] == message && entry["fields"][field] == value
+                    })
+                })
+            })
+        })
+}
+
+fn click_word(driver: &mut TestDriver, window: &str, word: &str) -> CommandJournal {
+    let (x, y) = wait_for("painted Dock control", || painted_word_center(window, word));
+    xdo(&["windowraise", window]);
+    let journal = CommandJournal::before_click(driver);
+    xdo(&[
+        "mousemove",
+        "--window",
+        window,
+        &x.to_string(),
+        &y.to_string(),
+        "click",
+        "1",
+    ]);
+    journal
+}
+
+#[test]
+#[ignore = "requires actual native X11, xvfb, xwininfo/xdotool/import/tesseract, and uitest"]
+fn native_two_tab_dock_pointer_changes_real_selected_projection() {
+    let root = RunDir(
+        synvelis_test_support::test_tmp_dir()
+            .join(format!("dock-composite-native-{}", std::process::id())),
+    );
+    let _ = fs::remove_dir_all(&root.0);
+    let logs = root.0.join("logs");
+    fs::create_dir_all(&logs).unwrap();
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_synvelis-native"));
+    cmd.env("XDG_CONFIG_HOME", root.0.join("settings"))
+        .env("SYNVELIS_PROJECT_DIR", root.0.join("project"))
+        .env("SYNVELIS_SECOND_WINDOW", "1")
+        .env("SYNVELIS_TEST_DOCK_TABS", "1")
+        .env("SYNVELIS_LOG", "debug")
+        .env("SYNVELIS_LOG_FORMAT", "jsonl")
+        .env("SYNVELIS_LOG_FILE", &logs)
+        .env_remove("SYNVELIS_ASSET_LIBRARY")
+        .env_remove("SYNVELIS_VCS_HISTORY");
+    let mut driver = TestDriver::spawn_stdio(&mut cmd).expect("actual product composite");
+    let window = wait_for("two views reserved in one native window", || {
+        log_window(&logs, "secondary view reserved in main Dock fixture")
+    });
+    wait_for("single Ready window", || {
+        let windows = driver.observe_windows().unwrap();
+        (windows.len() == 1 && windows[0].id == window && windows[0].ready).then_some(())
+    });
+    let xid = wait_for("single actual X11 window", || {
+        let visible = visible_windows();
+        (visible.len() == 1).then(|| visible[0].id.clone())
+    });
+    wait_for("secondary deck initially painted", || {
+        painted_word_center(&xid, "Play")
+    });
+    let before = wait_for("initial actual deck pixels", || capture(&xid));
+    let mut journal = click_word(&mut driver, &xid, "Main");
+    wait_for("main selected in canonical workspace", || {
+        journal.poll(&mut driver, window);
+        wait_log_view(
+            &logs,
+            "native Dock selection committed",
+            "view_id",
+            "view-1",
+        )
+        .then_some(())
+    });
+    journal.poll(&mut driver, window);
+    assert_eq!(journal.incoming, 1);
+    assert!(journal.outgoing > 0);
+    let main = wait_for("main actual pixels and Arrangement header", || {
+        painted_word_center(&xid, "Arrangement")?;
+        let frame = capture(&xid)?;
+        (changed(&before, &frame)? > 1000).then_some(frame)
+    });
+    let mut journal = click_word(&mut driver, &xid, "Secondary");
+    wait_for("deck selected in canonical workspace", || {
+        journal.poll(&mut driver, window);
+        wait_log_view(
+            &logs,
+            "native Dock selection committed",
+            "view_id",
+            "view-2",
+        )
+        .then_some(())
+    });
+    journal.poll(&mut driver, window);
+    assert_eq!(journal.incoming, 1);
+    assert!(journal.outgoing > 0);
+    let deck = wait_for("deck actual pixels and Play", || {
+        painted_word_center(&xid, "Play")?;
+        let frame = capture(&xid)?;
+        (changed(&main, &frame)? > 1000).then_some(frame)
+    });
+    let mut journal = click_word(&mut driver, &xid, "Play");
+    wait_for("product action routed to logical Secondary", || {
+        journal.poll(&mut driver, window);
+        wait_log_view(
+            &logs,
+            "native Dock verified logical command origin",
+            "view",
+            "v2",
+        )
+        .then_some(())
+    });
+    journal.poll(&mut driver, window);
+    assert_eq!(journal.incoming, 1);
+    assert!(journal.outgoing > 0);
+    wait_for("actual Playing status paint", || {
+        painted_word_center(&xid, "Playing")
+    });
+    let final_frame = wait_for("actual changed transport status pixels", || capture(&xid));
+    assert!(changed(&deck, &final_frame).unwrap() > 20);
+    assert_eq!(driver.observe_windows().unwrap().len(), 1);
+    eprintln!(
+        "real one X11 window {xid}, two canonical tab selections and Secondary Play; pixel deltas {} / {}",
+        changed(&before, &main).unwrap(),
+        changed(&main, &deck).unwrap()
+    );
+    driver.shutdown(ShutdownMode::Graceful).unwrap();
+    assert!(driver.wait_exit(Duration::from_secs(15)).unwrap().success());
 }

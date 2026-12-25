@@ -40,6 +40,7 @@ mod bundle_form;
 pub mod composition;
 mod control_route;
 pub mod controller_input;
+mod controller_screen;
 pub mod credentials;
 pub mod engine;
 pub mod error;
@@ -64,6 +65,8 @@ mod picture_cut_surface;
 mod picture_preview;
 #[cfg(feature = "native")]
 pub use picture_preview::ProductPictureOutput;
+#[cfg(feature = "native")]
+mod dock_screen;
 pub mod plugin_catalog;
 pub mod plugin_dock;
 pub mod plugin_registry;

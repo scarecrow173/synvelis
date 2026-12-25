@@ -298,6 +298,11 @@ pub const OPS: &[OpInfo] = &[
         name: "syn.window.list",
         summary: "workspace windows + docked/detached views + pending dock moves",
     },
+    #[cfg(feature = "native")]
+    OpInfo {
+        name: crate::dock_screen::OP,
+        summary: "internal native Dock projection or selection; requires bound host request",
+    },
     OpInfo {
         name: "syn.window.dock_prepare",
         summary: "begin two-phase move of view_id to existing window_id",
@@ -556,6 +561,8 @@ pub const OPS: &[OpInfo] = &[
 pub struct AppService {
     app: SynvelisApp,
     bundle_form: BundleForm,
+    #[cfg(feature = "native")]
+    dock_port: Option<crate::dock_screen::Port>,
 }
 
 impl AppService {
@@ -565,7 +572,15 @@ impl AppService {
         Self {
             app,
             bundle_form: BundleForm::new(),
+            #[cfg(feature = "native")]
+            dock_port: None,
         }
+    }
+
+    #[cfg(feature = "native")]
+    pub(crate) fn with_dock_port(mut self, port: crate::dock_screen::Port) -> Self {
+        self.dock_port = Some(port);
+        self
     }
 
     /// The composed application.
@@ -867,6 +882,19 @@ impl Service for AppService {
         // carry the op name only — params/bodies may contain paths.
         tracing::debug!(op, "syn op received");
         self.app.observability().record_intent();
+        #[cfg(feature = "native")]
+        if op == crate::dock_screen::OP {
+            let result = self
+                .dock_port
+                .as_ref()
+                .ok_or_else(|| ErrorBody::new(codes::UNAVAILABLE, "no native Dock authority"))?
+                .build_service(&mut self.app, ctx.origin, params)
+                .map(CallOutcome::Result);
+            if result.is_err() {
+                self.app.observability().record_intent_error();
+            }
+            return result;
+        }
         // `syn.library.action` is job-capable (ALIB-05): job-shaped
         // actions (preview.fetch/import.submit/import.retry) return
         // `CallOutcome::Job` so the runtime owns the worker thread and
