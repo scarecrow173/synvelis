@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     ConnectionKind, ControlModel, RoutingConnectionId, RoutingModel, SendMuteFollow, SendTap,
-    StripId, reach_forward, reach_reverse,
+    StripId, StripOwner, reach_forward, reach_reverse,
 };
 
 /// Persisted mixer behavior. Missing in pre-v25 projects.
@@ -37,6 +37,9 @@ pub struct AudibleRoutes {
     // Advanced policy identifies each enabled connection separately. Pair
     // reachability is an intermediate computation, never a send grant.
     connections: Option<BTreeMap<RoutingConnectionId, (StripId, StripId)>>,
+    // An audio relay that would open an unselected track's own independent
+    // sources. The V1 graph must refuse rather than mix an unqualified route.
+    unsupported_safe_relay: Option<StripId>,
 }
 
 impl AudibleRoutes {
@@ -56,6 +59,14 @@ impl AudibleRoutes {
             || self.strips.contains(&from) && self.strips.contains(&to),
             |paths| paths.contains(&(from, to)),
         )
+    }
+
+    /// A non-selected track whose new safe-only audio route would mix
+    /// independent local sources with relayed signal. Until source admission
+    /// is separated from relay participation, execution must refuse this plan.
+    #[must_use]
+    pub const fn unsupported_safe_relay(&self) -> Option<StripId> {
+        self.unsupported_safe_relay
     }
 
     /// The authority for a specific enabled connection. Legacy/default
@@ -79,6 +90,7 @@ impl RoutingModel {
                 strips: self.legacy_audible_strips(control),
                 paths: None,
                 connections: None,
+                unsupported_safe_relay: None,
             };
         }
         if self.has_advanced_solo_policy() {
@@ -101,6 +113,7 @@ impl RoutingModel {
                 strips: live,
                 paths: None,
                 connections: None,
+                unsupported_safe_relay: None,
             };
         }
         let mut graph: BTreeMap<_, _> = self.enabled_strip_edges();
@@ -135,6 +148,7 @@ impl RoutingModel {
             strips,
             paths: Some(paths),
             connections: None,
+            unsupported_safe_relay: None,
         }
     }
 
@@ -164,7 +178,7 @@ impl RoutingModel {
         let relay = reach_reverse(&edge_graph(edges.iter()), &live);
         edges.retain(|edge| relay.contains(&edge.to));
         if soloed.is_empty() {
-            return advanced_result(&edges, relay);
+            return advanced_result(&edges, relay, None);
         }
 
         let graph = edge_graph(edges.iter());
@@ -209,19 +223,54 @@ impl RoutingModel {
             .collect();
         let key_inputs = reach_reverse(&graph, &keys);
 
+        let explicit_edge = |edge: &AudibleEdge| {
+            upstream.contains(&edge.to)
+                || (downstream.contains(&edge.from) && to_master.contains(&edge.to))
+        };
+        let safe_audio_edge = |edge: &AudibleEdge| {
+            edge.kind != ConnectionKind::Sidechain
+                && safe_path.contains(&edge.from)
+                && audio_to_master.contains(&edge.to)
+        };
+        let unsupported_safe_relay =
+            self.unqualified_safe_relay(&edges, &safe, &explicit_edge, &safe_audio_edge);
         edges.retain(|edge| {
             edge.from != edge.to
-                && (upstream.contains(&edge.to)
-                    || (downstream.contains(&edge.from) && to_master.contains(&edge.to))
-                    || (edge.kind != ConnectionKind::Sidechain
-                        && safe_path.contains(&edge.from)
-                        && audio_to_master.contains(&edge.to))
+                && (explicit_edge(edge)
+                    || safe_audio_edge(edge)
                     || (edge.kind == ConnectionKind::Sidechain && safe_path.contains(&edge.to))
                     || key_inputs.contains(&edge.to))
         });
         let mut participants = explicit;
         participants.extend(safe);
-        advanced_result(&edges, participants)
+        advanced_result(&edges, participants, unsupported_safe_relay)
+    }
+
+    // Existing explicit-solo routes remain qualified. A distinct safe-only
+    // outgoing edge from a non-safe track relay cannot be certified: the
+    // current lowerer combines its own clips/live input/generators with
+    // incoming signal. Do not silently open that independent source.
+    fn unqualified_safe_relay(
+        &self,
+        edges: &[AudibleEdge],
+        safe: &BTreeSet<StripId>,
+        explicit_edge: &impl Fn(&AudibleEdge) -> bool,
+        safe_audio_edge: &impl Fn(&AudibleEdge) -> bool,
+    ) -> Option<StripId> {
+        edges
+            .iter()
+            .filter(|edge| {
+                edge.from != edge.to
+                    && safe_audio_edge(edge)
+                    && !explicit_edge(edge)
+                    && !safe.contains(&edge.from)
+                    && self
+                        .strips
+                        .get(&edge.from)
+                        .is_some_and(|strip| matches!(strip.owner, StripOwner::Track(_)))
+            })
+            .map(|edge| edge.from)
+            .min()
     }
 
     fn source_eligible_edges(&self, live: &BTreeSet<StripId>) -> Vec<AudibleEdge> {
@@ -271,7 +320,11 @@ fn edge_graph<'a>(
     graph
 }
 
-fn advanced_result(edges: &[AudibleEdge], mut strips: BTreeSet<StripId>) -> AudibleRoutes {
+fn advanced_result(
+    edges: &[AudibleEdge],
+    mut strips: BTreeSet<StripId>,
+    unsupported_safe_relay: Option<StripId>,
+) -> AudibleRoutes {
     for edge in edges {
         strips.extend([edge.from, edge.to]);
     }
@@ -284,5 +337,6 @@ fn advanced_result(edges: &[AudibleEdge], mut strips: BTreeSet<StripId>) -> Audi
                 .map(|edge| (edge.id, (edge.from, edge.to)))
                 .collect(),
         ),
+        unsupported_safe_relay,
     }
 }

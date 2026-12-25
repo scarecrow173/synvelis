@@ -1312,4 +1312,5 @@ fn v19_macro_migration_preserves_old_project_and_source_bytes() {
     assert_eq!(store.head().unwrap().as_deref(), Some(head.as_str()));
 }
 
+#[path = "aut_f05_bake_preview/bake_apply.rs"]
 mod bake_apply;
