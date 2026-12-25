@@ -110,7 +110,7 @@ fn build_project(root: &Path, d: PluginDescriptor) -> (Project, ProjectRevision,
     for channel in 0..2 {
         let mut wav = wav_pcm16(2, RATE, FRAMES);
         let (frames, remainder) = wav[44..].as_chunks_mut::<4>();
-        assert_eq!(remainder, []);
+        assert_eq!(remainder, [] as [u8; 0]);
         for frame in frames {
             let silent = (1 - channel) * 2;
             frame[silent..silent + 2].fill(0);
