@@ -1,6 +1,8 @@
 //! Ordinary mounted `ViewHost` → `NativeShell` → App Learn interaction with
 //! two actual RF mock controller inputs and a real split callback.
 use super::*;
+#[path = "learn/availability.rs"]
+mod availability;
 #[cfg(feature = "gpui-test")]
 #[path = "learn/composite_gpui.rs"]
 mod composite_gpui;
@@ -53,18 +55,27 @@ fn with_cc(mut event: TimedMidiInput, number: u8) -> TimedMidiInput {
 
 impl Mounted {
     fn new(f: DomainFixture) -> Self {
-        let start = f.app.controller_observed_clock().unwrap().0.frame();
-        let events = vec![
-            Some(cc(&f.app, DOMAIN, start + 1, 64)),
-            Some(with_cc(cc(&f.app, OTHER, start + BLOCK as u64 + 1, 64), 75)),
-            Some(with_cc(
-                cc(&f.app, DOMAIN, start + 2 * BLOCK as u64 + 1, 64),
-                76,
-            )),
-        ];
+        Self::with_tick(f, Duration::from_millis(16))
+    }
+
+    fn with_tick(f: DomainFixture, tick: Duration) -> Self {
+        let events = f.app.controller_observed_clock().map_or_else(
+            || vec![None, None, None],
+            |(clock, _)| {
+                let start = clock.frame();
+                vec![
+                    Some(cc(&f.app, DOMAIN, start + 1, 64)),
+                    Some(with_cc(cc(&f.app, OTHER, start + BLOCK as u64 + 1, 64), 75)),
+                    Some(with_cc(
+                        cc(&f.app, DOMAIN, start + 2 * BLOCK as u64 + 1, 64),
+                        76,
+                    )),
+                ]
+            },
+        );
         let screen = f.app.main_screen_cell();
         let host = mount_main_view(&f.app.attach_epoch_allocator(), &screen.borrow()).unwrap();
-        let mut shell = NativeShell::new(f.app, Duration::from_millis(16)).unwrap();
+        let mut shell = NativeShell::new(f.app, tick).unwrap();
         let mut driver = FakeDriver::new();
         let main = driver.create_window(&WindowSpec::default()).unwrap();
         let sibling = driver.create_window(&WindowSpec::default()).unwrap();

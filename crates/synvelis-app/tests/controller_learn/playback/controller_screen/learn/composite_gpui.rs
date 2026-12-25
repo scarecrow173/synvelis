@@ -291,3 +291,31 @@ fn composite_gpui_unlearn_requires_explicit_review_and_preserves_other_mapping()
     f.press("project.redo");
     assert_eq!(f.map_rows(), after);
 }
+
+#[test]
+fn composite_gpui_begin_unbound_has_no_mounted_intent() {
+    let mut domain = DomainFixture::new(AutomationMode::Off);
+    assert!(domain.app.revoke_controller_input(domain.a));
+    let mut f = Fixture::new(domain);
+    f.outer(0);
+    f.controller_tab();
+    let before = f.map_rows();
+    let rev = f.map_revision();
+    f.choose("controller.learn.sources", &f.a.to_tagged());
+    f.choose("controller.learn.targets", &f.tb.to_tagged());
+    assert!(
+        label(&f.spec(), "controller.learn.unavailable")
+            .contains("Selected source has no open input handle.")
+    );
+    let absent = ComponentKey(
+        f.key("controller.learn.sources")
+            .0
+            .replace("controller.learn.sources", "controller.learn.begin"),
+    );
+    let intent_count = f.gui.observer().intents().len();
+    assert!(f.gui.observer().try_invoke(f.window, &absent).is_err());
+    f.settle();
+    assert_eq!(f.gui.observer().intents().len(), intent_count);
+    assert_eq!(f.map_revision(), rev);
+    assert_eq!(f.map_rows(), before);
+}
