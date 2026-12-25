@@ -1138,6 +1138,10 @@ impl SynvelisApp {
         screen.random_hold_entries = self.random_hold_projection();
         screen.native_smf_branches = self.native_branch_projection();
         let anchor = screen.inspector.target.clone();
+        screen.controller_map = Some(Rc::new(self.controller_map_projection()));
+        screen.controller_inspector = self
+            .controller_inspector_projection(anchor.as_deref())
+            .map(Rc::new);
         screen.relations = Self::relation_view(self.workspace.session(), anchor.as_deref())
             .map_or_else(RelationScreenState::default, RelationScreenState::from_view);
         let evidence = self.signal_flow_runtime_evidence();
