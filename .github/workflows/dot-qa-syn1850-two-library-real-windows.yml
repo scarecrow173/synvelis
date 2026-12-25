@@ -26,10 +26,10 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: b7dc27d576dee345ea401b99a9997c33e5279d20
+          ref: f1ff993af225d3519cc0809a4c1aeb2e6441a402
           persist-credentials: false
       - name: Verify immutable product SHA
-        run: test "$(git rev-parse HEAD)" = b7dc27d576dee345ea401b99a9997c33e5279d20
+        run: test "$(git rev-parse HEAD)" = f1ff993af225d3519cc0809a4c1aeb2e6441a402
       - uses: scarecrow173/actions/actions/setup-ci-toolchain@d6d1f54d19dac43678409b2626738dc922953ee1
         with:
           tools: rust node sccache
@@ -82,11 +82,11 @@ jobs:
       - name: Checkout exact product source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: b7dc27d576dee345ea401b99a9997c33e5279d20
+          ref: f1ff993af225d3519cc0809a4c1aeb2e6441a402
           persist-credentials: false
       - name: Verify exact checkout
         shell: bash
-        run: test "$(git rev-parse HEAD)" = 'b7dc27d576dee345ea401b99a9997c33e5279d20'
+        run: test "$(git rev-parse HEAD)" = 'f1ff993af225d3519cc0809a4c1aeb2e6441a402'
       - name: Set up locked CI tools
         uses: scarecrow173/actions/actions/setup-ci-toolchain@d6d1f54d19dac43678409b2626738dc922953ee1
         with:
