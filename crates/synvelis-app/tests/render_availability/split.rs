@@ -83,7 +83,16 @@ fn callback_pcm(
             assert_eq!(sample.to_bits(), expected.to_bits(), "{channel}/{frame}");
         }
     }
+    // Split callbacks publish observation to the control owner. Unlike the
+    // legacy driver loop, collecting deferred objects alone doesn't poll
+    // activation; use the existing owner operation before presenting it.
+    let _ = control.poll_activation();
     let _ = control.collect();
+    println!(
+        "actual split callback independent PCM at frame {start}; active generation {}; receipt {:?}",
+        control.rt_status().active_generation,
+        control.receipt().map(|receipt| receipt.state)
+    );
 }
 
 fn assert_pending(fixture: &SplitFixture) {
