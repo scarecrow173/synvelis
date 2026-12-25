@@ -210,7 +210,7 @@ impl Screen {
         }
     }
 
-    fn apply(&mut self, app: &mut SynvelisApp, delivery: Delivery) -> Result<Value, ErrorBody> {
+    fn apply(&mut self, app: &mut SynvelisApp, delivery: &Delivery) -> Result<Value, ErrorBody> {
         self.observe(app);
         if self.exhausted || delivery.target != self.action_target() || self.basis.is_none() {
             return Err(rejected(
@@ -549,7 +549,7 @@ impl SynvelisApp {
             return Err(rejected("Learn controls require the attached main view."));
         };
         let mut screen = std::mem::take(self.controller_learn_screen.get_mut());
-        let result = screen.apply(self, delivery);
+        let result = screen.apply(self, &delivery);
         if let Err(error) = &result {
             screen.notice.clone_from(&error.message);
         }
