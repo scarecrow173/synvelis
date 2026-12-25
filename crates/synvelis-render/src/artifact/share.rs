@@ -17,8 +17,9 @@
 use synvelis_project::snapshot::ContentDigest;
 
 use crate::artifact::manifest::{
-    AccessClass, ArtifactManifest, RenderArtifactId, STAGE_CHUNK_BYTES, codec_class_consistent,
-    frame_coverage_consistent, manifest_ports_consistent, port_digest, verify_manifest,
+    AccessClass, ArtifactManifest, RenderArtifactId, chunk_digests_consistent,
+    codec_class_consistent, frame_coverage_consistent, manifest_ports_consistent, port_digest,
+    verify_manifest,
 };
 use crate::artifact::publish::{DecodedBlob, decode_blob};
 use crate::artifact::store::{
@@ -237,11 +238,7 @@ fn remote_media_consistent(
             port_digest(&decoded.planes, port.channel_offset, port.channels) == port.digest
         })
         // Chunk digest evidence re-hashes identically.
-        && manifest.verification.chunk_digests
-            == blob
-                .chunks(STAGE_CHUNK_BYTES)
-                .map(ContentDigest::sha256)
-                .collect::<Vec<_>>()
+        && chunk_digests_consistent(blob, &manifest.verification.chunk_digests)
 }
 
 /// An external render-manifest attachment request — binds an artifact

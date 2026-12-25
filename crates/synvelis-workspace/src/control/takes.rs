@@ -289,6 +289,7 @@ impl ControlSession {
             .recording
             .take()
             .ok_or(AutomationTakeError::WrongTransaction)?;
+        self.recording_loop_end = None;
         takes.passes.insert(id, tx);
         takes.charged = new_charge;
         Ok(())
