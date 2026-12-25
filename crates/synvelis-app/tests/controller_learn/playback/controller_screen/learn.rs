@@ -4,6 +4,9 @@ use super::*;
 #[cfg(feature = "gpui-test")]
 #[path = "learn/composite_gpui.rs"]
 mod composite_gpui;
+#[cfg(all(windows, feature = "real-os-scenario"))]
+#[path = "learn/real_window.rs"]
+mod real_window;
 use ruviform_ui::{
     DriverEvent, WindowDriver, WindowId, WindowLifecycle, WindowSpec,
     behavior::CommandReceipt,
