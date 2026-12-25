@@ -259,6 +259,7 @@ impl FakeStreamShared {
 /// scripted fake `InputStream`。
 struct FakeInputStream {
     shared: Arc<Mutex<FakeStreamShared>>,
+    stop_hook: Option<Arc<dyn Fn() + Send + Sync>>,
 }
 
 impl InputStream for FakeInputStream {
@@ -269,6 +270,9 @@ impl InputStream for FakeInputStream {
 
     fn stop(&self) -> DeviceResult<()> {
         self.shared.lock().expect("lock").started = false;
+        if let Some(hook) = &self.stop_hook {
+            hook();
+        }
         Ok(())
     }
 
@@ -300,6 +304,7 @@ struct FakeDeviceShared {
     domain: ClockDomainId,
     seed: u32,
     open_error: Option<DeviceError>,
+    stop_hook: Option<Arc<dyn Fn() + Send + Sync>>,
     /// open 前に設定する `stream.now()` の返り値（anchor 較正注入用）。
     now_value: i64,
     streams: Vec<Arc<Mutex<FakeStreamShared>>>,
@@ -320,6 +325,7 @@ impl FakeInputDevice {
                 domain,
                 seed: SEED,
                 open_error: None,
+                stop_hook: None,
                 now_value: 0,
                 streams: Vec::new(),
             })),
@@ -340,6 +346,12 @@ impl FakeInputDevice {
     /// `open_input_stream` を常に失敗させる注入。
     pub fn fail_open(&self, err: DeviceError) {
         self.shared.lock().expect("lock").open_error = Some(err);
+    }
+
+    /// Install a deterministic callback invoked while the selected stream
+    /// is stopping, after its own lock is released. Set before open.
+    pub fn on_stop(&self, hook: Arc<dyn Fn() + Send + Sync>) {
+        self.shared.lock().expect("lock").stop_hook = Some(hook);
     }
 
     /// open 前に `stream.now()` の返り値を設定する（anchor 較正注入用。
@@ -421,7 +433,10 @@ impl Device for FakeInputDevice {
             started: false,
         }));
         g.streams.push(Arc::clone(&shared));
-        Ok(Box::new(FakeInputStream { shared }))
+        Ok(Box::new(FakeInputStream {
+            shared,
+            stop_hook: g.stop_hook.clone(),
+        }))
     }
 }
 

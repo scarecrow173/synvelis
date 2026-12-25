@@ -7,13 +7,16 @@ pub mod bounce;
 pub mod stems;
 
 use std::collections::BTreeMap;
-use std::sync::{Arc, Mutex};
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicU64, Ordering},
+};
 
 use synvelis_player::error::ResolveError;
 use synvelis_player::lowering::{EngineConfig, NodeContent, SkippedPlayback};
 use synvelis_player::routing_lower::{
-    GainProcessor, SemanticNodeRole, SemanticOutput, StripProcessor, engine_format,
-    lower_semantic_taps,
+    GainProcessor, SemanticNodeRole, SemanticOutput, StripControlGraph, StripProcessor,
+    engine_format, lower_semantic_taps,
 };
 use synvelis_player::{PluginHostProcessors, ProcessorConnectRequest, ProcessorHost};
 use synvelis_project::{
@@ -829,6 +832,30 @@ fn dispatch(
     let play_pos = request.range_start.saturating_sub(request.preroll);
     let mut pending: BTreeMap<NodeId, Box<dyn GraphProcessor>> = BTreeMap::new();
 
+    let strip_faults = Arc::new(AtomicU64::new(0));
+    let strip_controls = StripControlGraph::prepare(
+        &snapshot.project,
+        EngineConfig {
+            block_frames: usize::try_from(request.max_block.max(1)).unwrap_or(usize::MAX),
+            // Strip geometry is the semantic graph, not the selected WAV sink.
+            ..lower_engine
+        },
+        lowered.node_roles.values().filter_map(|role| match role {
+            SemanticNodeRole::StripFader { strip, .. } => Some(*strip),
+            _ => None,
+        }),
+        Arc::clone(&strip_faults),
+    )
+    .map_err(|error| {
+        failed(
+            ExportStage::Preflight,
+            PreflightError::RoutingLowering {
+                fault: RoutingFault::UnsupportedFormatOrTimeMap,
+                detail: format!("strip control: {error}"),
+            },
+        )
+    })?;
+
     // Semantic graph nodes the lowering emitted beyond playbacks:
     // strip faders, send gains and chain processors. Fader/gain
     // stages are deterministic Synvelis processors; chain processors
@@ -845,8 +872,16 @@ fn dispatch(
         }
         match role {
             SemanticNodeRole::Playback(_) => {}
-            SemanticNodeRole::StripFader { gains, .. } => {
-                pending.insert(*node, Box::new(StripProcessor::new(*gains)));
+            SemanticNodeRole::StripFader { strip, gains } => {
+                pending.insert(
+                    *node,
+                    Box::new(StripProcessor::offline(
+                        *gains,
+                        strip_controls.as_ref(),
+                        *strip,
+                        play_pos,
+                    )),
+                );
             }
             SemanticNodeRole::SendGain { gain, .. } => {
                 pending.insert(*node, Box::new(GainProcessor::new(*gain)));
@@ -1068,6 +1103,12 @@ fn dispatch(
         ..CompilerConfig::default()
     };
     let budget_latency = decode_latency(validated, &pending, config.max_delay_frames)?;
+    if strip_controls.is_some() && budget_latency != 0 {
+        return Err(failed(ExportStage::Preflight, PreflightError::RoutingLowering {
+            fault: RoutingFault::UnsupportedFormatOrTimeMap,
+            detail: "time-varying strips with nonzero graph latency need compensated control coordinates".into(),
+        }));
+    }
     let invalid_geometry = || {
         failed(
             ExportStage::Preflight,
@@ -1588,9 +1629,17 @@ fn dispatch(
     })?;
     let mut tail_failure = None;
     let mut authored_failure = None;
+    let mut strip_control_failure = None;
     // RF calls this synchronously after the last processed block and sealing.
     // The public guarded entry has no replacement verify/publish hook.
     let verify_before_publish = |sealed: &mut SealedFile, facts: &OutputFacts| {
+        let faulty_blocks = strip_faults.load(Ordering::Relaxed);
+        if faulty_blocks != 0 {
+            strip_control_failure = Some(ExportError::Graph {
+                detail: format!("unrepresentable strip control in {faulty_blocks} blocks"),
+            });
+            return Err(MediaError::from_kind(ErrorKind::InvalidData));
+        }
         for (&processor, install) in &mut authored_installs {
             if let Err(detail) = install.verify() {
                 authored_failure = Some(ExportError::AuthoredControl { processor, detail });
@@ -1682,7 +1731,9 @@ fn dispatch(
         }
         Err(RenderError::Cancelled { phase }) => Err(RunStop::Cancelled { phase }),
         Err(e) => {
-            if let Some(error) = authored_failure {
+            if let Some(error) = strip_control_failure {
+                Err(failed(ExportStage::Verify, error))
+            } else if let Some(error) = authored_failure {
                 Err(failed(ExportStage::Verify, error))
             } else if let Some(error) = tail_failure {
                 Err(failed(ExportStage::Verify, ExportError::L1Tail(error)))

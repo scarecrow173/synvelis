@@ -15,8 +15,9 @@ use ruviform_media_core::{
 use ruviform_plugin_core::{EventKind, ParamWriteMeans, ParameterEnumerationStatus};
 use synvelis_player::{ParamDispatch, PluginBindingSession, StablePluginInstanceId};
 use synvelis_project::{
-    AutomationTimeScope, BeatPoint, ControlGraph, ControlOwner, EvalPlan, ParameterTargetId,
-    ProcessorBinding, ProcessorId, Project, SourceKind, port_capability_generation,
+    AutomationTimeScope, BeatPoint, ControlGraph, ControlOwner, EvalPlan, ParameterRole,
+    ParameterTargetId, ProcessorBinding, ProcessorId, Project, SourceKind,
+    port_capability_generation,
 };
 
 use super::{RunStop, failed};
@@ -53,6 +54,14 @@ impl AuthoredTargets {
         let enabled = || control.assignments.values().filter(|link| link.enabled);
         let influenced: BTreeSet<_> = enabled()
             .filter(|link| {
+                // Internal strip controls are rendered by the ordinary
+                // shared fader/pan stage, not by hosted plugin dispatch.
+                if control.targets.get(&link.target).is_some_and(|target| {
+                    matches!(target.owner, ControlOwner::Strip(_))
+                        && matches!(target.role, ParameterRole::Fader | ParameterRole::Pan)
+                }) {
+                    return false;
+                }
                 control
                     .sources
                     .get(&link.source)
@@ -77,6 +86,7 @@ impl AuthoredTargets {
             .values()
             .filter(|lane| !lane.regions.is_empty())
             .map(|lane| lane.target)
+            .chain(project.baked_automation.keys().copied())
             .collect();
         // Use the actual acyclic control plan both to certify which driver
         // dependencies are frozen, and later to evaluate those values. No

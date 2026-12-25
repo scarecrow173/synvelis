@@ -228,12 +228,19 @@ impl NativeCapture {
     /// # Errors
     /// Repeated start or backend refusal.
     pub fn start(&mut self) -> Result<(), NativeCaptureError> {
-        if self.attempted_start || self.adapter.is_faulted() {
+        if self.attempted_start {
             return Err(NativeCaptureError::Invalid(
                 "native capture is not startable",
             ));
         }
+        // An explicit attempt may find a device already invalidated. The
+        // owner can still close it and classify a zero-length native receipt.
         self.attempted_start = true;
+        if self.adapter.is_faulted() {
+            return Err(NativeCaptureError::Invalid(
+                "native capture failed before start",
+            ));
+        }
         self.enabled.store(true, Ordering::Release);
         if let Err(error) = self.adapter.stream().start() {
             self.enabled.store(false, Ordering::Release);
@@ -288,6 +295,12 @@ impl NativeCapture {
     #[must_use]
     pub fn fault_bits(&self) -> u32 {
         self.adapter.fault().bits()
+    }
+
+    // A batch must close every authorization gate before the first worker
+    // waits on a device stop or writes finalization evidence.
+    pub(crate) fn request_stop(&self) {
+        self.enabled.store(false, Ordering::Release);
     }
 
     /// Disable capture before stopping the device, drain, finalize and verify.

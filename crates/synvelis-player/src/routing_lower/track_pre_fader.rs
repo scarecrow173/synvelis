@@ -82,7 +82,7 @@ pub fn lower_track_pre_fader(
     generation: u64,
     budget: &BuildBudget,
 ) -> Result<IsolatedTrackPreFader, TrackPreFaderError> {
-    if let Some((&target, _)) = project.baked_automation.first_key_value() {
+    if let Some(target) = super::unsupported_baked_target(project) {
         return Err(TrackPreFaderError::Graph(
             SemanticLowerError::BakedAutomationUnavailable { target },
         ));

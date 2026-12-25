@@ -15,7 +15,7 @@
 //! scoped to one build generation. Nothing in this module performs
 //! I/O or owns a runtime — it is pure contract and projection.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use ruviform_graph::{ConnectionId, NodeId, PortId, PortRef};
 use serde::Serialize;
@@ -573,6 +573,13 @@ pub fn routing_fingerprint(project: &Project) -> RoutingFingerprint {
     if !project.baked_automation.is_empty() {
         projection["baked_automation"] = serde_json::json!(project.baked_automation);
     }
+    // Preserve legacy static projection exactly. When a fader/pan has
+    // authored control, the prepared graph freezes the reachable series,
+    // enabled source/assignment definitions and tempo. Changes in any must
+    // not qualify an old graph as execution-equivalent.
+    if let Some(inputs) = strip_control_inputs(project) {
+        projection["strip_control"] = inputs;
+    }
     let bytes = serde_json::to_vec(&projection).unwrap_or_default();
     let mut hash = 0xcbf2_9ce4_8422_2325u64;
     for byte in bytes {
@@ -580,4 +587,48 @@ pub fn routing_fingerprint(project: &Project) -> RoutingFingerprint {
         hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
     }
     RoutingFingerprint(hash)
+}
+
+fn strip_control_inputs(project: &Project) -> Option<serde_json::Value> {
+    use crate::control::{ControlOwner, has_authored_time_control};
+    let mut pending: Vec<_> = project
+        .control
+        .targets
+        .values()
+        .filter(|target| {
+            matches!(target.owner, ControlOwner::Strip(_))
+                && matches!(target.role, ParameterRole::Fader | ParameterRole::Pan)
+                && has_authored_time_control(project, target.id)
+        })
+        .map(|target| target.id)
+        .collect();
+    if pending.is_empty() {
+        return None;
+    }
+    let mut targets = BTreeSet::new();
+    while let Some(id) = pending.pop() {
+        if targets.insert(id) {
+            pending.extend(
+                project
+                    .control
+                    .assignments
+                    .values()
+                    .filter(|link| link.enabled && link.target == id)
+                    .filter_map(|link| link.depth_source),
+            );
+        }
+    }
+    let links: Vec<_> = project
+        .control
+        .assignments
+        .values()
+        .filter(|link| link.enabled && targets.contains(&link.target))
+        .collect();
+    let sources: BTreeSet<_> = links.iter().map(|link| link.source).collect();
+    Some(serde_json::json!({
+        "tempo": project.tempo_map,
+        "lanes": project.control.lanes.values().filter(|lane| targets.contains(&lane.target)).collect::<Vec<_>>(),
+        "assignments": links,
+        "sources": project.control.sources.values().filter(|source| sources.contains(&source.id)).collect::<Vec<_>>(),
+    }))
 }

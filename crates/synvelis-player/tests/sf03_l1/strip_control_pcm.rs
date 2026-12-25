@@ -1,0 +1,405 @@
+//! Ordinary routing callback with authored Fader, not a mock processor.
+
+use synvelis_project::{
+    BeatPoint, MASTER_FADER_RAW, ModulationAssignmentId, ParameterRole, ParameterTargetId,
+    Polarity, Range, SessionFrame, SourceKind, Transform,
+    control::bake::{BakePreviewIntent, prepare_bake},
+};
+
+use super::*;
+
+fn add_step(c: &mut ProjectController, target: ParameterTargetId) -> ModulationAssignmentId {
+    add_source(
+        c,
+        target,
+        SourceKind::StepSeq {
+            values: vec![0.0, 1.0],
+            step: BeatPoint::new(1, 512).unwrap(),
+        },
+    )
+}
+
+fn add_source(
+    c: &mut ProjectController,
+    target: ParameterTargetId,
+    kind: SourceKind,
+) -> ModulationAssignmentId {
+    apply(c, ProjectOp::SetParameterBase { target, value: 0.5 });
+    apply(
+        c,
+        ProjectOp::AddModulationSource {
+            owner: ControlOwner::Project,
+            kind,
+        },
+    );
+    let source = *c.live().control.sources.keys().next_back().unwrap();
+    apply(
+        c,
+        ProjectOp::AddModulationAssignment {
+            source,
+            target,
+            depth: 0.25,
+            depth_source: None,
+            polarity: Polarity::Bipolar,
+            transform: Transform::Identity,
+            enabled: true,
+        },
+    );
+    *c.live().control.assignments.keys().next_back().unwrap()
+}
+
+fn loop_fixture(label: &str) -> (PathBuf, ProjectController, synvelis_project::TrackId) {
+    let root = scratch(label);
+    let mut c = controller();
+    let source_id = import_stereo(&mut c, &root, "period.wav", 64)
+        .commit
+        .source_id;
+    let (track, lane_id) = add_track_strip(&mut c);
+    let mut playback = natural_playback(10, 3);
+    playback.mapping = PlaybackMapping::Loop;
+    apply(
+        &mut c,
+        ProjectOp::AddClip {
+            lane_id,
+            source_id,
+            placement: media_placement(0, 10_000, 48_000),
+            playback,
+        },
+    );
+    (root, c, track)
+}
+
+fn gain(frame: usize) -> f32 {
+    if (frame * 512 / 24_000) % 2 == 1 {
+        0.75
+    } else {
+        0.5
+    }
+}
+
+#[test]
+fn split_baked_strip_callback_is_allocation_free_and_sample_exact() {
+    let (root, mut c, _) = loop_fixture("baked-strip-rt");
+    let target = ParameterTargetId::new(MASTER_FADER_RAW);
+    let assignment = add_step(&mut c, target);
+    let intent = BakePreviewIntent {
+        project: c.live().project_id,
+        revision: c.live_revision(),
+        target,
+        assignment,
+        frames: Range::try_new(
+            SessionFrame::new(80).unwrap(),
+            SessionFrame::new(155).unwrap(),
+        )
+        .unwrap(),
+        sample_rate: 48_000,
+        max_points: 75,
+    };
+    let command = prepare_bake(intent, &c, || false)
+        .unwrap()
+        .into_command(&c)
+        .unwrap();
+    c.apply(command).unwrap();
+    let (mut control, mut rt) = loop_engine().split_rt_ownership();
+    let rev = c.live_revision();
+    let prepared = control
+        .prepare(
+            &request(1, rev),
+            c.live(),
+            rev,
+            deps_for(c.live(), &root.join("media")),
+        )
+        .unwrap()
+        .expect_built();
+    control.publish(prepared, c.live(), rev).unwrap();
+    let device = control.device_input().unwrap();
+    assert_no_alloc::permit_alloc(|| {});
+    rt.process(LOOP_BLOCK).unwrap();
+    let mut actual = [0.0_f32; 4096];
+    assert_no_alloc::assert_no_alloc(|| {
+        for chunk in actual.as_chunks_mut::<LOOP_BLOCK>().0 {
+            rt.process(LOOP_BLOCK).unwrap();
+            let output = rt.output_reader(device).unwrap();
+            chunk.copy_from_slice(&output.data.channel(0).unwrap()[..LOOP_BLOCK]);
+        }
+    });
+    for (i, sample) in actual.into_iter().enumerate() {
+        let frame = i + LOOP_BLOCK;
+        let dry = synvelis_player::fixture::fixture_sample_f32(0, 10 + frame % 3);
+        assert_eq!(
+            sample.to_bits(),
+            (dry * gain(frame)).to_bits(),
+            "frame {frame}"
+        );
+    }
+    assert_eq!(control.strip_control_faults(), 0);
+    assert_eq!(rt.strip_control_faults(), 0);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn dynamic_fader_changes_post_send_but_never_pre_send_signal() {
+    for tap in [SendTap::PreFader, SendTap::PostFader] {
+        let (root, mut c, track) = loop_fixture("strip-send-rt");
+        let strip = strip_of_track(c.live(), track);
+        let target = c
+            .live()
+            .control
+            .targets
+            .values()
+            .find(|t| t.owner == ControlOwner::Strip(strip) && t.role == ParameterRole::Fader)
+            .unwrap()
+            .id;
+        add_step(&mut c, target);
+        wire_group_send_tap(&mut c, track, tap, 0.5);
+        // A group is not implicitly routed to Master. Connect its real
+        // output so the audible send contribution is independently observed.
+        let master = c.live().routing.buses[&c.live().routing.master].strip;
+        let group = c
+            .live()
+            .routing
+            .buses
+            .values()
+            .find(|bus| bus.strip != master)
+            .unwrap()
+            .strip;
+        let source = strip_port(c.live(), group, PortDirection::Output, PortRole::Main);
+        let destination = strip_port(c.live(), master, PortDirection::Input, PortRole::Main);
+        apply(
+            &mut c,
+            ProjectOp::AddConnection {
+                source,
+                destination,
+                kind: synvelis_project::ConnectionKind::Main,
+                channel_map: None,
+            },
+        );
+        let mut engine = loop_engine();
+        let rev = c.live_revision();
+        let prepared = engine
+            .prepare(
+                &request(1, rev),
+                c.live(),
+                rev,
+                deps_for(c.live(), &root.join("media")),
+            )
+            .unwrap()
+            .expect_built();
+        engine.publish(prepared, c.live(), rev).unwrap();
+        let pcm = engine.run(16, PumpPolicy::Every(0)).unwrap().pcm;
+        for (channel, plane) in pcm.iter().enumerate() {
+            for (frame, sample) in plane.iter().enumerate() {
+                let dry = synvelis_player::fixture::fixture_sample_f32(channel, 10 + frame % 3);
+                let post = dry * gain(frame);
+                let sent = if tap == SendTap::PreFader { dry } else { post } * 0.5;
+                assert_eq!(
+                    sample.to_bits(),
+                    (post + sent).to_bits(),
+                    "{tap:?} frame {frame}/{channel}"
+                );
+            }
+        }
+        assert_eq!(engine.strip_control_faults(), 0);
+        fs::remove_dir_all(root).unwrap();
+    }
+}
+
+#[test]
+fn edited_strip_assignment_rebuilds_and_rejects_previous_prepared_plan() {
+    let (root, mut c, _) = loop_fixture("strip-rebuild");
+    let target = ParameterTargetId::new(MASTER_FADER_RAW);
+    let assignment = add_step(&mut c, target);
+    let mut engine = loop_engine();
+    let media = root.join("media");
+    let rev = c.live_revision();
+    let before_key = routing_fingerprint(c.live());
+    let deps = |project: &Project| deps_for(project, &media);
+    let prepared = engine
+        .prepare(&request(1, rev), c.live(), rev, deps(c.live()))
+        .unwrap()
+        .expect_built();
+    engine.publish(prepared, c.live(), rev).unwrap();
+    let pcm_before = engine.run(8, PumpPolicy::Every(0)).unwrap().pcm;
+    let active = engine.rt_status().active_generation;
+
+    let obsolete = engine
+        .prepare(&request(2, rev), c.live(), rev, deps(c.live()))
+        .unwrap()
+        .expect_built();
+    apply(
+        &mut c,
+        ProjectOp::SetModulationAssignment {
+            id: assignment,
+            depth: Some(0.125),
+            enabled: None,
+        },
+    );
+    let new_rev = c.live_revision();
+    assert_ne!(routing_fingerprint(c.live()), before_key);
+    assert_eq!(
+        engine.publish(obsolete, c.live(), new_rev).unwrap_err(),
+        RoutingFault::StaleProjectSnapshot,
+    );
+    engine.seek(0);
+    assert_eq!(engine.run(8, PumpPolicy::Every(0)).unwrap().pcm, pcm_before,);
+    assert_eq!(engine.rt_status().active_generation, active);
+
+    let fresh = engine
+        .prepare(&request(3, new_rev), c.live(), new_rev, deps(c.live()))
+        .unwrap()
+        .expect_built();
+    engine.publish(fresh, c.live(), new_rev).unwrap();
+    engine.seek(0);
+    let pcm_after = engine.run(8, PumpPolicy::Every(0)).unwrap().pcm;
+    assert_ne!(pcm_before, pcm_after);
+    assert!(engine.rt_status().active_generation > active);
+    for (channel, plane) in pcm_after.iter().enumerate() {
+        for (frame, sample) in plane.iter().enumerate() {
+            let dry = synvelis_player::fixture::fixture_sample_f32(channel, 10 + frame % 3);
+            let expected_gain = if (frame * 512 / 24_000) % 2 == 1 {
+                0.625_f32
+            } else {
+                0.5_f32
+            };
+            assert_eq!(sample.to_bits(), (dry * expected_gain).to_bits());
+        }
+    }
+    apply(
+        &mut c,
+        ProjectOp::SetProjectName {
+            name: "view-only rename".into(),
+        },
+    );
+    let rename_rev = c.live_revision();
+    let renamed = engine
+        .prepare(
+            &request(4, rename_rev),
+            c.live(),
+            rename_rev,
+            deps(c.live()),
+        )
+        .unwrap();
+    assert!(matches!(
+        renamed,
+        synvelis_player::routing_engine::RoutingPrepare::Equivalent(_)
+    ));
+    assert_eq!(engine.strip_control_faults(), 0);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn ordinary_macro_and_square_fader_reach_actual_callback_samples() {
+    let kinds = [
+        SourceKind::Macro { value: 0.5 },
+        SourceKind::Lfo {
+            rate: BeatPoint::new(1, 256).unwrap(),
+            shape: synvelis_project::LfoShape::Square,
+            bipolar: true,
+        },
+    ];
+    for (case, kind) in kinds.into_iter().enumerate() {
+        let (root, mut c, _) = loop_fixture("strip-macro-square");
+        let target = ParameterTargetId::new(MASTER_FADER_RAW);
+        add_source(&mut c, target, kind);
+        let mut engine = loop_engine();
+        let rev = c.live_revision();
+        let prepared = engine
+            .prepare(
+                &request(1, rev),
+                c.live(),
+                rev,
+                deps_for(c.live(), &root.join("media")),
+            )
+            .unwrap()
+            .expect_built();
+        engine.publish(prepared, c.live(), rev).unwrap();
+        let pcm = engine.run(16, PumpPolicy::Every(0)).unwrap().pcm;
+        for (channel, plane) in pcm.iter().enumerate() {
+            for (frame, sample) in plane.iter().enumerate() {
+                let dry = synvelis_player::fixture::fixture_sample_f32(channel, 10 + frame % 3);
+                let gain = if case == 0 {
+                    0.625_f32
+                } else if (frame * 512 / 24_000) % 2 == 0 {
+                    0.75_f32
+                } else {
+                    0.25_f32
+                };
+                assert_eq!(
+                    sample.to_bits(),
+                    (dry * gain).to_bits(),
+                    "case {case} frame {frame}"
+                );
+            }
+        }
+        assert_eq!(engine.strip_control_faults(), 0);
+        fs::remove_dir_all(root).unwrap();
+    }
+}
+
+#[test]
+fn piecewise_tempo_changes_both_live_control_time_and_captured_bake_coordinates() {
+    let (root, mut c, _) = loop_fixture("strip-tempo");
+    let target = ParameterTargetId::new(MASTER_FADER_RAW);
+    let assignment = add_step(&mut c, target);
+    let prior = routing_fingerprint(c.live());
+    // Default 960 PPQN, 120 BPM; tick 4 is frame 100 at 48 kHz.
+    apply(
+        &mut c,
+        ProjectOp::AddTempoEvent {
+            tick: 4,
+            bpm_milli: 60_000,
+        },
+    );
+    assert_ne!(routing_fingerprint(c.live()), prior);
+    let media = root.join("media");
+    let play = |c: &ProjectController| {
+        let mut engine = loop_engine();
+        let revision = c.live_revision();
+        let prepared = engine
+            .prepare(
+                &request(1, revision),
+                c.live(),
+                revision,
+                deps_for(c.live(), &media),
+            )
+            .unwrap()
+            .expect_built();
+        engine.publish(prepared, c.live(), revision).unwrap();
+        let pcm = engine.run(16, PumpPolicy::Every(0)).unwrap().pcm;
+        assert_eq!(engine.strip_control_faults(), 0);
+        pcm
+    };
+    let before = play(&c);
+    let intent = BakePreviewIntent {
+        project: c.live().project_id,
+        revision: c.live_revision(),
+        target,
+        assignment,
+        frames: Range::try_new(
+            SessionFrame::new(80).unwrap(),
+            SessionFrame::new(155).unwrap(),
+        )
+        .unwrap(),
+        sample_rate: 48_000,
+        max_points: 75,
+    };
+    let prepared = prepare_bake(intent, &c, || false).unwrap();
+    let command = prepared.into_command(&c).unwrap();
+    c.apply(command).unwrap();
+    assert_eq!(play(&c), before);
+    for (channel, plane) in before.iter().enumerate() {
+        for (frame, sample) in plane.iter().enumerate() {
+            // Independent piecewise rational beat, no production TempoMap or
+            // evaluator borrowed for the numerical oracle.
+            let cell = if frame < 100 {
+                frame * 512 / 24_000
+            } else {
+                (frame + 100) * 512 / 48_000
+            };
+            let gain = if cell % 2 == 0 { 0.5_f32 } else { 0.75_f32 };
+            let dry = synvelis_player::fixture::fixture_sample_f32(channel, 10 + frame % 3);
+            assert_eq!(sample.to_bits(), (dry * gain).to_bits(), "frame {frame}");
+        }
+    }
+    fs::remove_dir_all(root).unwrap();
+}
