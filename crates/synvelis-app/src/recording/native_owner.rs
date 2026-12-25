@@ -1,4 +1,4 @@
-//! Explicit NativeOnly recording in the existing App recorder owner.
+//! Explicit `NativeOnly` recording in the existing App recorder owner.
 //! The selection is independent from the aligned mode and from monitor mix.
 
 use std::path::{Path, PathBuf};
@@ -299,7 +299,7 @@ impl RecorderOwner {
 }
 
 impl SynvelisApp {
-    /// Explicit NativeOnly recording entry; never changes the default aligned
+    /// Explicit `NativeOnly` recording entry; never changes the default aligned
     /// recorder, assumes a common clock or automatically places a clip.
     /// # Errors
     /// Invalid selection/format/PCM budget, active recording, or device open.
