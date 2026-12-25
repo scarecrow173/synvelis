@@ -429,6 +429,27 @@ const REC_PARAMS: [ParamInfo; 1] = [ParamInfo {
     flags: ParamFlags::AUTOMATABLE,
 }];
 
+const REC_PARAMS_TWO: [ParamInfo; 2] = [
+    ParamInfo {
+        id: ParamId(7),
+        name: "Gain",
+        unit: "",
+        min_value: 0.0,
+        max_value: 1.0,
+        default_value: 0.0,
+        flags: ParamFlags::AUTOMATABLE,
+    },
+    ParamInfo {
+        id: ParamId(8),
+        name: "Other",
+        unit: "",
+        min_value: 0.0,
+        max_value: 1.0,
+        default_value: 0.35,
+        flags: ParamFlags::AUTOMATABLE,
+    },
+];
+
 /// One delivered parameter event at its absolute engine frame —
 /// `transport.position + frame_offset`, the plugin-side evidence that
 /// a projected `Dispatched` frame really reached `process`.
@@ -441,6 +462,7 @@ struct Delivered {
 
 struct ReportPlugin {
     delivered: Arc<Mutex<Vec<Delivered>>>,
+    params: &'static [ParamInfo],
 }
 
 impl PluginProcessor for ReportPlugin {
@@ -486,7 +508,7 @@ impl Plugin for ReportPlugin {
         REC_DESCRIPTOR
     }
     fn params(&self) -> &[ParamInfo] {
-        &REC_PARAMS
+        self.params
     }
     fn buses(&self) -> Option<&[BusDescriptor]> {
         Some(&STEREO_BUSES)
@@ -499,6 +521,7 @@ type InstanceLogs = Arc<Mutex<Vec<Arc<Mutex<Vec<Delivered>>>>>>;
 
 struct ReportFactory {
     instances: InstanceLogs,
+    params: &'static [ParamInfo],
 }
 
 impl PluginFactory for ReportFactory {
@@ -508,20 +531,31 @@ impl PluginFactory for ReportFactory {
     fn create(&self) -> Box<dyn ErasedPlugin> {
         let delivered = Arc::new(Mutex::new(Vec::new()));
         self.instances.lock().unwrap().push(Arc::clone(&delivered));
-        erase(ReportPlugin { delivered })
+        erase(ReportPlugin {
+            delivered,
+            params: self.params,
+        })
     }
     fn create_sendable(&self) -> Option<Box<dyn ErasedPlugin + Send>> {
         let delivered = Arc::new(Mutex::new(Vec::new()));
         self.instances.lock().unwrap().push(Arc::clone(&delivered));
-        Some(erase_sendable(ReportPlugin { delivered }))
+        Some(erase_sendable(ReportPlugin {
+            delivered,
+            params: self.params,
+        }))
     }
 }
 
 fn report_host() -> (PluginHostProcessors, InstanceLogs) {
+    report_host_params(&REC_PARAMS)
+}
+
+fn report_host_params(params: &'static [ParamInfo]) -> (PluginHostProcessors, InstanceLogs) {
     let instances = Arc::new(Mutex::new(Vec::new()));
     let mut host = PluginHost::new();
     host.register_factory(Box::new(ReportFactory {
         instances: Arc::clone(&instances),
+        params,
     }));
     (PluginHostProcessors::new(host), instances)
 }
@@ -1400,4 +1434,388 @@ fn stale_random_hold_leaves_transport_and_ordinary_refresh_available() {
     let count = log.lock().unwrap().len();
     stage_hold_seek(&c, &mut eng, &mut dispatch, processor, 1280);
     assert_new_hold_delivery(&log, count, 64, HOLD_CELL_1);
+}
+
+// Current-only admission uses the existing actual node and scheduled
+// control queue. These tests supply a known Project/media instant,
+// *not* a proven controller device-to-transport conversion.
+
+fn current_scheduled(
+    position: i64,
+) -> synvelis_player::routing_control::ScheduledAutomationControl {
+    synvelis_player::routing_control::ScheduledAutomationControl {
+        pos: BeatPoint::new(position, 24_000).unwrap(),
+        position: MediaTime::new(position, frame_base()),
+        offset_frames: 0,
+    }
+}
+
+fn current_reference(
+    dispatch: &RoutingControlDispatch,
+    target: ParameterTargetId,
+    reference: f64,
+) -> synvelis_player::routing_control::CurrentControlReference {
+    synvelis_player::routing_control::CurrentControlReference {
+        binding: dispatch.binding(target).unwrap(),
+        reference,
+    }
+}
+
+#[test]
+#[allow(clippy::too_many_lines)] // one shared node transaction, observe and check without resetting state
+fn current_only_scheduled_merge_is_one_plan_no_play_and_keeps_other_target_and_midi() {
+    use ruviform_media_core::{MidiChannel, MidiEvent, MidiGroup, MidiKind, MidiValue, NoteKey};
+    use synvelis_player::{
+        dispatch::PlanInstallLifecycle,
+        routing_control::{CurrentControlError, CurrentControlRequest},
+    };
+    let root = scratch("current-only-merge");
+    let (mut c, media, processor) = plugin_project(&root);
+    let (target, _) = add_gain_target(&mut c, processor);
+    let other = ParameterTargetId::new(c.peek_raw_id());
+    apply(
+        &mut c,
+        ProjectOp::AddParameterTarget {
+            name: "other".into(),
+            owner: ControlOwner::Processor(processor),
+            role: ParameterRole::ProcessorParam,
+            time_scope: AutomationTimeScope::ProjectMusical,
+            kind: ValueKind::Continuous,
+            mapping: ParamMapping::Linear,
+            capability: Some(TargetCapability {
+                param_id: 8,
+                flags_bits: ParamFlags::AUTOMATABLE.bits(),
+                min_value: 0.0,
+                max_value: 1.0,
+                default_value: 0.35,
+            }),
+            base: 0.35,
+        },
+    );
+    let (mut adapter, instances) = report_host_params(&REC_PARAMS_TWO);
+    adapter.register_boundary(processor, boundary_decl());
+    let mut eng = new_engine();
+    eng.set_processor_host(Box::new(adapter));
+    publish_and_run(&mut eng, &c, &media, 1);
+    let catalogs = BTreeMap::from([(processor, REC_PARAMS_TWO.to_vec())]);
+    let mut dispatch = RoutingControlDispatch::attach(&mut eng, 1, c.live(), &catalogs).unwrap();
+    let rev = c.live_revision();
+    let midi = MidiEvent {
+        group: MidiGroup::ZERO,
+        channel: MidiChannel::new(0).unwrap(),
+        kind: MidiKind::NoteOn {
+            key: NoteKey::new(60).unwrap(),
+            velocity: MidiValue::from_u7(64),
+        },
+    };
+    dispatch
+        .stage_midi_plan(c.live(), processor, &[(2048, midi)])
+        .unwrap();
+    // First real ordinary plan establishes a receipt-confirmed playing
+    // node. Its param at project frame 300 is still future in block one.
+    assert_eq!(
+        dispatch.fast_control(
+            c.live(),
+            fast_write(target, 300, 0.8, rev),
+            active_generation(&eng)
+        ),
+        FastControlOutcome::Delivered
+    );
+    run_and_observe(&mut eng, &mut dispatch, 1, 256);
+    let before_pin = dispatch
+        .capture_current_control(c.live(), rev, processor, active_generation(&eng))
+        .unwrap();
+    let refs = [current_reference(&dispatch, target, 0.9)];
+    let before_plan = Arc::clone(dispatch.last_plan(processor).unwrap());
+    let before_records = dispatch.scheduled_install_records(processor).unwrap();
+    let too_early = dispatch.stage_current_references(
+        c.live(),
+        rev,
+        CurrentControlRequest {
+            pin: &before_pin,
+            window_frames: 256,
+            scheduled: current_scheduled(256),
+            references: &refs,
+        },
+        active_generation(&eng),
+    );
+    assert!(matches!(too_early, Err(CurrentControlError::Busy)));
+    assert!(Arc::ptr_eq(
+        dispatch.last_plan(processor).unwrap(),
+        &before_plan
+    ));
+    assert_eq!(
+        dispatch.scheduled_install_records(processor).unwrap(),
+        before_records
+    );
+
+    // The existing param is actually delivered; its plan no longer has
+    // a future non-MIDI event to discard. MIDI remains scheduled.
+    run_and_observe(&mut eng, &mut dispatch, 1, 512);
+    let pin = dispatch
+        .capture_current_control(c.live(), rev, processor, active_generation(&eng))
+        .unwrap();
+    assert_eq!(pin.window_start_frame(), 768);
+    let transport = pin.transport_generation();
+    let current = CurrentControlRequest {
+        pin: &pin,
+        window_frames: 256,
+        scheduled: current_scheduled(512),
+        references: &refs,
+    };
+    let staged = dispatch
+        .stage_current_references(c.live(), rev, current, active_generation(&eng))
+        .unwrap();
+    assert_eq!(staged.commands.len(), 0); // specifically no implicit Play
+    assert_eq!(staged.installs.len(), 1);
+    assert_eq!(dispatch.queue_depth(), 0);
+    let staged_record = dispatch.scheduled_install_records(processor).unwrap();
+    assert_eq!(
+        staged_record.last().unwrap().lifecycle,
+        PlanInstallLifecycle::Queued
+    );
+    assert_eq!(
+        staged_record.last().unwrap().correlation,
+        staged.installs[0].correlation
+    );
+    // A second request before the atomic group has applied cannot queue
+    // another replacement or change its evidence.
+    assert!(matches!(
+        dispatch.stage_current_references(c.live(), rev, current, active_generation(&eng)),
+        Err(CurrentControlError::Busy)
+    ));
+    assert_eq!(
+        dispatch.scheduled_install_records(processor).unwrap(),
+        staged_record
+    );
+    let log = Arc::clone(&instances.lock().unwrap()[0]);
+    let before = log.lock().unwrap().len();
+    run_and_observe(&mut eng, &mut dispatch, 1, 768);
+    let after = dispatch.scheduled_install_records(processor).unwrap();
+    assert_eq!(
+        after.last().unwrap().correlation,
+        staged.installs[0].correlation
+    );
+    assert_eq!(
+        after.last().unwrap().lifecycle,
+        PlanInstallLifecycle::Applied
+    );
+    let span = dispatch.last_observed_span(processor).unwrap();
+    assert_eq!(span.ctx.transport_generation, transport);
+    let plan = dispatch.last_plan(processor).unwrap();
+    assert!(
+        plan.events
+            .iter()
+            .any(|event| event.position == MediaTime::new(2048, frame_base())
+                && event.payload == EventKind::Midi(midi))
+    );
+    assert_eq!(dispatch.staged_midi(processor).unwrap(), &[(2048, midi)]);
+    let mut param_events: Vec<_> = plan
+        .events
+        .iter()
+        .filter_map(|event| {
+            if let EventKind::ParamValue(value) = event.payload {
+                Some((
+                    value.param_id.0,
+                    value.value.get().to_bits(),
+                    event.transport_generation,
+                ))
+            } else {
+                None
+            }
+        })
+        .collect();
+    param_events.sort_by_key(|event| event.0);
+    assert_eq!(
+        param_events,
+        [
+            (7, 0.9_f64.to_bits(), Some(transport)),
+            (8, 0.35_f64.to_bits(), None)
+        ]
+    );
+    let mut got: Vec<_> = log.lock().unwrap()[before..]
+        .iter()
+        .map(|event| (event.abs_frame, event.param_id, event.value.to_bits()))
+        .collect();
+    got.sort_unstable();
+    assert_eq!(
+        got,
+        [(512, 7, 0.9_f64.to_bits()), (512, 8, 0.35_f64.to_bits())]
+    );
+    assert!(dispatch.trace(other).is_some());
+}
+
+#[test]
+#[allow(clippy::too_many_lines)] // one shared node transaction, observe and check without resetting state
+fn current_only_refuses_stale_foreign_binding_window_and_legacy_queue_without_staging() {
+    use synvelis_player::routing_control::{CurrentControlError, CurrentControlRequest};
+    let root = scratch("current-only-refusal");
+    let (c, _media, processor, target, mut eng, mut dispatch, _instances) =
+        playing_surface(&root, true);
+    run_and_observe(&mut eng, &mut dispatch, 1, 512); // deliver existing future param
+    let rev = c.live_revision();
+    let pin = dispatch
+        .capture_current_control(c.live(), rev, processor, active_generation(&eng))
+        .unwrap();
+    let refs = [current_reference(&dispatch, target, 0.9)];
+    let current = CurrentControlRequest {
+        pin: &pin,
+        window_frames: 256,
+        scheduled: current_scheduled(512),
+        references: &refs,
+    };
+    let before = dispatch.scheduled_install_records(processor).unwrap();
+    let old_plan = Arc::clone(dispatch.last_plan(processor).unwrap());
+    assert!(matches!(
+        dispatch.stage_current_references(c.live(), rev, current, None),
+        Err(CurrentControlError::Inactive)
+    ));
+    assert!(matches!(
+        dispatch.stage_current_references(
+            c.live(),
+            ProjectRevision(rev.0 + 1),
+            current,
+            active_generation(&eng)
+        ),
+        Err(CurrentControlError::StaleSurface)
+    ));
+    let mut wrong = refs.clone();
+    wrong[0].binding.plugin_param = ParamId(8);
+    assert!(matches!(
+        dispatch.stage_current_references(
+            c.live(),
+            rev,
+            CurrentControlRequest {
+                references: &wrong,
+                ..current
+            },
+            active_generation(&eng)
+        ),
+        Err(CurrentControlError::ChangedBinding)
+    ));
+    assert!(matches!(
+        dispatch.stage_current_references(
+            c.live(),
+            rev,
+            CurrentControlRequest {
+                scheduled: current_scheduled(511),
+                ..current
+            },
+            active_generation(&eng)
+        ),
+        Err(CurrentControlError::WrongWindow)
+    ));
+    let wrong_reference = [current_reference(&dispatch, target, f64::NAN)];
+    assert!(matches!(
+        dispatch.stage_current_references(
+            c.live(),
+            rev,
+            CurrentControlRequest {
+                references: &wrong_reference,
+                ..current
+            },
+            active_generation(&eng)
+        ),
+        Err(CurrentControlError::InvalidReference)
+    ));
+    let foreign_root = scratch("current-only-foreign");
+    let (fc, _fm, fp, _ft, mut fe, mut fd, _fi) = playing_surface(&foreign_root, true);
+    run_and_observe(&mut fe, &mut fd, 1, 512);
+    let foreign = fd
+        .capture_current_control(fc.live(), fc.live_revision(), fp, active_generation(&fe))
+        .unwrap();
+    // Same numeric fixtures, different process-local surface owner.
+    assert!(matches!(
+        dispatch.stage_current_references(
+            c.live(),
+            rev,
+            CurrentControlRequest {
+                pin: &foreign,
+                ..current
+            },
+            active_generation(&eng)
+        ),
+        Err(CurrentControlError::RetiredPin)
+    ));
+    assert_eq!(
+        dispatch.scheduled_install_records(processor).unwrap(),
+        before
+    );
+    assert!(Arc::ptr_eq(
+        dispatch.last_plan(processor).unwrap(),
+        &old_plan
+    ));
+    assert_eq!(dispatch.queue_depth(), 0);
+
+    // A legacy write deliberately uses the old queue contract. The
+    // current-only attempt can't evict that unrelated queued intent.
+    assert!(matches!(
+        dispatch.fast_control(c.live(), fast_write(target, 600, 0.4, rev), None),
+        FastControlOutcome::Queued { depth: 1 }
+    ));
+    assert!(matches!(
+        dispatch.stage_current_references(c.live(), rev, current, active_generation(&eng)),
+        Err(CurrentControlError::Busy)
+    ));
+    assert_eq!(dispatch.queue_depth(), 1);
+    assert_eq!(
+        dispatch.scheduled_install_records(processor).unwrap(),
+        before
+    );
+    assert!(Arc::ptr_eq(
+        dispatch.last_plan(processor).unwrap(),
+        &old_plan
+    ));
+}
+
+#[test]
+fn current_only_old_receipt_pin_cannot_survive_an_observed_window_or_clock_restart() {
+    use synvelis_player::routing_control::{CurrentControlError, CurrentControlRequest};
+    let root = scratch("current-only-epoch");
+    let (c, _media, processor, target, mut eng, mut dispatch, _instances) =
+        playing_surface(&root, true);
+    run_and_observe(&mut eng, &mut dispatch, 1, 512);
+    let rev = c.live_revision();
+    let pin = dispatch
+        .capture_current_control(c.live(), rev, processor, active_generation(&eng))
+        .unwrap();
+    let refs = [current_reference(&dispatch, target, 0.9)];
+    let before = dispatch.scheduled_install_records(processor).unwrap();
+    run_and_observe(&mut eng, &mut dispatch, 1, 768);
+    let current = CurrentControlRequest {
+        pin: &pin,
+        window_frames: 256,
+        scheduled: current_scheduled(512),
+        references: &refs,
+    };
+    assert!(matches!(
+        dispatch.stage_current_references(c.live(), rev, current, active_generation(&eng)),
+        Err(CurrentControlError::RetiredPin)
+    ));
+    let new_pin = dispatch
+        .capture_current_control(c.live(), rev, processor, active_generation(&eng))
+        .unwrap();
+    assert_eq!(new_pin.window_start_frame(), 1024);
+    // Actual restart at the now-current node head retires the old epoch.
+    dispatch
+        .restart_clock(1024, active_generation(&eng))
+        .unwrap();
+    assert!(matches!(
+        dispatch.stage_current_references(
+            c.live(),
+            rev,
+            CurrentControlRequest {
+                pin: &new_pin,
+                scheduled: current_scheduled(768),
+                ..current
+            },
+            active_generation(&eng)
+        ),
+        Err(CurrentControlError::NoCurrentReceipt | CurrentControlError::Busy)
+    ));
+    assert_eq!(
+        dispatch.scheduled_install_records(processor).unwrap(),
+        before
+    );
+    assert_eq!(dispatch.queue_depth(), 0);
 }

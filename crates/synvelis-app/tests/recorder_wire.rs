@@ -1615,3 +1615,292 @@ fn recorder_bundle_wider_capture_and_untitled_keep_existing_raw_commit() {
         assert_eq!(std::fs::read(area.media_path(0)).unwrap(), raw);
     }
 }
+
+// Explicit NativeOnly wire calls drive the same RF scripted input devices
+// as the lower-level batch acceptance. No GUI or physical endpoint claim.
+mod native_wire {
+    use super::*;
+    use ruviform_audio_core::device::SupportedBufferSize;
+    use ruviform_audio_test::{
+        backend::{
+            DeviceSpec, InputSpec, ScriptedBackend, ScriptedDeviceHandle, StreamFault, StreamScript,
+        },
+        clock::{JitterSpec, VirtualClock, VirtualClockConfig, VirtualClockDriver},
+        oracle::pcm_reference_block,
+        pcm::{PcmFixture, PcmPattern, PcmScenario, PcmSegment},
+    };
+    use synvelis_project::RecordingSessionId;
+    use synvelis_recording::native_batch::NativeBatchManifest;
+
+    fn clock(rate: u32, epoch: u64, drift_ppm: i32) -> Arc<VirtualClock> {
+        Arc::new(
+            VirtualClock::new(VirtualClockConfig {
+                sample_rate: rate,
+                epoch,
+                offset_ticks: 10_000,
+                drift_ppm,
+                jitter: JitterSpec::DISABLED,
+            })
+            .unwrap(),
+        )
+    }
+
+    fn input(
+        backend: &mut ScriptedBackend,
+        clock: Arc<VirtualClock>,
+        rate: u32,
+        channels: u32,
+        seed: u64,
+        first: u64,
+    ) -> (ScriptedDeviceHandle, PcmFixture) {
+        let format = AudioFormat {
+            sample_rate: SampleRate::new(rate).unwrap(),
+            sample_format: SampleFormat::F32,
+            layout: layout_for(channels),
+        };
+        let fixture = PcmFixture::new(
+            format.sample_rate,
+            u16::try_from(channels).unwrap(),
+            PcmPattern::Noise {
+                seed,
+                amplitude: 0.5,
+            },
+        )
+        .unwrap();
+        let mut stream = StreamScript::new(200);
+        stream.faults = vec![StreamFault::FramePosition {
+            at_callback: 0,
+            position: first,
+        }];
+        let handle = backend
+            .add_device(DeviceSpec {
+                name: format!("native-wire-{seed}"),
+                id: Some(format!("native-wire-{seed}")),
+                clock: Some(clock),
+                output: None,
+                input: Some(InputSpec {
+                    default_format: format,
+                    supported_formats: vec![SupportedInputFormat {
+                        channels,
+                        min_sample_rate: rate,
+                        max_sample_rate: rate,
+                        buffer_size: SupportedBufferSize::Unknown,
+                        sample_format: SampleFormat::F32,
+                    }],
+                    pcm: PcmScenario::new(vec![PcmSegment {
+                        frame_start: 0,
+                        frame_len: 16_384,
+                        fixture,
+                    }])
+                    .unwrap(),
+                    stream,
+                    capture_reporting: true,
+                }),
+            })
+            .unwrap();
+        (handle, fixture)
+    }
+
+    fn pcm(fixture: &PcmFixture, first: u64, frames: u32, channels: u16) -> Vec<u8> {
+        let planar = (0..channels)
+            .map(|ch| pcm_reference_block(fixture, first, frames, ch))
+            .collect::<Vec<_>>();
+        let mut result = vec![];
+        for i in 0..usize::try_from(frames).unwrap() {
+            for ch in &planar {
+                result.extend_from_slice(&ch[i].to_le_bytes());
+            }
+        }
+        result
+    }
+
+    fn params(lane: synvelis_project::LaneId, staging: &std::path::Path) -> Value {
+        json!({
+            "staging_root": staging.to_string_lossy(), "max_pcm_bytes": 501*4 + 701*8,
+            "inputs": [
+                {"device":0, "lane":lane.to_tagged(), "sample_rate":44100, "channels":1,
+                 "channel_map":[0], "max_frames":501, "max_block_frames":256},
+                {"device":1, "lane":lane.to_tagged(), "sample_rate":48000, "channels":2,
+                 "channel_map":[0,1], "max_frames":701, "max_block_frames":256},
+            ],
+        })
+    }
+
+    fn feed(
+        f: &mut Fixture,
+        a: &ScriptedDeviceHandle,
+        b: &ScriptedDeviceHandle,
+        ta: &mut VirtualClockDriver,
+        tb: &mut VirtualClockDriver,
+    ) {
+        for _ in 0..2 {
+            let receipt = a.pump_input_next().unwrap();
+            ta.advance_frames(u64::from(receipt.frames));
+            ok(&mut f.rt, "syn.recorder.pump", json!({}));
+        }
+        for _ in 0..4 {
+            let receipt = b.pump_input_next().unwrap();
+            tb.advance_frames(u64::from(receipt.frames));
+            ok(&mut f.rt, "syn.recorder.pump", json!({}));
+        }
+        for _ in 0..2 {
+            let receipt = a.pump_input_next().unwrap();
+            ta.advance_frames(u64::from(receipt.frames));
+            ok(&mut f.rt, "syn.recorder.pump", json!({}));
+        }
+    }
+
+    fn assert_unplaced_sources(
+        f: &Fixture,
+        before: &synvelis_project::Project,
+        session: RecordingSessionId,
+        media: &std::path::Path,
+        expected: &[Vec<u8>; 2],
+    ) {
+        use synvelis_project::native_recording_data::NativeRecordingStatus;
+        with_live(f, |project| {
+            assert_eq!(project.tracks, before.tracks);
+            assert_eq!(project.lanes, before.lanes);
+            assert_eq!(project.clips, before.clips);
+            assert_eq!(project.recording.takes, before.recording.takes);
+            assert_eq!(project.recording.segments, before.recording.segments);
+            assert_eq!(project.sources.len(), before.sources.len() + 2);
+            let recording = &project.recording.native_recordings[&session];
+            assert_eq!(recording.streams.len(), 2);
+            for (i, stream) in recording.streams.iter().enumerate() {
+                let o = &stream.observation;
+                assert_eq!(o.sample_rate, [44100, 48000][i]);
+                assert_eq!(o.frames, [501, 701][i]);
+                assert_eq!(o.status, NativeRecordingStatus::Complete);
+                assert_eq!(o.first_input_frame, Some([17, 31][i]));
+                assert_eq!(o.end_input_frame, Some([518, 732][i]));
+                assert_eq!(
+                    o.raw_sha256,
+                    format!("sha256:{:x}", Sha256::digest(&expected[i]))
+                );
+                let source = &project.sources[&stream.source_id.unwrap()];
+                assert_eq!(source.state, SourceState::Committed);
+                let digest = &source.content_digest;
+                assert_eq!(o.canonical_sha256.as_ref(), Some(digest));
+                let blob = synvelis_player::open_blob_verified(media, digest).unwrap();
+                let bytes = std::fs::read(blob.path).unwrap();
+                assert_eq!(&format!("sha256:{:x}", Sha256::digest(&bytes)), digest);
+                assert_eq!(recording_wav_pcm(&bytes), expected[i]);
+            }
+        });
+    }
+
+    #[test]
+    #[allow(clippy::too_many_lines)] // One integrated device and project lifecycle.
+    fn native_wire_records_distinct_rates_and_adopts_only_selected_unplaced_sources() {
+        let dir = tmp_dir("native-wire-batch");
+        let bundle = dir.join("project");
+        let media = bundle.join("media");
+        let staging = dir.join("native");
+        let mut f = bundle_fixture();
+        project_new(&mut f, &dir);
+        seed_substrate(&f);
+        let before = with_live(&f, Clone::clone);
+        let lane = first_lane(&f);
+        let ca = clock(44_100, 10, 120);
+        let cb = clock(48_000, 11, -120);
+        let mut backend = ScriptedBackend::new(Arc::clone(&ca));
+        let (a, fa) = input(&mut backend, Arc::clone(&ca), 44_100, 1, 31, 17);
+        let (b, fb) = input(&mut backend, Arc::clone(&cb), 48_000, 2, 32, 31);
+        f.svc
+            .borrow_mut()
+            .app_mut()
+            .set_recorder_devices(vec![Box::new(a.clone()), Box::new(b.clone())]);
+        let mut invalid = params(lane, &staging);
+        invalid["inputs"][1]["sample_rate"] = json!(44100);
+        err(&mut f.rt, "syn.recorder.native.start", invalid);
+        assert_eq!(recorder_status(&mut f)["state"], "idle");
+        let start = ok(
+            &mut f.rt,
+            "syn.recorder.native.start",
+            params(lane, &staging),
+        );
+        assert_eq!(start["mode"], "native_only");
+        assert_eq!(start["state"], "recording");
+        assert!(start["sample_rate"].is_null());
+        assert_ne!(
+            start["streams"][0]["clock_domain"],
+            start["streams"][1]["clock_domain"]
+        );
+        assert_ne!(
+            start["streams"][0]["capture_epoch"],
+            start["streams"][1]["capture_epoch"]
+        );
+        let session =
+            RecordingSessionId::from_tagged(start["session_id"].as_str().unwrap()).unwrap();
+        assert!(close_guard_reasons(&mut f).contains(&"recorder_active".to_owned()));
+        err(
+            &mut f.rt,
+            "syn.recorder.start",
+            start_params(lane, &staging),
+        );
+        err(&mut f.rt, "syn.recorder.commit", json!({}));
+        feed(
+            &mut f,
+            &a,
+            &b,
+            &mut VirtualClockDriver::new(ca),
+            &mut VirtualClockDriver::new(cb),
+        );
+        ok(&mut f.rt, "syn.recorder.stop", json!({}));
+        assert_eq!(recorder_status(&mut f)["state"], "stopped");
+        let areas = NativeBatchManifest::load(&staging, session)
+            .unwrap()
+            .areas(&staging)
+            .unwrap();
+        let expected = [pcm(&fa, 17, 501, 1), pcm(&fb, 31, 701, 2)];
+        for (index, raw) in expected.iter().enumerate() {
+            assert_eq!(
+                &std::fs::read(areas[index].media_path(u16::try_from(index).unwrap())).unwrap(),
+                raw
+            );
+        }
+        let held_media = dir.join("held-media");
+        let existed = media.exists();
+        if existed {
+            std::fs::rename(&media, &held_media).unwrap();
+        }
+        std::fs::write(&media, b"not a media directory").unwrap();
+        err(&mut f.rt, "syn.recorder.commit", json!({}));
+        assert_eq!(recorder_status(&mut f)["state"], "stopped");
+        assert_eq!(with_live(&f, Clone::clone), before);
+        std::fs::remove_file(&media).unwrap();
+        if existed {
+            std::fs::rename(&held_media, &media).unwrap();
+        }
+        let committed = ok(&mut f.rt, "syn.recorder.commit", json!({}));
+        assert_eq!(committed["mode"], "native_only");
+        assert_eq!(committed["sources_committed"], 2);
+        assert_eq!(committed["takes_committed"], 0);
+        assert_eq!(committed["clips_committed"], 0);
+        assert_eq!(recorder_status(&mut f)["state"], "idle");
+        assert!(!close_guard_reasons(&mut f).contains(&"recorder_active".to_owned()));
+        assert_unplaced_sources(&f, &before, session, &media, &expected);
+        let info = recording_info(&mut f);
+        assert_eq!(info["native_recordings"].as_array().unwrap().len(), 1);
+        assert_eq!(
+            info["native_recordings"][0]["session_id"],
+            session.to_tagged()
+        );
+        let wire_receipt = info["native_recordings"][0].clone();
+        ok(&mut f.rt, "syn.project.save", json!({}));
+        ok(
+            &mut f.rt,
+            "syn.project.open",
+            json!({"path":bundle.to_string_lossy()}),
+        );
+        assert_unplaced_sources(&f, &before, session, &media, &expected);
+        assert_eq!(recording_info(&mut f)["native_recordings"][0], wire_receipt);
+        for (index, raw) in expected.iter().enumerate() {
+            assert_eq!(
+                &std::fs::read(areas[index].media_path(u16::try_from(index).unwrap())).unwrap(),
+                raw
+            );
+        }
+    }
+}
