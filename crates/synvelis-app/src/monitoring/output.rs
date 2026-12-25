@@ -96,7 +96,7 @@ pub struct MonitorOutputSubmission {
 struct ArmScope {
     window: Range<MusicalTick>,
     audible: Vec<Range<MusicalTick>>,
-    looping: bool,
+    repeat_from: Option<MusicalTick>,
 }
 
 struct Arm {
@@ -216,8 +216,13 @@ impl OutputBinding {
         let end = start
             .checked_add(i64::from(route.frames))
             .ok_or(CueError::Timing);
-        let scope = cue_scope(session, start, end.map_err(MonitorOutputBindingError::Cue)?)
-            .map_err(MonitorOutputBindingError::Cue)?;
+        let scope = cue_scope(
+            session,
+            start,
+            end.map_err(MonitorOutputBindingError::Cue)?,
+            self.armed.as_ref().map(|arm| &arm.scope),
+        )
+        .map_err(MonitorOutputBindingError::Cue)?;
         let Some(scope) = scope else {
             self.retire_cue();
             return self.submit_plain(route, None);
@@ -258,9 +263,16 @@ impl OutputBinding {
                 &scope.audible,
             )
             .map_err(MonitorOutputBindingError::Cue)?;
-            let playback = plan
-                .start(start, scope.looping, tempo.revision, Some(self.rate))
-                .map_err(MonitorOutputBindingError::Cue)?;
+            let playback = match scope.repeat_from {
+                Some(tick) => plan.start_repeating_from(
+                    start,
+                    media_frame(session, tick).map_err(MonitorOutputBindingError::Cue)?,
+                    tempo.revision,
+                    Some(self.rate),
+                ),
+                None => plan.start(start, false, tempo.revision, Some(self.rate)),
+            }
+            .map_err(MonitorOutputBindingError::Cue)?;
             let lane = self.control.schedule();
             if continuing {
                 lane.continue_click(playback)
@@ -312,6 +324,7 @@ fn cue_scope(
     session: &MonitorSessionState,
     start: i64,
     end: i64,
+    armed: Option<&ArmScope>,
 ) -> Result<Option<ArmScope>, CueError> {
     if !session.playing || (!session.cue_metronome && session.count_in.is_none()) {
         return Ok(None);
@@ -322,10 +335,20 @@ fn cue_scope(
         let loop_start = media_frame(session, loop_ticks.start)?;
         let loop_end = media_frame(session, loop_ticks.end)?;
         if start >= loop_start && start < loop_end {
+            // The preceding approach and the first loop pass are one
+            // continuous prepared epoch. A scope replacement here
+            // would lose an already audible pulse from the approach.
+            if let Some(scope) = armed.filter(|scope| {
+                scope.repeat_from == Some(loop_ticks.start) && scope.window.end == loop_ticks.end
+            }) {
+                return Ok(Some(scope.clone()));
+            }
+            // A new in-loop start/seek has no preceding audible
+            // approach to preserve and compiles only the loop window.
             return Ok(Some(ArmScope {
                 window: loop_ticks.clone(),
+                repeat_from: Some(loop_ticks.start),
                 audible: vec![loop_ticks],
-                looping: true,
             }));
         }
         // The driver must split a discontinuity that enters and wraps
@@ -352,17 +375,23 @@ fn cue_scope(
     if session.cue_metronome {
         // Before the first loop entry, still play the approach without
         // looping the earlier count-in or pre-roll.
-        if let Some(loop_ticks) = loop_window(session)
-            && start >= media_frame(session, loop_ticks.end)?
-        {
-            return Err(CueError::Timing);
+        if let Some(loop_ticks) = loop_window(session) {
+            if start >= media_frame(session, loop_ticks.end)? {
+                return Err(CueError::Timing);
+            }
+            audible.push(session.transport_start..loop_ticks.end);
+            return Ok(Some(ArmScope {
+                window: earliest..loop_ticks.end,
+                audible,
+                repeat_from: Some(loop_ticks.start),
+            }));
         }
         audible.push(session.transport_start..session.stop);
     }
     Ok(Some(ArmScope {
         window: earliest..session.stop,
         audible,
-        looping: false,
+        repeat_from: None,
     }))
 }
 
@@ -375,13 +404,18 @@ fn next_frame(
     let end = start
         .checked_add(i64::from(frames))
         .ok_or(CueError::Timing)?;
-    if !scope.looping {
+    let Some(repeat_from) = scope.repeat_from else {
         return Ok(end);
-    }
-    let begin = i128::from(media_frame(session, scope.window.start)?);
+    };
+    let begin = i128::from(media_frame(session, repeat_from)?);
     let limit = i128::from(media_frame(session, scope.window.end)?);
     if begin >= limit {
         return Err(CueError::Timing);
+    }
+    // Approach frames before the first loop end advance linearly.
+    // Only an actual boundary crossing wraps to the declared origin.
+    if i128::from(end) < limit {
+        return Ok(end);
     }
     i64::try_from(begin + (i128::from(end) - begin).rem_euclid(limit - begin))
         .map_err(|_| CueError::Timing)
