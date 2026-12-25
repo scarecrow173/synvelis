@@ -578,3 +578,66 @@ fn old_captured_branch_keeps_identity_and_defaults() {
         assert_eq!(store.len(), 1);
     }
 }
+
+#[test]
+fn safe_relay_has_separate_local_source_authority_for_every_track() {
+    let mut c = controller();
+    let solo = track(&mut c);
+    let safe = track(&mut c);
+    let first = track(&mut c);
+    let second = track(&mut c);
+    let a = connect(&mut c, safe, first);
+    let b = connect(&mut c, first, second);
+    apply(
+        &mut c,
+        ProjectOp::SetStripSoloSafe {
+            strip_id: safe,
+            solo_safe: true,
+        },
+    );
+    apply(
+        &mut c,
+        ProjectOp::SetStripSolo {
+            strip_id: solo,
+            soloed: true,
+        },
+    );
+    let routes = c.live().routing.audible_routes(&c.live().control);
+    assert_eq!(
+        routes.safe_relay_candidates().collect::<Vec<_>>(),
+        vec![first, second]
+    );
+    assert!(routes.relay_local_sources_excluded(first));
+    assert!(routes.relay_local_sources_excluded(second));
+    assert!(!routes.relay_local_sources_excluded(solo));
+    assert!(!routes.relay_local_sources_excluded(safe));
+    assert!(allows(&c, a));
+    assert!(allows(&c, b));
+
+    // The first relay also supplies an explicitly selected destination.
+    // Its own source cannot be silenced globally without losing that path.
+    let explicit = connect(&mut c, first, solo);
+    let routes = c.live().routing.audible_routes(&c.live().control);
+    assert!(routes.safe_relay_candidates().any(|strip| strip == first));
+    assert!(!routes.relay_local_sources_excluded(first));
+    assert!(routes.relay_local_sources_excluded(second));
+    assert!(allows(&c, explicit));
+    assert!(c.undo().unwrap());
+
+    // A needed key gives the same local-authority conflict without making
+    // the first relay's independent Main/Send paths a key permission.
+    let key_target = track(&mut c);
+    apply(
+        &mut c,
+        ProjectOp::SetStripSoloSafe {
+            strip_id: key_target,
+            solo_safe: true,
+        },
+    );
+    let key = sidechain_edge(&mut c, first, key_target);
+    let routes = c.live().routing.audible_routes(&c.live().control);
+    assert!(routes.safe_relay_candidates().any(|strip| strip == first));
+    assert!(!routes.relay_local_sources_excluded(first));
+    assert!(routes.relay_local_sources_excluded(second));
+    assert!(allows(&c, key));
+}

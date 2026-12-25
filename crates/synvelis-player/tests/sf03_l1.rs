@@ -1572,7 +1572,7 @@ fn authored_preset_state_cannot_fall_through_to_default_processor() {
 }
 
 #[test]
-fn safe_only_mixed_track_route_refuses_realtime_live_input_and_offline_builds() {
+fn safe_only_mixed_track_with_unqualified_generator_refuses_every_build() {
     use synvelis_player::routing_lower::{
         SemanticInput, SemanticLowerError, SemanticOutput, lower_semantic_offline,
         lower_semantic_with_inputs,
@@ -1623,6 +1623,30 @@ fn safe_only_mixed_track_route_refuses_realtime_live_input_and_offline_builds() 
             soloed: true,
         },
     );
+    // An empty-chain relay can isolate its local input while preserving
+    // the boundary. A processor may generate signal independently of
+    // that input, so extending the qualification to it would be false.
+    let qualified = lower(&c).unwrap();
+    assert_eq!(qualified.inputs.len(), 1);
+    assert!(
+        qualified
+            .spec
+            .connections()
+            .iter()
+            .all(|edge| { edge.from().node != qualified.inputs[0].node_id })
+    );
+    apply(
+        &mut c,
+        ProjectOp::InsertProcessor {
+            strip_id: receiver,
+            index: 0,
+            name: "unqualified generator".into(),
+            binding: synvelis_project::ProcessorBinding::Unresolved {
+                descriptor: "test.generator".into(),
+            },
+            sidechain_input: false,
+        },
+    );
     let expected = SemanticLowerError::UnsupportedSoloSafeRelay { strip: receiver };
     assert_eq!(lower(&c).unwrap_err(), expected);
     assert_eq!(expected.fault(), RoutingFault::UnsupportedFormatOrTimeMap);
@@ -1655,6 +1679,60 @@ fn safe_only_mixed_track_route_refuses_realtime_live_input_and_offline_builds() 
         },
     );
     assert!(lower(&c).is_ok());
+}
+
+#[test]
+fn safe_relay_with_separate_explicit_supplier_authority_is_not_globally_isolated() {
+    use synvelis_player::routing_lower::SemanticLowerError;
+    use synvelis_project::ConnectionKind;
+
+    let mut c = controller();
+    let (solo, _) = add_track_strip(&mut c);
+    let (safe, _) = add_track_strip(&mut c);
+    let (receiver, _) = add_track_strip(&mut c);
+    let solo = strip_of_track(c.live(), solo);
+    let safe = strip_of_track(c.live(), safe);
+    let receiver = strip_of_track(c.live(), receiver);
+    for (from, to) in [(safe, receiver), (receiver, solo)] {
+        let source = strip_port(c.live(), from, PortDirection::Output, PortRole::Main);
+        let destination = strip_port(c.live(), to, PortDirection::Input, PortRole::Main);
+        apply(
+            &mut c,
+            ProjectOp::AddConnection {
+                source,
+                destination,
+                kind: ConnectionKind::Main,
+                channel_map: None,
+            },
+        );
+    }
+    apply(
+        &mut c,
+        ProjectOp::SetStripSoloSafe {
+            strip_id: safe,
+            solo_safe: true,
+        },
+    );
+    apply(
+        &mut c,
+        ProjectOp::SetStripSolo {
+            strip_id: solo,
+            soloed: true,
+        },
+    );
+    let err = lower_semantic(
+        c.live(),
+        &|_| Some(canonical_format()),
+        &engine(),
+        &build_key(c.live(), c.live_revision()),
+        1,
+        &test_budget(),
+    )
+    .unwrap_err();
+    assert_eq!(
+        err,
+        SemanticLowerError::UnsupportedSoloSafeRelay { strip: receiver }
+    );
 }
 
 #[path = "sf03_l1/strip_control_pcm.rs"]
