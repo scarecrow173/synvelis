@@ -52,7 +52,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git diff --name-only 56cf366d0cb47d74e36e79012ad875e815df68ba HEAD)" = ".github/workflows/qa-mounted-learn.yml"
+          test "$(git diff --name-only 567c012a237e65eedc885467b4b43a3b61ab149c HEAD)" = ".github/workflows/qa-mounted-learn.yml"
           export CARGO_NET_OFFLINE=true
           cargo clippy --locked -p synvelis-app --test controller_learn --profile ci -- -D warnings
           selected='playback::controller_screen::learn::mounted_learn_keeps_fixed_target_through_focus_and_explicit_replace_create_cancel'
