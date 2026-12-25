@@ -129,20 +129,15 @@ fn main_edge(c: &ProjectController, from: StripId) -> RoutingConnectionId {
         .id
 }
 
-#[test]
-fn safe_sidechain_supplies_only_the_key_not_dry_or_wet() {
-    let mut c = controller();
-    let solo = track(&mut c);
-    let key = track(&mut c);
-    let safe = track(&mut c);
-    let ret = bus(&mut c, BusKind::Return);
-    let m = master(&c);
-    let ret_out = connect(&mut c, ret, m);
-    let unrelated = send(&mut c, key, ret, SendTap::PostFader);
+fn sidechain_edge(
+    c: &mut ProjectController,
+    key: StripId,
+    receiver: StripId,
+) -> RoutingConnectionId {
     apply(
-        &mut c,
+        c,
         ProjectOp::InsertProcessor {
-            strip_id: safe,
+            strip_id: receiver,
             index: 0,
             name: "keyed".into(),
             binding: ProcessorBinding::Resolved(PluginRef {
@@ -153,7 +148,7 @@ fn safe_sidechain_supplies_only_the_key_not_dry_or_wet() {
             sidechain_input: true,
         },
     );
-    let proc_id = c.live().routing.chains[&c.live().routing.strips[&safe].chain].processors[0];
+    let proc_id = c.live().routing.chains[&c.live().routing.strips[&receiver].chain].processors[0];
     let sidechain = c
         .live()
         .routing
@@ -164,7 +159,7 @@ fn safe_sidechain_supplies_only_the_key_not_dry_or_wet() {
         .id;
     let source = port(c.live(), key, PortDirection::Output);
     apply(
-        &mut c,
+        c,
         ProjectOp::AddConnection {
             source,
             destination: sidechain,
@@ -172,14 +167,26 @@ fn safe_sidechain_supplies_only_the_key_not_dry_or_wet() {
             channel_map: None,
         },
     );
-    let key_edge = c
-        .live()
+    c.live()
         .routing
         .connections
         .values()
         .find(|conn| conn.source == source && conn.destination == sidechain)
         .unwrap()
-        .id;
+        .id
+}
+
+#[test]
+fn safe_sidechain_supplies_only_the_key_not_dry_or_wet() {
+    let mut c = controller();
+    let solo = track(&mut c);
+    let key = track(&mut c);
+    let safe = track(&mut c);
+    let ret = bus(&mut c, BusKind::Return);
+    let m = master(&c);
+    let ret_out = connect(&mut c, ret, m);
+    let unrelated = send(&mut c, key, ret, SendTap::PostFader);
+    let key_edge = sidechain_edge(&mut c, key, safe);
     apply(
         &mut c,
         ProjectOp::SetStripSolo {
@@ -210,6 +217,58 @@ fn safe_sidechain_supplies_only_the_key_not_dry_or_wet() {
     assert!(!allows(&c, key_edge));
     assert!(allows(&c, main_edge(&c, safe)));
     assert!(!allows(&c, main_edge(&c, key)));
+}
+
+#[test]
+fn safe_key_source_does_not_solo_its_unselected_sidechain_receiver() {
+    let mut c = controller();
+    let solo = track(&mut c);
+    let safe = track(&mut c);
+    let other = track(&mut c);
+    let ret = bus(&mut c, BusKind::Return);
+    let m = master(&c);
+    let ret_out = connect(&mut c, ret, m);
+    let safe_send = send(&mut c, safe, ret, SendTap::PostFader);
+    let other_send = send(&mut c, other, ret, SendTap::PostFader);
+    let safe_send = c.live().routing.sends[&safe_send].connection;
+    let other_send = c.live().routing.sends[&other_send].connection;
+    let key_edge = sidechain_edge(&mut c, safe, other);
+    assert!(allows(&c, key_edge));
+    assert!(allows(&c, main_edge(&c, other)));
+    apply(
+        &mut c,
+        ProjectOp::SetStripSolo {
+            strip_id: solo,
+            soloed: true,
+        },
+    );
+    apply(
+        &mut c,
+        ProjectOp::SetStripSoloSafe {
+            strip_id: safe,
+            solo_safe: true,
+        },
+    );
+    // Safe can supply its own audible paths, but it cannot turn another
+    // track's dry or wet output on via a sidechain key connection.
+    assert!(allows(&c, main_edge(&c, solo)));
+    assert!(allows(&c, main_edge(&c, safe)));
+    assert!(allows(&c, safe_send));
+    assert!(allows(&c, ret_out));
+    assert!(!allows(&c, key_edge));
+    assert!(!allows(&c, main_edge(&c, other)));
+    assert!(!allows(&c, other_send));
+    // Explicitly selecting the receiver admits its required key again.
+    apply(
+        &mut c,
+        ProjectOp::SetStripSolo {
+            strip_id: other,
+            soloed: true,
+        },
+    );
+    assert!(allows(&c, key_edge));
+    assert!(allows(&c, main_edge(&c, other)));
+    assert!(allows(&c, other_send));
 }
 
 #[test]
