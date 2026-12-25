@@ -4,6 +4,7 @@
 //! manual physical input. Product `NativeShell` is the sole event responder.
 
 use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::fs;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex, mpsc};
@@ -34,10 +35,18 @@ use synvelis_workspace::{
 use super::{PROVIDER_TAG, instance_of, open_view, proj};
 use crate::local_widget_fixture::{Fixture, SELECTED, assert_saved, imported_project};
 
+#[path = "real_os_import/multi_library.rs"]
+mod multi_library;
+
+struct LibraryApplied {
+    view: ViewInstanceId,
+    spec: ViewSpec,
+}
+
 #[derive(Default)]
 struct Applied {
     ready: bool,
-    library: Option<ViewSpec>,
+    libraries: BTreeMap<WindowId, LibraryApplied>,
 }
 
 struct Startup {
@@ -149,10 +158,24 @@ fn setup(
             });
             let mut observation = applied.lock().unwrap();
             observation.ready = mounts.iter().all(|mount| mount.attached);
-            let MountSpec::Library(_, spec) = &mounts[1].spec_kind else {
-                panic!("actual Library mount")
-            };
-            observation.library = Some((**spec).clone());
+            observation.libraries = mounts
+                .iter()
+                .filter_map(|mount| {
+                    let MountSpec::Library(view, spec) = &mount.spec_kind else {
+                        return None;
+                    };
+                    if !mount.attached || shell.view_window(&mount.view_id) != Some(mount.window) {
+                        return None;
+                    }
+                    Some((
+                        mount.window,
+                        LibraryApplied {
+                            view: *view,
+                            spec: (**spec).clone(),
+                        },
+                    ))
+                })
+                .collect();
         },
     ))
 }
@@ -177,19 +200,23 @@ fn label<'a>(spec: &'a ViewSpec, key: &str) -> Option<&'a str> {
     Some(&label.text)
 }
 
-fn selected_entry_visible(spec: &ViewSpec) -> bool {
-    let Some(ComponentSpec::Table(table)) = component(&spec.root, "library.entries") else {
-        return false;
+fn entry_row(spec: &ViewSpec, name: &str, count: usize) -> Option<usize> {
+    let ComponentSpec::Table(table) = component(&spec.root, "library.entries")? else {
+        return None;
     };
-    table.rows.len() == 1
-        && table.rows[0]
-            .first()
+    if table.rows.len() != count {
+        return None;
+    }
+    table.rows.iter().position(|row| {
+        row.first()
             .and_then(Option::as_ref)
-            .is_some_and(|cell| cell.to_string() == "selected.wav")
+            .is_some_and(|cell| cell.to_string() == name)
+    })
 }
 
 fn wait_applied(
     gui: &mut RealOsGuiTest,
+    window: WindowId,
     observation: &Mutex<Applied>,
     check: impl Fn(&ViewSpec) -> bool,
 ) {
@@ -197,14 +224,18 @@ fn wait_applied(
         gui,
         |_| {
             let observation = observation.lock().unwrap();
-            observation.ready && observation.library.as_ref().is_some_and(&check)
+            observation.ready
+                && observation
+                    .libraries
+                    .get(&window)
+                    .is_some_and(|library| check(&library.spec))
         },
         90,
     )
     .unwrap();
     assert!(
         matched,
-        "actual acknowledged product Library projection did not match"
+        "actual acknowledged product Library projection did not match in {window}"
     );
 }
 
@@ -305,13 +336,14 @@ fn capture(
     }
 }
 
-fn browse_pin(
+fn browse_select(
     gui: &mut RealOsGuiTest,
-    startup: &Startup,
+    window: WindowId,
+    view: ViewInstanceId,
     observation: &Mutex<Applied>,
+    name: &str,
+    count: usize,
 ) -> Result<(), String> {
-    let window = startup.library;
-    let view = startup.view;
     focus(gui, window)?;
     click(
         gui,
@@ -320,23 +352,59 @@ fn browse_pin(
         &format!("library.provider.{PROVIDER_TAG}"),
         (0.5, 0.5),
     )?;
-    wait_applied(gui, observation, |spec| {
+    wait_applied(gui, window, observation, |spec| {
         label(spec, "library.providers.current").is_some_and(|s| s.contains("local fixture"))
     });
     click(gui, window, view, "library.browse.refresh", (0.5, 0.5))?;
-    wait_applied(gui, observation, selected_entry_visible);
-    // Fixture has one real row below the header. The measured table and
-    // actual selected-locator receipt, not a guessed physical position,
-    // identify which row was clicked. No select_row shortcut.
-    click(gui, window, view, "library.entries", (0.25, 0.75))?;
-    wait_applied(gui, observation, |spec| {
-        label(spec, "library.detail.selected") == Some("selected: selected.wav")
+    wait_applied(gui, window, observation, |spec| {
+        entry_row(spec, name, count).is_some()
     });
+    let index = entry_row(
+        &observation.lock().unwrap().libraries[&window].spec,
+        name,
+        count,
+    )
+    .expect("current acknowledged row");
+    // Current measured table has one header and known equal-height data rows.
+    // Independent actual selected-locator receipt must identify the row;
+    // no select_row shortcut or hard-coded screen pixel.
+    let fraction = (f64::from(u32::try_from(index).unwrap()) + 1.5)
+        / (f64::from(u32::try_from(count).unwrap()) + 1.0);
+    click(gui, window, view, "library.entries", (0.25, fraction))?;
+    let selected_label = format!("selected: {name}");
+    wait_applied(gui, window, observation, |spec| {
+        label(spec, "library.detail.selected") == Some(selected_label.as_str())
+    });
+    Ok(())
+}
+
+fn pin_selected(
+    gui: &mut RealOsGuiTest,
+    window: WindowId,
+    view: ViewInstanceId,
+    observation: &Mutex<Applied>,
+) -> Result<(), String> {
     click(gui, window, view, "library.detail.pin.button", (0.5, 0.5))?;
-    wait_applied(gui, observation, |spec| {
+    wait_applied(gui, window, observation, |spec| {
         label(spec, "library.detail.pin").is_some_and(|s| s.starts_with("pin: conditional-strong "))
     });
     Ok(())
+}
+
+fn browse_pin(
+    gui: &mut RealOsGuiTest,
+    startup: &Startup,
+    observation: &Mutex<Applied>,
+) -> Result<(), String> {
+    browse_select(
+        gui,
+        startup.library,
+        startup.view,
+        observation,
+        "selected.wav",
+        1,
+    )?;
+    pin_selected(gui, startup.library, startup.view, observation)
 }
 
 fn committed(gui: &mut RealOsGuiTest, startup: &Startup) -> LibraryJobWire {
@@ -372,6 +440,29 @@ struct Completion {
     job: LibraryJobWire,
     revision: u64,
     changed_pixels: usize,
+    visual_detail: Option<String>,
+}
+
+fn save_actual(
+    gui: &mut RealOsGuiTest,
+    startup: &Startup,
+    fixture: &Fixture,
+    initial_head: &[u8],
+    job: &LibraryJobWire,
+    digest: &str,
+) -> Result<(), String> {
+    assert_eq!(fs::read(fixture.project.join("HEAD")).unwrap(), initial_head);
+    focus(gui, startup.main)?;
+    click(gui, startup.main, main_view_instance(), "project.save", (0.5, 0.5))?;
+    let saved = settle_until(
+        gui,
+        |_| fs::read(fixture.project.join("HEAD")).unwrap() != initial_head,
+        90,
+    )
+    .unwrap();
+    assert!(saved, "actual Save widget must publish HEAD");
+    assert_saved(&fixture.project, job, startup.revision + 1, digest);
+    Ok(())
 }
 
 fn actual_flow(
@@ -387,7 +478,7 @@ fn actual_flow(
             "real OS pointer preflight ineffective: {preflight:?}"
         ));
     }
-    wait_applied(gui, observation, |_| true);
+    wait_applied(gui, startup.library, observation, |_| true);
     let initial_head = fs::read(fixture.project.join("HEAD")).unwrap();
     browse_pin(gui, startup, observation)?;
     let before = capture(gui, startup.library, startup.view)?;
@@ -399,7 +490,7 @@ fn actual_flow(
         (0.5, 0.5),
     )?;
     let job = committed(gui, startup);
-    wait_applied(gui, observation, |spec| {
+    wait_applied(gui, startup.library, observation, |spec| {
         label(spec, "library.import.state")
             .is_some_and(|s| s.starts_with("import: committed-live "))
     });
@@ -422,34 +513,21 @@ fn actual_flow(
         .filter(|(a, b)| a[..3] != b[..3])
         .count();
     assert!(changed_pixels > 0, "actual Library OS pixels must change");
-    focus(gui, startup.main)?;
-    click(
-        gui,
-        startup.main,
-        main_view_instance(),
-        "project.save",
-        (0.5, 0.5),
-    )?;
-    let saved = settle_until(
-        gui,
-        |_| fs::read(fixture.project.join("HEAD")).unwrap() != initial_head,
-        90,
-    )
-    .unwrap();
-    assert!(saved, "actual Save widget must publish HEAD");
+    save_actual(gui, startup, fixture, &initial_head, &job, digest)?;
     let revision = startup.revision + 1;
-    assert_saved(&fixture.project, &job, revision, digest);
     Ok(Completion {
         job,
         revision,
         changed_pixels,
+        visual_detail: None,
     })
 }
 
-#[test]
-#[ignore = "requires explicit real Windows interactive desktop qualification"]
-fn real_windows_local_library_widgets_commit_then_save_and_reopen() {
-    let fixture = Arc::new(Fixture::single());
+type LocalCase =
+    fn(&mut RealOsGuiTest, &Startup, &Mutex<Applied>, &Fixture, &str) -> Result<Completion, String>;
+
+fn run_case(fixture: Fixture, case: LocalCase, marker: &str) {
+    let fixture = Arc::new(fixture);
     let digest = format!("{:x}", Sha256::digest(SELECTED));
     let observation = Arc::new(Mutex::new(Applied::default()));
     let (tx, rx) = mpsc::channel();
@@ -466,17 +544,17 @@ fn real_windows_local_library_widgets_commit_then_save_and_reopen() {
             body_ran = true;
             let startup = rx.recv_timeout(Duration::from_secs(15)).unwrap();
             assert_eq!(ids, &[startup.main, startup.library]);
-            actual_flow(gui, &startup, &observation, &fixture, &digest)
+            case(gui, &startup, &observation, &fixture, &digest)
         },
     );
     let completion = match result {
         Ok(Ok(completion)) => completion,
         Ok(Err(detail)) => {
-            eprintln!("ALIB_REAL_LOCAL_WINDOW NotRun: {detail}");
+            eprintln!("{marker} NotRun: {detail}");
             return;
         }
         Err(error) if !body_ran => {
-            eprintln!("ALIB_REAL_LOCAL_WINDOW NotRun: native startup: {error}");
+            eprintln!("{marker} NotRun: native startup: {error}");
             return;
         }
         Err(error) => panic!("real application session failed: {error}"),
@@ -503,8 +581,18 @@ fn real_windows_local_library_widgets_commit_then_save_and_reopen() {
         completion.revision,
         &digest,
     );
-    eprintln!(
-        "ALIB_REAL_LOCAL_WINDOW PASS: actual Win32 input, product job and saved blob/fresh reopen, changed_pixels={}",
-        completion.changed_pixels
-    );
+    if let Some(detail) = completion.visual_detail {
+        eprintln!("{marker} NotRun: actual saved receipt and fresh reopen verified; {detail}");
+    } else {
+        eprintln!(
+            "{marker} PASS: actual Win32 input, product job and saved blob/fresh reopen, changed_pixels={}",
+            completion.changed_pixels
+        );
+    }
+}
+
+#[test]
+#[ignore = "requires explicit real Windows interactive desktop qualification"]
+fn real_windows_local_library_widgets_commit_then_save_and_reopen() {
+    run_case(Fixture::single(), actual_flow, "ALIB_REAL_LOCAL_WINDOW");
 }
