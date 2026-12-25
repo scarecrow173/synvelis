@@ -3078,7 +3078,7 @@ impl RoutingControlDispatch {
             .ok_or(CurrentControlError::StaleSurface)?;
         if !Self::surface_is_current(surface, project)
             || surface.plan.is_stale(project)
-            || surface.trace_context.project_id != project.id
+            || surface.trace_context.project_id != project.project_id
             || surface.trace_context.project_revision != revision
         {
             return Err(CurrentControlError::StaleSurface);
