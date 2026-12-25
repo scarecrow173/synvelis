@@ -544,50 +544,118 @@ fn aut_f01_one_ambiguous_lane_refuses_the_entire_selected_take() {
 }
 
 #[test]
-fn aut_f01_unrepresentable_end_and_held_tail_fail_closed() {
-    for held in [false, true] {
+fn aut_f01_held_tail_still_fails_closed() {
+    let mut ws = fresh_ws();
+    let (_, target) = add_track_target(&mut ws, "recorded", 0.4);
+    let lane = add_automation_lane(&mut ws, target);
+    begin(&mut ws);
+    let id = open_recording(&mut ws, target, lane, AutomationMode::Write);
+    write(&mut ws, target, 1, 0.75);
+    retain(&mut ws, id);
+    select(&mut ws, id);
+    stop(&mut ws);
+    let tx = ws
+        .session()
+        .control()
+        .retained_automation_takes()
+        .unwrap()
+        .selected()
+        .unwrap();
+    assert_eq!(tx.deliveries[&lane].len(), 1);
+    assert!(tx.coverage_end.contains_key(&lane));
+    let before = ws.session().project().clone();
+    let rev = ws.session().revision();
+    let builds = ws.session().engine().graph_builds();
+    assert_eq!(
+        ws.session_mut()
+            .control_prepare_selected_automation_merge()
+            .unwrap_err(),
+        Refusal::UnsupportedCoverage
+    );
+    assert_unchanged(&ws, &before, rev, builds);
+}
+
+#[test]
+fn aut_f01_fractional_single_delivery_and_adjacent_comp_keep_exact_extent() {
+    for point_only in [false, true] {
         let mut ws = fresh_ws();
-        let (_, target) = add_track_target(&mut ws, "recorded", 0.4);
+        let (_, target) = add_track_target(&mut ws, "fractional", 0.4);
         let lane = add_automation_lane(&mut ws, target);
+        region(&mut ws, lane, (0, 4), Interpolation::Step, &[(0, 0.5)]);
+        let last = BeatPoint::new(5, 4).unwrap();
+        let end = BeatPoint::new(5_368_709_116, 4_294_967_292).unwrap();
+        assert_eq!(
+            last.checked_add(BeatPoint::new(1, u32::MAX).unwrap()),
+            Err(Error::Overflow)
+        );
         begin(&mut ws);
-        let mode = if held {
-            AutomationMode::Write
+        let a = open_recording(&mut ws, target, lane, AutomationMode::Touch);
+        let start = if point_only { last } else { bp(1) };
+        if point_only {
+            ws.session_mut()
+                .control_with(|c, p| c.record_write(p, target, last, 0.75))
+                .unwrap();
         } else {
-            AutomationMode::Touch
-        };
-        let id = open_recording(&mut ws, target, lane, mode);
-        if held {
-            write(&mut ws, target, 1, 0.75);
-        } else {
-            let fractional = BeatPoint::new(5, 4).unwrap();
-            assert_eq!(
-                fractional.checked_add(BeatPoint::new(1, u32::MAX).unwrap()),
-                Err(Error::Overflow)
-            );
-            gesture(&mut ws, target, 0.25, (fractional, 0.75));
+            gesture(&mut ws, target, 0.25, (last, 0.75));
         }
-        retain(&mut ws, id);
-        select(&mut ws, id);
+        retain(&mut ws, a);
+        let b = open_recording(&mut ws, target, lane, AutomationMode::Touch);
+        touch_beats(&mut ws, target, end, bp(2), 0.625, 0.875);
+        retain(&mut ws, b);
+        select(&mut ws, b);
         stop(&mut ws);
-        let tx = ws
+        let before = ws.session().project().clone();
+        let rev = ws.session().revision();
+        let builds = ws.session().engine().graph_builds();
+        let originals = ws
             .session()
             .control()
             .retained_automation_takes()
             .unwrap()
-            .selected()
+            .passes()
+            .clone();
+        let candidate = ws
+            .session_mut()
+            .control_prepare_disjoint_automation_comp(a)
             .unwrap();
-        assert_eq!(tx.deliveries[&lane].len(), 1);
-        assert_eq!(tx.coverage_end.contains_key(&lane), held);
-        let before = ws.session().project().clone();
-        let rev = ws.session().revision();
-        let builds = ws.session().engine().graph_builds();
+        let [first, second] = &candidate.preview().writes[..] else {
+            panic!("two selected finite writes")
+        };
         assert_eq!(
-            ws.session_mut()
-                .control_prepare_selected_automation_merge()
-                .unwrap_err(),
-            Refusal::UnsupportedCoverage
+            (first.take, first.range.start(), first.range.end()),
+            (a, start, end)
         );
+        assert_eq!(first.point_count, if point_only { 1 } else { 2 });
+        assert_eq!((second.take, second.range.start()), (b, end));
         assert_unchanged(&ws, &before, rev, builds);
+        let receipt = ws
+            .session_mut()
+            .control_confirm_selected_automation_merge(&candidate)
+            .unwrap();
+        assert_eq!(receipt.revision.0, rev.0 + 1);
+        let after = ws.session().project().clone();
+        for (at, expected) in [(last, 0.75_f64), (end, 0.625), (bp(2), 0.875), (bp(3), 0.5)] {
+            assert_eq!(
+                evaluate_control(&after, target, at, None)
+                    .unwrap()
+                    .reference
+                    .to_bits(),
+                expected.to_bits()
+            );
+        }
+        assert_eq!(
+            ws.session()
+                .control()
+                .retained_automation_takes()
+                .unwrap()
+                .passes(),
+            &originals
+        );
+        assert_retired(&mut ws, &candidate);
+        assert!(ws.session_mut().undo().unwrap());
+        assert_eq!(ws.session().project(), &before);
+        assert!(ws.session_mut().redo().unwrap());
+        assert_eq!(ws.session().project(), &after);
     }
 }
 

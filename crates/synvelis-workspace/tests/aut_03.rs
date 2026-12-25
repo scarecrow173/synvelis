@@ -502,6 +502,19 @@ fn aut_03_coverage_end_extends_replace_range_to_loop_end() {
     let mut ws = fresh_ws();
     let (_track, target) = add_track_target(&mut ws, "vol", 0.4);
     let lane = add_automation_lane(&mut ws, target);
+    let sibling = add_automation_lane(&mut ws, target);
+    apply(
+        &mut ws,
+        ProjectOp::WriteAutomationRegion {
+            lane: sibling,
+            region: AutomationRegion {
+                range: BeatRange::try_new(bp(3), bp(4)).unwrap(),
+                interpolation: Interpolation::Step,
+                points: vec![pt(bp(3), 0.5)],
+            },
+            policy: ConflictPolicy::Reject,
+        },
+    );
     ws.session_mut()
         .control_with(|c, p| c.set_loop(p, Some((bp(0), bp(4)))))
         .unwrap();
@@ -515,6 +528,16 @@ fn aut_03_coverage_end_extends_replace_range_to_loop_end() {
     // The Write-mode held value was active at the boundary → the
     // lane's coverage ends at the loop end.
     assert_eq!(tx.coverage_end[&lane], bp(4));
+    let preview = ws
+        .session()
+        .control()
+        .rebase_preview(ws.session().project(), ws.session().revision())
+        .unwrap();
+    let [row] = &preview.lanes[..] else {
+        panic!("one actual writer")
+    };
+    assert_eq!(row.recorded_range, Some((bp(2), bp(2))));
+    assert_eq!(row.overlapping_regions, 1); // sibling at beat 3, held tail
 
     let outcome = ws.session_mut().control_record_commit().unwrap();
     assert!(outcome.applied);
@@ -824,6 +847,93 @@ fn aut_03_conflict_retains_points_until_explicit_rebase() {
     );
     assert!(ws.session_mut().undo().unwrap());
     assert_eq!(lane_points(&ws, lane), vec![]);
+}
+
+/// A valid fractional last point belongs to the half-open write, even
+/// when the old fixed denominator increment cannot represent its end.
+#[test]
+fn aut_03_fractional_single_point_rebase_reports_exact_write_extent() {
+    let mut ws = fresh_ws();
+    let (_, target) = add_track_target(&mut ws, "fractional", 0.4);
+    let lane = add_automation_lane(&mut ws, target);
+    let sibling = add_automation_lane(&mut ws, target);
+    let last = BeatPoint::new(5, 4).unwrap();
+    // Independent compatible lattice: factor floor(u32::MAX/4).
+    let end = BeatPoint::new(5_368_709_116, 4_294_967_292).unwrap();
+    assert!(
+        last.checked_add(BeatPoint::new(1, u32::MAX).unwrap())
+            .is_err()
+    );
+    for (start, stop, value) in [(last, end, 0.25), (end, bp(3), 0.5)] {
+        apply(
+            &mut ws,
+            ProjectOp::WriteAutomationRegion {
+                lane: sibling,
+                region: AutomationRegion {
+                    range: BeatRange::try_new(start, stop).unwrap(),
+                    interpolation: Interpolation::Step,
+                    points: vec![pt(start, value)],
+                },
+                policy: ConflictPolicy::Reject,
+            },
+        );
+    }
+    let id = open_recording(&mut ws, target, lane, AutomationMode::Touch);
+    ws.session_mut()
+        .control_with(|control, project| control.record_write(project, target, last, 0.75))
+        .unwrap();
+    // An unrelated edit forces the actual explicit rebase path.
+    let foreign = apply(
+        &mut ws,
+        ProjectOp::AddTrack {
+            name: "foreign".into(),
+        },
+    );
+    assert!(matches!(
+        ws.session_mut().control_record_commit(),
+        Err(RecordCommitError::Conflict { .. })
+    ));
+    let before = ws.session().project().clone();
+    let report = ws
+        .session()
+        .control()
+        .rebase_preview(&before, foreign)
+        .unwrap();
+    let [row] = &report.lanes[..] else {
+        panic!("one fixed lane")
+    };
+    assert!(row.target_exists && row.lane_exists);
+    assert_eq!(
+        (row.lane, row.recorded_points, row.recorded_range),
+        (lane, 1, Some((last, last)))
+    );
+    // The region beginning at the fractional point overlaps. The
+    // adjacent region beginning at the exclusive end does not.
+    assert_eq!(row.overlapping_regions, 1);
+    assert_eq!(ws.session().project(), &before);
+    ws.session_mut().control_record_approve_rebase(id).unwrap();
+    let receipt = ws.session_mut().control_record_commit().unwrap();
+    assert!(receipt.applied && receipt.was_sealed);
+    assert_eq!(ws.session().revision().0, foreign.0 + 1);
+    let after = ws.session().project().clone();
+    let [write] = &after.control.lanes[&lane].regions[..] else {
+        panic!("one actual write")
+    };
+    assert_eq!(write.range, BeatRange::try_new(last, end).unwrap());
+    assert_eq!(write.points, [pt(last, 0.75)]);
+    let raw = |project: &Project, at| {
+        synvelis_project::evaluate_control(project, target, at, None)
+            .unwrap()
+            .reference
+            .to_bits()
+    };
+    assert_eq!(raw(&after, last), 0.75_f64.to_bits());
+    assert_eq!(raw(&after, end), raw(&before, end));
+    assert_eq!(raw(&after, bp(3)), raw(&before, bp(3)));
+    assert!(ws.session_mut().undo().unwrap());
+    assert_eq!(ws.session().project(), &before);
+    assert!(ws.session_mut().redo().unwrap());
+    assert_eq!(ws.session().project(), &after);
 }
 
 /// The committed series holds the manual (pre-modulation) values
