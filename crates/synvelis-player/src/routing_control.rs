@@ -77,7 +77,7 @@ use std::sync::Arc;
 use ruviform_audio_plugin_bridge::ProcessOutcomeReport;
 use ruviform_media_core::{
     ClockEpochId, EngineFrame, MediaTime, MidiEvent, PlanGeneration, ScheduleCorrelationToken,
-    TimeBase, TransportCommand, TransportGeneration, TransportPlan, TransportSpan,
+    TimeBase, TransportCommand, TransportGeneration, TransportPlan, TransportSpan, TransportStatus,
     media_time_ticks,
 };
 use ruviform_plugin_core::{
@@ -869,6 +869,9 @@ impl std::error::Error for ControlDispatchError {}
 /// attach/sync [`SurfaceReport`].
 struct GenerationSurface {
     generation: u64,
+    /// Process-local surface owner for current-only admission, distinct
+    /// from a recyclable numeric generation or project identity.
+    current_owner: Arc<()>,
     /// Capability generation pinned at attach — sessions carry the
     /// same pin; freshness is always checked against the *live*
     /// project value, never this snapshot.
@@ -887,6 +890,13 @@ struct GenerationSurface {
     plan: EvalPlan,
     scratch: EvalScratch,
     report: SurfaceReport,
+}
+
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+struct ReceiptAxes {
+    epoch: ClockEpochId,
+    transport: TransportGeneration,
+    plan: PlanGeneration,
 }
 
 /// One chain processor's verified control pair.
@@ -942,6 +952,10 @@ struct NodeSurface {
     /// The first span `observe_block` projected for this node —
     /// diagnostic evidence mirroring the driver's `last_span`.
     last_span: Option<TransportSpan>,
+    /// Exact physical node-window end supplied by its observation owner,
+    /// and actual latest scheduler receipt axes, never mirror prediction.
+    observed_end: Option<u64>,
+    receipt_axes: Option<ReceiptAxes>,
     /// High-water mark of the upstream cumulative outcome-overflow
     /// counter accepted by the previous production drain. The counter
     /// starts at zero for a fresh attach, so zero is the correct initial
@@ -1082,6 +1096,102 @@ pub struct ScheduledControlStageReport {
     pub commands: Vec<ScheduledControlItemEvidence>,
     /// Plan-install evidence in caller batch order.
     pub installs: Vec<ScheduledPlanInstallEvidence>,
+}
+
+/// One exact observed current node context. The authority is only a
+/// process-local generation/receipt pin, never a MIDI grant or device
+/// timestamp mapping. A caller must independently prove the live input
+/// owner and actual musical instant before staging a reference.
+#[derive(Clone, Debug)]
+pub struct CurrentControlPin {
+    owner: Arc<()>,
+    processor: ProcessorId,
+    revision: ProjectRevision,
+    generation: u64,
+    axes: ReceiptAxes,
+    observed_end: u64,
+}
+
+impl CurrentControlPin {
+    fn same_owner(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.owner, &other.owner)
+            && self.processor == other.processor
+            && self.revision == other.revision
+            && self.generation == other.generation
+            && self.axes == other.axes
+            && self.observed_end == other.observed_end
+    }
+
+    /// Next node-window head following the actually observed window.
+    #[must_use]
+    pub const fn window_start_frame(&self) -> u64 {
+        self.observed_end
+    }
+
+    /// Last receipt-confirmed node clock epoch.
+    #[must_use]
+    pub const fn clock_epoch(&self) -> ClockEpochId {
+        self.axes.epoch
+    }
+
+    /// Last receipt-confirmed node transport generation.
+    #[must_use]
+    pub const fn transport_generation(&self) -> TransportGeneration {
+        self.axes.transport
+    }
+}
+
+/// One normalized pre-modulation manual reference at a verified current
+/// automation instant. The full binding is a stale/foreign-token guard,
+/// not authority to address a raw plugin parameter.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CurrentControlReference {
+    /// Expected full current binding from the surface.
+    pub binding: PluginParameterBinding,
+    /// Finite normalized reference in `[0, 1]`.
+    pub reference: f64,
+}
+
+/// One finite, already qualified current manual/automation batch.
+#[derive(Clone, Copy, Debug)]
+pub struct CurrentControlRequest<'a> {
+    /// Process-local actual receipt context captured before the input handoff.
+    pub pin: &'a CurrentControlPin,
+    /// Upcoming physical node-window frame count.
+    pub window_frames: u32,
+    /// Caller-qualified beat/media instant at window offset zero.
+    pub scheduled: ScheduledAutomationControl,
+    /// Exact bound reference overrides within the ordinary node evaluation.
+    pub references: &'a [CurrentControlReference],
+}
+
+/// Current-only admission failures. None of these enter the legacy
+/// semantic replay queue or enqueue an implicit transport Play.
+#[derive(Debug)]
+pub enum CurrentControlError {
+    /// No current attached surface or project revision pin.
+    StaleSurface,
+    /// RT activation does not name the attached generation.
+    Inactive,
+    /// The current clock/transport/plan receipt or window is unproven.
+    NoCurrentReceipt,
+    /// The previously captured process-local context has retired.
+    RetiredPin,
+    /// A different pending command, install or legacy write must settle.
+    Busy,
+    /// The current request is not the next continuous window head.
+    WrongWindow,
+    /// Empty, repeated, non-finite or out-of-domain manual references.
+    InvalidReference,
+    /// A target's exact current binding cannot admit this reference.
+    ChangedBinding,
+    /// The existing atomic scheduled group refused the stage.
+    Stage(BoundaryStageError),
+}
+
+struct CurrentManualOverrides {
+    values: BTreeMap<ParameterTargetId, f64>,
+    transport: TransportGeneration,
 }
 
 /// Why [`RoutingControlDispatch::lower_for_node`] refused a write —
@@ -1572,6 +1682,7 @@ impl RoutingControlDispatch {
         let plan = ControlGraph::compile(project).map_err(ControlDispatchError::Project)?;
         let mut surface = GenerationSurface {
             generation,
+            current_owner: Arc::new(()),
             capability_generation: port_capability_generation(project),
             clock_epoch_diverged: false,
             trace_context,
@@ -2223,6 +2334,9 @@ impl RoutingControlDispatch {
         for (processor, node) in &mut surface.nodes {
             let (cycle, node_discontinuity) =
                 Self::observe_node_block(node, start_frame, end_frame, &surface.trace_context);
+            node.observed_end = start_frame
+                .checked_add(u64::from(call_frames))
+                .filter(|_| call_frames > 0);
             discontinuity |= node_discontinuity;
             out.insert(*processor, cycle);
         }
@@ -2367,6 +2481,13 @@ impl RoutingControlDispatch {
             .copied()
             .filter(|receipt| receipt.clock_epoch.get() >= mirror_epoch.get())
             .collect();
+        if let Some(receipt) = current_receipts.last() {
+            node.receipt_axes = Some(ReceiptAxes {
+                epoch: receipt.clock_epoch,
+                transport: receipt.transport_generation,
+                plan: receipt.plan_generation,
+            });
+        }
         node.transport.note_receipts(&current_receipts);
         // Projection inside `observe_cycle` uses the staged plan
         // generation because same-head installs apply before events in
@@ -2639,16 +2760,27 @@ impl RoutingControlDispatch {
     /// Panics only if the boundary-session presence check is invalidated
     /// internally before the session is reborrowed; this cannot be caused
     /// by caller input because the surface node is exclusively borrowed.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "caller-order minting, rollback, and atomic enqueue form one cohesive transaction"
-    )]
     pub fn boundary_stage_window_scheduled(
         &mut self,
         project: &Project,
         batch: &ScheduledControlBatch,
         boundaries: Vec<BoundaryPoint>,
         active_generation: Option<u64>,
+    ) -> Result<ScheduledControlStageReport, BoundaryStageError> {
+        self.stage_window_scheduled_inner(project, batch, boundaries, active_generation, None)
+    }
+
+    #[expect(
+        clippy::too_many_lines,
+        reason = "caller-order minting, rollback, and atomic enqueue form one cohesive transaction"
+    )]
+    fn stage_window_scheduled_inner(
+        &mut self,
+        project: &Project,
+        batch: &ScheduledControlBatch,
+        boundaries: Vec<BoundaryPoint>,
+        active_generation: Option<u64>,
+        manual: Option<&CurrentManualOverrides>,
     ) -> Result<ScheduledControlStageReport, BoundaryStageError> {
         let surface = self.surface.as_mut().ok_or(BoundaryStageError::NoSurface)?;
         if !Self::surface_is_current(surface, project) {
@@ -2755,6 +2887,8 @@ impl RoutingControlDispatch {
                         }
                         let mut writes = Vec::with_capacity(targets.len());
                         for target in targets {
+                            let manual_value =
+                                manual.and_then(|overrides| overrides.values.get(&target).copied());
                             let event = node
                                 .session
                                 .eval_event(
@@ -2763,7 +2897,7 @@ impl RoutingControlDispatch {
                                     &mut surface.scratch,
                                     target,
                                     scheduled.pos,
-                                    None,
+                                    manual_value,
                                     scheduled.position,
                                     ParamWriteMeans::TimedEvent,
                                 )
@@ -2774,7 +2908,9 @@ impl RoutingControlDispatch {
                                 .cloned()
                                 .ok_or(BindingError::TargetNotBound)
                                 .map_err(BoundaryStageError::Binding)?;
-                            writes.push((binding, event, None));
+                            let transport = manual_value
+                                .and_then(|_| manual.map(|overrides| overrides.transport));
+                            writes.push((binding, event, transport));
                         }
                         let validated = Self::validate_batch(node, &writes)
                             .map_err(BoundaryStageError::Binding)?;
@@ -2917,6 +3053,229 @@ impl RoutingControlDispatch {
             commands: command_evidence,
             installs: install_evidence,
         })
+    }
+
+    /// Captures current generation and receipt axes for a single
+    /// uninterrupted node window. No command, plan, or write is staged.
+    /// This does not establish device-to-node timestamp correspondence.
+    ///
+    /// # Errors
+    /// Missing/stale surface, inactive generation, missing receipt,
+    /// known pending work or unavailable continuous-window evidence.
+    pub fn capture_current_control(
+        &mut self,
+        project: &Project,
+        revision: ProjectRevision,
+        processor: ProcessorId,
+        active_generation: Option<u64>,
+    ) -> Result<CurrentControlPin, CurrentControlError> {
+        if !self.queue.is_empty() {
+            return Err(CurrentControlError::Busy);
+        }
+        let surface = self
+            .surface
+            .as_mut()
+            .ok_or(CurrentControlError::StaleSurface)?;
+        if !Self::surface_is_current(surface, project)
+            || surface.plan.is_stale(project)
+            || surface.trace_context.project_id != project.project_id
+            || surface.trace_context.project_revision != revision
+        {
+            return Err(CurrentControlError::StaleSurface);
+        }
+        if surface.clock_epoch_diverged {
+            return Err(CurrentControlError::NoCurrentReceipt);
+        }
+        if active_generation != Some(surface.generation) {
+            return Err(CurrentControlError::Inactive);
+        }
+        let node = surface
+            .nodes
+            .get_mut(&processor)
+            .ok_or(CurrentControlError::ChangedBinding)?;
+        let (Some(axes), Some(observed_end), Some(span)) = (
+            node.receipt_axes,
+            node.observed_end,
+            node.last_span.as_ref(),
+        ) else {
+            return Err(CurrentControlError::NoCurrentReceipt);
+        };
+        if node.boundary.is_none()
+            || span.ctx.status != TransportStatus::Playing
+            || span.ctx.loop_ticks.is_some()
+            || span.start.epoch() != axes.epoch
+            || span.end.epoch() != axes.epoch
+            || span.end.frame() != observed_end
+            || span.start.frame() >= observed_end
+            || span.ctx.transport_generation != axes.transport
+            || span.ctx.plan_generation != axes.plan
+            || node.transport.clock_epoch() != axes.epoch
+            || node.transport.effective_generation() != axes.transport
+            || node.dispatch.scheduler_plan_generation() != Some(axes.plan)
+            || node.dispatch.control().status().snapshot().report_overflows != 0
+        {
+            return Err(CurrentControlError::NoCurrentReceipt);
+        }
+        if !node.staged_transport.is_empty()
+            || !node.scheduled_transport.is_empty()
+            || node.dispatch.last_plan().map(|plan| plan.generation) != Some(axes.plan)
+            || node
+                .dispatch
+                .scheduled_install_records()
+                .iter()
+                .any(|record| {
+                    !matches!(
+                        record.lifecycle,
+                        crate::dispatch::PlanInstallLifecycle::Applied
+                            | crate::dispatch::PlanInstallLifecycle::Rejected
+                    )
+                })
+        {
+            return Err(CurrentControlError::Busy);
+        }
+        Ok(CurrentControlPin {
+            owner: Arc::clone(&surface.current_owner),
+            processor,
+            revision,
+            generation: surface.generation,
+            axes,
+            observed_end,
+        })
+    }
+
+    /// Atomically stages current manual references together with the
+    /// existing ordinary automation evaluation and staged clip MIDI.
+    /// Never queues a semantic write or stages a transport command.
+    ///
+    /// The caller must already have qualified each input grant and the
+    /// actual beat/media instant. The narrow next-window consistency
+    /// check below does not establish device-to-transport provenance.
+    /// Refused/queued/applied are distinct; success here is only the
+    /// existing atomic scheduled install's accepted staging report.
+    ///
+    /// # Errors
+    /// Retired generation/receipt/revision/binding, pending work, invalid
+    /// reference, unavailable window or existing atomic stage refusal.
+    pub fn stage_current_references(
+        &mut self,
+        project: &Project,
+        revision: ProjectRevision,
+        request: CurrentControlRequest<'_>,
+        active_generation: Option<u64>,
+    ) -> Result<ScheduledControlStageReport, CurrentControlError> {
+        let CurrentControlRequest {
+            pin,
+            window_frames,
+            scheduled,
+            references,
+        } = request;
+        let current =
+            self.capture_current_control(project, revision, pin.processor, active_generation)?;
+        if !pin.same_owner(&current) {
+            return Err(CurrentControlError::RetiredPin);
+        }
+        let values = self.validate_current_reference_batch(
+            project,
+            pin,
+            window_frames,
+            scheduled,
+            references,
+        )?;
+        let batch = ScheduledControlBatch {
+            processor: pin.processor,
+            window_start_frame: pin.observed_end,
+            window_frames,
+            items: vec![ScheduledControlBatchItem::Automation(scheduled)],
+        };
+        let manual = CurrentManualOverrides {
+            values,
+            transport: pin.axes.transport,
+        };
+        self.stage_window_scheduled_inner(
+            project,
+            &batch,
+            Vec::new(),
+            active_generation,
+            Some(&manual),
+        )
+        .map_err(CurrentControlError::Stage)
+    }
+
+    fn validate_current_reference_batch(
+        &self,
+        project: &Project,
+        pin: &CurrentControlPin,
+        window_frames: u32,
+        scheduled: ScheduledAutomationControl,
+        references: &[CurrentControlReference],
+    ) -> Result<BTreeMap<ParameterTargetId, f64>, CurrentControlError> {
+        let surface = self
+            .surface
+            .as_ref()
+            .ok_or(CurrentControlError::StaleSurface)?;
+        let node = surface
+            .nodes
+            .get(&pin.processor)
+            .ok_or(CurrentControlError::ChangedBinding)?;
+        let span = node
+            .last_span
+            .as_ref()
+            .ok_or(CurrentControlError::NoCurrentReceipt)?;
+        let length = i64::try_from(
+            span.end
+                .frame()
+                .checked_sub(span.start.frame())
+                .ok_or(CurrentControlError::WrongWindow)?,
+        )
+        .map_err(|_| CurrentControlError::WrongWindow)?;
+        let head = span
+            .ctx
+            .position_ticks
+            .checked_add(length)
+            .ok_or(CurrentControlError::WrongWindow)?;
+        if scheduled.offset_frames != 0
+            || window_frames == 0
+            || pin
+                .observed_end
+                .checked_add(u64::from(window_frames))
+                .is_none()
+            || media_time_ticks(scheduled.position, span.ctx.position_base) != Some(head)
+        {
+            return Err(CurrentControlError::WrongWindow);
+        }
+        // Do not silently replace another still-future parameter write.
+        // Clip MIDI is kept by the existing plan-composition mint path.
+        if node.dispatch.last_plan().is_some_and(|plan| {
+            plan.events.iter().any(|event| {
+                matches!(event.payload, EventKind::ParamValue(_))
+                    && media_time_ticks(event.position, span.ctx.position_base)
+                        .is_none_or(|ticks| ticks >= head)
+            })
+        }) {
+            return Err(CurrentControlError::Busy);
+        }
+        if references.is_empty() {
+            return Err(CurrentControlError::InvalidReference);
+        }
+        let mut values = BTreeMap::new();
+        for reference in references {
+            let target = reference.binding.synvelis_target;
+            if !reference.reference.is_finite()
+                || !(0.0..=1.0).contains(&reference.reference)
+                || values.insert(target, reference.reference).is_some()
+            {
+                return Err(CurrentControlError::InvalidReference);
+            }
+            if surface.report.unbound.contains_key(&target)
+                || node.session.binding(target) != Some(&reference.binding)
+                || !project.control.targets.get(&target).is_some_and(|row| {
+                    row.owner == ControlOwner::Processor(pin.processor) && !row.is_readonly()
+                })
+            {
+                return Err(CurrentControlError::ChangedBinding);
+            }
+        }
+        Ok(values)
     }
 
     /// Backwards-compatible adapter for hand-constructed windows. The
@@ -3366,6 +3725,8 @@ impl RoutingControlDispatch {
                 staged_transport: Vec::new(),
                 scheduled_transport: Vec::new(),
                 last_span: None,
+                observed_end: None,
+                receipt_axes: None,
                 outcome_overflow_high_water: Some(0),
             };
             Self::query_node_parameter_status(&mut node);
