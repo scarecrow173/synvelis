@@ -2,6 +2,8 @@
 //! review. Actual MIDI observations, mapping writes and Undo remain with
 //! the existing controller App owner.
 
+mod unlearn;
+
 use std::{cell::RefCell, rc::Rc};
 
 use ruviform_ui::{
@@ -13,8 +15,8 @@ use ruviform_ui::{
 };
 use serde_json::{Value, json};
 use synvelis_project::{
-    ControllerSourceId, MASTER_FADER_RAW, ParameterTargetId, ProjectRevision,
-    controller::ProjectBaselineIdentity,
+    ControllerMapping, ControllerMappingId, ControllerSourceId, MASTER_FADER_RAW,
+    ParameterTargetId, ProjectRevision, controller::ProjectBaselineIdentity,
 };
 
 use crate::{
@@ -61,7 +63,7 @@ pub(crate) fn valid_action(
         (action @ ("begin" | "cancel" | "confirm" | "replace"), None) => {
             control == format!("controller.learn.{action}")
         }
-        _ => false,
+        _ => unlearn::valid_action(control, action, params),
     }
 }
 
@@ -93,6 +95,7 @@ struct Basis {
     revision: ProjectRevision,
     sources: Vec<ControllerSourceId>,
     targets: Vec<ParameterTargetId>,
+    mappings: Vec<ControllerMappingId>,
 }
 
 impl Basis {
@@ -121,6 +124,12 @@ impl Basis {
                 .take(ROW_LIMIT)
                 .collect(),
             targets,
+            mappings: control
+                .controller_mappings
+                .keys()
+                .copied()
+                .take(ROW_LIMIT)
+                .collect(),
         })
     }
 }
@@ -139,6 +148,7 @@ pub(crate) struct Screen {
     source: Option<ControllerSourceId>,
     target: Option<ParameterTargetId>,
     pending: Option<Pending>,
+    unlearn: Option<ControllerMapping>,
     serial: u64,
     exhausted: bool,
     notice: String,
@@ -177,6 +187,7 @@ impl Screen {
             return;
         }
         self.cancel_owned(app);
+        self.unlearn = None;
         let same_owner = self
             .basis
             .as_ref()
@@ -245,6 +256,17 @@ impl Screen {
                 "Controller Map changed; use its current controls.",
             ));
         }
+        if unlearn::owns_control(&delivery.control) {
+            self.apply_unlearn(app, delivery)?;
+        } else {
+            self.apply_learn(app, delivery)?;
+        }
+        self.bump();
+        self.synchronize_basis(app);
+        Ok(json!({"status": "applied"}))
+    }
+
+    fn apply_learn(&mut self, app: &mut SynvelisApp, delivery: &Delivery) -> Result<(), ErrorBody> {
         let action = delivery.action.as_str();
         let key = delivery.control.as_str();
         match (action, key, delivery.params.as_ref()) {
@@ -282,6 +304,7 @@ impl Screen {
                 let id = app
                     .begin_controller_learn(source, target)
                     .map_err(|error| rejected(error.to_string()))?;
+                self.unlearn = None;
                 self.pending = Some(Pending {
                     id,
                     source,
@@ -328,15 +351,14 @@ impl Screen {
             }
             _ => return Err(rejected("The Learn action is not available.")),
         }
-        self.bump();
-        self.synchronize_basis(app);
-        Ok(json!({"status": "applied"}))
+        Ok(())
     }
 
     pub(super) fn projection(&self, app: &SynvelisApp) -> ComponentSpec {
         let mut children = vec![label("controller.learn.notice", self.notice.clone())];
         let current = Basis::current(app);
-        if self.exhausted || self.basis != current || self.basis.is_none() {
+        let current_mount = !self.exhausted && self.basis == current && self.basis.is_some();
+        if !current_mount {
             // Keep stable regions mounted across project/view retirement,
             // but do not retain any selectable row or actionable control.
             children.extend([
@@ -356,6 +378,7 @@ impl Screen {
         } else {
             children.extend(self.selection_controls(app));
         }
+        children.push(self.unlearn_projection(app, current_mount));
         panel("controller.learn", Some("MIDI Learn"), children)
     }
 

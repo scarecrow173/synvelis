@@ -916,3 +916,6 @@ fn real_vst3_distributed_processing_preset_transaction_apply_undo_redo_reopen() 
         true,
     );
 }
+
+#[path = "preset_candidate_tests/targeted.rs"]
+mod targeted;

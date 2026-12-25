@@ -1,4 +1,4 @@
-name: Local Library real Windows and simulated regression
+name: Integrated Local Library and Controller Unlearn qualification
 
 on:
   pull_request:
@@ -26,10 +26,10 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: 967d83a96e620766b848d97e362daada05cca9a1
+          ref: 5e25e6b82dea48ee0bcfa6d79d28b5323154727e
           persist-credentials: false
       - name: Verify immutable product SHA
-        run: test "$(git rev-parse HEAD)" = 967d83a96e620766b848d97e362daada05cca9a1
+        run: test "$(git rev-parse HEAD)" = 5e25e6b82dea48ee0bcfa6d79d28b5323154727e
       - uses: scarecrow173/actions/actions/setup-ci-toolchain@d6d1f54d19dac43678409b2626738dc922953ee1
         with:
           tools: rust node sccache
@@ -82,11 +82,11 @@ jobs:
       - name: Checkout exact product source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: 967d83a96e620766b848d97e362daada05cca9a1
+          ref: 5e25e6b82dea48ee0bcfa6d79d28b5323154727e
           persist-credentials: false
       - name: Verify exact checkout
         shell: bash
-        run: test "$(git rev-parse HEAD)" = '967d83a96e620766b848d97e362daada05cca9a1'
+        run: test "$(git rev-parse HEAD)" = '5e25e6b82dea48ee0bcfa6d79d28b5323154727e'
       - name: Set up locked CI tools
         uses: scarecrow173/actions/actions/setup-ci-toolchain@d6d1f54d19dac43678409b2626738dc922953ee1
         with:
@@ -108,7 +108,7 @@ jobs:
       - name: Strict actual Windows test target
         if: ${{ !cancelled() }}
         shell: bash
-        run: cargo clippy --locked -p synvelis-app --features real-os-scenario --test library_native_mount --profile ci -- -D warnings
+        run: cargo clippy --locked -p synvelis-app --features real-os-scenario --test library_native_mount --test controller_learn --profile ci -- -D warnings
       - name: Actual Windows local Library input and independent saved bundle
         if: ${{ !cancelled() }}
         shell: bash
@@ -131,6 +131,28 @@ jobs:
             exit 1
           fi
           git diff --exit-code -- Cargo.lock
+      - name: Actual prior Controller Learn foreground regression
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p /c/t/svlocal1829
+          evidence="$(cygpath -u "$RUNNER_TEMP")/local1829"
+          mkdir -p "$evidence"
+          shared=(--locked -p synvelis-app --features real-os-scenario --profile ci --test controller_learn)
+          cargo test "${shared[@]}" -- --list | tee "$evidence/controller-selection.log"
+          grep -Fx 'playback::controller_screen::learn::real_window::real_windows_foreground_learn_retains_fixed_target_and_one_undo: test' "$evidence/controller-selection.log"
+          cargo test "${shared[@]}" playback::controller_screen::learn::real_window::real_windows_foreground_learn_retains_fixed_target_and_one_undo -- --exact --ignored --nocapture 2>&1 | tee "$evidence/controller-run.log"
+          if grep -Fxq 'CONTROLLER_LEARN_REAL_WINDOW: PASS real Windows HWND focus; semantic UI, RF mock MIDI' "$evidence/controller-run.log"; then
+            echo PASS > "$evidence/controller-verdict.txt"
+          elif grep -Fq 'CONTROLLER_LEARN_REAL_WINDOW: NOT_RUN ' "$evidence/controller-run.log"; then
+            echo NOTRUN > "$evidence/controller-verdict.txt"
+            echo '::notice::Native desktop/focus unavailable. NotRun, not Controller acceptance.'
+          else
+            echo 'Missing explicit Controller native verdict' >&2
+            exit 1
+          fi
+          git diff --exit-code -- Cargo.lock
       - name: Preserve bounded synthetic native evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -138,3 +160,53 @@ jobs:
           name: syn1829-local-real-windows
           path: ${{ runner.temp }}/local1829
           if-no-files-found: warn
+  mounted-controller-unlearn:
+    if: ${{ github.event.pull_request.draft && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'dot-qa/syn1829-local-real-windows' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: Check out exact product source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 5e25e6b82dea48ee0bcfa6d79d28b5323154727e
+          persist-credentials: false
+          lfs: false
+      - name: Verify immutable product SHA
+        run: test "$(git rev-parse HEAD)" = 5e25e6b82dea48ee0bcfa6d79d28b5323154727e
+      - name: Setup locked CI tools
+        uses: scarecrow173/actions/actions/setup-ci-toolchain@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          tools: 'rust node sccache cargo-nextest'
+          cache_save: 'false'
+          mise_version: '2026.12.13'
+      - name: Verify public dependency lock
+        uses: scarecrow173/actions/actions/ruviform-dep-access@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          verify_lockfile: 'true'
+      - name: Install native test dependencies
+        uses: scarecrow173/actions/actions/setup-gpui-linux-deps@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          profile: headless
+      - name: Install ALSA development dependency
+        run: sudo apt-get install --yes --no-install-recommends libasound2-dev
+      - name: Fetch public locked graph
+        run: cargo fetch --locked --target x86_64-unknown-linux-gnu
+      - name: Read-only main compiler cache
+        uses: scarecrow173/actions/actions/compiler-cache@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          namespace: synvelis-v1-Linux
+          mode: read-only
+      - name: Strict GPUI lint and actual Unlearn and stable mounted regions
+        shell: bash
+        run: |
+          set -euo pipefail
+          export CARGO_NET_OFFLINE=true
+          cargo clippy --locked -p synvelis-app --features gpui-test --test controller_learn --test view_mount --profile ci -- -D warnings
+          selected='playback::controller_screen::learn::unlearn::mounted_unlearn_rejects_previous_review_and_preserves_runtime_handles_and_undo'
+          selected_gpui='playback::controller_screen::learn::composite_gpui::composite_gpui_unlearn_requires_explicit_review_and_preserves_other_mapping'
+          cargo test --locked -p synvelis-app --features gpui-test --profile ci --test controller_learn -- --list | tee selection.log
+          grep -Fx "$selected: test" selection.log
+          grep -Fx "$selected_gpui: test" selection.log
+          node tools/run-fixture-test.mjs app-gpui ci --test controller_learn -- --nocapture
+          cargo test --locked -p synvelis-app --features gpui-test --profile ci --test view_mount arrangement_rows_follow_project_open_and_state_push -- --exact --nocapture
+          git diff --exit-code -- Cargo.lock
