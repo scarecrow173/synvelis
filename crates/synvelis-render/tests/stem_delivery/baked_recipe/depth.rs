@@ -319,33 +319,33 @@ fn named_depth_bounce_rejects_foreign_or_nested_driver_and_preserves_old_direct_
     prepare_pair(&mut c, bus, PanSource::Macro);
     let direct = sealed(&c, &root, bus, 2);
     check_old_identity(&direct.evidence().recipe);
-    let (r, mut c, bus, _) = bounce_input("named-depth-refusal");
-    let f = prepare_depth(&mut c, bus);
-    bake_span(&mut c, f.driver, f.input, 5, 8);
-    let a = seal_depth(&c, &r, bus, 2);
-    let e = a.evidence();
+    let (refusal_root, mut c, bus, _) = bounce_input("named-depth-refusal");
+    let fixture = prepare_depth(&mut c, bus);
+    bake_span(&mut c, fixture.driver, fixture.input, 5, 8);
+    let audio = seal_depth(&c, &refusal_root, bus, 2);
+    let evidence = audio.evidence();
     for mode in ["pdc", "branch", "other-renderer"] {
         assert!(matches!(
-            current_resolution(&c, e, mode),
+            current_resolution(&c, evidence, mode),
             RecipeResolution::Unknown { .. }
         ));
     }
     add_depth(
         &mut c,
         ParameterTargetId::new(synvelis_project::MASTER_FADER_RAW),
-        f.driver,
+        fixture.driver,
     );
-    assert_unqualified(&c, &r, bus, e);
+    assert_unqualified(&c, &refusal_root, bus, evidence);
     assert!(c.undo().unwrap());
     let nested = add_driver(&mut c, "nested depth");
-    add_depth(&mut c, f.driver, nested);
-    assert_unqualified(&c, &r, bus, e);
+    add_depth(&mut c, fixture.driver, nested);
+    assert_unqualified(&c, &refusal_root, bus, evidence);
     assert!(c.undo().unwrap());
     // An unconsumed generic cannot be accepted as an implicit audio port.
     let unused = add_driver(&mut c, "unused depth");
     assign(&mut c, unused, SourceKind::Macro { value: 0.5 });
-    assert_unqualified(&c, &r, bus, e);
-    fs::remove_dir_all(r).unwrap();
+    assert_unqualified(&c, &refusal_root, bus, evidence);
+    fs::remove_dir_all(refusal_root).unwrap();
     fs::remove_dir_all(root).unwrap();
 }
 
