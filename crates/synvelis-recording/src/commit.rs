@@ -37,8 +37,8 @@ use crate::{
     crc32::crc32,
     journal::{FinalizeOutcome, RecordPayload, StopReason, replay_journal},
     ops::{RecordingOp, SynvelisOp},
-    punch_capture::{CaptureRole, HandleCaptureStatus, HandleStreamReceipt, inspect_punch_capture},
-    punch_handles::HandleRetention,
+    punch_capture::{HandleCaptureStatus, HandleStreamReceipt, inspect_punch_capture},
+    punch_handles::{CaptureRole, HandleRetention},
     staging::{CanonicalSourceRef, DirSyncCapability, StagingArea, StagingError, publish_atomic},
     writer::{FinalizedOutcome, FinalizedSourceRef, FinalizedSpan, stream_paths},
 };
