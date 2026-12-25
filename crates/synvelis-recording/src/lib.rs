@@ -24,6 +24,7 @@ pub mod monitor;
 pub mod native;
 pub mod ops;
 pub mod plan;
+pub mod punch_handles;
 pub mod real_input;
 pub mod recovery;
 pub mod session;

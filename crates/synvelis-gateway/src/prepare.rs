@@ -1057,6 +1057,8 @@ pub(crate) fn op_name(op: &ProjectOp) -> &'static str {
         ProjectOp::SetTrackMonitor { .. } => "set-track-monitor",
         ProjectOp::ClearTrackMonitor { .. } => "clear-track-monitor",
         ProjectOp::SetPunchMarks { .. } => "set-punch-marks",
+        ProjectOp::InstallBakedAutomation { .. } => "install-baked-automation",
+        ProjectOp::RemoveBakedAutomation { .. } => "remove-baked-automation",
         ProjectOp::Routing { .. } => "routing",
     }
 }

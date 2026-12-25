@@ -398,7 +398,7 @@ fn old_envelopes_keep_defaults_and_reject_future_policy_authority() {
     let serialized = serde_json::to_value(&base).unwrap();
     assert!(!serialized.to_string().contains("solo_safe"));
     assert!(!serialized.to_string().contains("mute_follow"));
-    assert_eq!(SCHEMA_VERSION, 28);
+    assert_eq!(SCHEMA_VERSION, 29);
 
     for version in [24, 26, 27] {
         let mut old = base.clone();

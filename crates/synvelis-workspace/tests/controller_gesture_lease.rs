@@ -174,7 +174,7 @@ fn revoke_after_latch_or_write_release_preserves_recorded_points_and_other_ui_wr
         s.control_with(|c, p| c.bind_write_lane(p, a, lane))
             .unwrap();
         s.control_mut().set_record_enabled(true);
-        s.control_with(|c, p| c.transport_play(p));
+        s.control_with(synvelis_workspace::ControlSession::transport_play);
         let revision = s.revision();
         s.control_with(|c, p| c.record_start(p, revision)).unwrap();
         let owned = begin(&mut s, a).unwrap();

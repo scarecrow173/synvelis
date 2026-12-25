@@ -1138,6 +1138,7 @@ fn route_str(route: MonitorRoute) -> &'static str {
         MonitorRoute::Input => "input",
         MonitorRoute::Playback => "playback",
         MonitorRoute::Muted => "muted",
+        MonitorRoute::InputAndPlayback => "input-and-playback",
     }
 }
 

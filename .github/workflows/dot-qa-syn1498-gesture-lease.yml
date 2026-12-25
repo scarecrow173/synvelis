@@ -17,7 +17,7 @@ jobs:
       MISE_ENV: ci
       CARGO_INCREMENTAL: "0"
       CARGO_BUILD_JOBS: "2"
-      PRODUCT_SHA: c0ca42d7a4cb7d9fe6d2b36eff5e858a086ea4bd
+      PRODUCT_SHA: c4e81287acc3ac2bc5f4dabca392a523991a9be0
     steps:
       - name: Checkout exact independent candidate
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
