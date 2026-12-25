@@ -546,3 +546,99 @@ fn app_pending_audition_rejects_same_revision_controller_ownership_transfer() {
     drop(f);
     std::fs::remove_dir_all(bundle).unwrap();
 }
+
+#[test]
+fn selected_preparation_freshness_expires_with_selection_owner() {
+    let mut f = fixture();
+    let (clock, mut callback) = setup(&mut f);
+    let material = Material::new(&f, clock);
+    let original = material.samples.clone();
+    let authored = |f: &DiffFixture| {
+        let session = f.app.workspace().session();
+        (
+            session.revision(),
+            serde_json::to_vec(session.project()).unwrap(),
+            session.controller().history_states().count(),
+        )
+    };
+    let before = authored(&f);
+    let passive = material.prepare(&f);
+    assert!(material.current(&passive));
+    let selection = MonitorAuditionBasis::default();
+    let source = material.selected(&f, CompareSide::Left, &selection);
+    assert!(material.current(&source));
+    let tile = MonitorAuditionTile {
+        sequence: 0,
+        start: 257,
+        frames: FRAMES,
+    };
+    let pending = f.app.submit_monitor_audition(&source, tile).unwrap();
+    assert!(pending.receipt().is_none());
+
+    // Retire only the selection owner. Project, rolling output, clock,
+    // branch pins, format and the original material remain identical.
+    drop(selection);
+    let retired_still_reported_current = material.current(&source);
+    assert!(
+        material.current(&passive),
+        "unselected material is independent of selection"
+    );
+    assert!(matches!(
+        f.app.submit_monitor_audition(&source, tile),
+        Err(MonitorAuditionSubmissionError::Inactive)
+    ));
+    let mut rejected = [[1.0_f32; FRAMES]; 2];
+    let [left, right] = &mut rejected;
+    assert!(matches!(
+        callback.process_audition(&pending, &mut [left, right]),
+        Err(MonitorAuditionError::Expired)
+    ));
+    assert_eq!(rejected, [[0.0; FRAMES]; 2]);
+    assert!(pending.receipt().is_none());
+
+    // A new explicit selection can queue and actually copy its
+    // matched PCM; it must not make an old preparation fresh again.
+    let new_selection = MonitorAuditionBasis::default();
+    let fresh = material.selected(&f, CompareSide::Right, &new_selection);
+    assert!(material.current(&fresh));
+    let retired_revived = material.current(&source);
+    let block = f
+        .app
+        .submit_monitor_audition(
+            &fresh,
+            MonitorAuditionTile {
+                sequence: 1,
+                ..tile
+            },
+        )
+        .unwrap();
+    let mut accepted = [[0.0_f32; FRAMES]; 2];
+    let [left, right] = &mut accepted;
+    let receipt = callback
+        .process_audition(&block, &mut [left, right])
+        .unwrap();
+    assert_eq!(receipt.sequence, 1);
+    assert_eq!(receipt.frames, FRAMES);
+    assert_eq!(block.receipt(), Some(receipt));
+    for (actual, expected) in accepted.iter().zip(fresh.monitor_planes()) {
+        assert_eq!(
+            actual.map(f32::to_bits).as_slice(),
+            expected[257..257 + FRAMES]
+                .iter()
+                .copied()
+                .map(f32::to_bits)
+                .collect::<Vec<_>>()
+        );
+    }
+    assert!(accepted[0].iter().any(|sample| *sample != 0.0));
+    assert_eq!(authored(&f), before);
+    assert_eq!(material.samples, original);
+    let bundle = f.bundle.clone();
+    drop(f);
+    std::fs::remove_dir_all(bundle).unwrap();
+    assert_eq!(
+        (retired_still_reported_current, retired_revived),
+        (false, false),
+        "freshness must not advertise a retired selected audition as current"
+    );
+}
