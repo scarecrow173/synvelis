@@ -6,9 +6,9 @@ use synvelis_player::{
 };
 use synvelis_project::{
     AutomationTimeScope, BuildBudget, BuildMode, Command, ControlOwner, CounterIdGenerator,
-    LOWERING_POLICY_VERSION, ParamMapping, ParameterRole, Polarity, Project, ProjectController,
-    ProjectId, ProjectOp, Range, RoutingBuildKey, RoutingFault, RuntimeClockEpochRef,
-    RuntimeInstanceId, SessionFrame, SourceKind, Transform,
+    LOWERING_POLICY_VERSION, ParamMapping, ParameterRole, ParameterTargetId, Polarity, Project,
+    ProjectController, ProjectId, ProjectOp, Range, RoutingBuildKey, RoutingFault,
+    RuntimeClockEpochRef, RuntimeInstanceId, SessionFrame, SourceKind, Transform,
     control::bake::{BakePreviewIntent, prepare_bake},
     port_capability_generation, routing_fingerprint,
 };
@@ -21,8 +21,7 @@ fn apply(c: &mut ProjectController, op: ProjectOp) {
     .unwrap();
 }
 
-#[test]
-fn authored_bake_refuses_unconnected_audio_in_both_build_modes() {
+fn with_baked_generic() -> (ProjectController, ParameterTargetId) {
     let mut c = ProjectController::new(
         Project::new(ProjectId::new(31), "baked"),
         Box::new(CounterIdGenerator::new(1)),
@@ -83,6 +82,12 @@ fn authored_bake_refuses_unconnected_audio_in_both_build_modes() {
         .into_command(&c)
         .unwrap();
     c.apply(command).unwrap();
+    (c, target)
+}
+
+#[test]
+fn authored_bake_refuses_unconnected_audio_in_both_build_modes() {
+    let (c, target) = with_baked_generic();
     let p = c.live();
     let engine = EngineConfig {
         sample_rate: 48_000,
