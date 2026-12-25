@@ -32,6 +32,11 @@ use synvelis_workspace::{LibraryJobState, LibraryJobTerminal};
 use super::{PLUGIN_DOCKS_FORMAT, PluginDocksSidecar, SynvelisApp};
 use crate::library_jobs::LibraryJobsSidecar;
 
+#[path = "directory_backup/plugin_profile.rs"]
+mod plugin_profile;
+#[cfg(test)]
+#[path = "directory_backup/plugin_profile_tests.rs"]
+mod plugin_profile_tests;
 #[path = "directory_backup/save_as.rs"]
 pub(crate) mod save_as;
 
@@ -154,7 +159,7 @@ fn entry_kind(name: &str) -> Option<NodeKind> {
         ["staging", job, "source.bin" | "import-manifest.json"] if import_key(job).is_some() => {
             Some(NodeKind::File)
         }
-        _ => None,
+        _ => plugin_profile::entry_kind(name),
     }
 }
 
@@ -254,12 +259,21 @@ struct Roots {
 
 impl Roots {
     fn add(&mut self, project: &Project, ledger: Option<&RecordingRetirementLedger>) -> Result<()> {
+        self.add_for_profile(project, ledger, false)
+    }
+
+    fn add_for_profile(
+        &mut self,
+        project: &Project,
+        ledger: Option<&RecordingRetirementLedger>,
+        saved_opaque_state: bool,
+    ) -> Result<()> {
         // These profiles have additional domain-specific persisted roots.
         // Native SMF originals instead use the ordinary media CAS and are
         // checked against their saved/captured references by the planner.
         // Do not certify the ordinary media profile until their exact
         // dependency/owner policies are covered by the backup operation.
-        if !project.routing.processors.is_empty()
+        if (!saved_opaque_state && !project.routing.processors.is_empty())
             || !project.variant_sets.is_empty()
             || !project.frozen_tracks.is_empty()
             || project.picture.is_some()
@@ -509,6 +523,7 @@ struct Plan {
     content: BTreeMap<String, String>,
     lengths: BTreeMap<String, u64>,
     retirement: Option<RecordingRetirementLedger>,
+    plugin_state: Option<plugin_profile::PluginStateWitness>,
 }
 
 #[allow(clippy::too_many_lines)] // ordered validation of the single fixed inventory
@@ -536,6 +551,19 @@ fn plan(
         metadata.insert(RECORDING_RETIREMENTS_SIDECAR.into(), FileProof::of(&bytes));
         Some(ledger)
     } else {
+        None
+    };
+    let mut plugin_state = if extra_live.is_none() {
+        // Same-ID Saved only. New-ID Save As must not inherit opaque
+        // owners or mutable plugin-state authority.
+        if retirement.is_some() && plugin_profile::present(&entries) {
+            return Err(Failure::new("unsupported-project-profile"));
+        }
+        plugin_profile::Profile::read(root, &entries, project_id, cancelled)?
+    } else {
+        if plugin_profile::present(&entries) {
+            return Err(Failure::new("unsupported-project-profile"));
+        }
         None
     };
     let mut roots = Roots::default();
@@ -567,8 +595,15 @@ fn plan(
         {
             return Err(Failure::new("foreign-snapshot"));
         }
-        roots.add(fixed.projection.project(), retirement.as_ref())?;
+        roots.add_for_profile(
+            fixed.projection.project(),
+            retirement.as_ref(),
+            plugin_state.is_some(),
+        )?;
         verify_smpte_originals(root, fixed.projection.project(), cancelled)?;
+        if let Some(profile) = &mut plugin_state {
+            profile.add_snapshot(fixed.projection.project(), revision, name, cancelled)?;
+        }
         let bytes = view
             .read_snapshot(name)
             .map_err(|_| Failure::new("invalid-snapshot"))?;
@@ -607,6 +642,9 @@ fn plan(
     }
     let mut content = BTreeMap::new();
     let mut lengths = BTreeMap::new();
+    let plugin_state = plugin_state
+        .map(|profile| profile.finish(&mut metadata, &mut content, &mut lengths))
+        .transpose()?;
     check_sidecars(
         root,
         &entries,
@@ -665,7 +703,20 @@ fn plan(
         content,
         lengths,
         retirement,
+        plugin_state,
     })
+}
+
+fn check_plugin_state_source(
+    root: &RootedDir,
+    plan: &Plan,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<()> {
+    if let Some(witness) = &plan.plugin_state {
+        witness.check_namespace(root, true, &plan.metadata, cancelled)
+    } else {
+        plugin_profile::check_absent(root, cancelled)
+    }
 }
 
 fn check_retirement_source(
@@ -917,6 +968,10 @@ fn backup_from_root(
             return Err(Failure::new("saved-basis-changed"));
         }
         check_retirement_source(source, &plan, cancelled)?;
+        if let Some(witness) = &plan.plugin_state {
+            witness.check_namespace(&dest, false, &plan.metadata, cancelled)?;
+        }
+        check_plugin_state_source(source, &plan, cancelled)?;
         let head_bytes = read_small(source, "HEAD", 1024, cancelled)?;
         let head = FileProof::of(&head_bytes);
         check_proof(&plan, "HEAD", &head)?;
@@ -956,6 +1011,9 @@ fn backup_from_root(
         {
             return Err(Failure::new("reopen-mismatch"));
         }
+        if let Some(witness) = &plan.plugin_state {
+            witness.reopen(&reopened)?;
+        }
         // The existing Controller load is the authority for reopening
         // retirement metadata and initializing the live allocator. It
         // cannot be replaced by mere successful byte serialization.
@@ -991,6 +1049,7 @@ fn backup_from_root(
             None
         };
         check_retirement_source(source, &plan, cancelled)?;
+        check_plugin_state_source(source, &plan, cancelled)?;
         if !lease.still_ours() {
             return Err(Failure::new("saved-basis-changed"));
         }
@@ -1000,7 +1059,13 @@ fn backup_from_root(
             .ok_or(Failure::new("size-overflow"))?;
         Ok(json!({
             "state": "verified",
-            "profile": if plan.retirement.is_some() { "retired-closed-directory/1" } else { "ordinary-saved-directory/1" },
+            "profile": if plan.plugin_state.is_some() {
+                "opaque-saved-directory/1"
+            } else if plan.retirement.is_some() {
+                "retired-closed-directory/1"
+            } else {
+                "ordinary-saved-directory/1"
+            },
             "retirement_allocator_floor": retirement_floor,
             "project_id": project_id.to_tagged(),
             "saved_revision": saved.revision.0,
