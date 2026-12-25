@@ -10,6 +10,10 @@ jobs:
     if: github.event.pull_request.head.ref == 'dot-qa/syn1536-bake-v29-preview' && github.event.pull_request.draft
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        verify: [lint, test]
     env:
       MISE_ENV: ci
       CARGO_INCREMENTAL: "0"
@@ -21,11 +25,11 @@ jobs:
       - name: Checkout exact stacked product candidate
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: 6a309a2115cf777639a1bb1cdf9b387422a821ae
+          ref: 1937a0f4a9f8cf9568454a71191cfadecf32a9cc
           persist-credentials: false
       - name: Check exact revision
         shell: bash
-        run: test "$(git rev-parse HEAD)" = '6a309a2115cf777639a1bb1cdf9b387422a821ae'
+        run: test "$(git rev-parse HEAD)" = '1937a0f4a9f8cf9568454a71191cfadecf32a9cc'
       - name: Set up locked CI tools
         uses: scarecrow173/actions/actions/setup-ci-toolchain@d6d1f54d19dac43678409b2626738dc922953ee1
         with:
@@ -49,9 +53,11 @@ jobs:
       - name: Install ALSA development dependency
         run: sudo apt-get -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- install --yes --no-install-recommends libasound2-dev
       - name: Strict targeted lint
+        if: matrix.verify == 'lint'
         run: cargo clippy --locked -p synvelis-project -p synvelis-workspace -p synvelis-player -p synvelis-render -p synvelis-app -p synvelis-gateway --all-targets --features synvelis-app/native --profile ci -- -D warnings
-      - name: Execute nonempty domain, audio refusal and real bundle selections
+      - name: Execute nonempty domain, audio refusal, RCP and real bundle selections
+        if: matrix.verify == 'test'
         shell: bash
         run: |
           set -euo pipefail
-          cargo nextest run --locked --no-tests=fail --cargo-profile ci -p synvelis-project -p synvelis-player -p synvelis-app --test aut_f05_bake_preview --test bake_audio_unavailable --test aut_f05_bake_save --features synvelis-app/native
+          cargo nextest run --locked --no-tests=fail --cargo-profile ci -p synvelis-project -p synvelis-player -p synvelis-app -p synvelis-render --test aut_f05_bake_preview --test bake_audio_unavailable --test aut_f05_bake_save --test rcp01_recipe --test solo_send_policy --features synvelis-app/native

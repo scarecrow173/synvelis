@@ -3,7 +3,7 @@
 
 use synvelis_player::{
     lowering::EngineConfig,
-    routing_lower::{SemanticLowerError, lower_semantic, lower_semantic_offline},
+    routing_lower::{SemanticLowerError, SemanticOutput, lower_semantic, lower_semantic_offline},
 };
 use synvelis_project::{
     BuildBudget, BuildMode, Command, ControlOwner, CounterIdGenerator, LOWERING_POLICY_VERSION,
@@ -94,9 +94,16 @@ fn authored_bake_refuses_unconnected_audio_in_both_build_modes() {
     );
     assert_eq!(blocked.fault(), RoutingFault::UnsupportedFormatOrTimeMap);
     key.build_mode = BuildMode::Offline;
-    let blocked =
-        lower_semantic_offline(p, &|_| None, &engine, &key, 1, &budget, Default::default())
-            .unwrap_err();
+    let blocked = lower_semantic_offline(
+        p,
+        &|_| None,
+        &engine,
+        &key,
+        1,
+        &budget,
+        SemanticOutput::default(),
+    )
+    .unwrap_err();
     assert_eq!(
         blocked,
         SemanticLowerError::BakedAutomationUnavailable { target }
