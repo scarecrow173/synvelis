@@ -116,43 +116,45 @@ fn setup(
             jobs,
         })
         .unwrap();
-    Ok(Box::new(move |event: DriverEvent, driver: &mut dyn WindowDriver| {
-        let ready = match &event {
-            DriverEvent::Windowed {
-                window,
-                event: WindowLifecycle::Ready,
-            } => Some(*window),
-            _ => None,
-        };
-        shell.handle(event, &mut *driver);
-        let mut mounts = mounts.borrow_mut();
-        let mut newly = Vec::new();
-        for (index, mount) in mounts.iter_mut().enumerate() {
-            if !mount.attached && Some(mount.window) == ready {
-                shell
-                    .attach_view(driver, mount.window, &mount.view_id, &mount.targets)
-                    .unwrap();
-                mount.attached = true;
-                newly.push(index);
+    Ok(Box::new(
+        move |event: DriverEvent, driver: &mut dyn WindowDriver| {
+            let ready = match &event {
+                DriverEvent::Windowed {
+                    window,
+                    event: WindowLifecycle::Ready,
+                } => Some(*window),
+                _ => None,
+            };
+            shell.handle(event, &mut *driver);
+            let mut mounts = mounts.borrow_mut();
+            let mut newly = Vec::new();
+            for (index, mount) in mounts.iter_mut().enumerate() {
+                if !mount.attached && Some(mount.window) == ready {
+                    shell
+                        .attach_view(driver, mount.window, &mount.view_id, &mount.targets)
+                        .unwrap();
+                    mount.attached = true;
+                    newly.push(index);
+                }
             }
-        }
-        let current_main = state.borrow().clone();
-        if mounts[0].attached && (ready == Some(main) || current_main != applied_main) {
-            applied_main = current_main;
-            driver
-                .update_mounted_window(main, main_screen_spec(&applied_main))
-                .unwrap();
-        }
-        shell.refresh_library_mounts(&mut mounts, &newly, driver, |_, _| {
-            panic!("Local Library must use acknowledged GPUI delivery")
-        });
-        let mut observation = applied.lock().unwrap();
-        observation.ready = mounts.iter().all(|mount| mount.attached);
-        let MountSpec::Library(_, spec) = &mounts[1].spec_kind else {
-            panic!("actual Library mount")
-        };
-        observation.library = Some((**spec).clone());
-    }))
+            let current_main = state.borrow().clone();
+            if mounts[0].attached && (ready == Some(main) || current_main != applied_main) {
+                applied_main = current_main;
+                driver
+                    .update_mounted_window(main, main_screen_spec(&applied_main))
+                    .unwrap();
+            }
+            shell.refresh_library_mounts(&mut mounts, &newly, driver, |_, _| {
+                panic!("Local Library must use acknowledged GPUI delivery")
+            });
+            let mut observation = applied.lock().unwrap();
+            observation.ready = mounts.iter().all(|mount| mount.attached);
+            let MountSpec::Library(_, spec) = &mounts[1].spec_kind else {
+                panic!("actual Library mount")
+            };
+            observation.library = Some((**spec).clone());
+        },
+    ))
 }
 
 fn component<'a>(root: &'a ComponentSpec, key: &str) -> Option<&'a ComponentSpec> {
@@ -290,11 +292,10 @@ fn capture(
     match gui.capture_frame(&target).unwrap() {
         CaptureOutcome::Captured(image) => {
             assert!(image.pixel_count() > 0);
-            if !image
-                .pixels()
-                .chunks_exact(4)
-                .any(|px| px[..3] != image.pixels()[..3])
-            {
+            let (pixels, remainder) = image.pixels().as_chunks::<4>();
+            assert!(remainder.is_empty());
+            let first = pixels.first().expect("nonempty real capture");
+            if !pixels.iter().any(|px| px[..3] != first[..3]) {
                 return Err("actual OS capture is blank".to_owned());
             }
             eprintln!("ALIB-real capture {:?}", gui.last_capture_meta());
@@ -411,10 +412,12 @@ fn actual_flow(
         (before.width(), before.height()),
         (after.width(), after.height())
     );
-    let changed_pixels = before
-        .pixels()
-        .chunks_exact(4)
-        .zip(after.pixels().chunks_exact(4))
+    let (before_pixels, before_remainder) = before.pixels().as_chunks::<4>();
+    let (after_pixels, after_remainder) = after.pixels().as_chunks::<4>();
+    assert!(before_remainder.is_empty() && after_remainder.is_empty());
+    let changed_pixels = before_pixels
+        .iter()
+        .zip(after_pixels)
         .filter(|(a, b)| a[..3] != b[..3])
         .count();
     assert!(changed_pixels > 0, "actual Library OS pixels must change");
