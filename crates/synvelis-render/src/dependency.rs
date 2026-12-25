@@ -1506,7 +1506,7 @@ fn named_bounce_control_gate(request: &RecipeRequest<'_>) -> Option<RecipeResolu
             })
             .map_or_else(
                 || "named-bounce-control".to_owned(),
-                |target| target.to_tagged(),
+                ParameterTargetId::to_tagged,
             );
         return Some(RecipeResolution::Unknown {
             dependencies: vec![UnknownDependency {

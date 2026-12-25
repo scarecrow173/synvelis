@@ -285,8 +285,8 @@ fn actual_baked_named_bus(pan_source: PanSource) {
         &mut c,
         ProjectOp::SetModulationAssignment {
             id: targets[0].1,
-            depth: 0.125,
-            enabled: true,
+            depth: Some(0.125),
+            enabled: Some(true),
         },
     );
     let edited = sealed(&c, &root, bus, 2);
