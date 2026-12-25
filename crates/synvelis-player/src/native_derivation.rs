@@ -22,7 +22,8 @@ use synvelis_recording::{StagingArea, native::inspect_native, native_batch::Nati
 
 use crate::{
     native_clock_sync::{
-        NativeClockSource, OfflineClockDerived, OfflineClockRequest, derive_native_stages,
+        NativeClockSource, OfflineClockDerived, OfflineClockError, OfflineClockRequest,
+        derive_native_stages,
     },
     open_blob_verified,
     proxy::publish_f32,
@@ -85,8 +86,10 @@ pub enum NativeDerivationError {
     Identity,
     /// Cooperative cancellation.
     Cancelled,
-    /// Measured alignment/actual capture failed.
-    Conversion(String),
+    /// Measured alignment failed, preserving the actual conversion verdict.
+    Conversion(OfflineClockError),
+    /// Retained native stage/selection could not be opened.
+    Stage(String),
     /// Separate canonical media could not be published or re-verified.
     Media(String),
     /// The product transaction was refused or stale.
@@ -106,8 +109,8 @@ fn project_error(e: impl std::fmt::Display) -> NativeDerivationError {
 fn media_error(e: impl std::fmt::Display) -> NativeDerivationError {
     NativeDerivationError::Media(e.to_string())
 }
-fn conversion_error(e: impl std::fmt::Display) -> NativeDerivationError {
-    NativeDerivationError::Conversion(e.to_string())
+fn stage_error(e: impl std::fmt::Display) -> NativeDerivationError {
+    NativeDerivationError::Stage(e.to_string())
 }
 fn check(cancel: &dyn Fn() -> bool) -> Result<(), NativeDerivationError> {
     if cancel() {
@@ -164,17 +167,17 @@ fn selected(
     source
         .validate_native_source(project)
         .map_err(project_error)?;
-    let manifest = NativeBatchManifest::load(staging, session).map_err(conversion_error)?;
+    let manifest = NativeBatchManifest::load(staging, session).map_err(stage_error)?;
     if manifest.project_id != project.project_id {
         return Err(NativeDerivationError::Identity);
     }
     let area = manifest
         .areas(staging)
-        .map_err(conversion_error)?
+        .map_err(stage_error)?
         .into_iter()
         .nth(usize::from(observed.stream_index))
         .ok_or(NativeDerivationError::Identity)?;
-    let actual = inspect_native(&area).map_err(conversion_error)?;
+    let actual = inspect_native(&area).map_err(stage_error)?;
     if actual.clock.project_id != project.project_id
         || actual.finalized.session_id != session.to_tagged()
         || actual.finalized.capture_stream_id != identity.stream_id.to_tagged()
@@ -385,7 +388,7 @@ pub fn prepare_native_derivation(
     verify_media(publication.media_root(), &source)?;
     verify_media(publication.media_root(), &reference)?;
     let result = derive_native_stages(&source_stage, &reference_stage, conversion)
-        .map_err(conversion_error)?;
+        .map_err(NativeDerivationError::Conversion)?;
     check(cancel)?;
     if result.raw_sha256 != source.raw_sha256
         || result.target_raw_sha256.as_ref() != Some(&reference.raw_sha256)
@@ -396,6 +399,19 @@ pub fn prepare_native_derivation(
     let recipe = verified_recipe(&result)?;
     let output = frame_interval(&result.target_interval);
     let frame_count = output.end - output.start;
+    let frames = i64::try_from(frame_count).map_err(|_| NativeDerivationError::Identity)?;
+    let _ = request
+        .project_anchor_frame
+        .checked_add(frames)
+        .ok_or(NativeDerivationError::Identity)?;
+    let _ = synvelis_project::MediaTimeValue::new(
+        request.project_anchor_frame,
+        1,
+        reference.sample_rate,
+    )
+    .map_err(project_error)?;
+    let _ = synvelis_project::MediaDuration::new(frames, 1, reference.sample_rate)
+        .map_err(project_error)?;
     // Reuse the actual bounded, decode-readback verified F32 WAV publisher
     // shared with offline rate/stretch. Raw stages are never its destination.
     let blob = publish_f32(
