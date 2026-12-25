@@ -157,7 +157,6 @@ impl Mounted {
                     json!({
                         "command_id": command_id,
                         "expect_receipt": expect_receipt,
-                        "origin_view": main_view_id(),
                         "intent": intent,
                     }),
                 )),
