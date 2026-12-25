@@ -6,7 +6,7 @@ use super::{
     BTreeMap, PresetPublicationError, ProbeTraceBridge, ProcessorId, Project,
     ProjectBaselineIdentity, ProjectRevision, Rc, RefCell, RoutingActivationReceipt,
     RoutingBuildRequestId, RoutingCompileRequest, RoutingControlDispatch, SessionEngineError,
-    SessionRoutingEngine, compile_midi_clip_evidence, resolver,
+    SessionRoutingBackend, SessionRoutingEngine, compile_midi_clip_evidence, resolver,
 };
 use ruviform_plugin_host::{PluginHost, QuiescedStateCapture};
 

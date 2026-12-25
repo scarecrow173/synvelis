@@ -426,6 +426,35 @@ fn lossless_node(s: &NodeStatusSnapshot) -> bool {
         .all(|value| *value == 0)
 }
 
+fn retained_aliases(
+    old: &[RetainedConnection],
+    target: RetainedConnection,
+) -> Result<Vec<RetainedConnection>, ReuseRefusal> {
+    let target_id = target.processor;
+    let mut pending_target = Some(target);
+    let mut retained = Vec::with_capacity(old.len());
+    for old in old {
+        if old.processor == target_id {
+            retained.push(pending_target.take().ok_or(ReuseRefusal::Boundary)?);
+        } else {
+            retained.push(RetainedConnection {
+                processor: old.processor,
+                node: old.node,
+                lease: Rc::clone(&old.lease),
+                attachment: old.attachment.clone(),
+                control: None,
+                state_handle: old.state_handle,
+                plugin: old.plugin.clone(),
+                boundary: old.boundary,
+            });
+        }
+    }
+    if pending_target.is_some() {
+        return Err(ReuseRefusal::Boundary);
+    }
+    Ok(retained)
+}
+
 impl RoutingEngine {
     // The foundational path deliberately requires an *unvended* control
     // half for both owners. App's existing vended dispatch/ledger rebind
@@ -951,31 +980,8 @@ impl RoutingEngine {
             .connections
             .get_mut(&previous)
             .ok_or(ReusePublishError::Proof(ReuseRefusal::Boundary))?;
-        let mut pending_target = Some(prepared.target);
-        let mut retained = Vec::with_capacity(old.len());
-        for old in old.iter() {
-            if old.processor == target_id {
-                retained.push(
-                    pending_target
-                        .take()
-                        .ok_or(ReusePublishError::Proof(ReuseRefusal::Boundary))?,
-                );
-            } else {
-                retained.push(RetainedConnection {
-                    processor: old.processor,
-                    node: old.node,
-                    lease: Rc::clone(&old.lease),
-                    attachment: old.attachment.clone(),
-                    control: None,
-                    state_handle: old.state_handle,
-                    plugin: old.plugin.clone(),
-                    boundary: old.boundary,
-                });
-            }
-        }
-        if pending_target.is_some() {
-            return Err(ReusePublishError::Proof(ReuseRefusal::Boundary));
-        }
+        let mut retained =
+            retained_aliases(old, prepared.target).map_err(ReusePublishError::Proof)?;
         self.graph
             .publish_with_precommit(prepared.compiled, precommit)
             .map_err(|error| match error {
