@@ -29,6 +29,7 @@ fn witness(session: &ProjectSession, frame: u64) -> ControllerClockWitness {
         baseline: session.controller().baseline_identity(),
         runtime: RuntimeInstanceId(17),
         geometry: 1,
+        max_callback_frames: 256,
         device_epoch: RuntimeClockEpochRef(4),
         now: EngineFrame::new(ClockEpochId::new(4), frame),
         frame_base: base(),

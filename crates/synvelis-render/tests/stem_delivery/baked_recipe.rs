@@ -466,3 +466,9 @@ fn named_bounce_bake_gate_matches_actual_preflight_and_rejects_unqualified_recip
 
 #[path = "baked_recipe/smooth.rs"]
 mod smooth;
+
+#[path = "baked_recipe/depth.rs"]
+mod depth;
+
+#[path = "baked_recipe/random_hold.rs"]
+mod random_hold;
