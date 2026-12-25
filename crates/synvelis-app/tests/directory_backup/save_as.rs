@@ -25,7 +25,7 @@ fn call(f: &mut Fixture, op: &str, params: Value) -> Result<Value, ErrorBody> {
         .expect("actual service result")
 }
 
-fn pending_params(f: &mut Fixture, dest: &Path) -> Value {
+pub(super) fn pending_params(f: &mut Fixture, dest: &Path) -> Value {
     let scope = call(f, "syn.project.save_as.status", json!({})).unwrap();
     json!({
         "project_id":scope["project_id"],
@@ -38,14 +38,14 @@ fn pending_params(f: &mut Fixture, dest: &Path) -> Value {
     })
 }
 
-fn begin(f: &mut Fixture, dest: &Path) -> u64 {
+pub(super) fn begin(f: &mut Fixture, dest: &Path) -> u64 {
     let params = pending_params(f, dest);
     let ack = call(f, "syn.project.save_as.begin", params).unwrap();
     assert_eq!(ack["state"], "copying", "{ack}");
     ack["job"].as_u64().unwrap()
 }
 
-fn wait_state(f: &mut Fixture, job: u64, expected: &str) -> Value {
+pub(super) fn wait_state(f: &mut Fixture, job: u64, expected: &str) -> Value {
     let deadline = Instant::now() + Duration::from_secs(30);
     while Instant::now() < deadline {
         f.service.borrow_mut().app_mut().ui_pump();
