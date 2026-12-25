@@ -9,6 +9,8 @@ use std::{
     },
 };
 
+use ruviform_audio::typed::PreparedPlan;
+use ruviform_graph::EdgeDelay;
 use ruviform_media_core::{MediaTime, TempoMap, TimeBase};
 use synvelis_project::{
     BeatPoint, ControlGraph, ControlOwner, ControlPosition, Error, EvalPlan, EvalScratch,
@@ -16,7 +18,10 @@ use synvelis_project::{
     control::{MusicalControlTarget, has_authored_time_control},
 };
 
+use super::{SemanticLowered, SemanticNodeRole};
 use crate::lowering::EngineConfig;
+
+const UNBOUND_LATENCY: u64 = u64::MAX;
 
 #[derive(Clone, Copy)]
 struct Target {
@@ -24,10 +29,13 @@ struct Target {
     mapping: ParamMapping,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct Strip {
     fader: Option<Target>,
     pan: Option<Target>,
+    // Frozen once from the actual compiled plan before the generation
+    // can process. Separate generations never share this cell.
+    input_latency: Arc<AtomicU64>,
 }
 
 struct Shared {
@@ -37,6 +45,12 @@ struct Shared {
     channels: u16,
 }
 
+#[derive(Clone)]
+struct LiveTiming {
+    epoch: Arc<AtomicU64>,
+    unqualified_frames: Arc<AtomicU64>,
+}
+
 /// The prepared graph shared across every time-varying strip in one build.
 /// No Project, lock or mutable graph authority reaches the processors.
 pub struct StripControlGraph {
@@ -44,6 +58,7 @@ pub struct StripControlGraph {
     strips: BTreeMap<StripId, Strip>,
     max_frames: usize,
     faults: Arc<AtomicU64>,
+    live_timing: Option<LiveTiming>,
 }
 
 impl StripControlGraph {
@@ -108,6 +123,7 @@ impl StripControlGraph {
                 Strip {
                     fader: bind(ParameterRole::Fader)?,
                     pan: bind(ParameterRole::Pan)?,
+                    input_latency: Arc::new(AtomicU64::new(UNBOUND_LATENCY)),
                 },
             );
         }
@@ -123,11 +139,99 @@ impl StripControlGraph {
             strips,
             max_frames: engine.block_frames,
             faults,
+            live_timing: None,
         }))
     }
 
+    pub(crate) fn with_live_timing(
+        mut self,
+        epoch: Arc<AtomicU64>,
+        unqualified_frames: Arc<AtomicU64>,
+    ) -> Self {
+        self.live_timing = Some(LiveTiming {
+            epoch,
+            unqualified_frames,
+        });
+        self
+    }
+
+    /// Binds every time-varying strip to this generation's actual
+    /// compiled feedforward schedule. A strip processor contributes no
+    /// own latency, so its input's timeline offset is the compiled
+    /// accumulated latency. The total output delay is not a strip time.
+    ///
+    /// Call exactly once off RT after compile and before any processing.
+    /// No partially bound state is published after a failed validation.
+    ///
+    /// # Errors
+    /// Unsupported feedback/explicit edge delay, mismatched generation or
+    /// geometry, missing/ambiguous or non-zero own latency, or reused binding.
+    pub fn bind_compiled_time(
+        &self,
+        lowered: &SemanticLowered,
+        plan: &PreparedPlan,
+    ) -> Result<(), Error> {
+        if plan.generation != lowered.source_map.generation
+            || plan.max_frames > self.max_frames
+            || !plan.feedback.reports.is_empty()
+            || !plan.feedback.rings.is_empty()
+            || lowered
+                .spec
+                .connections()
+                .iter()
+                .any(|edge| edge.delay() != EdgeDelay::Zero)
+        {
+            return Err(Error::Validation(
+                "uncertified strip time plan or feedback".into(),
+            ));
+        }
+        let mut staged = Vec::with_capacity(self.strips.len());
+        for (strip, binding) in &self.strips {
+            let mut roles = lowered
+                .node_roles
+                .iter()
+                .filter_map(|(node, role)| match role {
+                    SemanticNodeRole::StripFader {
+                        strip: candidate, ..
+                    } if candidate == strip => Some(*node),
+                    _ => None,
+                });
+            let node = roles
+                .next()
+                .ok_or_else(|| Error::Validation("missing strip time node".into()))?;
+            if roles.next().is_some()
+                || binding.input_latency.load(Ordering::Acquire) != UNBOUND_LATENCY
+            {
+                return Err(Error::Validation(
+                    "ambiguous or previously bound strip time".into(),
+                ));
+            }
+            let mut scheduled = plan
+                .schedule
+                .iter()
+                .filter(|scheduled| scheduled.node == node);
+            let scheduled_node = scheduled
+                .next()
+                .ok_or_else(|| Error::Validation("missing compiled strip time".into()))?;
+            if scheduled.next().is_some()
+                || scheduled_node.own_latency != 0
+                || scheduled_node.pslot.is_none()
+            {
+                return Err(Error::Validation("invalid compiled strip time node".into()));
+            }
+            staged.push((
+                &binding.input_latency,
+                u64::from(scheduled_node.latency_accum),
+            ));
+        }
+        for (offset, frames) in staged {
+            offset.store(frames, Ordering::Release);
+        }
+        Ok(())
+    }
+
     pub(super) fn stage(&self, strip: StripId, clock: StripClock) -> Option<DynamicStrip> {
-        let binding = *self.strips.get(&strip)?;
+        let binding = self.strips.get(&strip)?.clone();
         Some(DynamicStrip {
             shared: Arc::clone(&self.shared),
             binding,
@@ -135,6 +239,10 @@ impl StripControlGraph {
             clock,
             values: vec![[0.0; 2]; self.max_frames].into_boxed_slice(),
             faults: Arc::clone(&self.faults),
+            live_timing: self.live_timing.clone(),
+            expected_head: None,
+            last_epoch: None,
+            qualified_at: 0,
         })
     }
 }
@@ -164,6 +272,10 @@ pub(super) struct DynamicStrip {
     clock: StripClock,
     values: Box<[[f32; 2]]>,
     faults: Arc<AtomicU64>,
+    live_timing: Option<LiveTiming>,
+    expected_head: Option<u64>,
+    last_epoch: Option<u64>,
+    qualified_at: u64,
 }
 
 impl DynamicStrip {
@@ -186,8 +298,8 @@ impl DynamicStrip {
     }
 
     #[allow(clippy::cast_possible_truncation)] // bounded normalized gains to f32, same strip law
-    fn gains_at(&mut self, frame: u64) -> Option<[f32; 2]> {
-        let time = MediaTime::new(i64::try_from(frame).ok()?, self.shared.base);
+    fn gains_at(&mut self, frame: i64) -> Option<[f32; 2]> {
+        let time = MediaTime::new(frame, self.shared.base);
         let beat = BeatPoint::from_beat(self.shared.tempo.media_to_beat(time).ok()?);
         let pos = ControlPosition::at(beat, time);
         let gain = self.plain(self.binding.fader, pos, 1.0)? as f32;
@@ -199,32 +311,75 @@ impl DynamicStrip {
         Some([gain * angle.cos(), gain * angle.sin()])
     }
 
-    /// Once per graph call. On exceptional unrepresentable time/geometry,
-    /// fail closed for the whole post-fader block and increment an explicit
-    /// diagnostic. Offline publish observes the same counter.
+    // The existing seek path does not prove old plug-in/PDC contents
+    // across discontinuities. Until this strip's own input latency has
+    // elapsed, its dynamic post-fader timing is not qualified. Never
+    // pretend the old samples belong to the new project coordinate.
+    fn qualify_live_head(&mut self, head: u64, frames: usize, latency: u64) -> Option<()> {
+        if latency == 0 || !matches!(self.clock, StripClock::Live(_)) {
+            return Some(());
+        }
+        let epoch = self
+            .live_timing
+            .as_ref()
+            .map(|timing| timing.epoch.load(Ordering::Acquire));
+        let discontinuity = self
+            .expected_head
+            .map_or(head != 0, |expected| expected != head)
+            || self.last_epoch.is_some_and(|last| Some(last) != epoch);
+        if discontinuity {
+            self.qualified_at = head.checked_add(latency)?;
+        }
+        self.expected_head = head.checked_add(u64::try_from(frames).ok()?);
+        self.last_epoch = epoch;
+        self.expected_head.map(|_| ())
+    }
+
+    fn evaluate_block(&mut self, head: u64, latency: i64, frames: usize) -> Option<u64> {
+        self.qualify_live_head(head, frames, u64::try_from(latency).ok()?)?;
+        let mut unqualified = 0;
+        for index in 0..frames {
+            let physical = head.checked_add(u64::try_from(index).ok()?)?;
+            if physical < self.qualified_at {
+                self.values[index] = [0.0; 2];
+                unqualified += 1;
+            } else {
+                let frame = i64::try_from(physical).ok()?.checked_sub(latency)?;
+                self.values[index] = self.gains_at(frame)?;
+            }
+        }
+        Some(unqualified)
+    }
+
+    /// Once per graph call. Exceptional unrepresentable time silences
+    /// the whole post block; unqualified post-seek history silences only
+    /// the affected prefix, and both are explicitly counted.
+    /// Offline publish observes the same fault counter.
     pub(super) fn fill(&mut self, frames: usize) -> Option<&[[f32; 2]]> {
         if frames > self.values.len() {
             self.faults.fetch_add(1, Ordering::Relaxed);
             return None;
         }
-        let valid = self.clock.head(frames).is_some_and(|head| {
-            (0..frames).all(|index| {
-                let Some(frame) = u64::try_from(index)
-                    .ok()
-                    .and_then(|offset| head.checked_add(offset))
-                else {
-                    return false;
-                };
-                let Some(gains) = self.gains_at(frame) else {
-                    return false;
-                };
-                self.values[index] = gains;
-                true
-            })
-        });
-        if !valid {
-            self.values[..frames].fill([0.0; 2]);
-            self.faults.fetch_add(1, Ordering::Relaxed);
+        let latency = i64::try_from(self.binding.input_latency.load(Ordering::Acquire)).ok();
+        let result = self
+            .clock
+            .head(frames)
+            .zip(latency)
+            .and_then(|(head, latency)| self.evaluate_block(head, latency, frames));
+        match result {
+            Some(0) => {}
+            Some(unqualified) => {
+                self.faults.fetch_add(1, Ordering::Relaxed);
+                if let Some(timing) = &self.live_timing {
+                    timing
+                        .unqualified_frames
+                        .fetch_add(unqualified, Ordering::Relaxed);
+                }
+            }
+            None => {
+                self.values[..frames].fill([0.0; 2]);
+                self.faults.fetch_add(1, Ordering::Relaxed);
+            }
         }
         Some(&self.values[..frames])
     }
@@ -326,9 +481,70 @@ mod tests {
         )
         .unwrap()
         .unwrap();
+        graph.strips[&strip]
+            .input_latency
+            .store(0, Ordering::Release);
         let mut stage = graph.stage(strip, StripClock::Sequential(31)).unwrap();
         assert_eq!(stage.fill(4).unwrap(), &[[0.75; 2]; 4]);
         assert_eq!(faults.load(Ordering::Relaxed), 0);
+    }
+
+    #[test]
+    fn unbound_time_refuses_and_live_discontinuity_has_an_exact_unqualified_prefix() {
+        let (c, strip) = fixture();
+        let faults = Arc::new(AtomicU64::new(0));
+        let unqualified = Arc::new(AtomicU64::new(0));
+        let epoch = Arc::new(AtomicU64::new(0));
+        let graph = StripControlGraph::prepare(
+            c.live(),
+            EngineConfig {
+                sample_rate: 48_000,
+                channels: 2,
+                block_frames: 4,
+            },
+            [strip],
+            Arc::clone(&faults),
+        )
+        .unwrap()
+        .unwrap()
+        .with_live_timing(Arc::clone(&epoch), Arc::clone(&unqualified));
+        let mut unbound = graph.stage(strip, StripClock::Sequential(0)).unwrap();
+        assert_eq!(unbound.fill(4).unwrap(), &[[0.0; 2]; 4]);
+        assert_eq!(faults.load(Ordering::Relaxed), 1);
+
+        // Unit fixture certifies a 3-frame input offset; integration
+        // fixtures bind the real compiled graph's latency metadata.
+        graph.strips[&strip]
+            .input_latency
+            .store(3, Ordering::Release);
+        let clock = Arc::new(AtomicU64::new(0));
+        let mut stage = graph
+            .stage(strip, StripClock::Live(Arc::clone(&clock)))
+            .unwrap();
+        assert_eq!(stage.fill(4).unwrap(), &[[0.75; 2]; 4]);
+        assert_eq!(unqualified.load(Ordering::Relaxed), 0);
+        epoch.fetch_add(1, Ordering::Release);
+        clock.store(11, Ordering::Relaxed);
+        assert_eq!(
+            stage.fill(4).unwrap(),
+            &[[0.0; 2], [0.0; 2], [0.0; 2], [0.75; 2]]
+        );
+        assert_eq!(unqualified.load(Ordering::Relaxed), 3);
+        assert_eq!(faults.load(Ordering::Relaxed), 2);
+        clock.store(15, Ordering::Relaxed);
+        assert_eq!(stage.fill(4).unwrap(), &[[0.75; 2]; 4]);
+
+        // A newly activated generation at non-zero time must also not
+        // falsely certify potentially retained upstream delay history.
+        let mut new_stage = graph
+            .stage(strip, StripClock::Live(Arc::clone(&clock)))
+            .unwrap();
+        assert_eq!(
+            new_stage.fill(4).unwrap(),
+            &[[0.0; 2], [0.0; 2], [0.0; 2], [0.75; 2]]
+        );
+        assert_eq!(unqualified.load(Ordering::Relaxed), 6);
+        assert_eq!(faults.load(Ordering::Relaxed), 3);
     }
 
     #[test]
@@ -362,6 +578,9 @@ mod tests {
         )
         .unwrap()
         .unwrap();
+        graph.strips[&strip]
+            .input_latency
+            .store(0, Ordering::Release);
         let mut stage = graph.stage(strip, StripClock::Sequential(100)).unwrap();
         assert_eq!(stage.fill(2).unwrap(), &[[0.0; 2]; 2]);
         assert_eq!(faults.load(Ordering::Relaxed), 1);
