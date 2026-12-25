@@ -333,6 +333,8 @@ struct StagedBuild {
     stats: Vec<(NodeContent, Arc<PlaybackStats>)>,
     /// Non-RT boundary handle for this generation's terminal-output event ring.
     nonfinite_boundary: Option<TerminalNonFiniteBoundary>,
+    // Held until the actual compiler has certified each strip's timeline.
+    strip_controls: Option<StripControlGraph>,
 }
 
 /// The clip half of a [`StagedBuild`] — [`RoutingEngine::stage_playbacks`]
@@ -446,6 +448,8 @@ pub struct RoutingEngine {
     ctx: Option<RtContext>,
     clock: Arc<AtomicU64>,
     strip_control_faults: Arc<AtomicU64>,
+    strip_control_unqualified_frames: Arc<AtomicU64>,
+    strip_control_epoch: Arc<AtomicU64>,
     /// Successful callback frames since engine construction — shared
     /// with a split [`RoutingRt`] so control can observe activation
     /// without owning the callback.
@@ -538,6 +542,7 @@ pub struct RoutingRt {
     ctx: RtContext,
     clock: Arc<AtomicU64>,
     strip_control_faults: Arc<AtomicU64>,
+    strip_control_unqualified_frames: Arc<AtomicU64>,
     processed_frames: Arc<AtomicU64>,
     cursor: u64,
 }
@@ -565,11 +570,21 @@ impl RoutingRt {
         Ok(())
     }
 
-    /// Count of blocks whose dynamic strip control was unrepresentable.
-    /// The affected post-fader block is silenced, never fake success.
+    /// Count of dynamic strip blocks with unrepresentable or
+    /// unqualified time. Affected post-fader samples are silenced.
     #[must_use]
     pub fn strip_control_faults(&self) -> u64 {
         self.strip_control_faults.load(Ordering::Relaxed)
+    }
+
+    /// Total uncertified post-fader frames across time-varying strips.
+    /// A seek/discontinuity may temporarily refuse dynamic post-fader
+    /// output until its own input latency has elapsed. This does not
+    /// certify the rest of the graph's old delay history.
+    #[must_use]
+    pub fn strip_control_unqualified_frames(&self) -> u64 {
+        self.strip_control_unqualified_frames
+            .load(Ordering::Relaxed)
     }
 
     /// Reads one boundary output after a callback — see
@@ -647,6 +662,8 @@ impl RoutingEngine {
             ctx: Some(RtContext::mint()),
             clock: Arc::new(AtomicU64::new(0)),
             strip_control_faults: Arc::new(AtomicU64::new(0)),
+            strip_control_unqualified_frames: Arc::new(AtomicU64::new(0)),
+            strip_control_epoch: Arc::new(AtomicU64::new(0)),
             processed_frames,
             cursor: 0,
             state: DriverState::Stopped,
@@ -802,6 +819,7 @@ impl RoutingEngine {
             drain_nonces,
             stats,
             nonfinite_boundary,
+            strip_controls,
         } = staged;
 
         self.project_rt
@@ -830,6 +848,11 @@ impl RoutingEngine {
                 generation,
             )
             .map_err(|e| self.fail(request, key, compile_fault(&e)))?;
+        if let Some(controls) = strip_controls {
+            controls
+                .bind_compiled_time(&lowered, &compiled.plan)
+                .map_err(|_| self.fail(request, key, RoutingFault::UnsupportedFormatOrTimeMap))?;
+        }
 
         let SemanticLowered {
             source_map,
@@ -991,6 +1014,14 @@ impl RoutingEngine {
             }),
             Arc::clone(&self.strip_control_faults),
         )
+        .map(|controls| {
+            controls.map(|graph| {
+                graph.with_live_timing(
+                    Arc::clone(&self.strip_control_epoch),
+                    Arc::clone(&self.strip_control_unqualified_frames),
+                )
+            })
+        })
         .map_err(|_| self.fail(request, key, RoutingFault::UnsupportedFormatOrTimeMap))
     }
 
@@ -999,19 +1030,17 @@ impl RoutingEngine {
         request: &RoutingCompileRequest,
         key: &RoutingBuildKey,
         lowered: &SemanticLowered,
-        pending: &BTreeMap<NodeId, Box<dyn GraphProcessor>>,
         strip_controls: Option<&StripControlGraph>,
     ) -> Result<(), RoutingFault> {
-        // A latency-bearing graph needs a node-local compensated control
-        // coordinate. The initial project-frame stage is admitted only
-        // where the existing graph and audio clocks agree.
+        // Explicit-delay/feedback graphs have not established one signal
+        // time per strip. Ordinary feedforward PDC is bound only after the
+        // actual compiler fixes each schedule entry.
         if strip_controls.is_some()
-            && (pending.values().any(|processor| processor.latency() != 0)
-                || lowered
-                    .spec
-                    .connections()
-                    .iter()
-                    .any(|edge| edge.delay() != ruviform_graph::EdgeDelay::Zero))
+            && lowered
+                .spec
+                .connections()
+                .iter()
+                .any(|edge| edge.delay() != ruviform_graph::EdgeDelay::Zero)
         {
             return Err(self.fail(request, key, RoutingFault::UnsupportedFormatOrTimeMap));
         }
@@ -1142,7 +1171,7 @@ impl RoutingEngine {
                 }
             }
         }
-        self.check_strip_control_clock(request, key, lowered, &pending, strip_controls.as_ref())?;
+        self.check_strip_control_clock(request, key, lowered, strip_controls.as_ref())?;
         let nonfinite_boundary =
             self.stage_nonfinite_boundary(request, key, lowered, port_format, &mut pending)?;
         Ok(StagedBuild {
@@ -1154,6 +1183,7 @@ impl RoutingEngine {
             drain_nonces: staged.drain_nonces,
             stats: staged.stats,
             nonfinite_boundary,
+            strip_controls,
         })
     }
 
@@ -1824,10 +1854,21 @@ impl RoutingEngine {
         self.ledger.receipt.as_ref()
     }
 
-    /// Count of post-fader blocks silenced on dynamic control failure.
+    /// Count of post-fader blocks with dynamic control failure or
+    /// uncertified history at a transport discontinuity.
     #[must_use]
     pub fn strip_control_faults(&self) -> u64 {
         self.strip_control_faults.load(Ordering::Relaxed)
+    }
+
+    /// Total uncertified post-fader frames across time-varying strips.
+    /// A seek/discontinuity may temporarily refuse dynamic post-fader
+    /// output until its own input latency has elapsed. This does not
+    /// certify the rest of the graph's old delay history.
+    #[must_use]
+    pub fn strip_control_unqualified_frames(&self) -> u64 {
+        self.strip_control_unqualified_frames
+            .load(Ordering::Relaxed)
     }
 
     /// Point-in-time RT status counters (stale events/commands,
@@ -2139,6 +2180,7 @@ impl RoutingEngine {
                 observe(window);
             }
         }
+        self.strip_control_epoch.fetch_add(1, Ordering::Release);
         self.cursor = engine_frame;
         for (index, binding) in self.bindings.iter().enumerate() {
             if binding.loop_window.is_some() {
@@ -2198,6 +2240,7 @@ impl RoutingEngine {
     /// best-effort bump, an explicit declaration reports the failure
     /// honestly — the caller owns the retry decision.
     pub fn declare_probe_discontinuity(&mut self) -> Result<(), ProbeRequestError> {
+        self.strip_control_epoch.fetch_add(1, Ordering::Release);
         self.probes.bump_clock_epoch()
     }
 
@@ -2564,6 +2607,7 @@ impl RoutingEngine {
             ctx,
             clock: Arc::clone(&self.clock),
             strip_control_faults: Arc::clone(&self.strip_control_faults),
+            strip_control_unqualified_frames: Arc::clone(&self.strip_control_unqualified_frames),
             processed_frames: Arc::clone(&self.processed_frames),
             cursor: self.cursor,
         };
@@ -2642,10 +2686,17 @@ impl RoutingControl {
         self.engine.receipt()
     }
 
-    /// Count of post-fader blocks silenced on dynamic control failure.
+    /// Count of post-fader blocks with dynamic control failure or
+    /// uncertified history at a transport discontinuity.
     #[must_use]
     pub fn strip_control_faults(&self) -> u64 {
         self.engine.strip_control_faults()
+    }
+
+    /// Uncertified post-fader strip frames during latency realignment.
+    #[must_use]
+    pub fn strip_control_unqualified_frames(&self) -> u64 {
+        self.engine.strip_control_unqualified_frames()
     }
 
     /// Shared RT status counters.

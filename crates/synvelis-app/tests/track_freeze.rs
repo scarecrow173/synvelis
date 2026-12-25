@@ -749,3 +749,6 @@ fn two_tracks_freeze_independently_share_verified_bytes_and_keep_the_other_mix()
         1,
     );
 }
+
+#[path = "track_freeze/baked_controls.rs"]
+mod baked_controls;

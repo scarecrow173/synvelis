@@ -134,6 +134,8 @@ fn split_baked_strip_callback_is_allocation_free_and_sample_exact() {
     }
     assert_eq!(control.strip_control_faults(), 0);
     assert_eq!(rt.strip_control_faults(), 0);
+    assert_eq!(control.strip_control_unqualified_frames(), 0);
+    assert_eq!(rt.strip_control_unqualified_frames(), 0);
     fs::remove_dir_all(root).unwrap();
 }
 
@@ -401,5 +403,120 @@ fn piecewise_tempo_changes_both_live_control_time_and_captured_bake_coordinates(
             assert_eq!(sample.to_bits(), (dry * gain).to_bits(), "frame {frame}");
         }
     }
+    fs::remove_dir_all(root).unwrap();
+}
+
+/// Test-only processing delay with the same declared and applied length.
+/// No calls into the host or allocator from the callback.
+struct AppliedDelay {
+    latency: u32,
+    rings: [Vec<f32>; 2],
+    cursor: [usize; 2],
+}
+
+impl AppliedDelay {
+    fn new(latency: u32) -> Self {
+        Self {
+            latency,
+            rings: std::array::from_fn(|_| vec![0.0; usize::try_from(latency).unwrap()]),
+            cursor: [0; 2],
+        }
+    }
+}
+
+impl ruviform_audio::typed::GraphProcessor for AppliedDelay {
+    fn latency(&self) -> u32 {
+        self.latency
+    }
+
+    fn process(
+        &mut self,
+        io: &mut ruviform_audio::typed::NodeIo<'_>,
+        _ctx: &ruviform_rt::RtContext,
+    ) {
+        let input = io.input(0);
+        let mut output = io.output(0).unwrap();
+        for channel in 0..2 {
+            let src = input
+                .as_ref()
+                .and_then(|input| input.channel(channel))
+                .unwrap();
+            let dst = output.channel_mut(channel).unwrap();
+            let ring = &mut self.rings[channel];
+            let pos = &mut self.cursor[channel];
+            for (dry, wet) in src.iter().zip(dst) {
+                *wet = ring[*pos];
+                ring[*pos] = *dry;
+                *pos = (*pos + 1) % ring.len();
+            }
+        }
+    }
+}
+
+#[test]
+fn split_nonzero_pdc_callback_is_allocation_free_and_sample_exact() {
+    let (root, mut c, track) = loop_fixture("strip-pdc-noalloc");
+    let target = ParameterTargetId::new(MASTER_FADER_RAW);
+    add_step(&mut c, target);
+    let strip = strip_of_track(c.live(), track);
+    apply(
+        &mut c,
+        ProjectOp::InsertProcessor {
+            strip_id: strip,
+            index: 0,
+            name: "actual latency ring".into(),
+            binding: synvelis_project::ProcessorBinding::Unresolved {
+                descriptor: "test.latency-ring".into(),
+            },
+            sidechain_input: false,
+        },
+    );
+    let processor = *c.live().routing.processors.keys().next().unwrap();
+    let latency = 37_u32;
+    let mut host = synvelis_player::StaticProcessorHost::new();
+    host.insert(processor, Box::new(AppliedDelay::new(latency)));
+    let mut engine = loop_engine();
+    engine.set_processor_host(Box::new(host));
+    let (mut control, mut rt) = engine.split_rt_ownership();
+    let rev = c.live_revision();
+    let prepared = control
+        .prepare(
+            &request(1, rev),
+            c.live(),
+            rev,
+            deps_for(c.live(), &root.join("media")),
+        )
+        .unwrap()
+        .expect_built();
+    control.publish(prepared, c.live(), rev).unwrap();
+    let device = control.device_input().unwrap();
+    assert_no_alloc::permit_alloc(|| {});
+    rt.process(LOOP_BLOCK).unwrap();
+    let delay = usize::try_from(latency).unwrap();
+    let mut actual = [0.0_f32; 4096];
+    assert_no_alloc::assert_no_alloc(|| {
+        for chunk in actual.as_chunks_mut::<LOOP_BLOCK>().0 {
+            rt.process(LOOP_BLOCK).unwrap();
+            let output = rt.output_reader(device).unwrap();
+            chunk.copy_from_slice(&output.data.channel(0).unwrap()[..LOOP_BLOCK]);
+        }
+    });
+    for (i, sample) in actual.into_iter().enumerate() {
+        let frame = i + LOOP_BLOCK;
+        if let Some(logical) = frame.checked_sub(delay) {
+            let dry = synvelis_player::fixture::fixture_sample_f32(0, 10 + logical % 3);
+            assert_eq!(
+                sample.to_bits(),
+                (dry * gain(logical)).to_bits(),
+                "logical frame {logical}"
+            );
+        } else {
+            assert_eq!(sample.abs().to_bits(), 0);
+        }
+    }
+    assert_eq!(control.strip_control_faults(), 0);
+    assert_eq!(rt.strip_control_faults(), 0);
+    assert_eq!(control.strip_control_unqualified_frames(), 0);
+    assert_eq!(rt.strip_control_unqualified_frames(), 0);
     fs::remove_dir_all(root).unwrap();
 }
