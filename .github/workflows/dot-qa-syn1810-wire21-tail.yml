@@ -1,0 +1,92 @@
+name: dot-qa-syn1810-wire21-tail
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
+permissions:
+  contents: read
+jobs:
+  real-wire-v21:
+    if: github.event.pull_request.head.ref == 'dot-qa/syn1810-wire21-tail' && github.event.pull_request.draft
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            lane: counted
+          - os: windows-latest
+            lane: counted
+          - os: ubuntu-latest
+            lane: tail
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 50
+    env:
+      MISE_ENV: ci
+      CARGO_INCREMENTAL: "0"
+      CARGO_BUILD_JOBS: "2"
+      CARGO_NET_GIT_FETCH_WITH_CLI: "true"
+      GIT_LFS_SKIP_SMUDGE: "1"
+      GIT_TERMINAL_PROMPT: "0"
+      RF_SHA: bf3a19dfcfe65b7fb7d1193ddf252c3831310c42
+    steps:
+      - name: Checkout exact product
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: c85131bbb0b73aa676ceb02e661e28843bac1960
+          persist-credentials: false
+      - name: Verify product SHA
+        shell: bash
+        run: test "$(git rev-parse HEAD)" = c85131bbb0b73aa676ceb02e661e28843bac1960
+      - name: Setup pinned tools
+        uses: scarecrow173/actions/actions/setup-ci-toolchain@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          tools: rust sccache node
+          cache_save: "false"
+          mise_version: '2026.12.13'
+      - name: Verify public Ruviform dependency contract
+        uses: scarecrow173/actions/actions/ruviform-dep-access@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          verify_lockfile: 'true'
+      - name: Read-only compiler cache
+        uses: scarecrow173/actions/actions/compiler-cache@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          mode: read-only
+      - name: Linux prerequisites
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          sudo apt-get -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- update
+          sudo apt-get -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- install --yes --no-install-recommends libasound2-dev
+      - name: Use short Windows test root
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          mkdir -p /c/t/syn1810
+          echo 'SYNVELIS_TEST_TMP=C:/t/syn1810' >> "$GITHUB_ENV"
+      - name: Verify locked revision
+        shell: bash
+        run: |
+          mise run check-ruviform-rev
+          node -e 'const fs=require("node:fs"), s=fs.readFileSync("Cargo.lock","utf8"), r=[...s.matchAll(/git\+https:\/\/github\.com\/scarecrow173\/ruviform\.git#([0-9a-f]{40})/g)].map(m=>m[1]); if(r.length!==45 || !r.every(h=>h===process.env.RF_SHA)) process.exit(1); console.log("RF:",r.length, r[0]);'
+      - name: Exact harness scope contract
+        if: matrix.lane == 'counted'
+        run: node --test tools/run-tim04.test.mjs tools/run-tim04-ci-counted.test.mjs
+      - name: Existing exact counted real state and export acceptance
+        if: matrix.lane == 'counted'
+        shell: bash
+        run: mise run test-tim04-ci-counted
+      - name: Clean exact RF runner and tail fixture checkout
+        if: matrix.lane == 'tail'
+        shell: bash
+        run: |
+          git clone --no-checkout --filter=blob:none https://github.com/scarecrow173/ruviform.git "$RUNNER_TEMP/rf"
+          git -C "$RUNNER_TEMP/rf" checkout --detach "$RF_SHA"
+          test "$(git -C "$RUNNER_TEMP/rf" rev-parse HEAD)" = "$RF_SHA"
+          test -z "$(git -C "$RUNNER_TEMP/rf" status --porcelain)"
+      - name: Existing strict exact generic VST3 and CLAP tail lane
+        if: matrix.lane == 'tail'
+        shell: bash
+        run: |
+          mise run test-plugin-tail-current-lock "$RUNNER_TEMP/rf" | tee "$RUNNER_TEMP/tail.log"
+          grep -F 'test result: ok. 3 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/tail.log"
+          grep -F 'test result: ok. 8 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/tail.log"
