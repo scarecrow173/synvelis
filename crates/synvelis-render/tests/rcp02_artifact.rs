@@ -1282,6 +1282,112 @@ fn rcp_store_06_remote_registration_verified_and_idempotent() {
     assert!(matches!(result, ShareRegistration::AlreadyPresent { .. }));
 }
 
+#[test]
+fn rcp_store_06_remote_repeat_requires_healthy_local_cas() {
+    let mut origin = InMemoryArtifactStore::new();
+    let key = recipe_key(0xD3);
+    let blob = sine_blob();
+    let draft = shared_draft(key);
+    let PublishOutcome::Published { artifact, manifest } = publish_artifact(
+        &mut origin,
+        &draft,
+        &blob,
+        &expect(FRAMES),
+        None,
+        None,
+        None,
+    ) else {
+        panic!("real shared PCM must publish");
+    };
+    let remote = remote_of(&origin, &artifact, &blob);
+    let mut sink = InMemoryArtifactStore::new();
+    assert!(matches!(
+        register_remote(&mut sink, &remote).unwrap(),
+        ShareRegistration::Registered { artifact: actual } if actual == artifact
+    ));
+    let lease = ArtifactReference::PlaybackLease {
+        lease_id: "retained-shared-artifact".to_owned(),
+    };
+    sink.attach_reference(&artifact, lease).unwrap();
+    let original_refs = sink.references(&artifact).unwrap();
+    let mut shared_query = query(key);
+    shared_query.trust_scope = TrustScope::Shared;
+    let current = resolved(key);
+    assert!(matches!(
+        lookup(&sink, &shared_query, &current).unwrap().outcome,
+        LookupOutcome::EligibleExact { artifact: actual } if actual == artifact
+    ));
+    assert!(matches!(
+        register_remote(&mut sink, &remote).unwrap(),
+        ShareRegistration::AlreadyPresent { artifact: actual } if actual == artifact
+    ));
+
+    // A healthy identity alone is not proof that its local blob can
+    // actually be read. Arm the existing store's one-shot read fault.
+    let detail = "injected local CAS read failure";
+    sink.arm_fault(
+        FaultPoint::ReadBlob,
+        StoreError::Io {
+            detail: detail.to_owned(),
+        },
+    );
+    let unreadable = register_remote(&mut sink, &remote);
+    let read_error_reported =
+        matches!(unreadable, Err(StoreError::Io { detail: actual }) if actual == detail);
+    // If the old repeat path never inspected its local blob, the fault
+    // remains armed. This observation also drains it for the independent
+    // quarantine case; the expected corrected path already consumed it.
+    let read_fault_consumed = match sink.read_blob(&manifest.content_digest) {
+        Ok(Some(bytes)) => {
+            assert_eq!(bytes, blob);
+            true
+        }
+        Err(StoreError::Io { detail: actual }) if actual == detail => false,
+        other => panic!("unexpected local readback {other:?}"),
+    };
+    assert_eq!(
+        sink.read_blob(&manifest.content_digest).unwrap().unwrap(),
+        blob
+    );
+
+    // Quarantine is a local integrity state, not cured by a valid
+    // remote duplicate. Existing active lease and bytes must remain.
+    sink.quarantine(&artifact, "integrity-suspect-local");
+    let retry = register_remote(&mut sink, &remote);
+    let quarantine_rejected = matches!(retry, Err(StoreError::Conflict { .. }));
+    let result = lookup(&sink, &shared_query, &current).unwrap();
+    assert!(matches!(result.outcome, LookupOutcome::Corrupt));
+    assert_eq!(result.candidates[0].artifact, artifact);
+    assert_eq!(
+        result.candidates[0].eligibility,
+        ArtifactEligibility::Corrupt
+    );
+
+    assert!(sink.is_quarantined(&artifact));
+    assert_eq!(sink.index_entries(&key).unwrap(), [artifact]);
+    assert_eq!(
+        sink.read_manifest(&artifact).unwrap().unwrap(),
+        remote.manifest_bytes
+    );
+    assert_eq!(
+        sink.read_blob(&manifest.content_digest).unwrap().unwrap(),
+        blob
+    );
+    assert_eq!(sink.references(&artifact).unwrap(), original_refs);
+    assert_eq!(sink.tombstone(&artifact), None);
+    assert_eq!(sink.blob_count(), 1);
+    assert_eq!(sink.staging_count(), 0);
+    assert_eq!(
+        (
+            read_error_reported,
+            read_fault_consumed,
+            quarantine_rejected
+        ),
+        (true, true, true),
+        "remote repeat must not claim local AlreadyPresent on unreadable or quarantined CAS"
+    );
+}
+
 /// `RemoteArtifact` carrying explicit manifest bytes + blob.
 fn remote_bytes(id: RenderArtifactId, bytes: Vec<u8>, blob: &[u8]) -> RemoteArtifact {
     RemoteArtifact {
