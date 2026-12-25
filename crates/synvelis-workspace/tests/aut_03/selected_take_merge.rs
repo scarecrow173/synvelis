@@ -1298,6 +1298,83 @@ fn five_take_fixture() -> (
     (ws, target, lane, ids)
 }
 
+fn assert_many_comp_preview(
+    plan: &synvelis_workspace::control::takes::merge::AutomationCompPreview,
+    target: ParameterTargetId,
+    lane: AutomationLaneId,
+    spans: [(RecordingTransactionId, i64, f64, f64); 5],
+) {
+    let epsilon = BeatPoint::new(1, u32::MAX).unwrap();
+    assert_eq!(
+        plan.writes
+            .iter()
+            .map(|w| (
+                w.take,
+                w.target,
+                w.lane,
+                w.range.start(),
+                w.range.end(),
+                w.point_count
+            ))
+            .collect::<Vec<_>>(),
+        spans.map(|(id, first, _, _)| (
+            id,
+            target,
+            lane,
+            bp(first),
+            bp(first + 1).checked_add(epsilon).unwrap(),
+            2
+        ))
+    );
+}
+
+fn assert_many_comp_written(
+    before: &Project,
+    after: &Project,
+    target: ParameterTargetId,
+    lane: AutomationLaneId,
+    spans: [(RecordingTransactionId, i64, f64, f64); 5],
+) {
+    let epsilon = BeatPoint::new(1, u32::MAX).unwrap();
+    assert_eq!(after.sources, before.sources);
+    assert_eq!(after.assets, before.assets);
+    assert_eq!(after.recording, before.recording);
+    assert_eq!(synvelis_project::control::detect_conflicts(after), []);
+    for (_, first, x, y) in spans {
+        let written = after.control.lanes[&lane]
+            .regions
+            .iter()
+            .find(|r| r.range.start() == bp(first))
+            .unwrap();
+        assert_eq!(
+            written.range.end(),
+            bp(first + 1).checked_add(epsilon).unwrap()
+        );
+        assert_eq!(written.interpolation, Interpolation::Linear);
+        assert_eq!(written.points, [pt(bp(first), x), pt(bp(first + 1), y)]);
+        for (at, expected) in [(bp(first), x), (bp(first + 1), y)] {
+            assert_eq!(
+                evaluate_control(after, target, at, None)
+                    .unwrap()
+                    .reference
+                    .to_bits(),
+                expected.to_bits()
+            );
+        }
+        let gap = BeatPoint::new(first * 2 + 3, 2).unwrap();
+        assert_eq!(
+            evaluate_control(after, target, gap, None)
+                .unwrap()
+                .reference
+                .to_bits(),
+            evaluate_control(before, target, gap, None)
+                .unwrap()
+                .reference
+                .to_bits()
+        );
+    }
+}
+
 #[test]
 fn aut_f01_many_comp_explicit_three_of_five_interleaves_all_spans_as_one_edit() {
     let (mut ws, target, lane, ids) = five_take_fixture();
@@ -1347,28 +1424,7 @@ fn aut_f01_many_comp_explicit_three_of_five_interleaves_all_spans_as_one_edit() 
     assert_eq!(plan.selected, ids[2]);
     assert_eq!(plan.takes, expected_takes);
     assert_eq!(plan.loop_range, BeatRange::try_new(bp(0), bp(12)).unwrap());
-    let epsilon = BeatPoint::new(1, u32::MAX).unwrap();
-    assert_eq!(
-        plan.writes
-            .iter()
-            .map(|w| (
-                w.take,
-                w.target,
-                w.lane,
-                w.range.start(),
-                w.range.end(),
-                w.point_count
-            ))
-            .collect::<Vec<_>>(),
-        spans.map(|(id, first, _, _)| (
-            id,
-            target,
-            lane,
-            bp(first),
-            bp(first + 1).checked_add(epsilon).unwrap(),
-            2
-        ))
-    );
+    assert_many_comp_preview(plan, target, lane, spans);
     assert_unchanged(&ws, &before, revision, builds);
     let receipt = ws
         .session_mut()
@@ -1378,43 +1434,7 @@ fn aut_f01_many_comp_explicit_three_of_five_interleaves_all_spans_as_one_edit() 
     assert_eq!(receipt.revision.0, revision.0 + 1);
     assert_eq!(ws.session().engine().graph_builds(), builds + 1);
     let after = ws.session().project().clone();
-    assert_eq!(after.sources, before.sources);
-    assert_eq!(after.assets, before.assets);
-    assert_eq!(after.recording, before.recording);
-    assert_eq!(synvelis_project::control::detect_conflicts(&after), []);
-    for (_, first, x, y) in spans {
-        let written = after.control.lanes[&lane]
-            .regions
-            .iter()
-            .find(|r| r.range.start() == bp(first))
-            .unwrap();
-        assert_eq!(
-            written.range.end(),
-            bp(first + 1).checked_add(epsilon).unwrap()
-        );
-        assert_eq!(written.interpolation, Interpolation::Linear);
-        assert_eq!(written.points, [pt(bp(first), x), pt(bp(first + 1), y)]);
-        for (at, expected) in [(bp(first), x), (bp(first + 1), y)] {
-            assert_eq!(
-                evaluate_control(&after, target, at, None)
-                    .unwrap()
-                    .reference
-                    .to_bits(),
-                expected.to_bits()
-            );
-        }
-        let gap = BeatPoint::new(first * 2 + 3, 2).unwrap();
-        assert_eq!(
-            evaluate_control(&after, target, gap, None)
-                .unwrap()
-                .reference
-                .to_bits(),
-            evaluate_control(&before, target, gap, None)
-                .unwrap()
-                .reference
-                .to_bits()
-        );
-    }
+    assert_many_comp_written(&before, &after, target, lane, spans);
     assert_eq!(
         ws.session()
             .control()
@@ -1552,6 +1572,21 @@ fn aut_f01_many_comp_foreign_and_legacy_authorities_are_mutually_exclusive() {
             .control_confirm_disjoint_automation_comp_many(&again),
         Err(Refusal::RetiredApproval)
     );
+    assert_unchanged(&b, &before, revision, builds);
+}
+
+#[test]
+fn aut_f01_many_comp_revision_loop_epoch_drift_retires_authorization() {
+    let (mut a, _, _, ids) = five_take_fixture();
+    let (mut b, _, _, _) = five_take_fixture();
+    let selected = [ids[0], ids[2], ids[4]];
+    let before = b.session().project().clone();
+    let revision = b.session().revision();
+    let builds = b.session().engine().graph_builds();
+    let a_ticket = a
+        .session_mut()
+        .control_prepare_disjoint_automation_comp_many(&selected)
+        .unwrap();
     let stale = b
         .session_mut()
         .control_prepare_disjoint_automation_comp_many(&selected)
