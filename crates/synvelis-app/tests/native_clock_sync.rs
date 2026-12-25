@@ -16,7 +16,6 @@ use ruviform_media_core::{
     ClockDomainId, ClockEpochId as BackendEpoch, ClockGap, ClockGapKind, ClockSyncRequest,
     DegradationConsent, DegradationKind, RelationFloor, SyncDegradationPolicy, SyncResourceBudget,
 };
-use ruviform_media_io::{StreamDirection, StreamRef};
 use sha2::{Digest as _, Sha256};
 use std::{
     fs,
@@ -25,7 +24,7 @@ use std::{
 };
 use synvelis_player::native_clock_sync::{
     MeasuredClockPair, NativeClockSource, OfflineClockDerived, OfflineClockError,
-    OfflineClockRequest, derive_native_stages, derive_offline_clock,
+    OfflineClockRequest, StreamDirection, StreamRef, derive_native_stages, derive_offline_clock,
 };
 use synvelis_project::{CaptureStreamId, ClockEpochId, LaneId, ProjectId, RecordingSessionId};
 use synvelis_recording::{

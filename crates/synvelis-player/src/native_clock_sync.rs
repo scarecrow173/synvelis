@@ -10,7 +10,9 @@ use ruviform_media_core::{
     ClockDomainId, ClockEpochId as MeasurementEpoch, ClockGap, ClockRateModel, ClockRelation,
     ClockSyncRequest, DegradationKind,
 };
-use ruviform_media_io::{DerivedStreamProvenance, StreamDirection, StreamRef};
+use ruviform_media_io::DerivedStreamProvenance;
+/// RF-reported stream identity types used by the native-clock request.
+pub use ruviform_media_io::{StreamDirection, StreamRef};
 use ruviform_numeric::resample::{RatioSpan, VariableResampler};
 use sha2::{Digest as _, Sha256};
 use std::{fmt, fs::File, io::Read, ops::Range};
