@@ -344,6 +344,7 @@ fn current_resolution(c: &ProjectController, e: &BounceEvidence, mode: &str) -> 
         "valid" => {}
         "other-renderer" => renderer.renderer_id = "other-renderer".into(),
         "pdc" => temporal.pdc_frames = 3,
+        "other-rate" => temporal.sample_rate_hz = 96_000,
         "branch" => {
             branch = Some(RecipeBranchPin {
                 scope_digest: ContentDigest::sha256(b"scope"),
@@ -462,3 +463,6 @@ fn named_bounce_bake_gate_matches_actual_preflight_and_rejects_unqualified_recip
     assert_unqualified(&c, &root, bus, e);
     fs::remove_dir_all(root).unwrap();
 }
+
+#[path = "baked_recipe/smooth.rs"]
+mod smooth;

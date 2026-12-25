@@ -1317,3 +1317,6 @@ mod bake_apply;
 
 #[path = "aut_f05_bake_preview/dynamic_depth_capture.rs"]
 mod dynamic_depth_capture;
+
+#[path = "aut_f05_bake_preview/smooth_strip_capture.rs"]
+mod smooth_strip_capture;
