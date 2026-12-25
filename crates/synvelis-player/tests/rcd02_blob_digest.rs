@@ -241,6 +241,47 @@ fn republish_is_idempotent_and_reuses_verified_blob() {
     assert_eq!(fs::read(&blob).unwrap(), blob_bytes, "blob bytes unchanged");
 }
 
+// The existing canonical blob is the verified playback source once
+// published. A later retry must not unnecessarily require raw staging.
+#[test]
+fn ordinary_reuse_of_existing_valid_canonical_does_not_reencode_missing_raw() {
+    let dir = scratch("reuse-after-raw-unavailable");
+    let media = dir.join("media");
+    let (area, _) = setup_session(&dir.join("staging"), 0);
+    let (first_capability, first) = publish_recorded(&area, &media).unwrap();
+    let original = first.published[0].clone();
+    let bytes = fs::read(&original.blob).unwrap();
+    drop(first_capability);
+    fs::remove_file(area.media_path(0)).unwrap();
+    let (_republished, report) = publish_recorded(&area, &media).unwrap();
+    assert!(report.published.is_empty());
+    assert_eq!(report.reused, [original.clone()]);
+    assert_eq!(fs::read(&original.blob).unwrap(), bytes);
+    open_blob_verified(&media, &original.digest).unwrap();
+}
+
+// Pre-SHA ordinary finalized refs remain compatible. The absence of a
+// historical SHA is not silently elevated to a verified raw-SHA receipt.
+#[test]
+fn legacy_ordinary_finalized_without_sha_keeps_existing_publication_contract() {
+    let dir = scratch("legacy-ordinary-no-raw-sha");
+    let media = dir.join("media");
+    let (area, mut finalized) = setup_session(&dir.join("staging"), 0);
+    finalized.verified_sha256 = None;
+    fs::write(
+        area.finalized_path(0),
+        serde_json::to_vec(&finalized).unwrap(),
+    )
+    .unwrap();
+    let (_publication, report) = publish_recorded(&area, &media).unwrap();
+    assert_eq!(report.published.len(), 1);
+    assert_eq!(report.published[0].raw_digest, finalized.digest);
+    open_blob_verified(&media, &report.published[0].digest).unwrap();
+    let stored: FinalizedSourceRef =
+        serde_json::from_slice(&fs::read(area.finalized_path(0)).unwrap()).unwrap();
+    assert!(stored.verified_sha256.is_none());
+}
+
 // ---------- E5: 欠損 blob の再公開 ----------
 
 #[test]

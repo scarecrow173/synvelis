@@ -796,7 +796,14 @@ fn encode_stream_wav(
     r: &synvelis_recording::FinalizedSourceRef,
 ) -> Result<Vec<u8>, PublishError> {
     let raw = fs::read(area.media_path(ms.stream_index)).map_err(io_err("read media"))?;
-    if area.manifest.native_clock.is_some() || area.manifest.punch_handles.is_some() {
+    // The ordinary writer also seals a SHA-256 identity of its durable
+    // prefix. Reencoding from raw bytes must honor it, not just the
+    // explicit Native/Punch modes. Pre-SHA ordinary finalized refs retain
+    // their historical compatibility; Native/Punch still require SHA.
+    if r.verified_sha256.is_some()
+        || area.manifest.native_clock.is_some()
+        || area.manifest.punch_handles.is_some()
+    {
         let length = usize::try_from(r.media_byte_len).map_err(|_| PublishError::CorruptMedia {
             stream_index: ms.stream_index,
             detail: "verified PCM prefix length overflow".into(),
