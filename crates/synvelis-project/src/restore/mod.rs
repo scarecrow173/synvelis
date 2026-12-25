@@ -1141,6 +1141,10 @@ fn resume_staging(
         validate_staged(&paths.staging, &manifest, req)?;
         manifest.stage = RestoreStage::Validated;
         write_manifest(&manifest_path, &manifest)?;
+    } else if manifest.stage == RestoreStage::Validated {
+        // Prior validation belongs to the previous attempt. The staging
+        // tree may have changed while the operation was interrupted.
+        validate_staged(&paths.staging, &manifest, req)?;
     }
     if manifest.stage != RestoreStage::Validated {
         return Err(RestoreError::Indeterminate {
@@ -1165,9 +1169,11 @@ fn resume_destination(
     match dest_manifest {
         Some(mut manifest) => {
             check_manifest_binding(&manifest, req, snapshot)?;
-            validate_destination_bundle(&paths.dest)?;
             match (manifest.stage, manifest.receipt.take()) {
                 (RestoreStage::Published, Some(mut receipt)) => {
+                    // A recorded historical publication may have been
+                    // followed by legitimate edits and saves of the copy.
+                    validate_destination_bundle(&paths.dest)?;
                     // Replay describes what the published copy actually received,
                     // not which blobs the source can provide on this attempt.
                     if req.missing_assets == MissingAssetsPolicy::Fail
@@ -1181,8 +1187,10 @@ fn resume_destination(
                     Ok(receipt)
                 }
                 (RestoreStage::Validated, _) => {
-                    // Publish completed but bookkeeping did not —
-                    // finish it now that the bundle verifies.
+                    // The rename completed, but no authoritative receipt
+                    // was written. Requalify the actual fixed copy before
+                    // minting that receipt; never repair these bytes here.
+                    validate_staged(&paths.dest, &manifest, req)?;
                     let dir_sync = probe_dir_sync(&paths.parent);
                     finish_publish(&paths.dest, &mut manifest, req, dir_sync)
                 }
@@ -1582,11 +1590,9 @@ fn materialize_plugin_state(
 }
 
 fn validate_staged_plugin_state(staging: &Path) -> Result<(), RestoreError> {
-    let store = DirectoryPluginStateStore::create(staging.join("plugin-state")).map_err(|e| {
-        RestoreError::Io {
-            detail: format!("open staged plugin-state: {e}"),
-        }
-    })?;
+    // Validation must not create missing directories in either the staging
+    // tree or the renamed but not yet acknowledged destination.
+    let store = DirectoryPluginStateStore::bind_root(staging.join("plugin-state"));
     let head = store.head().map_err(|e| RestoreError::Io {
         detail: format!("plugin HEAD: {e}"),
     })?;
@@ -1619,15 +1625,24 @@ fn validate_staged_plugin_state(staging: &Path) -> Result<(), RestoreError> {
     Ok(())
 }
 
-/// Re-opens the staged bundle and verifies every byte that will be
-/// published: envelope parse + project validation + watermark, HEAD
-/// consistency, every blob digest, and the plugin-state manifest
-/// chain.
+/// Re-opens the pending bundle: exact fixed fork identity/content and
+/// revision, HEAD consistency, project validation + watermark, every
+/// required asset blob digest, and the plugin-state manifest chain.
 fn validate_staged(
     staging: &Path,
     manifest: &RestoreManifest,
     req: &RestoreRequest,
 ) -> Result<(), RestoreError> {
+    // The journal does not replace the immutable request as the
+    // authority for which revision and canonical snapshot are restored.
+    let expected_revision = copy_project_revision(&req.snapshot)?;
+    if manifest.project_revision != expected_revision
+        || manifest.snapshot_name != snapshot_name(expected_revision)
+    {
+        return Err(RestoreError::Validation {
+            detail: "pending restore manifest revision mismatch".into(),
+        });
+    }
     // envelope
     let snap_path = staging.join("snapshots").join(&manifest.snapshot_name);
     let bytes = std::fs::read(&snap_path).map_err(|e| RestoreError::Io {
@@ -1640,9 +1655,11 @@ fn validate_staged(
     if envelope.schema_version != SCHEMA_VERSION
         || envelope.project_id != req.new_project_id
         || envelope.project.project_id != req.new_project_id
+        || envelope.revision != expected_revision
+        || envelope.project != fork_project(&req.snapshot, req.new_project_id)
     {
         return Err(RestoreError::Validation {
-            detail: "staged envelope identity mismatch".into(),
+            detail: "staged envelope fixed fork identity/content mismatch".into(),
         });
     }
     envelope
