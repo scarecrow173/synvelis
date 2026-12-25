@@ -21,11 +21,11 @@ jobs:
       - name: Checkout exact product-only candidate
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: 47ac7726330b86a5f4f705742711ebe4e867653e
+          ref: b31ebea8f2c93f36cd7e1777d6e00a7d11c25ac7
           persist-credentials: false
       - name: Check exact revision
         shell: bash
-        run: test "$(git rev-parse HEAD)" = '47ac7726330b86a5f4f705742711ebe4e867653e'
+        run: test "$(git rev-parse HEAD)" = 'b31ebea8f2c93f36cd7e1777d6e00a7d11c25ac7'
       - name: Set up locked CI tools
         uses: scarecrow173/actions/actions/setup-ci-toolchain@d6d1f54d19dac43678409b2626738dc922953ee1
         with:

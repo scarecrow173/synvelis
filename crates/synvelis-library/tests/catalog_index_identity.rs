@@ -13,9 +13,9 @@ use std::{
     time::Duration,
 };
 use synvelis_library::{
-    AssetProvider, BrowsePage, BrowseRequest, BrowseScope, CacheError, CachePolicy,
-    CatalogFetchMode, CatalogGeneration, Coverage, FilterSpec, LibraryCache, OpaquePageCursor,
-    ProviderErrorKind, SortSpec, WebDavConfig, WebDavProvider, WebDavUrl,
+    BrowsePage, BrowseRequest, BrowseScope, CacheError, CachePolicy, CatalogFetchMode,
+    CatalogGeneration, Coverage, FilterSpec, LibraryCache, OpaquePageCursor, ProviderErrorKind,
+    SortSpec, WebDavConfig, WebDavProvider, WebDavUrl,
 };
 
 const GENERATION: CatalogGeneration = CatalogGeneration(13);
