@@ -53,8 +53,7 @@ use std::path::{Path, PathBuf};
 
 use ruviform_io_file::{
     Durability, DurabilityEvidence, PublishEffect, PublishFailureKind, PublishMode, PublishOptions,
-    PublishPhase, StagedFile,
-    rooted::RootedDir,
+    PublishPhase, StagedFile, rooted::RootedDir,
 };
 use serde::{Deserialize, Serialize};
 use sha2::Digest as _;
