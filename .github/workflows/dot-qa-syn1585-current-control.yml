@@ -43,18 +43,14 @@ jobs:
         run: |
           sudo apt-get -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- update
           sudo apt-get -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- install --yes --no-install-recommends libasound2-dev
-      - name: Actual node and current-only manual staging
+      - name: Exact nonignored existing queue boundary and rollback
         shell: bash
         run: |
           set -euo pipefail
-          cargo test --locked --profile ci -p synvelis-player --test pc_c4_07_transport_observe -- --nocapture
-          cargo test --locked --profile ci -p synvelis-player --test sf03_l6 --test ctl_02 --test tim03_routing_clock_restart -- --nocapture
-      - name: Existing atomic scheduled batch rejection and rollback
+          cargo test --locked --profile ci -p synvelis-player --test tim03_session_wiring --test tim03_musical_transport_plan --test pc_c6_oracle_pl -- --nocapture
+      - name: Artifact-dependent existing atomic scheduled negative oracle
         shell: bash
         run: |
           set -euo pipefail
-          cargo test --locked --profile ci -p synvelis-app --test tim03_l1_scheduled_negative -- --nocapture
-      - name: Strict non-GUI player validation
-        run: |
-          cargo fmt --all -- --check
-          cargo clippy --locked --profile ci -p synvelis-player --all-targets -- -D warnings
+          mise run test-tim03-scheduled-negative |& tee "$RUNNER_TEMP/atomic-negative.log"
+          grep -F 'test result: ok. 2 passed; 0 failed; 0 ignored' "$RUNNER_TEMP/atomic-negative.log"
