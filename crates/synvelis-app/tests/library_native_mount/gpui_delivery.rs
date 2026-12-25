@@ -1,5 +1,7 @@
 //! Product shell + actual GPUI `TestAppContext`. No real OS or pixels.
 
+mod import_flow;
+
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
