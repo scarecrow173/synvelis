@@ -1,0 +1,92 @@
+name: dot-qa-syn1796-captured-branch-backup
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened]
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.event.pull_request.head.ref == 'dot-qa/syn1796-captured-branch-backup' && github.event.pull_request.draft
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            profile: strict
+            sha: f047a53df5895b91016491971466c81633d62618
+          - os: ubuntu-latest
+            profile: combined
+            sha: f047a53df5895b91016491971466c81633d62618
+          - os: windows-latest
+            profile: combined
+            sha: f047a53df5895b91016491971466c81633d62618
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    env:
+      MISE_ENV: ci
+      CARGO_INCREMENTAL: "0"
+      CARGO_BUILD_JOBS: "2"
+      CARGO_NET_GIT_FETCH_WITH_CLI: "true"
+      GIT_LFS_SKIP_SMUDGE: "1"
+      GIT_TERMINAL_PROMPT: "0"
+    steps:
+      - name: Checkout exact baseline or product candidate
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ matrix.sha }}
+          persist-credentials: false
+      - name: Verify exact checkout SHA
+        shell: bash
+        run: test "$(git rev-parse HEAD)" = '${{ matrix.sha }}'
+      - name: Set up locked CI tools
+        uses: scarecrow173/actions/actions/setup-ci-toolchain@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          tools: rust sccache git-lfs node
+          mise_version: 2026.12.13
+          cache_save: false
+      - name: Verify locked dependency contract
+        uses: scarecrow173/actions/actions/ruviform-dep-access@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          verify_lockfile: 'true'
+      - name: Install ALSA Linux build dependency
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y libasound2-dev
+      - name: Restore compiler cache only
+        uses: scarecrow173/actions/actions/compiler-cache@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          namespace: synvelis-v1-${{ runner.os }}
+          mode: read-only
+      - name: Strict exact product candidate
+        if: matrix.profile == 'strict'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo fmt --all -- --check
+          cargo clippy --locked -p synvelis-app --lib --tests --profile ci -- -D warnings
+      - name: Real captured branch backup and existing profile regressions
+        if: matrix.profile == 'combined'
+        shell: bash
+        run: |
+          set -euo pipefail
+          if test "$RUNNER_OS" = Windows; then
+            export SYNVELIS_TEST_TMP='C:/t/syn1796'
+          fi
+          cargo test --locked --profile ci -p synvelis-app --test cb09_variant_diff -- --nocapture 2>&1 | tee branch.log
+          grep -F 'captured_branch_directory_backup_reopens_actual_candidate_and_adopts_pcm_with_one_undo ... ok' branch.log
+          grep -F 'captured_branch_directory_backup_refuses_incomplete_historic_payload_and_payload_only_cas ... ok' branch.log
+          cargo test --locked --profile ci -p synvelis-app --test directory_backup -- --nocapture 2>&1 | tee backup.log
+          grep -F 'save_as_refuses_late_branch_content_roots_even_when_saved_head_and_owner_are_unchanged ... ok' backup.log
+          grep -F 'save_as_refuses_late_opaque_state_roots_even_when_saved_head_and_owner_are_unchanged ... ok' backup.log
+          grep -F 'directory_backup_smpte_actual_saved_originals_and_absolute_clip_reopen_exact ... ok' backup.log
+          cargo test --locked --profile ci -p synvelis-app --lib directory_backup -- --nocapture 2>&1 | tee unit-backup.log
+          grep -F 'directory_backup_frozen_current_and_historic_pcm_reopen_exact ... ok' backup.log unit-backup.log
+          grep -F 'picture_backup_native_matroska_selected_current_and_historical_frames ... ok' unit-backup.log
+          grep -F 'retirement_backup_exact_same_id_reopen_retires_old_ids ... ok' unit-backup.log
+          cargo test --locked --profile ci -p synvelis-app --test recorder_wire finalized_backup:: -- --nocapture 2>&1 | tee recording-backup.log
+          grep -F 'finalized_recording_directory_backup_reopens_actual_canonical_pcm_without_original_stage ... ok' recording-backup.log
+          git diff --exit-code -- Cargo.lock
