@@ -18,6 +18,7 @@ pub mod cue;
 pub mod diff;
 pub mod error;
 pub mod freeze_wav;
+pub mod grouped_comp;
 pub mod host_param;
 pub mod id;
 pub mod merge;
@@ -88,6 +89,7 @@ pub use controller::{
     SavedState,
 };
 pub use error::Error;
+pub use grouped_comp::{ActivateGroupedComp, GroupedCompMedia, GroupedCompMember};
 pub use host_param::{
     PluginParameterInstanceBinding, SemanticPluginBinding, plugin_instance_binding,
     plugin_parameter_instance_binding, semantic_plugin_binding, send_level_target_id,

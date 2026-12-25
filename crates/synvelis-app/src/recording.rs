@@ -17,6 +17,7 @@
 //! is a later slice — callers inject `Device`s via
 //! [`RecorderOwner::set_devices`].
 
+mod grouped_comp_owner;
 mod native_derived_owner;
 mod native_owner;
 mod punch_owner;
@@ -336,6 +337,21 @@ struct RecordingBundleAuthority {
 }
 
 impl RecordingBundleAuthority {
+    // Read-only adoption never creates an absent media directory.
+    fn open_existing(selected: &Path, media_root: &Path) -> Result<Self, RecorderError> {
+        let root = RootedDir::open(selected).map_err(recording_bundle_io)?;
+        let media = root
+            .open_dir(
+                &RelativePath::new("media").map_err(recording_bundle_io)?,
+                FollowMode::NoFollow,
+            )
+            .map_err(recording_bundle_io)?;
+        let sha = recording_sha_namespace(&media)?;
+        let scope = Self { root, media, sha };
+        let _ = scope.current_media(selected, media_root)?;
+        Ok(scope)
+    }
+
     fn open(selected: &Path, media_root: &Path) -> Result<Self, RecorderError> {
         let root = RootedDir::open(selected).map_err(recording_bundle_io)?;
         let rel = RelativePath::new("media").map_err(recording_bundle_io)?;
