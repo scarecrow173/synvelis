@@ -1583,3 +1583,61 @@ fn rec06_record_verify_and_collision_fail_closed() {
         Validity::Unknown
     );
 }
+
+#[test]
+fn unknown_mixed_solo_safe_relay_cannot_receive_an_exact_recipe() {
+    let (mut c, fixture) = base();
+    let mut add_strip = |name: &str| {
+        apply(&mut c, ProjectOp::AddTrack { name: name.into() });
+        let track = *c.live().tracks.keys().next_back().unwrap();
+        apply(&mut c, ProjectOp::AddTrackStrip { track_id: track });
+        c.live().routing.strip_of_track(track).unwrap().id
+    };
+    let safe = add_strip("safe");
+    let receiver = add_strip("receiver");
+    let source = strip_port(c.live(), safe, PortDirection::Output, PortRole::Main);
+    let destination = strip_port(c.live(), receiver, PortDirection::Input, PortRole::Main);
+    apply(
+        &mut c,
+        ProjectOp::AddConnection {
+            source,
+            destination,
+            kind: ConnectionKind::Main,
+            channel_map: None,
+        },
+    );
+    assert!(matches!(
+        resolve_live(c.live()),
+        RecipeResolution::Resolved { .. }
+    ));
+    apply(
+        &mut c,
+        ProjectOp::SetStripSoloSafe {
+            strip_id: safe,
+            solo_safe: true,
+        },
+    );
+    apply(
+        &mut c,
+        ProjectOp::SetStripSolo {
+            strip_id: fixture.strip,
+            soloed: true,
+        },
+    );
+    assert!(matches!(
+        resolve_live(c.live()),
+        RecipeResolution::Unsupported { reason: UnsupportedReason::InputRejected { detail } }
+        if detail.contains("unqualified solo-safe mixed track relay") && detail.contains(&receiver.to_string())
+    ));
+    apply(
+        &mut c,
+        ProjectOp::SetStripSolo {
+            strip_id: receiver,
+            soloed: true,
+        },
+    );
+    assert!(matches!(
+        resolve_live(c.live()),
+        RecipeResolution::Resolved { .. }
+    ));
+}

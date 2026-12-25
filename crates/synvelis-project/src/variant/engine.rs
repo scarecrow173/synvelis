@@ -910,8 +910,9 @@ pub(crate) fn plan_adopt_writes(
                 ),
             });
         }
-        let cval = scope::scope_value(candidate, cref)?;
+        let mut cval = scope::scope_value(candidate, cref)?;
         let lval = scope::scope_value(live, cref)?;
+        preserve_strip_solo_safe(scope, cref, cval.as_mut(), lval.as_ref());
         if cval == lval {
             continue;
         }
@@ -932,8 +933,9 @@ pub(crate) fn plan_adopt_writes(
         } else {
             ChangeKind::Modified
         };
-        let payload = entity::payload_for(live, candidate, cref, change_kind, is_added)
+        let mut payload = entity::payload_for(live, candidate, cref, change_kind, is_added)
             .map_err(VariantError::from)?;
+        preserve_strip_solo_safe(scope, cref, Some(&mut payload), lval.as_ref());
         writes.push(PlannedWrite {
             object: cref.clone(),
             change_id: ChangeId(format!("adopt-{:04}", writes.len())),
@@ -942,6 +944,27 @@ pub(crate) fn plan_adopt_writes(
         });
     }
     Ok(writes)
+}
+
+// Solo Safe is a routing policy, not the StripField::Solo Boolean
+// parameter. Current strip masks cannot author it. Both candidate
+// rendering and adoption must retain the live policy.
+fn preserve_strip_solo_safe(
+    scope: &VariantScope,
+    object: &SemanticObjectRef,
+    value: Option<&mut serde_json::Value>,
+    live: Option<&serde_json::Value>,
+) {
+    if object.kind == ObjectKind::Strip
+        && matches!(scope, VariantScope::StripFields { .. })
+        && let (Some(fields), Some(live)) = (value.and_then(serde_json::Value::as_object_mut), live)
+    {
+        if let Some(safe) = live.get("solo_safe") {
+            fields.insert("solo_safe".into(), safe.clone());
+        } else {
+            fields.remove("solo_safe");
+        }
+    }
 }
 
 /// Plan an overlay replacement/clear only through the selected MIDI clip.

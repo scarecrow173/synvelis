@@ -1294,8 +1294,8 @@ fn smpte_registration_v21_reopens_v20_and_refuses_forged_old_schema() {
     let saved = live.save(&mut current).unwrap();
     let mut envelope: serde_json::Value =
         serde_json::from_slice(&current.read_snapshot(&saved.head).unwrap()).unwrap();
-    assert_eq!(SCHEMA_VERSION, 27);
-    assert_eq!(envelope["schema_version"], 27);
+    assert_eq!(SCHEMA_VERSION, 28);
+    assert_eq!(envelope["schema_version"], 28);
     assert!(envelope["project"]["smpte_smf_imports"][receipt.id.to_tagged()].is_object());
 
     let mut reopened = smpte_registration_controller();

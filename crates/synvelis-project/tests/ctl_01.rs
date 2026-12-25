@@ -390,6 +390,7 @@ fn the_oracle_rejects_duplicate_singleton_roles_on_load() {
             owner: StripOwner::Track(track),
             chain,
             port_ids: vec![pin, pout],
+            solo_safe: false,
         },
     );
     for i in 0..2u128 {
@@ -537,6 +538,7 @@ fn the_oracle_rejects_a_foreign_owned_gain_target() {
             connection: conn_id,
             tap: SendTap::PostFader,
             gain_target: Some(target),
+            mute_follow: synvelis_project::SendMuteFollow::Follow,
         },
     );
     assert!(matches!(p.validate_references(), Err(Error::Validation(_))));

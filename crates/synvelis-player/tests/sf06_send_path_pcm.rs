@@ -1191,3 +1191,358 @@ fn sf06_legacy_and_current_route_default_mute_follows_parallel_pre_and_post_send
     assert_eq!(legacy.live().sources, original_sources);
     assert_eq!(fs::read(&imported.blob.path).unwrap(), original_media);
 }
+
+#[test]
+#[allow(clippy::too_many_lines)] // compare the same authored send through sequential policy transitions
+fn sf06_advanced_pre_mute_exception_is_connection_local_and_persisted() {
+    use synvelis_project::{SendMuteFollow, SendRef};
+    let root = scratch("advanced-individual-pre");
+    let mut c = controller();
+    let imported = import_stereo(&mut c, &root, "input.wav", 4_800);
+    let media = root.join("media");
+    let raw = fs::read(&imported.blob.path).unwrap();
+    let (track, lane) = add_track_strip(&mut c);
+    let strip = strip_of_track(c.live(), track);
+    add_clip(
+        &mut c,
+        lane,
+        imported.commit.source_id,
+        0,
+        u64::try_from(CLIP_FRAMES).unwrap(),
+        0,
+    );
+    let fader = strip_fader_target(&c, strip);
+    apply(
+        &mut c,
+        ProjectOp::SetParameterBase {
+            target: fader,
+            value: 0.25,
+        },
+    );
+    let master = master_strip(c.live());
+    wire_sends(
+        &mut c,
+        master,
+        &[
+            (strip, SendTap::PreFader, 0.5),
+            (strip, SendTap::PreFader, 0.25),
+            (strip, SendTap::PostFader, 0.5),
+        ],
+    );
+    let return_strip = c
+        .live()
+        .routing
+        .buses
+        .values()
+        .find(|b| b.kind == BusKind::Return)
+        .unwrap()
+        .strip;
+    let ids: Vec<_> = c
+        .live()
+        .routing
+        .sends
+        .values()
+        .map(|send| send.id)
+        .collect();
+    assert_eq!(ids.len(), 3);
+    let [pre, other_pre, post] = [ids[0], ids[1], ids[2]];
+    assert_eq!(c.live().routing.sends[&pre].tap, SendTap::PreFader);
+    assert_eq!(c.live().routing.sends[&other_pre].tap, SendTap::PreFader);
+    assert_eq!(c.live().routing.sends[&post].tap, SendTap::PostFader);
+    let chosen = c.live().routing.sends[&pre].connection;
+    let others = [
+        c.live().routing.sends[&other_pre].connection,
+        c.live().routing.sends[&post].connection,
+    ];
+
+    // .25 dry + .5 + .25 pre + .125 post.
+    assert_single_clip_bits(&render(&mut c, &media, 1, 3), 1.125, "default unmuted");
+    apply(
+        &mut c,
+        ProjectOp::SetStripMute {
+            strip_id: strip,
+            muted: true,
+        },
+    );
+    assert_single_clip_bits(&render(&mut c, &media, 2, 3), 0.0, "default mute");
+    let before = c.live().clone();
+    let revision = c.live_revision();
+    let fingerprint = routing_fingerprint(&before);
+    let history = c.history_states().count();
+    let refused = Command {
+        expected_revision: revision,
+        op: ProjectOp::SetSendMuteFollow {
+            send_id: post,
+            mute_follow: SendMuteFollow::IgnoreSourceMute,
+        },
+    };
+    assert!(c.apply(refused).is_err());
+    assert_eq!(c.live(), &before);
+    assert_eq!(c.live_revision(), revision);
+    assert_eq!(c.history_states().count(), history);
+
+    // Select one of two Pre sends sharing the same endpoints. Only it
+    // may carry the source's pre-fader PCM.
+    apply_intent(
+        &mut c,
+        vec![RoutingEdit::SetSendMuteFollow {
+            send: SendRef::Existing(pre),
+            mute_follow: SendMuteFollow::IgnoreSourceMute,
+        }],
+    );
+    assert_eq!(c.live_revision().0, revision.0 + 1);
+    assert_eq!(c.history_states().count(), history + 1);
+    assert_ne!(routing_fingerprint(c.live()), fingerprint);
+    let configured = c.live().clone();
+    let routes = configured.routing.audible_routes(&configured.control);
+    assert!(routes.allows_connection(chosen, strip, return_strip));
+    assert!(!routes.allows_connection(chosen, return_strip, strip));
+    assert!(
+        others
+            .into_iter()
+            .all(|id| !routes.allows_connection(id, strip, return_strip))
+    );
+    assert_single_clip_bits(&render(&mut c, &media, 3, 3), 0.5, "one Pre exception");
+    assert!(c.undo().unwrap());
+    assert_eq!(c.live(), &before);
+    assert_single_clip_bits(&render(&mut c, &media, 4, 3), 0.0, "undo exception");
+    assert!(c.redo().unwrap());
+    assert_eq!(c.live(), &configured);
+    assert_single_clip_bits(&render(&mut c, &media, 5, 3), 0.5, "redo exception");
+
+    let mut store = InMemoryStore::new();
+    c.save(&mut store).unwrap();
+    let mut reopened = controller();
+    reopened.load(&store).unwrap();
+    assert_eq!(reopened.live(), &configured);
+    assert_single_clip_bits(
+        &render(&mut reopened, &media, 6, 3),
+        0.5,
+        "reopened exception",
+    );
+
+    // Destination mute and enabled remain independent of source mute.
+    apply(
+        &mut reopened,
+        ProjectOp::SetStripMute {
+            strip_id: return_strip,
+            muted: true,
+        },
+    );
+    assert_single_clip_bits(&render(&mut reopened, &media, 7, 3), 0.0, "muted return");
+    assert!(reopened.undo().unwrap());
+    apply_intent(
+        &mut reopened,
+        vec![RoutingEdit::SetConnectionEnabled {
+            connection: ConnectionRef::Existing(chosen),
+            enabled: false,
+        }],
+    );
+    assert_single_clip_bits(&render(&mut reopened, &media, 8, 3), 0.0, "disabled Pre");
+    assert!(reopened.undo().unwrap());
+    assert_eq!(reopened.live(), &configured);
+
+    let revision = reopened.live_revision();
+    assert!(
+        reopened
+            .apply(Command {
+                expected_revision: revision,
+                op: ProjectOp::SetSendTap {
+                    send_id: pre,
+                    tap: SendTap::PostFader
+                },
+            })
+            .is_err()
+    );
+    assert_eq!(reopened.live_revision(), revision);
+    assert_eq!(reopened.live(), &configured);
+    apply_intent(
+        &mut reopened,
+        vec![
+            RoutingEdit::SetSendMuteFollow {
+                send: SendRef::Existing(pre),
+                mute_follow: SendMuteFollow::Follow,
+            },
+            RoutingEdit::SetSendTap {
+                send: SendRef::Existing(pre),
+                tap: SendTap::PostFader,
+            },
+        ],
+    );
+    assert_eq!(reopened.live_revision().0, revision.0 + 1);
+    assert_single_clip_bits(
+        &render(&mut reopened, &media, 9, 3),
+        0.0,
+        "explicit Follow then Post",
+    );
+    assert!(reopened.undo().unwrap());
+    assert_eq!(reopened.live(), &configured);
+
+    let (other_track, _) = add_track_strip(&mut reopened);
+    let other = strip_of_track(reopened.live(), other_track);
+    apply(
+        &mut reopened,
+        ProjectOp::SetStripSolo {
+            strip_id: other,
+            soloed: true,
+        },
+    );
+    assert_single_clip_bits(
+        &render(&mut reopened, &media, 10, 3),
+        0.0,
+        "exception does not bypass solo",
+    );
+    assert_eq!(reopened.live().sources, configured.sources);
+    assert_eq!(reopened.live().assets, configured.assets);
+    assert_eq!(fs::read(&imported.blob.path).unwrap(), raw);
+}
+
+fn assert_three_clip_pcm(report: &PlayReport, gains: [f32; 3], label: &str) {
+    assert_eq!(report.frames, 1_536);
+    assert_eq!(report.pcm.len(), 2);
+    for (ch, plane) in report.pcm.iter().enumerate() {
+        assert_eq!(plane.len(), 1_536);
+        for (frame, sample) in plane.iter().enumerate() {
+            let gain = gains.get(frame / CLIP_FRAMES).copied().unwrap_or(0.0);
+            let expected = if gain == 0.0 {
+                0.0
+            } else {
+                fixture_sample_f32(ch, frame % CLIP_FRAMES) * gain
+            };
+            assert_eq!(
+                sample.to_bits(),
+                expected.to_bits(),
+                "{label}: ch{ch} frame{frame}"
+            );
+        }
+    }
+}
+
+#[test]
+#[allow(clippy::too_many_lines)] // compare one actual mix across consecutive policy transitions
+fn sf06_solo_safe_never_promotes_other_return_suppliers_or_overrides_mute() {
+    let root = scratch("solo-safe-mix");
+    let mut c = controller();
+    let input = import_stereo(&mut c, &root, "input.wav", 4_800);
+    let mut strips = Vec::new();
+    for i in 0..3 {
+        let (track, lane) = add_track_strip(&mut c);
+        let start = u64::try_from(i * CLIP_FRAMES).unwrap();
+        add_clip(
+            &mut c,
+            lane,
+            input.commit.source_id,
+            start,
+            start + u64::try_from(CLIP_FRAMES).unwrap(),
+            0,
+        );
+        strips.push(strip_of_track(c.live(), track));
+    }
+    let [a, b, safe] = [strips[0], strips[1], strips[2]];
+    let master = master_strip(c.live());
+    wire_sends(
+        &mut c,
+        master,
+        &[
+            (a, SendTap::PostFader, 0.5),
+            (b, SendTap::PostFader, 0.5),
+            (safe, SendTap::PostFader, 0.5),
+        ],
+    );
+    let ret = c
+        .live()
+        .routing
+        .buses
+        .values()
+        .find(|bus| bus.kind == BusKind::Return)
+        .unwrap()
+        .strip;
+    let media = root.join("media");
+    apply(
+        &mut c,
+        ProjectOp::SetStripSolo {
+            strip_id: a,
+            soloed: true,
+        },
+    );
+    assert_three_clip_pcm(
+        &render(&mut c, &media, 1, 6),
+        [1.5, 0.0, 0.0],
+        "default solo",
+    );
+    let before = c.live().clone();
+    let rev = c.live_revision();
+    apply_intent(
+        &mut c,
+        vec![RoutingEdit::SetSoloSafe {
+            strip: StripRef::Existing(safe),
+            solo_safe: true,
+        }],
+    );
+    assert_eq!(c.live_revision().0, rev.0 + 1);
+    let selected = c.live().clone();
+    assert_three_clip_pcm(
+        &render(&mut c, &media, 2, 6),
+        [1.5, 0.0, 1.5],
+        "safe independent C",
+    );
+    assert!(c.undo().unwrap());
+    assert_eq!(c.live(), &before);
+    assert!(c.redo().unwrap());
+    assert_eq!(c.live(), &selected);
+    apply(
+        &mut c,
+        ProjectOp::SetStripMute {
+            strip_id: safe,
+            muted: true,
+        },
+    );
+    assert_three_clip_pcm(
+        &render(&mut c, &media, 3, 6),
+        [1.5, 0.0, 0.0],
+        "explicit mute wins over safety",
+    );
+    assert!(c.undo().unwrap());
+    apply_intent(
+        &mut c,
+        vec![
+            RoutingEdit::SetSoloSafe {
+                strip: StripRef::Existing(safe),
+                solo_safe: false,
+            },
+            RoutingEdit::SetSoloSafe {
+                strip: StripRef::Existing(ret),
+                solo_safe: true,
+            },
+        ],
+    );
+    assert_three_clip_pcm(
+        &render(&mut c, &media, 4, 6),
+        [1.5, 0.0, 0.0],
+        "safe Return does not pull suppliers",
+    );
+    apply(
+        &mut c,
+        ProjectOp::SetStripSolo {
+            strip_id: b,
+            soloed: true,
+        },
+    );
+    assert_three_clip_pcm(
+        &render(&mut c, &media, 5, 6),
+        [1.5, 1.5, 0.0],
+        "two explicit solos and Safe Return",
+    );
+    apply(
+        &mut c,
+        ProjectOp::SetStripMute {
+            strip_id: master,
+            muted: true,
+        },
+    );
+    assert_three_clip_pcm(
+        &render(&mut c, &media, 6, 6),
+        [0.0, 0.0, 0.0],
+        "explicit Master mute",
+    );
+}

@@ -1505,3 +1505,6 @@ fn spec_projects_ledger_jobs_for_non_spawning_view() {
     gate.open();
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[path = "library_browser/audio_placement.rs"]
+mod audio_placement;

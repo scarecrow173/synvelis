@@ -113,6 +113,7 @@ impl RoutingModel {
                     owner: StripOwner::Bus(master),
                     chain,
                     port_ids: vec![port_in, port_out],
+                    solo_safe: false,
                 },
             )]),
             processors: BTreeMap::new(),
@@ -181,6 +182,16 @@ impl RoutingModel {
         Ok(())
     }
 
+    /// Whether the project has any explicitly authored advanced mixer policy.
+    #[must_use]
+    pub fn has_advanced_solo_policy(&self) -> bool {
+        self.strips.values().any(|strip| strip.solo_safe)
+            || self
+                .sends
+                .values()
+                .any(|send| send.mute_follow != SendMuteFollow::Follow)
+    }
+
     /// Validates the whole model against the project — the routing part
     /// of the load/apply oracle.
     ///
@@ -188,6 +199,12 @@ impl RoutingModel {
     /// [`Error::NotFound`]/[`Error::WrongOwner`]/[`Error::Validation`].
     #[allow(clippy::too_many_lines)] // sequential per-entity checks
     pub fn validate(&self, project: &Project) -> Result<(), Error> {
+        if self.solo_policy == SoloRoutingPolicy::LegacyStripSet && self.has_advanced_solo_policy()
+        {
+            return Err(Error::Validation(
+                "advanced solo/send policy requires InPlacePaths".into(),
+            ));
+        }
         // Map key == entity id for every map.
         for (key, bus) in &self.buses {
             if *key != bus.id {
@@ -555,6 +572,13 @@ impl RoutingModel {
         // Sends: each config points at an existing connection whose kind
         // references this send — exactly 1:1, checked both directions.
         for send in self.sends.values() {
+            if send.mute_follow == SendMuteFollow::IgnoreSourceMute && send.tap != SendTap::PreFader
+            {
+                return Err(Error::Validation(format!(
+                    "send {} ignores source mute on a non-pre-fader tap",
+                    send.id
+                )));
+            }
             let conn = self
                 .connections
                 .get(&send.connection)
@@ -848,6 +872,14 @@ pub struct ChannelStrip {
     pub chain: ChainId,
     /// Owned ports, in order.
     pub port_ids: Vec<SemanticPortId>,
+    /// Exempts this strip from implicit solo suppression, not explicit mute.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub solo_safe: bool,
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref)] // serde skip predicate
+fn is_false(value: &bool) -> bool {
+    !*value
 }
 
 /// The entity a [`ChannelStrip`] is bound to.
@@ -1211,6 +1243,28 @@ pub struct SendConfig {
     /// Send level control target (control model is the authority).
     #[serde(default)]
     pub gain_target: Option<ParameterTargetId>,
+    /// Whether this individual pre-fader send follows explicit source mute.
+    #[serde(default, skip_serializing_if = "SendMuteFollow::is_follow")]
+    pub mute_follow: SendMuteFollow,
+}
+
+/// Persisted source-mute policy for one send; solo and destination gates
+/// remain independent.
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum SendMuteFollow {
+    /// Ordinary sends follow source mute, including pre-fader sends.
+    #[default]
+    Follow,
+    /// Explicit opt-in, valid only for a pre-fader send and path-based solo.
+    IgnoreSourceMute,
+}
+
+impl SendMuteFollow {
+    #[allow(clippy::trivially_copy_pass_by_ref)] // serde skip predicate
+    fn is_follow(&self) -> bool {
+        *self == Self::Follow
+    }
 }
 
 /// Where a send taps the source strip.

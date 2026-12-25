@@ -55,6 +55,7 @@ fn seeded() -> (Project, StripId, SendId) {
             owner: StripOwner::Track(track),
             chain,
             port_ids: vec![pin, pout],
+            solo_safe: false,
         },
     );
     let send = SendId::new(15);
@@ -87,6 +88,7 @@ fn seeded() -> (Project, StripId, SendId) {
             connection: conn,
             tap: SendTap::PostFader,
             gain_target: None,
+            mute_follow: synvelis_project::SendMuteFollow::Follow,
         },
     );
     (p, strip, send)

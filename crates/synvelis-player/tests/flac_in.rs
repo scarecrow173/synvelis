@@ -293,3 +293,99 @@ fn cancel_and_pin_budget_never_promote() {
     );
     assert_eq!(c.live().sources.len(), 1);
 }
+
+#[test]
+fn prepared_flac_audio_placement_requires_real_decode_and_loaded_owner() {
+    use synvelis_library::{
+        AssetProvider, ImportIntent, ImportStore, LocalBlobDir, LocalFolderProvider, OpaqueLocator,
+        RemoteAssetRef, StagedBlobPublisher,
+    };
+    use synvelis_player::{VERIFIED_IMPORT_PROVIDER, prepare_audio_clip_import};
+
+    for total in [0, 65_536, 65_535] {
+        let data = flac(total, 2);
+        let (_tmp, mut controller, request) = Temp::setup(&format!("prepared-{total}"), &data);
+        let target = target(&mut controller);
+        let provider =
+            LocalFolderProvider::new(VERIFIED_IMPORT_PROVIDER, request.path.parent().unwrap())
+                .unwrap();
+        let context = cx();
+        let pin = provider
+            .pin(
+                &RemoteAssetRef {
+                    provider: VERIFIED_IMPORT_PROVIDER,
+                    locator: OpaqueLocator::new("source.bin").unwrap(),
+                },
+                &context,
+            )
+            .unwrap();
+        let revision = controller.live_revision();
+        let intent = ImportIntent {
+            import_id: request.import_id.unwrap(),
+            expected_project_revision: revision,
+            source: pin,
+            target: Some(target),
+        };
+        let store = ImportStore::new(&request.staging_root, &request.media_root);
+        let blobs = LocalBlobDir::new(store.blob_dir());
+        let baseline = controller.baseline_identity();
+        let result = prepare_audio_clip_import(
+            &provider,
+            &intent,
+            &store,
+            &blobs,
+            &StagedBlobPublisher,
+            &mut controller,
+            baseline.clone(),
+            &context,
+        );
+        assert_eq!(controller.live_revision(), revision);
+        assert!(controller.live().assets.is_empty());
+        assert!(controller.live().sources.is_empty());
+        assert!(controller.live().clips.is_empty());
+        if total == 65_535 {
+            assert!(
+                result.is_err(),
+                "mismatched declared FLAC length must not prepare"
+            );
+            continue;
+        }
+        let receipt = result.unwrap();
+        let media = receipt.media();
+        assert_eq!(
+            (media.frames, media.channels, media.sample_rate),
+            (65_536, 2, 48_000)
+        );
+        assert_eq!(media.declared_frames, (total != 0).then_some(total));
+        let mut foreign = ProjectController::new_at_revision(
+            controller.live().clone(),
+            revision,
+            Box::new(CounterIdGenerator::new(100)),
+        );
+        assert!(receipt.commit(&store, &mut foreign, &context).is_err());
+        assert_eq!(foreign.live_revision(), revision);
+        assert!(foreign.live().assets.is_empty());
+        // The durable byte stage can be retried, but the opaque decoder
+        // witness must be created again for the real current owner.
+        let receipt = prepare_audio_clip_import(
+            &provider,
+            &intent,
+            &store,
+            &blobs,
+            &StagedBlobPublisher,
+            &mut controller,
+            baseline,
+            &context,
+        )
+        .unwrap();
+        let outcome = receipt.commit(&store, &mut controller, &context).unwrap();
+        assert_eq!(controller.live_revision().0, revision.0 + 1);
+        assert_eq!(outcome.source_state, SourceState::Verified);
+        assert_eq!(
+            controller.live().sources[&outcome.commit.source_id].state,
+            SourceState::Verified
+        );
+        assert_eq!(controller.live().clips.len(), 1);
+        assert_eq!(fs::read(&request.path).unwrap(), data);
+    }
+}
