@@ -36,6 +36,7 @@ fn component<'a>(root: &'a ComponentSpec, wanted: &str) -> Option<&'a ComponentS
         }
         ComponentSpec::Table(table) if table.key.0 == wanted => Some(root),
         ComponentSpec::Label(label) if label.key.0 == wanted => Some(root),
+        ComponentSpec::Button(button) if button.key.0 == wanted => Some(root),
         _ => None,
     }
 }
