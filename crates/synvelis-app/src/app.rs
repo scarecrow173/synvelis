@@ -551,6 +551,7 @@ pub struct SynvelisApp {
     /// project session is replaced so a stale backend is never pumped
     /// against a retired input channel.
     pub(crate) live_midi_inputs: LiveMidiInputOwner,
+    pub(crate) controller_input: crate::controller_input::ControllerInputApp,
     pub(crate) external_clock: crate::external_clock::ExternalClock,
     /// Composition-registered plugin→host report drain handle
     /// (PC-C4 drain slice, synvelis#101) — `ui_pump` and
@@ -776,6 +777,7 @@ impl SynvelisApp {
             routing_engine: None,
             product_routing_reattach_policy: None,
             live_midi_inputs: LiveMidiInputOwner::default(),
+            controller_input: crate::controller_input::ControllerInputApp::default(),
             external_clock: crate::external_clock::ExternalClock::default(),
             control_report_drain: None,
             plugin_state_capture: None,
@@ -1373,6 +1375,7 @@ impl SynvelisApp {
     pub fn attach_routing_engine(&mut self, engine: SessionRoutingEngine) {
         engine.bind_smpte_playback(self.smpte_playback_binding());
         self.routing_engine = Some(engine.clone());
+        self.controller_input.attach_legacy(engine.clone());
         self.live_midi_inputs.clear();
         self.external_clock.clear();
         self.control_report_drain = None;
@@ -1394,6 +1397,7 @@ impl SynvelisApp {
     pub fn attach_split_routing_control(&mut self, control: SessionRoutingControl) {
         control.bind_smpte_playback(self.smpte_playback_binding());
         self.routing_engine = None;
+        self.controller_input.attach_split(control.clone());
         self.live_midi_inputs.clear();
         self.external_clock.clear();
         self.control_report_drain = None;
@@ -1410,6 +1414,9 @@ impl SynvelisApp {
     pub(crate) fn install_live_midi_inputs(&mut self, owner: LiveMidiInputOwner) {
         if self.external_clock.routed_handle().is_some() {
             self.external_clock.clear();
+        }
+        if !owner.is_empty() {
+            self.controller_input.clear_grants();
         }
         self.live_midi_inputs = owner;
     }
@@ -1963,6 +1970,7 @@ impl SynvelisApp {
         self.bundle_path = Some(path.to_string());
         self.library_import = imports;
         self.routing_engine = None;
+        self.controller_input.clear();
         self.live_midi_inputs.clear();
         self.external_clock.clear();
         self.control_report_drain = None;
@@ -2062,6 +2070,7 @@ impl SynvelisApp {
         self.bundle_path = Some(path.to_string());
         self.library_import = imports;
         self.routing_engine = None;
+        self.controller_input.clear();
         self.live_midi_inputs.clear();
         self.external_clock.clear();
         self.control_report_drain = None;

@@ -1804,6 +1804,35 @@ impl<B: SessionRoutingBackend + ProbeTracePort> SessionRoutingEngine<B> {
         self.inner.borrow().dispatch.as_ref()?.generation()
     }
 
+    /// Actual RT-reserved device timeline for the independent controller
+    /// input port. This does not depend on a plugin node or a transport
+    /// cursor. Sampling the observed activation before and after the
+    /// shared terminal frame counter prevents pairing different plans.
+    pub(crate) fn controller_clock_witness(
+        &self,
+        baseline: ProjectBaselineIdentity,
+    ) -> Option<crate::controller_input::ControllerClockWitness> {
+        let inner = self.inner.borrow();
+        let before = observed_active_generation(&inner.bridge.rt_status())?;
+        let frame = inner.bridge.non_finite_output_frames();
+        let after = observed_active_generation(&inner.bridge.rt_status())?;
+        if before != after || frame == 0 {
+            return None;
+        }
+        let device_epoch = inner.config.device_clock_epoch;
+        Some(crate::controller_input::ControllerClockWitness {
+            baseline,
+            runtime: inner.config.runtime_instance,
+            geometry: inner.config.engine_config_generation,
+            device_epoch,
+            now: EngineFrame::new(
+                ruviform_media_core::ClockEpochId::new(device_epoch.0),
+                frame,
+            ),
+            frame_base: TimeBase::sample_rate(inner.config.engine.sample_rate).ok()?,
+        })
+    }
+
     /// Node-cursor time from an actual block of the currently attached generation.
     pub(crate) fn observed_live_input_clock(
         &self,
