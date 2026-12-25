@@ -583,6 +583,46 @@ impl InMemoryArtifactStore {
         self.staging.len()
     }
 
+    /// Resolve the one committed derived-blob association before
+    /// deletion. Normal verified records keep the direct path; a
+    /// damaged/quarantined record cannot derive ownership from its
+    /// suspect manifest bytes.
+    fn committed_blob_for_deletion(
+        &self,
+        id: &RenderArtifactId,
+    ) -> Result<ContentDigest, StoreError> {
+        if !self.quarantine.contains_key(id)
+            && let Some(bytes) = self.manifests.get(id)
+            && let Ok(manifest) = verify_manifest(id, bytes)
+            && self
+                .blob_refs
+                .get(&manifest.content_digest)
+                .is_some_and(|refs| refs.contains(id))
+        {
+            return Ok(manifest.content_digest);
+        }
+
+        // Recovery is permitted only for a single proven association
+        // in the existing commit-time CAS reference map. Unknown or
+        // multiple ownership cannot be represented safely by the
+        // current single-blob deletion receipt.
+        let mut associated = self
+            .blob_refs
+            .iter()
+            .filter_map(|(digest, refs)| refs.contains(id).then_some(*digest));
+        let Some(digest) = associated.next() else {
+            return Err(StoreError::Integrity {
+                detail: "no committed blob association for artifact deletion".to_owned(),
+            });
+        };
+        if associated.next().is_some() {
+            return Err(StoreError::Integrity {
+                detail: "ambiguous committed blob associations for artifact deletion".to_owned(),
+            });
+        }
+        Ok(digest)
+    }
+
     fn take_fault(&self, point: FaultPoint) -> Result<(), StoreError> {
         let mut faults = self.faults.borrow_mut();
         if let Some(queue) = faults.get_mut(&point)
@@ -989,10 +1029,9 @@ impl ArtifactStore for InMemoryArtifactStore {
             });
         }
         let mut outcome = DeleteOutcome::default();
-        // Resolve the blob digest before dropping the manifest.
-        let blob_digest = verify_manifest(id, &self.manifests[id])
-            .ok()
-            .map(|m| m.content_digest);
+        // Resolve committed ownership before dropping any store
+        // state, even when the manifest itself is damaged.
+        let blob_digest = self.committed_blob_for_deletion(id)?;
         self.manifests.remove(id);
         outcome.manifest_removed = true;
         self.published.remove(id);
@@ -1034,14 +1073,15 @@ impl ArtifactStore for InMemoryArtifactStore {
             outcome.external_entries_dropped += 1;
         }
         // Blob refcount — freed only when no manifest references it.
-        if let Some(digest) = blob_digest
-            && let Some(refs) = self.blob_refs.get_mut(&digest)
-        {
+        if let Some(refs) = self.blob_refs.get_mut(&blob_digest) {
             refs.remove(id);
             if refs.is_empty() {
-                self.blob_refs.remove(&digest);
-                self.blobs.remove(&digest);
-                outcome.blob_freed = Some(digest);
+                self.blob_refs.remove(&blob_digest);
+                // Retiring the last reference to a missing payload is
+                // not evidence of having freed an actual blob object.
+                if self.blobs.remove(&blob_digest).is_some() {
+                    outcome.blob_freed = Some(blob_digest);
+                }
             }
         }
         self.quarantine.remove(id);
@@ -1073,3 +1113,6 @@ pub fn valid_locator(locator: &str) -> bool {
         && !locator.contains("..")
         && !locator.chars().any(|c| c.is_control() || c.is_whitespace())
 }
+
+#[cfg(test)]
+mod gc_integrity_tests;
