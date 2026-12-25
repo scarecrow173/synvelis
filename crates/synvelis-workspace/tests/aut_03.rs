@@ -502,6 +502,37 @@ fn aut_03_coverage_end_extends_replace_range_to_loop_end() {
     let mut ws = fresh_ws();
     let (_track, target) = add_track_target(&mut ws, "vol", 0.4);
     let lane = add_automation_lane(&mut ws, target);
+    ws.session_mut()
+        .control_with(|c, p| c.set_loop(p, Some((bp(0), bp(4)))))
+        .unwrap();
+    advance(&mut ws, 1);
+    open_recording(&mut ws, target, lane, AutomationMode::Write);
+    write(&mut ws, target, 2, 0.7);
+
+    let fx = advance(&mut ws, 5); // wrap seals at the loop end
+    assert!(fx.wrapped && fx.sealed);
+    let tx = ws.session().control().recording().unwrap();
+    // The Write-mode held value was active at the boundary → the
+    // lane's coverage ends at the loop end.
+    assert_eq!(tx.coverage_end[&lane], bp(4));
+
+    let outcome = ws.session_mut().control_record_commit().unwrap();
+    assert!(outcome.applied);
+    let regions = &ws.session().project().control.lanes[&lane].regions;
+    assert_eq!(regions.len(), 1);
+    // The cut covered [2, 4) — the held write's whole tail, not the
+    // epsilon after its last explicit point.
+    assert_eq!(regions[0].range, BeatRange::try_new(bp(2), bp(4)).unwrap());
+    assert_eq!(regions[0].points, vec![pt(bp(2), 0.7)]);
+}
+
+/// A separate sibling in the held tail must be reported as an
+/// actual overlap and its old post-cut reference must resume.
+#[test]
+fn aut_03_rebase_preview_reports_held_tail_and_preserves_resume_anchor() {
+    let mut ws = fresh_ws();
+    let (_track, target) = add_track_target(&mut ws, "vol", 0.4);
+    let lane = add_automation_lane(&mut ws, target);
     let sibling = add_automation_lane(&mut ws, target);
     apply(
         &mut ws,
@@ -539,14 +570,41 @@ fn aut_03_coverage_end_extends_replace_range_to_loop_end() {
     assert_eq!(row.recorded_range, Some((bp(2), bp(2))));
     assert_eq!(row.overlapping_regions, 1); // sibling at beat 3, held tail
 
+    let before = ws.session().project().clone();
     let outcome = ws.session_mut().control_record_commit().unwrap();
     assert!(outcome.applied);
     let regions = &ws.session().project().control.lanes[&lane].regions;
-    assert_eq!(regions.len(), 1);
+    assert_eq!(regions.len(), 2);
     // The cut covered [2, 4) — the held write's whole tail, not the
     // epsilon after its last explicit point.
     assert_eq!(regions[0].range, BeatRange::try_new(bp(2), bp(4)).unwrap());
     assert_eq!(regions[0].points, vec![pt(bp(2), 0.7)]);
+    // Replacing the sibling's held series creates its old Step
+    // resume anchor at the exact exclusive end in the destination.
+    assert_eq!(regions[1].range.start(), bp(4));
+    assert_eq!(
+        regions[1].range.end(),
+        bp(4)
+            .checked_add(BeatPoint::new(1, u32::MAX).unwrap())
+            .unwrap()
+    );
+    assert_eq!(regions[1].interpolation, Interpolation::Step);
+    assert_eq!(regions[1].points, [pt(bp(4), 0.5)]);
+    assert_eq!(ws.session().project().control.lanes[&sibling].regions, []);
+    for at in [bp(4), bp(5)] {
+        assert_eq!(
+            synvelis_project::evaluate_control(ws.session().project(), target, at, None)
+                .unwrap()
+                .reference
+                .to_bits(),
+            synvelis_project::evaluate_control(&before, target, at, None)
+                .unwrap()
+                .reference
+                .to_bits()
+        );
+    }
+    assert!(ws.session_mut().undo().unwrap());
+    assert_eq!(ws.session().project(), &before);
 }
 
 // ---------------------------------------------------------------------------
@@ -934,6 +992,40 @@ fn aut_03_fractional_single_point_rebase_reports_exact_write_extent() {
     assert_eq!(ws.session().project(), &before);
     assert!(ws.session_mut().redo().unwrap());
     assert_eq!(ws.session().project(), &after);
+}
+
+/// The true maximum is not a fractional false-overflow: no exclusive
+/// right edge exists, so inspection and commit must reject without
+/// consuming columns, changing the project or advancing the revision.
+#[test]
+fn aut_03_true_max_endpoint_refuses_preview_and_commit_without_consuming_rows() {
+    let mut ws = fresh_ws();
+    let (_, target) = add_track_target(&mut ws, "maximum", 0.4);
+    let lane = add_automation_lane(&mut ws, target);
+    open_recording(&mut ws, target, lane, AutomationMode::Touch);
+    let last = BeatPoint::new(i64::MAX, 1).unwrap();
+    ws.session_mut()
+        .control_with(|control, project| control.record_write(project, target, last, 0.75))
+        .unwrap();
+    let before = ws.session().project().clone();
+    let rev = ws.session().revision();
+    let tx = ws.session().control().recording().unwrap().clone();
+    assert_eq!(tx.segments[&lane], [pt(last, 0.75)]);
+    assert!(matches!(
+        ws.session().control().rebase_preview(&before, rev),
+        Err(RecordCommitError::Invalid(_))
+    ));
+    assert_eq!(ws.session().control().recording(), Some(&tx));
+    assert!(matches!(
+        ws.session_mut().control_record_commit(),
+        Err(RecordCommitError::Invalid(_))
+    ));
+    assert_eq!(ws.session().project(), &before);
+    assert_eq!(ws.session().revision(), rev);
+    let after = ws.session().control().recording().unwrap();
+    assert_eq!(after.state, RecordingTxnState::Rejected);
+    assert_eq!(after.segments, tx.segments);
+    assert_eq!(after.fixed_lanes, tx.fixed_lanes);
 }
 
 /// The committed series holds the manual (pre-modulation) values
