@@ -2,6 +2,9 @@
 //! Domain preview/Undo qualification only, not rolling PCM or plugin ABI.
 
 use super::*;
+
+#[path = "playback/feedback.rs"]
+mod feedback;
 use ruviform_audio_core::midi_input::mock::MockPort;
 use synvelis_app::controller_input::{
     ControllerDomainBlock, ControllerDomainStatus, ControllerPortChoice,

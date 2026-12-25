@@ -1904,3 +1904,321 @@ mod native_wire {
         }
     }
 }
+
+// The new layer uses the existing track/lane/source/clip graph. This is
+// a product App wire and real Player graph regression, not a comp renderer
+// or independent overlay implementation.
+mod layered_wire {
+    use super::*;
+    use synvelis_app::{SessionEngineConfig, SessionRoutingEngine};
+    use synvelis_player::{EngineConfig, PumpPolicy};
+    use synvelis_project::{BuildBudget, BuildMode, ClipId, RecordingSessionId};
+    use synvelis_workspace::EnginePort;
+
+    fn seed_layer_project(f: &Fixture) -> synvelis_project::LaneId {
+        apply_project(
+            f,
+            ProjectOp::AddTrack {
+                name: "record layers".into(),
+            },
+        );
+        let track = with_live(f, |p| *p.tracks.keys().next_back().unwrap());
+        apply_project(f, ProjectOp::AddLane { track_id: track });
+        apply_project(
+            f,
+            ProjectOp::RegisterClockEpoch {
+                description: "fixture".into(),
+            },
+        );
+        with_live(f, |p| *p.tracks[&track].lane_ids.last().unwrap())
+    }
+
+    fn capture(
+        f: &mut Fixture,
+        lane: synvelis_project::LaneId,
+        staging: &std::path::Path,
+        entry: &str,
+        seed: u32,
+    ) -> RecordingSessionId {
+        let device = inject_device(f, 2);
+        let mut request = start_params(lane, staging);
+        request["targets"][0]["channels"] = json!(2);
+        request["streams"][0]["taps"][0]["channel_map"] = json!([0, 1]);
+        let started = ok(&mut f.rt, entry, request);
+        if entry == "syn.recorder.layer.start" {
+            assert_eq!(started["mode"], "layered");
+            assert_eq!(recorder_status(f)["mode"], "layered");
+        }
+        let session =
+            RecordingSessionId::from_tagged(started["session_id"].as_str().unwrap()).unwrap();
+        let stream = device.stream(0);
+        let mut stream = stream.lock().unwrap();
+        stream.pcm = MockPcm { seed };
+        stream.deliver(512);
+        drop(stream);
+        ok(&mut f.rt, "syn.recorder.pump", json!({}));
+        ok(&mut f.rt, "syn.recorder.stop", json!({}));
+        session
+    }
+
+    fn expected_raw(seed: u32) -> Vec<u8> {
+        MockPcm { seed }
+            .block_pcm(0, 512, 2)
+            .into_iter()
+            .flat_map(f32::to_le_bytes)
+            .collect()
+    }
+
+    fn assert_actual_mix(f: &Fixture, media: &std::path::Path, layers: &[u32]) {
+        let mut engine = SessionRoutingEngine::new(SessionEngineConfig {
+            media_root: media.to_owned(),
+            engine: EngineConfig {
+                sample_rate: 48000,
+                channels: 2,
+                block_frames: 64,
+            },
+            prefetch: ruviform_media_reader::PrefetchConfig {
+                channels: 2,
+                sample_rate: 48000,
+                block_frames: 64,
+                block_count: 8,
+            },
+            budget: BuildBudget {
+                max_nodes: 4096,
+                max_connections: 16384,
+                max_frames: 64,
+            },
+            mode: BuildMode::Realtime,
+            runtime_instance: synvelis_project::RuntimeInstanceId(1),
+            device_clock_epoch: synvelis_project::RuntimeClockEpochRef(1),
+            engine_config_generation: 1,
+        });
+        {
+            let service = f.svc.borrow();
+            let session = service.app().workspace().session();
+            // Prepare a fresh actual production routing graph from this
+            // authoritative snapshot, without editing its Undo history.
+            engine.on_project_revision_for_owner(
+                session.project(),
+                session.revision(),
+                &session.controller().baseline_identity(),
+            );
+        }
+        let actual = engine.run(1, PumpPolicy::Every(1)).unwrap().pcm;
+        assert_eq!(actual.len(), 2);
+        for (ch, plane) in actual.iter().enumerate() {
+            assert_eq!(plane.len(), 64);
+            for (frame, sample) in plane.iter().enumerate() {
+                let want = layers
+                    .iter()
+                    .map(|seed| {
+                        MockPcm { seed: *seed }
+                            .sample(u64::try_from(frame).unwrap(), u32::try_from(ch).unwrap())
+                    })
+                    .sum::<f32>();
+                assert_eq!(
+                    sample.to_bits(),
+                    want.to_bits(),
+                    "master frame {frame} channel {ch}"
+                );
+            }
+        }
+    }
+
+    fn assert_layer(
+        f: &Fixture,
+        old: ClipId,
+        session: RecordingSessionId,
+        media: &std::path::Path,
+        staging: &std::path::Path,
+        seed: u32,
+    ) -> ClipId {
+        let area = synvelis_recording::StagingArea::open(staging, session).unwrap();
+        let raw = expected_raw(seed);
+        assert_eq!(std::fs::read(area.media_path(0)).unwrap(), raw);
+        let manifest = synvelis_recording::read_commit_manifest(&area)
+            .unwrap()
+            .unwrap();
+        let stream = &manifest.payload.streams[0];
+        let placement = stream.layer.as_ref().unwrap();
+        assert_eq!(area.manifest.layered_track, Some(placement.track_id));
+        with_live(f, |project| {
+            assert_eq!(project.clips.len(), 2);
+            let clip = *project.clips.keys().find(|id| **id != old).unwrap();
+            let layer = &project.clips[&clip];
+            let original = &project.clips[&old];
+            let take = project
+                .recording
+                .takes
+                .values()
+                .find(|take| take.session_id == session)
+                .unwrap();
+            assert_eq!(take.lane_id, original.lane_id);
+            assert_eq!(take.source_id, layer.source_id);
+            assert_eq!(placement.lane_id, layer.lane_id);
+            assert_ne!(layer.lane_id, original.lane_id);
+            assert_eq!(
+                project.lanes[&layer.lane_id].track_id,
+                project.lanes[&original.lane_id].track_id
+            );
+            assert_eq!(
+                project.tracks[&placement.track_id].lane_ids,
+                [original.lane_id, layer.lane_id]
+            );
+            let source = &project.sources[&layer.source_id];
+            let blob = synvelis_player::open_blob_verified(media, &source.content_digest).unwrap();
+            let bytes = std::fs::read(blob.path).unwrap();
+            assert_eq!(recording_wav_pcm(&bytes), raw);
+            assert_eq!(
+                format!("sha256:{:x}", Sha256::digest(&bytes)),
+                source.content_digest
+            );
+            clip
+        })
+    }
+
+    #[test]
+    fn explicit_layer_preserves_original_and_adds_real_player_pcm_with_one_commit_undo() {
+        let dir = tmp_dir("layered-recording");
+        let bundle = dir.join("project");
+        let media = bundle.join("media");
+        let staging = dir.join("captures");
+        let mut f = bundle_fixture();
+        project_new(&mut f, &dir);
+        let lane = seed_layer_project(&f);
+        let track = with_live(&f, |p| p.lanes[&lane].track_id);
+        if with_live(&f, |p| p.routing.strip_of_track(track).is_none()) {
+            apply_project(&f, ProjectOp::AddTrackStrip { track_id: track });
+        }
+        let first = capture(&mut f, lane, &staging, "syn.recorder.start", 7);
+        ok(&mut f.rt, "syn.recorder.commit", json!({}));
+        let old = with_live(&f, |p| *p.clips.keys().next().unwrap());
+        let original = with_live(&f, |p| p.clips[&old].clone());
+        assert_actual_mix(&f, &media, &[7]);
+
+        // An ordinary second recording into an occupied lane still creates
+        // a separate take/source but never an implicit layer or replacement.
+        capture(&mut f, lane, &staging, "syn.recorder.start", 8);
+        let ordinary = ok(&mut f.rt, "syn.recorder.commit", json!({}));
+        assert_eq!(ordinary["clips_committed"], 0);
+        assert_eq!(with_live(&f, |p| p.clips.len()), 1);
+        assert_actual_mix(&f, &media, &[7]);
+
+        let mut looped = start_params(lane, &staging);
+        looped["loop_start"] = json!(0);
+        looped["loop_end"] = json!(960);
+        err(&mut f.rt, "syn.recorder.layer.start", looped);
+        let selected = capture(&mut f, lane, &staging, "syn.recorder.layer.start", 9);
+        assert_eq!(with_live(&f, |p| p.clips.len()), 1);
+        let report = ok(&mut f.rt, "syn.recorder.commit", json!({}));
+        assert_eq!(report["clips_committed"], 1);
+        let layer = assert_layer(&f, old, selected, &media, &staging, 9);
+        assert_eq!(with_live(&f, |p| p.clips[&old].clone()), original);
+        assert_actual_mix(&f, &media, &[7, 9]);
+
+        ok(&mut f.rt, "syn.project.undo", json!({}));
+        assert_eq!(with_live(&f, |p| p.clips.len()), 1);
+        assert_eq!(with_live(&f, |p| p.tracks[&track].lane_ids.clone()), [lane]);
+        assert_actual_mix(&f, &media, &[7]);
+        // The original Track's raw ID cannot be reused as a distinct Layer
+        // lane, even though no Lane has this typed identity.
+        let area = synvelis_recording::StagingArea::open(&staging, selected).unwrap();
+        let mut conflicting = synvelis_recording::read_commit_manifest(&area)
+            .unwrap()
+            .unwrap();
+        conflicting.payload.streams[0]
+            .layer
+            .as_mut()
+            .unwrap()
+            .lane_id = synvelis_project::LaneId::new(track.raw());
+        conflicting.identity.content_hash =
+            synvelis_recording::commit::payload_hash(&conflicting.payload).unwrap();
+        let refused = with_live(&f, |project| {
+            synvelis_recording::commit::validate_commit(project, &conflicting).unwrap_err()
+        });
+        assert!(refused.to_string().contains("layer lane ID already used"));
+        ok(&mut f.rt, "syn.project.redo", json!({}));
+        assert_eq!(assert_layer(&f, old, selected, &media, &staging, 9), layer);
+        assert_actual_mix(&f, &media, &[7, 9]);
+
+        apply_project(
+            &f,
+            ProjectOp::SetClipMuted {
+                clip_id: layer,
+                muted: true,
+            },
+        );
+        assert_actual_mix(&f, &media, &[7]);
+        ok(&mut f.rt, "syn.project.undo", json!({}));
+        ok(&mut f.rt, "syn.project.save", json!({}));
+        ok(
+            &mut f.rt,
+            "syn.project.open",
+            json!({"path":bundle.to_string_lossy()}),
+        );
+        assert_eq!(assert_layer(&f, old, selected, &media, &staging, 9), layer);
+        assert_actual_mix(&f, &media, &[7, 9]);
+        let first_area = synvelis_recording::StagingArea::open(&staging, first).unwrap();
+        assert_eq!(
+            std::fs::read(first_area.media_path(0)).unwrap(),
+            expected_raw(7)
+        );
+    }
+    #[test]
+    fn faulted_explicit_layer_preserves_original_and_recoverable_raw_without_layer_adoption() {
+        let dir = tmp_dir("layered-recording-fault");
+        let media = dir.join("project/media");
+        let staging = dir.join("captures");
+        let mut f = bundle_fixture();
+        project_new(&mut f, &dir);
+        let lane = seed_layer_project(&f);
+        let track = with_live(&f, |p| p.lanes[&lane].track_id);
+        if with_live(&f, |p| p.routing.strip_of_track(track).is_none()) {
+            apply_project(&f, ProjectOp::AddTrackStrip { track_id: track });
+        }
+        capture(&mut f, lane, &staging, "syn.recorder.start", 7);
+        ok(&mut f.rt, "syn.recorder.commit", json!({}));
+        let old = with_live(&f, |p| p.clips.clone());
+        let sources = with_live(&f, |p| p.sources.clone());
+        let device = inject_device(&f, 2);
+        let mut request = start_params(lane, &staging);
+        request["targets"][0]["channels"] = json!(2);
+        request["streams"][0]["taps"][0]["channel_map"] = json!([0, 1]);
+        let started = ok(&mut f.rt, "syn.recorder.layer.start", request);
+        let session =
+            RecordingSessionId::from_tagged(started["session_id"].as_str().unwrap()).unwrap();
+        let stream = device.stream(0);
+        {
+            let mut stream = stream.lock().unwrap();
+            stream.pcm = MockPcm { seed: 9 };
+            stream.deliver(256);
+        }
+        assert_eq!(
+            ok(&mut f.rt, "syn.recorder.pump", json!({}))["faulted"],
+            false
+        );
+        stream.lock().unwrap().raise(DeviceError::StreamInvalidated);
+        assert_eq!(
+            ok(&mut f.rt, "syn.recorder.pump", json!({}))["faulted"],
+            true
+        );
+        ok(&mut f.rt, "syn.recorder.stop", json!({}));
+        let area = synvelis_recording::StagingArea::open(&staging, session).unwrap();
+        let raw = MockPcm { seed: 9 }
+            .block_pcm(0, 256, 2)
+            .into_iter()
+            .flat_map(f32::to_le_bytes)
+            .collect::<Vec<_>>();
+        assert_eq!(std::fs::read(area.media_path(0)).unwrap(), raw);
+        let report = ok(&mut f.rt, "syn.recorder.commit", json!({}));
+        assert_eq!(report["outcome"], "nothing-committed");
+        assert_eq!(recorder_status(&mut f)["state"], "stopped");
+        assert_eq!(with_live(&f, |p| p.clips.clone()), old);
+        assert_eq!(with_live(&f, |p| p.sources.clone()), sources);
+        assert_eq!(with_live(&f, |p| p.tracks[&track].lane_ids.clone()), [lane]);
+        assert_actual_mix(&f, &media, &[7]);
+        ok(&mut f.rt, "syn.recorder.discard", json!({}));
+        assert_eq!(std::fs::read(area.media_path(0)).unwrap(), raw);
+        assert_eq!(recorder_status(&mut f)["state"], "idle");
+    }
+}

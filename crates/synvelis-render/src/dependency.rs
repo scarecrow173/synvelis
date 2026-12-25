@@ -19,6 +19,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use ruviform_media_core::{MediaTime, TimeBase};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -36,9 +37,9 @@ use synvelis_project::render_input::canonical_entity_digest;
 use synvelis_project::routing::{ConnectionKind, PluginRef, ProcessorBinding, StripOwner};
 use synvelis_project::snapshot::ContentDigest;
 use synvelis_project::{
-    AutomationTimeScope, BusKind, CompCandidateRef, ControlOwner, LfoShape, ParameterRole,
-    PortBinding, PortDirection, PortOwner, PortRole, Project, SemanticPort, SourceKind,
-    SourceState, control::has_authored_time_control,
+    AutomationTimeScope, BeatPoint, BusKind, CompCandidateRef, ControlOwner, LfoShape,
+    ParameterRole, PortBinding, PortDirection, PortOwner, PortRole, Project, SemanticPort,
+    SourceKind, SourceState, ValueKind, control::has_authored_time_control,
 };
 
 use crate::recipe::{
@@ -309,7 +310,86 @@ fn internal_musical_strip_target(target: &synvelis_project::ParameterTarget) -> 
         && target.capability.is_none()
 }
 
-pub(crate) fn certified_named_bus_musical_controls(project: &Project, strip: StripId) -> bool {
+// Smooth capture is qualified only on its exact authored grid. The stored
+// region remains a musical Step hold, not a continuous-wave approximation.
+fn smooth_capture_grid_matches(project: &Project, target: ParameterTargetId, rate: u32) -> bool {
+    let Some(baked) = project.baked_automation.get(&target) else {
+        return true;
+    };
+    if baked.sample_rate().get() != rate {
+        return false;
+    }
+    let Ok(time_base) = TimeBase::new(1, rate) else {
+        return false;
+    };
+    let Ok(tempo) = project.tempo_map.compile() else {
+        return false;
+    };
+    let frames = baked.frames();
+    let region = baked.region();
+    let beat = |frame| {
+        tempo
+            .media_to_beat(MediaTime::new(frame, time_base))
+            .ok()
+            .map(BeatPoint::from_beat)
+    };
+    let start = frames.start().value();
+    let end = frames.end().value();
+    usize::try_from(end.checked_sub(start).unwrap_or(-1)).ok() == Some(region.points.len())
+        && beat(start) == Some(region.range.start())
+        && beat(end) == Some(region.range.end())
+        && (start..end)
+            .zip(&region.points)
+            .all(|(frame, point)| beat(frame) == Some(point.pos))
+}
+
+fn named_bus_source_ok(
+    project: &Project,
+    assignment: &synvelis_project::ModulationAssignment,
+    rate: u32,
+) -> bool {
+    project
+        .control
+        .sources
+        .get(&assignment.source)
+        .is_some_and(|source| {
+            source.owner == ControlOwner::Project
+                && match source.kind {
+                    SourceKind::Macro { .. }
+                    | SourceKind::StepSeq { .. }
+                    | SourceKind::Lfo {
+                        shape: LfoShape::Square,
+                        ..
+                    } => true,
+                    SourceKind::Lfo {
+                        shape: LfoShape::Sine | LfoShape::Triangle,
+                        ..
+                    } => {
+                        assignment.enabled
+                            && project
+                                .control
+                                .targets
+                                .get(&assignment.target)
+                                .is_some_and(|target| target.kind == ValueKind::Continuous)
+                            && project
+                                .control
+                                .assignments
+                                .values()
+                                .filter(|other| other.enabled && other.target == assignment.target)
+                                .count()
+                                == 1
+                            && smooth_capture_grid_matches(project, assignment.target, rate)
+                    }
+                    _ => false,
+                }
+        })
+}
+
+pub(crate) fn certified_named_bus_musical_controls(
+    project: &Project,
+    strip: StripId,
+    rate: u32,
+) -> bool {
     let target_ok = |id: ParameterTargetId| {
         project.control.targets.get(&id).is_some_and(|target| {
             target.owner == ControlOwner::Strip(strip) && internal_musical_strip_target(target)
@@ -328,22 +408,7 @@ pub(crate) fn certified_named_bus_musical_controls(project: &Project, strip: Str
         && project.control.assignments.values().all(|assignment| {
             target_ok(assignment.target)
                 && assignment.depth_source.is_none()
-                && project
-                    .control
-                    .sources
-                    .get(&assignment.source)
-                    .is_some_and(|source| {
-                        source.owner == ControlOwner::Project
-                            && matches!(
-                                source.kind,
-                                SourceKind::Macro { .. }
-                                    | SourceKind::StepSeq { .. }
-                                    | SourceKind::Lfo {
-                                        shape: LfoShape::Square,
-                                        ..
-                                    }
-                            )
-                    })
+                && named_bus_source_ok(project, assignment, rate)
         })
 }
 
@@ -411,7 +476,7 @@ fn certified_named_bounce_request(request: &RecipeRequest<'_>) -> bool {
         && time.clock == ClockDependency::None
         && time.loop_region.is_none()
         && time.seek_boundaries.is_empty()
-        && certified_named_bus_musical_controls(request.project, strip)
+        && certified_named_bus_musical_controls(request.project, strip, time.sample_rate_hz)
 }
 
 struct Resolver<'a> {

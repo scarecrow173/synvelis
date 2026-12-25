@@ -5,7 +5,10 @@
 
 use std::collections::BTreeMap;
 
-use ruviform_audio_core::midi_input::{MidiInputEnumerator, MidiInputInfo};
+use ruviform_audio_core::{
+    midi_input::{MidiInputEnumerator, MidiInputInfo},
+    midi_output::{MidiOutputEnumerator, MidiOutputInfo},
+};
 use ruviform_media_core::{ClockAnchor, EngineFrame, TimeBase};
 use synvelis_project::{
     Command, ControllerCcAddress, ControllerMapping, ControllerMappingId, ControllerMappingSpec,
@@ -19,6 +22,7 @@ use super::{
     ControllerClockWitness, ControllerGrantId, ControllerInputFault, ControllerInputOwner,
     ControllerLearnCandidate, ControllerLearnId, ControllerLearnStatus, ControllerPortChoice,
     ControllerRead,
+    feedback::{AppFeedback, FeedbackOutcome, OutputChoice, OutputFault},
     playback::{ControllerPlayback, LiveAccess, PlaybackBlock, ReadOwner, SampleOutcome},
 };
 use crate::{
@@ -107,6 +111,8 @@ pub struct ControllerReadObservation {
     pub pressure_notifications: u64,
     /// Backend-reported unsupported messages, not learned.
     pub unsupported: u64,
+    /// Qualified feedback-reserved events withheld before Learn and normal delivery.
+    pub feedback_suppressed: usize,
 }
 
 /// The current Learn phase. The candidate itself is obtainable only through
@@ -226,6 +232,7 @@ pub(crate) struct ControllerInputApp {
     last_reads: BTreeMap<ControllerSourceId, ControllerReadObservation>,
     last_domain: BTreeMap<ControllerSourceId, (ProjectRevision, SampleOutcome)>,
     playback: ControllerPlayback,
+    feedback: AppFeedback,
     route: Option<ClockRoute>,
 }
 
@@ -233,6 +240,7 @@ impl ControllerInputApp {
     pub(crate) fn clear(&mut self, session: &mut ProjectSession) {
         self.playback.clear(session);
         self.last_domain.clear();
+        self.feedback.clear();
         self.owner.reset_session();
         self.slots.clear();
         self.blocked.clear();
@@ -243,6 +251,7 @@ impl ControllerInputApp {
     pub(crate) fn clear_grants(&mut self, session: &mut ProjectSession) {
         self.playback.clear(session);
         self.last_domain.clear();
+        self.feedback.clear_origins();
         self.owner.clear();
         self.slots.clear();
         self.blocked.clear();
@@ -271,6 +280,16 @@ impl ControllerInputApp {
         match self.route.as_ref()? {
             ClockRoute::Legacy(engine) => engine.controller_clock_witness(baseline),
             ClockRoute::Split(engine) => engine.controller_clock_witness(baseline),
+        }
+    }
+
+    fn witness_with_generation(
+        &self,
+        baseline: ProjectBaselineIdentity,
+    ) -> Option<(ControllerClockWitness, u64)> {
+        match self.route.as_ref()? {
+            ClockRoute::Legacy(engine) => engine.controller_clock_witness_with_generation(baseline),
+            ClockRoute::Split(engine) => engine.controller_clock_witness_with_generation(baseline),
         }
     }
 
@@ -352,6 +371,7 @@ impl ControllerInputApp {
 
     fn retire_untrusted_clock(&mut self, session: &mut ProjectSession) {
         let removed = std::mem::take(&mut self.slots);
+        self.feedback.clear();
         self.owner.clear();
         self.playback.clear(session);
         self.last_domain.clear();
@@ -370,12 +390,20 @@ impl ControllerInputApp {
             .collect::<Vec<_>>();
         let mut reads = Vec::new();
         for (slot, grant) in slots {
-            let Some(clock) = self.witness(session.controller().baseline_identity()) else {
+            let Some((clock, generation)) =
+                self.witness_with_generation(session.controller().baseline_identity())
+            else {
                 self.retire_untrusted_clock(session);
                 return Vec::new();
             };
             let revision = session.revision();
-            match self.owner.pump(grant, &clock, revision, now_ms) {
+            let reserved =
+                self.feedback
+                    .reservations(session, &clock, generation, &self.slots, now_ms);
+            match self
+                .owner
+                .pump_with_reservations(grant, &clock, revision, now_ms, &reserved)
+            {
                 Ok(read) => reads.push(QualifiedRead {
                     slot,
                     grant,
@@ -433,6 +461,7 @@ impl ControllerInputApp {
             not_routed: batch.read.samples.len(),
             pressure_notifications: batch.read.pressure_notifications,
             unsupported: batch.read.unsupported,
+            feedback_suppressed: batch.read.feedback_suppressed,
         };
         let read_owner = ReadOwner {
             source: batch.slot,
@@ -455,6 +484,10 @@ impl ControllerInputApp {
             let status =
                 self.playback
                     .sample_stopped(session, &read_owner, &access, sample, now_ms);
+            if let SampleOutcome::Previewed { mapping, value } = &status {
+                self.feedback
+                    .note_preview(session, &current, *mapping, batch.grant, *value);
+            }
             self.last_domain
                 .insert(batch.slot, (session.revision(), status));
         }
@@ -469,7 +502,9 @@ impl ControllerInputApp {
         self.last_reads.clear();
         if self.slots.is_empty() {
             self.playback.clear(session);
-            return;
+            if !self.feedback.has_grants() {
+                return;
+            }
         }
         // Observe backend loss/disconnect first, before an idle Off write.
         // These owned read batches live only on this non-RT stack; no queued
@@ -483,6 +518,16 @@ impl ControllerInputApp {
         for batch in reads {
             self.process_read(session, batch, now_ms);
         }
+        // Input may have changed the Project or runtime since read.
+        // Re-observe current actual generation before pulling feedback.
+        let Some((clock, generation)) =
+            self.witness_with_generation(session.controller().baseline_identity())
+        else {
+            self.feedback.clear();
+            return;
+        };
+        self.feedback
+            .publish(session, &clock, generation, &self.slots, now_ms);
     }
 }
 
@@ -566,6 +611,78 @@ impl SynvelisApp {
         self.controller_input.slots.insert(slot, grant);
         self.controller_input.blocked.remove(&slot);
         Ok(())
+    }
+
+    /// Enumerate exact current output ports. Listing does not open or
+    /// permit sending, even when the slot already owns an input.
+    ///
+    /// # Errors
+    /// The current output catalog or backend rejected enumeration.
+    pub fn enumerate_controller_outputs(
+        &mut self,
+        backend: &str,
+        enumerator: &dyn MidiOutputEnumerator,
+    ) -> Result<Vec<OutputChoice>, OutputFault> {
+        self.controller_input.feedback.enumerate(
+            backend,
+            enumerator,
+            self.workspace.session().controller().baseline_identity(),
+        )
+    }
+
+    /// Explicitly open one selected output for an authored logical slot.
+    /// This does not grant input access or restore permission from a Project.
+    ///
+    /// # Errors
+    /// Missing slot, stale selection, untrusted current device clock,
+    /// conflicting output ownership or backend rejection.
+    pub fn attach_controller_output(
+        &mut self,
+        slot: ControllerSourceId,
+        choice: &OutputChoice,
+    ) -> Result<(), OutputFault> {
+        let session = self.workspace.session();
+        let clock = self
+            .controller_input
+            .witness(session.controller().baseline_identity())
+            .ok_or(OutputFault::UntrustedClock)?;
+        self.controller_input
+            .feedback
+            .attach(slot, choice, session.project(), &clock)
+    }
+
+    /// Revoke only the selected output direction. Accepted feedback
+    /// addresses remain reserved for their previously live input grants.
+    pub fn revoke_controller_output(&mut self, slot: ControllerSourceId) -> bool {
+        self.controller_input.feedback.revoke(slot)
+    }
+
+    /// Metadata of the explicitly opened current output, not a receipt.
+    #[must_use]
+    pub fn controller_output_info(&self, slot: ControllerSourceId) -> Option<&MidiOutputInfo> {
+        let session = self.workspace.session();
+        let clock = self
+            .controller_input
+            .witness(session.controller().baseline_identity())?;
+        self.controller_input
+            .feedback
+            .connected_info(slot, session.project(), &clock)
+    }
+
+    /// Latest cadence's decision in the current revision and active
+    /// generation. A successful backend send is not device delivery.
+    #[must_use]
+    pub fn controller_last_feedback(
+        &self,
+        mapping: ControllerMappingId,
+    ) -> Option<Result<FeedbackOutcome, OutputFault>> {
+        let session = self.workspace.session();
+        let (_, generation) = self
+            .controller_input
+            .witness_with_generation(session.controller().baseline_identity())?;
+        self.controller_input
+            .feedback
+            .last(mapping, session.revision(), generation)
     }
 
     /// Close the current subscription and revoke its pending input and Learn.

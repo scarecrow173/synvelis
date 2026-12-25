@@ -432,6 +432,10 @@ pub const OPS: &[OpInfo] = &[
         summary: "recorder session start — preflight→input open/add→staging/writer→stream start (targets/streams/staging_root/gate params)",
     },
     OpInfo {
+        name: "syn.recorder.layer.start",
+        summary: "explicit non-loop layer recording; canonical capture adds a same-track playback lane at commit",
+    },
+    OpInfo {
         name: "syn.recorder.native.start",
         summary: "explicit independent native input selection — no alignment or automatic clip placement",
     },
@@ -735,6 +739,7 @@ impl AppService {
     fn dispatch_recorder(&mut self, op: &str, params: &Value) -> Result<Value, ErrorBody> {
         match op {
             "syn.recorder.start" => self.app.op_recorder_start(params),
+            "syn.recorder.layer.start" => self.app.op_recorder_layer_start(params),
             "syn.recorder.native.start" => self.app.op_recorder_native_start(params),
             "syn.recorder.pump" => self.app.op_recorder_pump(params),
             "syn.recorder.stop" => self.app.op_recorder_stop(params),
