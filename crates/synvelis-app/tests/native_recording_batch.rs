@@ -309,7 +309,7 @@ fn assert_legacy_native_boundary(before: &Project, adopted: &Project) {
     use synvelis_project::{
         InMemoryStore, ProjectRevision, ProjectStore, SCHEMA_VERSION, SnapshotEnvelope,
     };
-    assert_eq!(SCHEMA_VERSION, 31);
+    assert_eq!(SCHEMA_VERSION, 32);
     let snapshot = |project: &Project| {
         let mut store = InMemoryStore::new();
         let envelope = SnapshotEnvelope {

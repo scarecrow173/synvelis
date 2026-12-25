@@ -436,6 +436,14 @@ pub const OPS: &[OpInfo] = &[
         summary: "explicit non-loop layer recording; canonical capture adds a same-track playback lane at commit",
     },
     OpInfo {
+        name: "syn.recorder.handles.start",
+        summary: "explicit bounded pre/post Punch handles; initially adopt only Body",
+    },
+    OpInfo {
+        name: "syn.recorder.handles.select",
+        summary: "explicit retained Punch Source interval and placement edit",
+    },
+    OpInfo {
         name: "syn.recorder.native.start",
         summary: "explicit independent native input selection — no alignment or automatic clip placement",
     },
@@ -740,6 +748,8 @@ impl AppService {
         match op {
             "syn.recorder.start" => self.app.op_recorder_start(params),
             "syn.recorder.layer.start" => self.app.op_recorder_layer_start(params),
+            "syn.recorder.handles.start" => self.app.op_recorder_handles_start(params),
+            "syn.recorder.handles.select" => self.app.op_recorder_handles_select(params),
             "syn.recorder.native.start" => self.app.op_recorder_native_start(params),
             "syn.recorder.pump" => self.app.op_recorder_pump(params),
             "syn.recorder.stop" => self.app.op_recorder_stop(params),

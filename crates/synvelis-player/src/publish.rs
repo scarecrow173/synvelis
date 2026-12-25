@@ -655,6 +655,91 @@ pub fn publish_recorded_with(
     Ok((publication, report))
 }
 
+/// Publish the full actually retained PCM for an explicitly authorized
+/// Punch-handle recording. The ordinary publisher remains unavailable for
+/// these stages. Incomplete Body, cancellation and faults preserve the raw
+/// evidence but are not adopted; an actually shorter valid Post is allowed.
+/// The caller retains the verified selected-root publication lease until the
+/// explicit Body-only commit completes.
+///
+/// # Errors
+/// Stage/receipt identity mismatch, unsupported layout, or I/O/encoding
+/// failure. No Project mutation or automatic playback of handles.
+pub fn publish_punch_recorded(
+    area: &StagingArea,
+    media_root: &Path,
+) -> Result<(CanonicalPublication, PublishReport), PublishError> {
+    use synvelis_recording::punch_capture::{HandleCaptureStatus, inspect_punch_capture};
+    let inspect = || {
+        inspect_punch_capture(area).map_err(|error| PublishError::CorruptMedia {
+            stream_index: area
+                .manifest
+                .streams
+                .first()
+                .map_or(0, |stream| stream.stream_index),
+            detail: error.to_string(),
+        })
+    };
+    let selected = inspect()?;
+    if selected
+        .iter()
+        .any(|row| row.status != HandleCaptureStatus::BodyComplete)
+    {
+        return Err(PublishError::Conflict {
+            stream_index: selected
+                .iter()
+                .find(|row| row.status != HandleCaptureStatus::BodyComplete)
+                .map_or(0, |row| row.finalized.stream_index),
+            detail: "incomplete Punch Body remains explicitly retained for review".into(),
+        });
+    }
+    if selected
+        .iter()
+        .any(|row| !matches!(row.finalized.channels, 1 | 2))
+    {
+        return Err(PublishError::Conflict {
+            stream_index: selected
+                .iter()
+                .find(|row| !matches!(row.finalized.channels, 1 | 2))
+                .map_or(0, |row| row.finalized.stream_index),
+            detail: "Punch Handle canonical publication requires mono or stereo".into(),
+        });
+    }
+    let principal =
+        PrincipalId::new("synvelis-punch-handle-publish").map_err(|e| PublishError::Io {
+            op: "provider context",
+            detail: e.to_string(),
+        })?;
+    let cx = ProviderContext::new(principal);
+    let mut publication =
+        CanonicalPublication::acquire(media_root).map_err(|e| PublishError::Io {
+            op: "acquire explicit Punch publication lease",
+            detail: e.to_string(),
+        })?;
+    let mut report = PublishReport::default();
+    for (stream, receipt) in area.manifest.streams.iter().zip(&selected) {
+        match publish_stream(
+            area,
+            media_root,
+            stream,
+            &receipt.finalized,
+            &StagedBlobPublisher,
+            &cx,
+        )? {
+            StreamAction::Reused(row) => report.reused.push(row),
+            StreamAction::Published(row) => report.published.push(row),
+        }
+    }
+    if inspect()? != selected {
+        return Err(PublishError::Conflict {
+            stream_index: 0,
+            detail: "explicit Punch Handle evidence changed during publication".into(),
+        });
+    }
+    bind_recording_report(&mut publication, area, media_root, &report, &cx)?;
+    Ok((publication, report))
+}
+
 fn bind_recording_report(
     publication: &mut CanonicalPublication,
     area: &StagingArea,
@@ -711,22 +796,22 @@ fn encode_stream_wav(
     r: &synvelis_recording::FinalizedSourceRef,
 ) -> Result<Vec<u8>, PublishError> {
     let raw = fs::read(area.media_path(ms.stream_index)).map_err(io_err("read media"))?;
-    if area.manifest.native_clock.is_some() {
+    if area.manifest.native_clock.is_some() || area.manifest.punch_handles.is_some() {
         let length = usize::try_from(r.media_byte_len).map_err(|_| PublishError::CorruptMedia {
             stream_index: ms.stream_index,
-            detail: "native prefix length overflow".into(),
+            detail: "verified PCM prefix length overflow".into(),
         })?;
         let prefix = raw
             .get(..length)
             .ok_or_else(|| PublishError::CorruptMedia {
                 stream_index: ms.stream_index,
-                detail: "native prefix missing".into(),
+                detail: "verified PCM prefix missing".into(),
             })?;
         if r.verified_sha256.as_deref() != Some(sha256_content_digest(prefix).to_string().as_str())
         {
             return Err(PublishError::CorruptMedia {
                 stream_index: ms.stream_index,
-                detail: "native raw PCM digest differs from verified prefix".into(),
+                detail: "raw PCM digest differs from verified prefix".into(),
             });
         }
     }
@@ -858,12 +943,13 @@ fn publish_stream(
     }
     match read_receipt(area, ms.stream_index)? {
         Some(can) if receipt_matches(r, &can) => {
-            if area.manifest.native_clock.is_some() {
+            if area.manifest.native_clock.is_some() || area.manifest.punch_handles.is_some() {
                 let wav = encode_stream_wav(area, ms, r)?;
                 if sha256_content_digest(&wav).to_string() != can.digest {
                     return Err(PublishError::Conflict {
                         stream_index: ms.stream_index,
-                        detail: "native canonical digest differs from exact PCM publication".into(),
+                        detail: "canonical digest differs from exact verified PCM publication"
+                            .into(),
                     });
                 }
             }

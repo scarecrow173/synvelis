@@ -9401,12 +9401,8 @@ impl SynvelisApp {
         self.recorder_start_aligned(params, true)
     }
 
-    fn recorder_start_aligned(
-        &mut self,
-        params: &Value,
-        layered: bool,
-    ) -> Result<Value, ErrorBody> {
-        let request = RecorderStartParams {
+    fn recorder_start_params(params: &Value) -> Result<RecorderStartParams, ErrorBody> {
+        Ok(RecorderStartParams {
             name: params
                 .get("name")
                 .and_then(Value::as_str)
@@ -9420,7 +9416,72 @@ impl SynvelisApp {
             staging_root: PathBuf::from(str_param(params, "staging_root")?),
             targets: recorder_targets_param(params)?,
             streams: recorder_streams_param(params)?,
-        };
+        })
+    }
+
+    /// Explicit per-recording Punch Handle selection. Missing/zero handles
+    /// use the unchanged ordinary capture path; nonzero retention requires
+    /// an explicitly selected bundle, explicit consent and a PCM bound.
+    /// # Errors
+    /// Invalid consent, capture/format/window/budget or selected bundle.
+    pub fn op_recorder_handles_start(&mut self, params: &Value) -> Result<Value, ErrorBody> {
+        use synvelis_recording::punch_handles::HandleRequest;
+        let handles = params
+            .get("handles")
+            .map(|value| serde_json::from_value::<HandleRequest>(value.clone()))
+            .transpose()
+            .map_err(|e| RecorderError::Spec(e.to_string()).into_body())?
+            .unwrap_or_default();
+        if handles.pre_frames == 0 && handles.post_frames == 0 {
+            return self.op_recorder_start(params);
+        }
+        if !matches!(
+            &self.library_import,
+            LibraryImportBinding::LocalBundle(Some(_))
+        ) {
+            return Err(RecorderError::Spec(
+                "explicit Punch handles require a selected local recording bundle".into(),
+            )
+            .into_body());
+        }
+        let request = Self::recorder_start_params(params)?;
+        let outcome = self
+            .recorder
+            .start_punch_handles(self.workspace.session_mut(), &request, handles)
+            .map_err(RecorderError::into_body)?;
+        Ok(
+            json!({"action":"start","mode":"punch_handles","session_id":outcome.session_id.to_tagged(),
+            "active":true,"phase":"recording"}),
+        )
+    }
+
+    /// Explicitly select captured Punch handle frames and their placement in
+    /// one reversible Project edit. No source bytes or implicit placement
+    /// are rewritten.
+    /// # Errors
+    /// Unknown receipt/clip, unavailable frames or inconsistent placement.
+    pub fn op_recorder_handles_select(&mut self, params: &Value) -> Result<Value, ErrorBody> {
+        let op = serde_json::from_value::<
+            synvelis_project::punch_handle_data::SelectPunchHandleRange,
+        >(params.clone())
+        .map_err(|e| RecorderError::Spec(e.to_string()).into_body())?;
+        let session = self.workspace.session_mut();
+        let expected = session.revision();
+        let clip_id = op.clip_id;
+        let revision = session
+            .apply(op, expected)
+            .map_err(|e| RecorderError::Project(e.to_string()).into_body())?;
+        Ok(
+            json!({"action":"select","mode":"punch_handles","clip_id":clip_id.to_tagged(),"revision":revision.0}),
+        )
+    }
+
+    fn recorder_start_aligned(
+        &mut self,
+        params: &Value,
+        layered: bool,
+    ) -> Result<Value, ErrorBody> {
+        let request = Self::recorder_start_params(params)?;
         let outcome = if layered {
             self.recorder
                 .start_layered(self.workspace.session_mut(), request)
@@ -9487,22 +9548,34 @@ impl SynvelisApp {
             return self.recorder_native_commit();
         }
 
+        let punch = self.recorder.is_punch_handles();
         let report = match &self.library_import {
             LibraryImportBinding::LocalBundle(Some(ports)) => {
                 let selected = self.bundle_path.as_deref().ok_or_else(|| {
                     RecorderError::Io("selected local recording bundle is unavailable".into())
                         .into_body()
                 })?;
-                self.recorder.commit_local_bundle(
-                    self.workspace.session_mut(),
-                    Path::new(selected),
-                    ports.store.media_root(),
-                )
+                if punch {
+                    self.recorder.commit_punch_local_bundle(
+                        self.workspace.session_mut(),
+                        Path::new(selected),
+                        ports.store.media_root(),
+                    )
+                } else {
+                    self.recorder.commit_local_bundle(
+                        self.workspace.session_mut(),
+                        Path::new(selected),
+                        ports.store.media_root(),
+                    )
+                }
             }
+            _ if punch => Err(RecorderError::Spec(
+                "explicit Punch Handle adoption requires selected local media".into(),
+            )),
             _ => self.recorder.commit(self.workspace.session_mut()),
         }
         .map_err(RecorderError::into_body)?;
-        Ok(json!({
+        let mut status = json!({
             "action": "commit",
             "session_id": report.session_id.to_tagged(),
             "content_hash": report.content_hash,
@@ -9511,7 +9584,11 @@ impl SynvelisApp {
             "takes_committed": report.takes_committed,
             "clips_committed": report.clips_committed,
             "recoverable": report.recoverable.len(),
-        }))
+        });
+        if punch {
+            status["mode"] = json!("punch_handles");
+        }
+        Ok(status)
     }
 
     /// `syn.recorder.discard` — 稼働 session を commit せず破棄する。
@@ -9525,14 +9602,15 @@ impl SynvelisApp {
     /// [`ErrorBody`] on no active session.
     pub fn op_recorder_discard(&mut self, _params: &Value) -> Result<Value, ErrorBody> {
         let native = self.recorder.is_native();
+        let punch = self.recorder.is_punch_handles();
 
         let closed = self
             .recorder
             .discard(self.workspace.session_mut())
             .map_err(RecorderError::into_body)?;
-        if native {
+        if native || punch {
             return Ok(
-                json!({"action":"discard","mode":"native_only","session_closed":closed,"active":false,"raw_retained":true}),
+                json!({"action":"discard","mode":if native {"native_only"} else {"punch_handles"},"session_closed":closed,"active":false,"raw_retained":true}),
             );
         }
         Ok(json!({
