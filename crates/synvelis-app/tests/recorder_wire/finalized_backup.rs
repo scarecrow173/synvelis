@@ -1,0 +1,548 @@
+//! Actual ordinary writer -> committed canonical media -> fixed Saved
+//! Directory Backup. Synthetic input only; external recovery stage excluded.
+use super::*;
+use std::{
+    collections::BTreeMap,
+    fs,
+    path::Path,
+    time::{Duration, Instant},
+};
+use synvelis_app::{SessionEngineConfig, SessionRoutingEngine};
+use synvelis_player::{EngineConfig, PumpPolicy};
+use synvelis_project::{
+    BuildBudget, BuildMode, Project, RecordingSessionId, SessionState, TakeState,
+};
+use synvelis_workspace::EnginePort;
+
+const FRAMES: u32 = 500;
+const FRAME_COUNT: usize = 500;
+
+fn files(root: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
+    fn walk(root: &Path, dir: &Path, out: &mut BTreeMap<PathBuf, Vec<u8>>) {
+        for entry in fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                walk(root, &path, out);
+            } else {
+                out.insert(
+                    path.strip_prefix(root).unwrap().to_owned(),
+                    fs::read(path).unwrap(),
+                );
+            }
+        }
+    }
+    let mut result = BTreeMap::new();
+    walk(root, root, &mut result);
+    result
+}
+
+fn seed(f: &Fixture) -> synvelis_project::LaneId {
+    apply_project(
+        f,
+        ProjectOp::AddTrack {
+            name: "recorded".into(),
+        },
+    );
+    let track = with_live(f, |p| *p.tracks.keys().next_back().unwrap());
+    apply_project(f, ProjectOp::AddLane { track_id: track });
+    if with_live(f, |p| p.routing.strip_of_track(track).is_none()) {
+        apply_project(f, ProjectOp::AddTrackStrip { track_id: track });
+    }
+    apply_project(
+        f,
+        ProjectOp::RegisterClockEpoch {
+            description: "actual synthetic input".into(),
+        },
+    );
+    with_live(f, |p| p.tracks[&track].lane_ids[0])
+}
+
+struct Recorded {
+    f: Fixture,
+    dir: PathBuf,
+    source: PathBuf,
+    stage: PathBuf,
+    project: Project,
+    id: RecordingSessionId,
+    source_id: SourceId,
+    blob: PathBuf,
+    wav: Vec<u8>,
+    older: PathBuf,
+}
+
+fn recorded(name: &str, channels: u32) -> Recorded {
+    let dir = tmp_dir(name);
+    let source = dir.join("project");
+    let stage = dir.join("capture");
+    let mut f = bundle_fixture();
+    project_new(&mut f, &dir);
+    let lane = seed(&f);
+    let device = inject_device(&f, 2);
+    let mut params = start_params(lane, &stage);
+    params["targets"][0]["channels"] = json!(channels);
+    params["streams"][0]["taps"][0]["channel_map"] = json!((0..channels).collect::<Vec<_>>());
+    let started = ok(&mut f.rt, "syn.recorder.start", params);
+    let id = RecordingSessionId::from_tagged(started["session_id"].as_str().unwrap()).unwrap();
+    device.stream(0).lock().unwrap().deliver(FRAMES);
+    ok(&mut f.rt, "syn.recorder.pump", json!({}));
+    ok(&mut f.rt, "syn.recorder.stop", json!({}));
+    let area = synvelis_recording::StagingArea::open(&stage, id).unwrap();
+    let pcm = MockPcm { seed: 7 };
+    let expected: Vec<u8> = (0..u64::from(FRAMES))
+        .flat_map(|frame| (0..channels).flat_map(move |ch| pcm.sample(frame, ch).to_le_bytes()))
+        .collect();
+    assert_eq!(fs::read(area.media_path(0)).unwrap(), expected);
+    let committed = ok(&mut f.rt, "syn.recorder.commit", json!({}));
+    assert_eq!(committed["outcome"], "applied");
+    let project = with_live(&f, Clone::clone);
+    assert_eq!(
+        project.recording.sessions[&id].state,
+        SessionState::Finalized
+    );
+    let applied = &project.recording.applied_commits[&id];
+    assert_eq!(applied.source_ids.len(), 1);
+    assert_eq!(applied.take_ids.len(), 1);
+    assert_eq!(applied.clip_ids.len(), 1);
+    assert_eq!(
+        project.recording.takes[&applied.take_ids[0]].state,
+        TakeState::Verified
+    );
+    let source_id = applied.source_ids[0];
+    let digest = &project.sources[&source_id].content_digest;
+    let blob = synvelis_player::open_blob_verified(&source.join("media"), digest)
+        .unwrap()
+        .path;
+    let wav = fs::read(&blob).unwrap();
+    assert_eq!(recording_wav_pcm(&wav), expected);
+    assert_eq!(*digest, format!("sha256:{:x}", Sha256::digest(&wav)));
+    ok(&mut f.rt, "syn.project.save", json!({}));
+    let older = {
+        let s = f.svc.borrow();
+        let saved = s.app().workspace().session().controller().saved().unwrap();
+        source.join("snapshots").join(&saved.head)
+    };
+    apply_project(
+        &f,
+        ProjectOp::SetProjectName {
+            name: "second saved boundary".into(),
+        },
+    );
+    ok(&mut f.rt, "syn.project.save", json!({}));
+    let project = with_live(&f, Clone::clone);
+    Recorded {
+        f,
+        dir,
+        source,
+        stage,
+        project,
+        id,
+        source_id,
+        blob,
+        wav,
+        older,
+    }
+}
+
+fn params(f: &mut Fixture, target: &Path) -> Value {
+    let mut scope = ok(&mut f.rt, "syn.project.backup.scope", json!({}));
+    assert_eq!(scope["available"], true);
+    scope["destination"] = json!(target);
+    scope
+}
+
+fn backup(f: &mut Fixture, params: Value) -> Result<Value, ErrorBody> {
+    let id = "recording-backup";
+    let mut job_id = None;
+    for event in f.rt.dispatch_op(id, "syn.project.backup.directory", params) {
+        if let Event::Result {
+            id: result_id,
+            ok,
+            data,
+            error,
+        } = event
+            && result_id == id
+        {
+            if !ok {
+                return Err(error.unwrap());
+            }
+            job_id = data.and_then(|d| d["job"].as_u64());
+        }
+    }
+    let job_id = job_id.expect("backup job");
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while Instant::now() < deadline {
+        for event in f.rt.poll(Some(Duration::from_millis(10))) {
+            match event {
+                Event::Job {
+                    job,
+                    state: ruviform_ui::ipc::JobState::Finished,
+                    data,
+                    ..
+                } if job == job_id => return Ok(data.unwrap()),
+                Event::Result {
+                    id: result_id,
+                    ok: false,
+                    error,
+                    ..
+                } if result_id == id => return Err(error.unwrap()),
+                _ => {}
+            }
+        }
+    }
+    panic!("recording backup did not return");
+}
+
+fn assert_actual_master(f: &Fixture, media: &Path) {
+    let mut engine = SessionRoutingEngine::new(SessionEngineConfig {
+        media_root: media.to_owned(),
+        engine: EngineConfig {
+            sample_rate: RATE,
+            channels: 2,
+            block_frames: 64,
+        },
+        prefetch: ruviform_media_reader::PrefetchConfig {
+            channels: 2,
+            sample_rate: RATE,
+            block_frames: 64,
+            block_count: 8,
+        },
+        budget: BuildBudget {
+            max_nodes: 4096,
+            max_connections: 16384,
+            max_frames: 64,
+        },
+        mode: BuildMode::Realtime,
+        runtime_instance: synvelis_project::RuntimeInstanceId(1),
+        device_clock_epoch: synvelis_project::RuntimeClockEpochRef(1),
+        engine_config_generation: 1,
+    });
+    {
+        let s = f.svc.borrow();
+        let session = s.app().workspace().session();
+        engine.on_project_revision_for_owner(
+            session.project(),
+            session.revision(),
+            &session.controller().baseline_identity(),
+        );
+    }
+    let actual = engine.run(8, PumpPolicy::Every(1)).unwrap().pcm;
+    assert_eq!(actual.len(), 2);
+    for (ch, plane) in actual.iter().enumerate() {
+        assert_eq!(plane.len(), 512);
+        for (i, sample) in plane.iter().enumerate() {
+            let expected = if i < FRAME_COUNT {
+                MockPcm { seed: 7 }.sample(u64::try_from(i).unwrap(), u32::try_from(ch).unwrap())
+            } else {
+                0.0
+            };
+            assert_eq!(
+                sample.to_bits(),
+                expected.to_bits(),
+                "master frame {i} channel {ch}"
+            );
+        }
+    }
+}
+
+#[test]
+fn finalized_recording_directory_backup_reopens_actual_canonical_pcm_without_original_stage() {
+    for channels in [1_u32, 2] {
+        let Recorded {
+            mut f,
+            dir,
+            source,
+            stage,
+            project,
+            id,
+            source_id,
+            wav,
+            ..
+        } = recorded(&format!("saved-recording-backup-{channels}"), channels);
+        apply_project(
+            &f,
+            ProjectOp::SetProjectName {
+                name: "unsaved after record".into(),
+            },
+        );
+        let current = with_live(&f, Clone::clone);
+        let source_before = files(&source);
+        let stage_before = files(&stage);
+        let target = dir.join("backup");
+        let request = params(&mut f, &target);
+        let receipt = backup(&mut f, request)
+            .unwrap_or_else(|e| panic!("RECORDING_BACKUP_OLD_REFUSED_FINALIZED_CANONICAL: {e:?}"));
+        assert_eq!(receipt["state"], "verified");
+        assert_eq!(receipt["profile"], "finalized-recording-directory/1");
+        assert_eq!(receipt["project_id"], project.project_id.to_tagged());
+        assert_eq!(with_live(&f, Clone::clone), current);
+        assert_eq!(files(&source), source_before);
+        assert_eq!(files(&stage), stage_before);
+        // The permanent writer coordination guard is deliberately not
+        // authored bundle content. Preserve its original bytes, but never
+        // transfer it to the independent backup owner.
+        let guard = Path::new("media/.synvelis-import-write.guard");
+        let mut expected = source_before.clone();
+        assert!(
+            expected
+                .remove(guard)
+                .expect("source writer guard must exist")
+                .is_empty()
+        );
+        let copied = files(&target);
+        assert!(!copied.contains_key(guard));
+        assert!(
+            receipt["files"]
+                .get("media/.synvelis-import-write.guard")
+                .is_none()
+        );
+        assert_eq!(
+            copied.keys().collect::<Vec<_>>(),
+            expected.keys().collect::<Vec<_>>()
+        );
+        for (name, bytes) in expected {
+            assert!(
+                copied.get(&name) == Some(&bytes),
+                "different copied bytes at {name:?}"
+            );
+        }
+        drop(f);
+
+        // Own disposable fixture directories only, never delete user data.
+        fs::rename(&source, dir.join("source-held")).unwrap();
+        fs::rename(&stage, dir.join("stage-held")).unwrap();
+        let mut fresh = bundle_fixture();
+        ok(
+            &mut fresh.rt,
+            "syn.project.open",
+            json!({"path":target.to_string_lossy()}),
+        );
+        assert_eq!(with_live(&fresh, Clone::clone), project);
+        assert_eq!(
+            project.recording.applied_commits[&id].source_ids,
+            [source_id]
+        );
+        let digest = &project.sources[&source_id].content_digest;
+        let media = target.join("media");
+        let blob = synvelis_player::open_blob_verified(&media, digest).unwrap();
+        assert_eq!(fs::read(blob.path).unwrap(), wav);
+        let (mut reader, format, declared, _) =
+            synvelis_player::resolver::open_verified(&project, source_id, &media).unwrap();
+        assert_eq!(format.sample_rate.get(), RATE);
+        assert_eq!(format.layout.channels(), channels);
+        assert_eq!(
+            declared,
+            ruviform_media_core::Fact::Known(u64::from(FRAMES))
+        );
+        let mut planes = vec![vec![0.0; FRAME_COUNT]; usize::try_from(channels).unwrap()];
+        let mut views: Vec<&mut [f32]> = planes.iter_mut().map(Vec::as_mut_slice).collect();
+        assert_eq!(
+            reader.read_planar(&mut views, FRAME_COUNT).unwrap().frames,
+            FRAME_COUNT
+        );
+        for (ch, plane) in planes.iter().enumerate() {
+            for (frame, value) in plane.iter().enumerate() {
+                assert_eq!(
+                    value.to_bits(),
+                    MockPcm { seed: 7 }
+                        .sample(u64::try_from(frame).unwrap(), u32::try_from(ch).unwrap())
+                        .to_bits()
+                );
+            }
+        }
+        if channels == 2 {
+            assert_actual_master(&fresh, &media);
+        }
+    }
+}
+
+fn assert_refusal(f: &mut Fixture, source: &Path, stage: &Path, target: &Path, reason: &str) {
+    let source_before = files(source);
+    let stage_before = files(stage);
+    let live = with_live(f, Clone::clone);
+    let request = params(f, target);
+    let error = backup(f, request).unwrap_err();
+    assert_eq!(error.message, reason);
+    assert_eq!(error.details.unwrap()["destination_created"], false);
+    assert!(!target.exists());
+    assert_eq!(files(source), source_before);
+    assert_eq!(files(stage), stage_before);
+    assert_eq!(with_live(f, Clone::clone), live);
+}
+
+#[test]
+fn finalized_recording_directory_backup_refuses_missing_corrupt_and_historical_extent() {
+    let Recorded {
+        mut f,
+        dir,
+        source,
+        stage,
+        project,
+        blob,
+        wav,
+        older,
+        ..
+    } = recorded("saved-recording-invalid", 2);
+    let target = dir.join("refused");
+    fs::remove_file(&blob).unwrap();
+    assert_refusal(
+        &mut f,
+        &source,
+        &stage,
+        &target,
+        "missing-or-nonregular-file",
+    );
+    let mut bad = wav.clone();
+    let middle = bad.len() / 2;
+    bad[middle] ^= 1;
+    fs::write(&blob, bad).unwrap();
+    assert_refusal(
+        &mut f,
+        &source,
+        &stage,
+        &target,
+        "invalid-finalized-recording-profile",
+    );
+    fs::write(&blob, wav).unwrap();
+
+    let original = fs::read(&older).unwrap();
+    let mut historical: Value = serde_json::from_slice(&original).unwrap();
+    let segment = project
+        .recording
+        .segments
+        .keys()
+        .next()
+        .unwrap()
+        .to_tagged();
+    let row = &mut historical["project"]["recording"]["segments"][segment.as_str()];
+    assert_eq!(row["source_range"]["end"], FRAMES);
+    assert_eq!(row["session_range"]["end"], FRAMES);
+    row["source_range"]["end"] = json!(FRAMES + 1);
+    row["session_range"]["end"] = json!(FRAMES + 1);
+    fs::write(&older, serde_json::to_vec(&historical).unwrap()).unwrap();
+    assert_refusal(
+        &mut f,
+        &source,
+        &stage,
+        &target,
+        "invalid-finalized-recording-profile",
+    );
+    fs::write(&older, original).unwrap();
+    let request = params(&mut f, &target);
+    assert_eq!(backup(&mut f, request).unwrap()["state"], "verified");
+}
+
+#[test]
+fn finalized_recording_directory_backup_refuses_actual_partially_adopted_session() {
+    let dir = tmp_dir("saved-recording-partial");
+    let source = dir.join("project");
+    let stage = dir.join("capture");
+    let mut f = bundle_fixture();
+    project_new(&mut f, &dir);
+    let first = seed(&f);
+    let track = with_live(&f, |p| p.lanes[&first].track_id);
+    apply_project(&f, ProjectOp::AddLane { track_id: track });
+    let second = with_live(&f, |p| *p.tracks[&track].lane_ids.last().unwrap());
+    assert_ne!(first, second);
+    let device = inject_device(&f, 2);
+    let mut request = start_params(first, &stage);
+    request["targets"] = json!([
+        {"lane":first.to_tagged(),"channels":1},
+        {"lane":second.to_tagged(),"channels":1},
+    ]);
+    request["streams"][0]["taps"] = json!([
+        {"stream_index":0,"channel_map":[0]},
+        {"stream_index":1,"channel_map":[1]},
+    ]);
+    let started = ok(&mut f.rt, "syn.recorder.start", request);
+    let session = RecordingSessionId::from_tagged(started["session_id"].as_str().unwrap()).unwrap();
+    device.stream(0).lock().unwrap().deliver(FRAMES);
+    ok(&mut f.rt, "syn.recorder.pump", json!({}));
+    assert_eq!(
+        ok(&mut f.rt, "syn.recorder.stop", json!({}))["finalized"],
+        2
+    );
+    let area = synvelis_recording::StagingArea::open(&stage, session).unwrap();
+
+    // An ordinary publication can adopt complete streams while leaving
+    // another stream in the external recovery stage. A Finalized session
+    // then is not proof that all registered capture streams were adopted.
+    let held = dir.join("second-finalized-held");
+    fs::rename(area.finalized_path(1), &held).unwrap();
+    let committed = ok(&mut f.rt, "syn.recorder.commit", json!({}));
+    assert_eq!(committed["outcome"], "applied");
+    fs::rename(held, area.finalized_path(1)).unwrap();
+    with_live(&f, |p| {
+        assert_eq!(
+            p.recording.sessions[&session].state,
+            SessionState::Finalized
+        );
+        assert_eq!(p.recording.streams.len(), 2);
+        assert_eq!(p.recording.takes.len(), 1);
+        assert_eq!(p.recording.applied_commits[&session].source_ids.len(), 1);
+        assert_eq!(
+            p.recording.takes.values().next().unwrap().state,
+            TakeState::Verified
+        );
+    });
+    ok(&mut f.rt, "syn.project.save", json!({}));
+    assert_refusal(
+        &mut f,
+        &source,
+        &stage,
+        &dir.join("refused"),
+        "unsupported-project-profile",
+    );
+}
+
+#[test]
+fn finalized_recording_profile_refuses_explicit_speaker_mask_as_classic_mono() {
+    let r = recorded("saved-recording-masked-contrast", 1);
+    let mut offset = 12;
+    while &r.wav[offset..offset + 4] != b"fmt " {
+        let size = usize::try_from(u32::from_le_bytes(
+            r.wav[offset + 4..offset + 8].try_into().unwrap(),
+        ))
+        .unwrap();
+        offset += 8 + size + (size % 2);
+    }
+    assert_eq!(
+        u32::from_le_bytes(r.wav[offset + 4..offset + 8].try_into().unwrap()),
+        16
+    );
+    assert_eq!(
+        u16::from_le_bytes(r.wav[offset + 8..offset + 10].try_into().unwrap()),
+        3
+    );
+    // Valid extensible float headers preserve the actual same raw PCM
+    // while making a speaker-role declaration. Neither is the classic
+    // maskless ordinary recording profile emitted by our publisher.
+    for mask in [0x4_u32, 0x8] {
+        let mut wav = r.wav.clone();
+        wav[offset + 4..offset + 8].copy_from_slice(&40_u32.to_le_bytes());
+        wav[offset + 8..offset + 10].copy_from_slice(&0xfffe_u16.to_le_bytes());
+        let mut extension = Vec::from(22_u16.to_le_bytes());
+        extension.extend_from_slice(&32_u16.to_le_bytes());
+        extension.extend_from_slice(&mask.to_le_bytes());
+        extension.extend_from_slice(&[
+            3, 0, 0, 0, 0, 0, 0x10, 0, 0x80, 0, 0, 0xaa, 0, 0x38, 0x9b, 0x71,
+        ]);
+        assert_eq!(extension.len(), 24);
+        drop(wav.splice(offset + 24..offset + 24, extension));
+        let riff_size = u32::try_from(wav.len() - 8).unwrap();
+        wav[4..8].copy_from_slice(&riff_size.to_le_bytes());
+        assert_eq!(recording_wav_pcm(&wav), recording_wav_pcm(&r.wav));
+        let path = r.dir.join(format!("explicit-mask-{mask}.wav"));
+        fs::write(&path, &wav).unwrap();
+        let digest = format!("sha256:{:x}", Sha256::digest(&wav));
+        let error = synvelis_player::resolver::verify_finalized_recording_wav(
+            fs::File::open(path).unwrap(),
+            wav.len() as u64,
+            &digest,
+            &|| false,
+        )
+        .unwrap_err();
+        assert!(
+            matches!(error, synvelis_player::ResolveError::Corrupt { detail } if detail.contains("not a classic ordinary recording WAV"))
+        );
+    }
+}
