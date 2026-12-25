@@ -34,7 +34,7 @@ pub enum AutomationMergeError {
     ContextChanged,
     /// The selected points are not backed by supported complete spans on each written lane.
     UnsupportedCoverage,
-    /// Disjoint comp requires two different retained passes supplying complete
+    /// Disjoint comp requires distinct retained passes supplying complete
     /// intervals on the same lane and target, without overlap.
     InvalidComp,
     /// The preview cannot list every overlapping region within its resource bound.
@@ -99,13 +99,20 @@ pub struct AutomationMergePreview {
 /// Opaque approval identity for the exact candidate held by this session.
 /// Inspecting or discarding this handle never edits the project.
 #[derive(Debug)]
-pub struct PreparedAutomationMerge(Arc<AutomationMergePreview>);
+pub struct PreparedAutomationMerge {
+    preview: AutomationMergePreview,
+    approval: Arc<()>,
+}
 
 impl PreparedAutomationMerge {
     /// The effects this handle would authorize, with no mutable payload.
     #[must_use]
     pub fn preview(&self) -> &AutomationMergePreview {
-        &self.0
+        &self.preview
+    }
+
+    pub(crate) fn approval(&self) -> &Arc<()> {
+        &self.approval
     }
 }
 
@@ -122,20 +129,71 @@ pub struct AutomationMergeReceipt {
     pub revision: ProjectRevision,
 }
 
+/// Read-only description of one explicitly selected multi-pass comp.
+#[derive(Debug)]
+pub struct AutomationCompPreview {
+    /// Project which would receive this edit.
+    pub project: ProjectId,
+    /// Exact required live revision.
+    pub revision: ProjectRevision,
+    /// Selected take at preparation; must be explicitly included in `takes`.
+    pub selected: RecordingTransactionId,
+    /// All explicitly chosen take/pass identities, in capture pass order.
+    pub takes: Vec<(RecordingTransactionId, LoopPassId)>,
+    /// Clock epoch under which these takes were recorded.
+    pub epoch: ClockEpochId,
+    /// Captured project loop, half-open.
+    pub loop_range: BeatRange,
+    /// All complete disjoint writes and pre-edit intersections, in time order.
+    pub writes: Vec<AutomationMergeWrite>,
+}
+
+/// Opaque, single-use approval for an exact multi-pass preview.
+/// A legacy merge or another comp preview supersedes this handle.
+#[derive(Debug)]
+pub struct PreparedAutomationComp {
+    preview: AutomationCompPreview,
+    approval: Arc<()>,
+}
+
+impl PreparedAutomationComp {
+    /// The exact candidate; no editable payload.
+    #[must_use]
+    pub fn preview(&self) -> &AutomationCompPreview {
+        &self.preview
+    }
+
+    pub(crate) fn approval(&self) -> &Arc<()> {
+        &self.approval
+    }
+}
+
+/// Result of applying every selected pass as one project edit.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AutomationCompReceipt {
+    /// All explicitly chosen take/pass identities, in capture pass order.
+    pub takes: Vec<(RecordingTransactionId, LoopPassId)>,
+    /// New committed live revision.
+    pub revision: ProjectRevision,
+}
+
 #[derive(Debug)]
 pub(crate) struct PendingAutomationMerge {
-    preview: Arc<AutomationMergePreview>,
+    approval: Arc<()>,
+    selected: (RecordingTransactionId, LoopPassId),
     op: ProjectOp,
 }
 
 impl PendingAutomationMerge {
-    fn matches(&self, candidate: &PreparedAutomationMerge) -> bool {
-        Arc::ptr_eq(&self.preview, &candidate.0)
+    fn matches(&self, approval: &Arc<()>) -> bool {
+        Arc::ptr_eq(&self.approval, approval)
     }
+}
 
-    pub(crate) fn into_parts(self) -> (Arc<AutomationMergePreview>, ProjectOp) {
-        (self.preview, self.op)
-    }
+struct MergePlan {
+    takes: Vec<(RecordingTransactionId, LoopPassId)>,
+    ops: Vec<ProjectOp>,
+    writes: Vec<AutomationMergeWrite>,
 }
 
 impl ControlSession {
@@ -160,45 +218,20 @@ impl ControlSession {
     ) -> Result<PreparedAutomationMerge, AutomationMergeError> {
         self.retire_automation_merge();
         let (takes, tx) = self.merge_context(project, revision)?;
-        let mut remaining = MAX_IMPACTS;
-        let (mut ops, mut writes) =
-            build_writes(project, tx, takes.pins.loop_range, &mut remaining)?;
-        let companion = if let Some(id) = companion {
-            let other = takes
-                .passes
-                .get(&id)
-                .filter(|other| other.id != tx.id)
-                .ok_or(AutomationMergeError::InvalidComp)?;
-            // Retention already sealed both immutable transactions against the
-            // same capture pins. Never crop a gesture or infer a winner.
-            let (other_ops, other_writes) =
-                build_writes(project, other, takes.pins.loop_range, &mut remaining)?;
-            // Both lists are nonempty and contain only complete certified spans.
-            // Keep operation/preview pairs together while sorting across passes;
-            // pass selection order must not choose an overlap winner or bridge gaps.
-            let (target, lane) = (writes[0].target, writes[0].lane);
-            ops.extend(other_ops);
-            writes.extend(other_writes);
-            if writes
-                .iter()
-                .any(|write| write.target != target || write.lane != lane)
-            {
-                return Err(AutomationMergeError::InvalidComp);
-            }
-            let mut ordered: Vec<_> = ops.into_iter().zip(writes).collect();
-            ordered.sort_by_key(|(_, write)| write.range.start());
-            if ordered
-                .windows(2)
-                .any(|pair| pair[0].1.range.end() > pair[1].1.range.start())
-            {
-                return Err(AutomationMergeError::InvalidComp);
-            }
-            (ops, writes) = ordered.into_iter().unzip();
-            Some((other.id, other.pass))
-        } else {
-            None
-        };
-        let preview = Arc::new(AutomationMergePreview {
+        let selected = (tx.id, tx.pass);
+        let mut ids = vec![tx.id];
+        ids.extend(companion);
+        let plan = build_merge_plan(project, takes, &ids)?;
+        let companion = companion
+            .map(|id| {
+                plan.takes
+                    .iter()
+                    .find(|item| item.0 == id)
+                    .copied()
+                    .ok_or(AutomationMergeError::InvalidComp)
+            })
+            .transpose()?;
+        let preview = AutomationMergePreview {
             project: takes.pins.project,
             revision,
             take: tx.id,
@@ -207,27 +240,68 @@ impl ControlSession {
             epoch: tx.epoch,
             loop_range: BeatRange::try_new(takes.pins.loop_range.0, takes.pins.loop_range.1)
                 .map_err(|_| AutomationMergeError::ContextChanged)?,
-            writes,
-        });
+            writes: plan.writes,
+        };
+        let approval = self.install_merge(selected, plan.ops)?;
+        Ok(PreparedAutomationMerge { preview, approval })
+    }
+
+    pub(crate) fn prepare_automation_comp(
+        &mut self,
+        project: &Project,
+        revision: ProjectRevision,
+        ids: &[RecordingTransactionId],
+    ) -> Result<PreparedAutomationComp, AutomationMergeError> {
+        self.retire_automation_merge();
+        let (takes, tx) = self.merge_context(project, revision)?;
+        // Bound traversal/allocation before accepting caller-provided identities.
+        if !(3..=takes.passes.len()).contains(&ids.len()) || !ids.contains(&tx.id) {
+            return Err(AutomationMergeError::InvalidComp);
+        }
+        let selected = (tx.id, tx.pass);
+        let plan = build_merge_plan(project, takes, ids)?;
+        let preview = AutomationCompPreview {
+            project: takes.pins.project,
+            revision,
+            selected: tx.id,
+            takes: plan.takes,
+            epoch: tx.epoch,
+            loop_range: BeatRange::try_new(takes.pins.loop_range.0, takes.pins.loop_range.1)
+                .map_err(|_| AutomationMergeError::ContextChanged)?,
+            writes: plan.writes,
+        };
+        let approval = self.install_merge(selected, plan.ops)?;
+        Ok(PreparedAutomationComp { preview, approval })
+    }
+
+    fn install_merge(
+        &mut self,
+        selected: (RecordingTransactionId, LoopPassId),
+        ops: Vec<ProjectOp>,
+    ) -> Result<Arc<()>, AutomationMergeError> {
+        // One private authority slot for both API forms. Values that merely
+        // happen to have equal preview data cannot authorize another session.
+        let approval = Arc::new(());
         let takes = self
             .retained_takes
             .as_mut()
             .ok_or(AutomationMergeError::NoSelection)?;
         takes.pending_merge = Some(PendingAutomationMerge {
-            preview: Arc::clone(&preview),
+            approval: Arc::clone(&approval),
+            selected,
             op: ProjectOp::Composite { ops },
         });
-        Ok(PreparedAutomationMerge(preview))
+        Ok(approval)
     }
 
-    pub(crate) fn cancel_automation_merge(&mut self, candidate: &PreparedAutomationMerge) -> bool {
+    pub(crate) fn cancel_automation_merge(&mut self, approval: &Arc<()>) -> bool {
         let Some(takes) = self.retained_takes.as_mut() else {
             return false;
         };
         if takes
             .pending_merge
             .as_ref()
-            .is_some_and(|pending| pending.matches(candidate))
+            .is_some_and(|pending| pending.matches(approval))
         {
             takes.pending_merge = None;
             true
@@ -240,8 +314,8 @@ impl ControlSession {
         &mut self,
         project: &Project,
         revision: ProjectRevision,
-        candidate: &PreparedAutomationMerge,
-    ) -> Result<PendingAutomationMerge, AutomationMergeError> {
+        approval: &Arc<()>,
+    ) -> Result<ProjectOp, AutomationMergeError> {
         let takes = self
             .retained_takes
             .as_mut()
@@ -249,7 +323,7 @@ impl ControlSession {
         if !takes
             .pending_merge
             .as_ref()
-            .is_some_and(|pending| pending.matches(candidate))
+            .is_some_and(|pending| pending.matches(approval))
         {
             return Err(AutomationMergeError::RetiredApproval);
         }
@@ -259,10 +333,10 @@ impl ControlSession {
             .take()
             .ok_or(AutomationMergeError::RetiredApproval)?;
         let (_, tx) = self.merge_context(project, revision)?;
-        if tx.id != pending.preview.take || tx.pass != pending.preview.pass {
+        if (tx.id, tx.pass) != pending.selected {
             return Err(AutomationMergeError::RetiredApproval);
         }
-        Ok(pending)
+        Ok(pending.op)
     }
 
     fn merge_context(
@@ -297,6 +371,58 @@ impl ControlSession {
         }
         Ok((takes, tx))
     }
+}
+
+// Share the same coverage checks, aggregate impact budget and operation/preview
+// pairing for single, two-pass and explicitly selected multi-pass candidates.
+fn build_merge_plan(
+    project: &Project,
+    takes: &RetainedAutomationTakes,
+    ids: &[RecordingTransactionId],
+) -> Result<MergePlan, AutomationMergeError> {
+    let mut remaining = MAX_IMPACTS;
+    let mut seen = BTreeSet::new();
+    let mut plan = MergePlan {
+        takes: Vec::with_capacity(ids.len()),
+        ops: Vec::new(),
+        writes: Vec::new(),
+    };
+    for &id in ids {
+        if !seen.insert(id) {
+            return Err(AutomationMergeError::InvalidComp);
+        }
+        let tx = takes
+            .passes
+            .get(&id)
+            .ok_or(AutomationMergeError::InvalidComp)?;
+        // Retention sealed immutable transactions against the same capture
+        // pins. Never crop a gesture or infer a winner.
+        let (ops, writes) = build_writes(project, tx, takes.pins.loop_range, &mut remaining)?;
+        plan.takes.push((id, tx.pass));
+        plan.ops.extend(ops);
+        plan.writes.extend(writes);
+    }
+    if ids.len() > 1 {
+        let (target, lane) = (plan.writes[0].target, plan.writes[0].lane);
+        if plan
+            .writes
+            .iter()
+            .any(|write| write.target != target || write.lane != lane)
+        {
+            return Err(AutomationMergeError::InvalidComp);
+        }
+        let mut ordered: Vec<_> = plan.ops.into_iter().zip(plan.writes).collect();
+        ordered.sort_by_key(|(_, write)| write.range.start());
+        if ordered
+            .windows(2)
+            .any(|pair| pair[0].1.range.end() > pair[1].1.range.start())
+        {
+            return Err(AutomationMergeError::InvalidComp);
+        }
+        (plan.ops, plan.writes) = ordered.into_iter().unzip();
+    }
+    plan.takes.sort_by_key(|(_, pass)| *pass);
+    Ok(plan)
 }
 
 fn build_writes(

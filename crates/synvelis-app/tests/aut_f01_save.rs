@@ -233,6 +233,16 @@ fn capture_touch(
     target: ParameterTargetId,
     [(first, x), (last, y)]: [(BeatPoint, f64); 2],
 ) -> RecordingTransactionId {
+    capture_touch_in_loop(s, lane, target, [(first, x), (last, y)], beat(4))
+}
+
+fn capture_touch_in_loop(
+    s: &mut ProjectSession,
+    lane: AutomationLaneId,
+    target: ParameterTargetId,
+    [(first, x), (last, y)]: [(BeatPoint, f64); 2],
+    loop_end: BeatPoint,
+) -> RecordingTransactionId {
     let id = open_take(s, lane, target);
     let rev = s.revision();
     s.control_with(|c, p| c.gesture_begin(p, target, first, rev))
@@ -240,7 +250,12 @@ fn capture_touch(
     s.control_mut().gesture_update(target, first, x).unwrap();
     s.control_mut().gesture_update(target, last, y).unwrap();
     s.control_gesture_end(target).unwrap();
-    retain_wrapped_take(s, id);
+    assert!(
+        s.control_with(|c, p| c.transport_advance(p, loop_end))
+            .unwrap()
+            .wrapped
+    );
+    s.control_retain_automation_take(id).unwrap();
     id
 }
 
@@ -405,6 +420,250 @@ fn explicit_pair_comp_round_trips_only_merged_points_through_real_bundle() {
     assert_eq!(
         s.control_confirm_selected_automation_merge(&fresh),
         Err(Refusal::RetiredApproval)
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+fn many_fixture(
+    s: &mut ProjectSession,
+) -> (
+    AutomationLaneId,
+    ParameterTargetId,
+    [RecordingTransactionId; 5],
+) {
+    let (lane, target) = create_target(s);
+    apply(
+        s,
+        ProjectOp::WriteAutomationRegion {
+            lane,
+            region: AutomationRegion {
+                range: BeatRange::try_new(beat(0), beat(12)).unwrap(),
+                interpolation: Interpolation::Step,
+                points: vec![AutomationPoint {
+                    pos: beat(0),
+                    value: 0.5,
+                }],
+            },
+            policy: ConflictPolicy::Reject,
+        },
+    );
+    let loop_end = beat(12);
+    s.control_with(|c, p| c.set_loop(p, Some((beat(0), loop_end))))
+        .unwrap();
+    s.control_with(ControlSession::transport_play);
+    s.control_begin_automation_takes(AutomationTakeLimits::new(5, 4096).unwrap())
+        .unwrap();
+    let ids = [
+        capture_touch_in_loop(
+            s,
+            lane,
+            target,
+            [(beat(0), 0.125), (beat(1), 0.25)],
+            loop_end,
+        ),
+        capture_touch_in_loop(s, lane, target, [(beat(1), 0.9), (beat(2), 0.95)], loop_end),
+        capture_touch_in_loop(
+            s,
+            lane,
+            target,
+            [(beat(2), 0.375), (beat(3), 0.625)],
+            loop_end,
+        ),
+        capture_touch_in_loop(s, lane, target, [(beat(3), 0.9), (beat(4), 0.95)], loop_end),
+        capture_touch_in_loop(
+            s,
+            lane,
+            target,
+            [(beat(6), 0.75), (beat(7), 0.875)],
+            loop_end,
+        ),
+    ];
+    s.control_with(ControlSession::transport_stop);
+    s.control_mut().select_automation_take(ids[2]).unwrap();
+    (lane, target, ids)
+}
+
+fn assert_many_values(project: &Project, lane: AutomationLaneId, target: ParameterTargetId) {
+    let epsilon = BeatPoint::new(1, u32::MAX).unwrap();
+    for (first, x, y) in [
+        (0, 0.125_f64, 0.25_f64),
+        (2, 0.375, 0.625),
+        (6, 0.75, 0.875),
+    ] {
+        let written = project.control.lanes[&lane]
+            .regions
+            .iter()
+            .find(|r| r.range.start() == beat(first))
+            .unwrap();
+        assert_eq!(
+            written.range.end(),
+            beat(first + 1).checked_add(epsilon).unwrap()
+        );
+        assert_eq!(
+            written.points,
+            [
+                AutomationPoint {
+                    pos: beat(first),
+                    value: x
+                },
+                AutomationPoint {
+                    pos: beat(first + 1),
+                    value: y
+                },
+            ]
+        );
+        assert_eq!(written.interpolation, Interpolation::Linear);
+        for (at, value) in [
+            (beat(first), x),
+            (beat(first + 1), y),
+            (BeatPoint::new(2 * first + 3, 2).unwrap(), 0.5),
+        ] {
+            assert_eq!(
+                evaluate_control(project, target, at, None)
+                    .unwrap()
+                    .reference
+                    .to_bits(),
+                value.to_bits()
+            );
+        }
+    }
+}
+
+#[test]
+fn explicit_many_comp_round_trips_only_merged_points_through_real_bundle() {
+    let dir = synvelis_test_support::test_tmp_dir()
+        .join(format!("sv-aut-f01-many-save-{}", std::process::id()));
+    let path = dir.to_str().unwrap();
+    let mut a = app();
+    a.project_new(path, Some("Many-take comp save")).unwrap();
+    let s = a.workspace_mut().session_mut();
+    let (lane, target, ids) = many_fixture(s);
+    let before = s.project().clone();
+    let revision = s.revision();
+    let builds = s.engine().graph_builds();
+    let originals = s
+        .control()
+        .retained_automation_takes()
+        .unwrap()
+        .passes()
+        .clone();
+    let selected = [ids[4], ids[2], ids[0]];
+    let obsolete = s
+        .control_prepare_disjoint_automation_comp_many(&selected)
+        .unwrap();
+
+    a.project_save().unwrap();
+    let mut from_disk = app();
+    from_disk.project_open(path).unwrap();
+    let disk = from_disk.workspace().session();
+    assert_eq!(disk.project(), &before);
+    assert!(disk.control().retained_automation_takes().is_none());
+
+    let s = a.workspace_mut().session_mut();
+    assert_eq!(s.revision(), revision);
+    assert_eq!(s.engine().graph_builds(), builds);
+    assert_eq!(s.project(), &before);
+    assert_eq!(
+        s.control_confirm_disjoint_automation_comp_many(&obsolete),
+        Err(Refusal::RetiredApproval)
+    );
+    let fresh = s
+        .control_prepare_disjoint_automation_comp_many(&selected)
+        .unwrap();
+    let expected_takes = [
+        (ids[0], LoopPassId(1)),
+        (ids[2], LoopPassId(3)),
+        (ids[4], LoopPassId(5)),
+    ];
+    assert_eq!(fresh.preview().takes, expected_takes);
+    let receipt = s
+        .control_confirm_disjoint_automation_comp_many(&fresh)
+        .unwrap();
+    assert_eq!(receipt.takes, expected_takes);
+    assert_eq!(receipt.revision.0, revision.0 + 1);
+    assert_eq!(s.engine().graph_builds(), builds + 1);
+    let after = s.project().clone();
+    assert_many_values(&after, lane, target);
+    assert_eq!(after.sources, before.sources);
+    assert_eq!(after.assets, before.assets);
+    assert_eq!(
+        s.control().retained_automation_takes().unwrap().passes(),
+        &originals
+    );
+    assert!(s.undo().unwrap());
+    assert_eq!(s.project(), &before);
+    assert!(s.redo().unwrap());
+    assert_eq!(s.project(), &after);
+    assert_eq!(
+        s.control().retained_automation_takes().unwrap().passes(),
+        &originals
+    );
+
+    a.project_save().unwrap();
+    a.project_reload().unwrap();
+    let s = a.workspace_mut().session_mut();
+    assert_eq!(s.project(), &after);
+    assert_many_values(s.project(), lane, target);
+    assert!(s.control().retained_automation_takes().is_none());
+    assert_eq!(
+        s.control_confirm_disjoint_automation_comp_many(&fresh),
+        Err(Refusal::RetiredApproval)
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn failed_save_with_foreign_head_retires_the_entire_many_comp() {
+    let dir = synvelis_test_support::test_tmp_dir()
+        .join(format!("sv-aut-f01-many-conflict-{}", std::process::id()));
+    let path = dir.to_str().unwrap();
+    let mut a = app();
+    a.project_new(path, Some("Local many")).unwrap();
+    let mut other = app();
+    other.project_open(path).unwrap();
+    apply(
+        other.workspace_mut().session_mut(),
+        ProjectOp::SetProjectName {
+            name: "Other many".into(),
+        },
+    );
+    other.project_save().unwrap();
+    let s = a.workspace_mut().session_mut();
+    let (_, _, ids) = many_fixture(s);
+    let selected = [ids[4], ids[2], ids[0]];
+    let revision = s.revision();
+    let before = s.project().clone();
+    let builds = s.engine().graph_builds();
+    let originals = s
+        .control()
+        .retained_automation_takes()
+        .unwrap()
+        .passes()
+        .clone();
+    let ticket = s
+        .control_prepare_disjoint_automation_comp_many(&selected)
+        .unwrap();
+    let error = a.project_save().unwrap_err();
+    assert!(
+        matches!(error, synvelis_app::AppError::Store(ref detail) if detail.contains("head CAS conflict")),
+        "{error}"
+    );
+    let s = a.workspace_mut().session_mut();
+    assert_eq!(
+        s.control_confirm_disjoint_automation_comp_many(&ticket),
+        Err(Refusal::RetiredApproval)
+    );
+    assert_eq!(
+        s.control_prepare_disjoint_automation_comp_many(&selected)
+            .unwrap_err(),
+        Refusal::ContextChanged
+    );
+    assert_eq!(s.revision(), revision);
+    assert_eq!(s.project(), &before);
+    assert_eq!(s.engine().graph_builds(), builds);
+    assert_eq!(
+        s.control().retained_automation_takes().unwrap().passes(),
+        &originals
     );
     std::fs::remove_dir_all(dir).unwrap();
 }

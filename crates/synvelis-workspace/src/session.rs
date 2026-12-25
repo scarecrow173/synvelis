@@ -21,7 +21,8 @@ use synvelis_project::{
 };
 
 use crate::control::takes::merge::{
-    AutomationMergeError, AutomationMergeReceipt, PreparedAutomationMerge,
+    AutomationCompReceipt, AutomationMergeError, AutomationMergeReceipt, PreparedAutomationComp,
+    PreparedAutomationMerge,
 };
 use crate::control::{
     ControlSession, GestureEnd, PreparedRecordingCommit, RecordCommitError, RecordingOutcome,
@@ -351,10 +352,12 @@ impl ProjectSession {
         candidate: &PreparedAutomationMerge,
     ) -> Result<AutomationMergeReceipt, AutomationMergeError> {
         let revision = self.revision();
-        let pending =
-            self.control
-                .take_automation_merge(self.controller.live(), revision, candidate)?;
-        let (preview, op) = pending.into_parts();
+        let op = self.control.take_automation_merge(
+            self.controller.live(),
+            revision,
+            candidate.approval(),
+        )?;
+        let preview = candidate.preview();
         let revision = self
             .apply(op, preview.revision)
             .map_err(AutomationMergeError::Rejected)?;
@@ -371,7 +374,58 @@ impl ProjectSession {
         &mut self,
         candidate: &PreparedAutomationMerge,
     ) -> bool {
-        self.control.cancel_automation_merge(candidate)
+        self.control.cancel_automation_merge(candidate.approval())
+    }
+
+    /// Previews three or more explicitly named retained passes (at most 64).
+    /// Include the current selected take in the list. All complete spans must
+    /// target one lane and have non-overlapping half-open ranges. A preview
+    /// replaces any prior legacy merge or multi-pass preview without editing.
+    ///
+    /// # Errors
+    /// Rejects missing/duplicate/foreign identities, incompatible intervals,
+    /// stale context, busy transport or any single-take refusal.
+    pub fn control_prepare_disjoint_automation_comp_many(
+        &mut self,
+        takes: &[RecordingTransactionId],
+    ) -> Result<PreparedAutomationComp, AutomationMergeError> {
+        let revision = self.revision();
+        self.control
+            .prepare_automation_comp(self.controller.live(), revision, takes)
+    }
+
+    /// Applies the exact approved multi-pass preview in one revision and one
+    /// Undo step. Raw takes remain intact and are not made persistent.
+    ///
+    /// # Errors
+    /// Refuses retired/foreign approval, context drift, activity or a
+    /// controller error. A failed confirmation does not write any spans.
+    pub fn control_confirm_disjoint_automation_comp_many(
+        &mut self,
+        candidate: &PreparedAutomationComp,
+    ) -> Result<AutomationCompReceipt, AutomationMergeError> {
+        let revision = self.revision();
+        let op = self.control.take_automation_merge(
+            self.controller.live(),
+            revision,
+            candidate.approval(),
+        )?;
+        let preview = candidate.preview();
+        let revision = self
+            .apply(op, preview.revision)
+            .map_err(AutomationMergeError::Rejected)?;
+        Ok(AutomationCompReceipt {
+            takes: preview.takes.clone(),
+            revision,
+        })
+    }
+
+    /// Declines only this current multi-pass approval, without project edits.
+    pub fn control_cancel_disjoint_automation_comp_many(
+        &mut self,
+        candidate: &PreparedAutomationComp,
+    ) -> bool {
+        self.control.cancel_automation_merge(candidate.approval())
     }
 
     /// Commits the open recording transaction as **one undo step**
