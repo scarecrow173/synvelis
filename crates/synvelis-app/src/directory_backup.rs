@@ -1051,10 +1051,12 @@ pub(crate) mod retirement_fixture;
 
 #[cfg(test)]
 mod retirement_profile {
-    use super::retirement_fixture::{RetiredFixture, SESSION, Temp, assert_retired_replay_refused};
+    use super::retirement_fixture::{
+        RetiredFixture, SESSION, Temp, assert_retired_replay_refused, selected_closed_project,
+    };
     use super::*;
     use std::cell::Cell;
-    use synvelis_project::{CounterIdGenerator, ProjectController};
+    use synvelis_project::{Command, CounterIdGenerator, ProjectController, ProjectOp};
 
     #[test]
     fn retirement_backup_exact_same_id_reopen_retires_old_ids() {
@@ -1143,6 +1145,51 @@ mod retirement_profile {
     }
 
     #[test]
+    fn retirement_backup_refuses_a_healthy_current_ledger_that_collides_with_saved_history() {
+        let root = Temp::new();
+        let id = ProjectId::new(1);
+        let legitimate = RetiredFixture::new(&root.0, "ledger-owner", id, 0);
+        let source = root.0.join("history");
+        let mut store = DirectoryBundleStore::create(&source).unwrap();
+        let mut owner = selected_closed_project(id);
+        owner
+            .apply(Command {
+                expected_revision: owner.live_revision(),
+                op: ProjectOp::AddTrack {
+                    name: "historical only".into(),
+                },
+            })
+            .unwrap();
+        let track = *owner.live().tracks.keys().next_back().unwrap();
+        assert!(legitimate.retired.reserved_ids().contains(&track.raw()));
+        owner.save(&mut store).unwrap();
+        owner
+            .apply(Command {
+                expected_revision: owner.live_revision(),
+                op: ProjectOp::RemoveTrack { track_id: track },
+            })
+            .unwrap();
+        let saved = owner.save(&mut store).unwrap();
+        let ledger = RecordingRetirementLedger::from_bytes(&legitimate.ledger_bytes, id).unwrap();
+        assert!(ledger.validate_project(owner.live()).is_ok());
+        fs::write(
+            source.join(RECORDING_RETIREMENTS_SIDECAR),
+            &legitimate.ledger_bytes,
+        )
+        .unwrap();
+        let head = fs::read(source.join("HEAD")).unwrap();
+        let target = root.0.join("refused");
+        let error = backup(&source, &target, id, &saved, &|| false).unwrap_err();
+        assert_eq!(error.reason, "invalid-retirement-ledger-project");
+        assert!(!target.exists());
+        assert_eq!(fs::read(source.join("HEAD")).unwrap(), head);
+        assert_eq!(
+            fs::read(source.join(RECORDING_RETIREMENTS_SIDECAR)).unwrap(),
+            legitimate.ledger_bytes
+        );
+    }
+
+    #[test]
     fn retirement_backup_refuses_foreign_or_missing_claim_and_does_not_synthesize_ledger() {
         let root = Temp::new();
         let f = RetiredFixture::new(&root.0, "source", ProjectId::new(1), 1);
@@ -1154,6 +1201,12 @@ mod retirement_profile {
         assert_eq!(error.reason, "invalid-retirement-ledger");
         assert!(!target.exists());
         assert_eq!(fs::read(&ledger_path).unwrap(), foreign.ledger_bytes);
+
+        fs::write(&ledger_path, b"{malformed ledger").unwrap();
+        let error = backup(&f.source, &target, f.id, &f.saved, &|| false).unwrap_err();
+        assert_eq!(error.reason, "invalid-retirement-ledger");
+        assert!(!target.exists());
+        assert_eq!(fs::read(&ledger_path).unwrap(), b"{malformed ledger");
 
         fs::remove_file(&ledger_path).unwrap();
         let error = backup(&f.source, &target, f.id, &f.saved, &|| false).unwrap_err();
