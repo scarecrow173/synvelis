@@ -1123,6 +1123,7 @@ impl SessionRoutingEngine<ProbeTraceBridge> {
         prior_generation: u64,
         processor: ProcessorId,
     ) -> Result<PluginStateEndpoint, PresetPublicationError> {
+        let targeted = RoutingControlDispatch::supports_stopped_targeted_preset(current, processor);
         if prior_generation == 0
             || inner.bridge.rt_status().active_generation != prior_generation
             || inner.bridge.engine().state() != DriverState::Stopped
@@ -1152,7 +1153,11 @@ impl SessionRoutingEngine<ProbeTraceBridge> {
         }
         if inner.last_control_error.is_some()
             || !inner.dispatch.as_ref().is_some_and(|dispatch| {
-                dispatch.is_quiescent_for_preset(prior_generation, processor)
+                if targeted {
+                    dispatch.is_quiescent_for_targeted_preset(prior_generation, processor)
+                } else {
+                    dispatch.is_quiescent_for_preset(prior_generation, processor)
+                }
             })
         {
             return Err(PresetPublicationError::Boundary(
@@ -1160,12 +1165,20 @@ impl SessionRoutingEngine<ProbeTraceBridge> {
             ));
         }
         let previous = inner.bridge.plugin_state_handles(prior_generation);
-        let [endpoint] = previous.as_slice() else {
+        if previous.len() != if targeted { 2 } else { 1 } {
             return Err(PresetPublicationError::Boundary(
-                "exact sole live plugin state endpoint required",
+                "exact selected live plugin state endpoints required",
+            ));
+        }
+        let mut endpoints = previous
+            .iter()
+            .filter(|endpoint| endpoint.processor == processor);
+        let Some(endpoint) = endpoints.next() else {
+            return Err(PresetPublicationError::Boundary(
+                "selected live plugin owner missing",
             ));
         };
-        if endpoint.processor != processor {
+        if endpoints.next().is_some() {
             return Err(PresetPublicationError::Boundary(
                 "live plugin owner changed",
             ));
@@ -1206,7 +1219,10 @@ impl SessionRoutingEngine<ProbeTraceBridge> {
         synvelis_player::routing_control::QuiescentPresetControlEvidence,
         PresetPublicationError,
     > {
-        validate_preset_project_scope(current, processor)?;
+        let targeted = RoutingControlDispatch::supports_stopped_targeted_preset(current, processor);
+        if !targeted {
+            validate_preset_project_scope(current, processor)?;
+        }
         let mut inner = self.inner.borrow_mut();
         let endpoint = Self::check_preset_owner_boundary(
             &mut inner,
@@ -1235,7 +1251,15 @@ impl SessionRoutingEngine<ProbeTraceBridge> {
             .dispatch
             .as_mut()
             .and_then(|dispatch| {
-                dispatch.quiescent_preset_control_evidence(prior_generation, active, processor)
+                if targeted {
+                    dispatch.quiescent_targeted_preset_control_evidence(
+                        prior_generation,
+                        active,
+                        processor,
+                    )
+                } else {
+                    dispatch.quiescent_preset_control_evidence(prior_generation, active, processor)
+                }
             })
             .ok_or(PresetPublicationError::Boundary(
                 "current attach has missing, failed or incomplete process/control observations",
@@ -1559,6 +1583,16 @@ impl SessionRoutingEngine<ProbeTraceBridge> {
             }
         }
         inner.pending_observe_cycles.append(&mut observed);
+        const TARGETED_WINDOW_ERROR: &str =
+            "retained target: actual physical control window not verified";
+        if dispatch
+            .as_ref()
+            .is_some_and(|d| d.targeted_control_unverified())
+        {
+            inner.last_control_error = Some(TARGETED_WINDOW_ERROR.into());
+        } else if inner.last_control_error.as_deref() == Some(TARGETED_WINDOW_ERROR) {
+            inner.last_control_error = None;
+        }
         if let Some(error) = failure {
             return Err(error);
         }
@@ -3191,3 +3225,6 @@ mod preset_publication_tests {
         );
     }
 }
+
+#[path = "engine/targeted_preset.rs"]
+mod targeted_preset;
