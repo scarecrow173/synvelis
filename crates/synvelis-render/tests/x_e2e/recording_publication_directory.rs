@@ -77,3 +77,38 @@ fn x_04_recording_publication_rejects_recreated_stage_of_equal_capture_identity(
     assert_eq!(next.live().sources.len(), 1);
     assert_eq!(first.live().sources.len(), 0);
 }
+
+#[test]
+fn x_04_recording_publication_rejects_recreated_sha_namespace_until_republication() {
+    let root = scratch("x04-publication-recreated-sha-namespace");
+    let media = root.join("media");
+    let sha_namespace = media.join("blobs").join("sha256");
+    let retired = root.join("retired-sha256");
+    let (mut controller, lanes, epoch) = controller_with(1);
+    let (area, _session) =
+        stage_complete_recording(&mut controller, &root.join("staging"), &lanes, epoch);
+    let (old, report) = publish_recorded(&area, &media).unwrap();
+    let original = &report.published[0];
+    let original_pcm = fs::read(&original.blob).unwrap();
+
+    // The existing Media Root and stage remain the same live directory
+    // objects, but the actual canonical namespace has been moved.
+    fs::rename(&sha_namespace, &retired).unwrap();
+    fs::create_dir(&sha_namespace).unwrap();
+    assert!(!original.blob.exists());
+    assert_eq!(
+        fs::read(retired.join(original.blob.file_name().unwrap())).unwrap(),
+        original_pcm
+    );
+    assert!(old.covers_media_root(&media));
+    assert_recording_publication_scope_refused(&mut controller, &area, &old);
+    drop(old);
+
+    let (fresh, repaired) = publish_recorded(&area, &media).unwrap();
+    assert_eq!(repaired.reused.len(), 1);
+    assert_eq!(repaired.reused[0].digest, original.digest);
+    assert_eq!(fs::read(&repaired.reused[0].blob).unwrap(), original_pcm);
+    let committed = commit_session_with_publication(&mut controller, &area, &fresh).unwrap();
+    assert!(matches!(committed.outcome, CommitOutcome::Applied { .. }));
+    assert_eq!(controller.live().sources.len(), 1);
+}
