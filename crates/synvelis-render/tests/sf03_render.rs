@@ -614,7 +614,7 @@ fn assert_policy_wav(path: &Path) {
         if &rest[..4] == b"data" {
             assert_eq!(length, 512 * 2 * 4);
             let (samples, tail) = rest[8..8 + length].as_chunks::<4>();
-            assert_eq!(tail, []);
+            assert_eq!(tail, b"");
             for (index, sample) in samples.iter().enumerate() {
                 assert_eq!(
                     u32::from_le_bytes(*sample),
