@@ -184,7 +184,7 @@ impl ProcessorHost for ObservedHost {
     }
 
     fn live_input_registry(&self) -> Option<synvelis_player::LiveMidiInputRegistry> {
-        self.inner.live_input_registry()
+        ProcessorHost::live_input_registry(&self.inner)
     }
 }
 
