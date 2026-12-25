@@ -1,0 +1,55 @@
+name: dot-qa-syn1691-validated-restore-baseline
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened]
+permissions:
+  contents: read
+jobs:
+  exact-old-product-red-oracles:
+    if: github.event.pull_request.head.ref == 'dot-qa/syn1691-validated-restore-baseline' && github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      MISE_ENV: ci
+      CARGO_INCREMENTAL: "0"
+      CARGO_BUILD_JOBS: "2"
+      CARGO_NET_GIT_FETCH_WITH_CLI: "true"
+      GIT_LFS_SKIP_SMUDGE: "1"
+      GIT_TERMINAL_PROMPT: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 71747ab274b83d0240f1a5ea73c8fe5541c13f56
+          persist-credentials: false
+      - name: Verify exact test-only baseline
+        shell: bash
+        run: test "$(git rev-parse HEAD)" = '71747ab274b83d0240f1a5ea73c8fe5541c13f56'
+      - uses: scarecrow173/actions/actions/setup-ci-toolchain@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          tools: rust sccache git-lfs node
+          mise_version: 2026.12.13
+          cache_save: false
+      - uses: scarecrow173/actions/actions/ruviform-dep-access@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          verify_lockfile: 'true'
+      - uses: scarecrow173/actions/actions/compiler-cache@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          namespace: synvelis-v1-${{ runner.os }}
+          mode: read-only
+      - name: Require expected old-product validation failure
+        shell: bash
+        run: |
+          set -euo pipefail
+          if cargo test --locked --profile ci -p synvelis-project --test vcs06_restore_matrix validated_restore_refuses_ -- --nocapture 2>&1 | tee restore-baseline.log; then
+            echo 'old product unexpectedly accepted all new oracles'
+            exit 1
+          fi
+          grep -F 'test validated_restore_refuses_wrong_asset_before_rename ... FAILED' restore-baseline.log
+          grep -F 'test validated_restore_refuses_wrong_asset_after_rename ... FAILED' restore-baseline.log
+          grep -F 'test validated_restore_refuses_changed_fixed_fork_content ... FAILED' restore-baseline.log
+          grep -F 'unacknowledged validated copy must be reverified, got Ok(' restore-baseline.log
+          grep -F '3 failed' restore-baseline.log
+          cargo test --locked --profile ci -p synvelis-project --test vcs06_restore_matrix published_restore_replays_recorded_receipt_after_later_project_save -- --exact --nocapture 2>&1 | tee restore-historical.log
+          grep -F 'test published_restore_replays_recorded_receipt_after_later_project_save ... ok' restore-historical.log
+          git diff --exit-code -- Cargo.lock
