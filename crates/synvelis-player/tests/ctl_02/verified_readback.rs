@@ -109,13 +109,16 @@ impl ReadbackFixture {
     }
 
     fn notices(&mut self) {
-        self.drain.drain_param_notices(
+        let report = self.drain.drain_param_notices(
             &mut self.dispatch,
             &self.engine.plugin_state_handles(self.generation),
             self.generation,
             active_generation(&self.engine),
             self.controller.live(),
         );
+        assert!(report.attached && !report.generation_gated && !report.inactive_gated);
+        assert_eq!(report.drained, 1);
+        assert!(report.errors.is_empty());
     }
 
     fn qualify(&mut self) {
