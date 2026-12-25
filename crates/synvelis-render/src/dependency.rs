@@ -476,10 +476,19 @@ pub(crate) fn certified_named_bus_musical_controls(
 ) -> bool {
     let target_ok = |id| selected_musical_target(project, strip, id);
     let drivers = named_bus_depth_targets(project, strip);
+    let raw_lanes = !project.control.lanes.is_empty();
+    // Raw Reference lanes qualify only in the finite direct selected-bus
+    // path. In particular they must never admit a Generic depth driver.
+    let raw_lanes_ok = !raw_lanes
+        || (drivers.is_empty()
+            && project.control.lanes.values().all(|lane| {
+                target_ok(lane.target)
+                    && project.control.targets[&lane.target].kind == ValueKind::Continuous
+            }));
     project.routing.processors.is_empty()
         && project.comp.take_groups.is_empty()
         && project.monitoring.tracks.is_empty()
-        && project.control.lanes.is_empty()
+        && raw_lanes_ok
         && project
             .routing
             .buses
@@ -512,6 +521,9 @@ pub(crate) fn certified_named_bus_musical_controls(
                     && known_named_depth_source(project, link)
             } else {
                 named_bus_source_ok(project, link, rate)
+                    && (!raw_lanes
+                        || (sole_enabled_input(project, link.target)
+                            && known_named_depth_source(project, link)))
             }
         })
 }

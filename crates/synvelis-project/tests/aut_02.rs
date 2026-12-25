@@ -795,3 +795,134 @@ fn aut_02_rt_eval_matches_offline_after_replace() {
         );
     }
 }
+
+#[test]
+fn aut_02_fractional_sample_grid_replace_and_erase_keep_resume_without_overflow() {
+    for interp in [Interpolation::Step, Interpolation::Linear] {
+        let mut c = controller();
+        let (target, lane) = standard(&mut c);
+        let start = frac(96, 24_000);
+        let middle = frac(128, 24_000);
+        let end = frac(192, 24_000);
+        let cut = span(start, end);
+        write(
+            &mut c,
+            lane,
+            region(start, end, interp, vec![pt(start, 0.25), pt(middle, 0.75)]),
+        );
+        let old = c.live().clone();
+        let probes = [
+            frac(95, 24_000),
+            start,
+            middle,
+            frac(191, 24_000),
+            end,
+            frac(193, 24_000),
+            bp(1),
+        ];
+        replace(
+            &mut c,
+            lane,
+            region(start, end, interp, vec![pt(start, 0.125), pt(middle, 0.5)]),
+        );
+        let new = c.live().clone();
+        assert_outside_preserved(&old, &new, target, &cut, &probes, &|_| false);
+        assert_eq!(value_at(&new, target, middle), Some(0.5));
+        assert_eq!(value_at(&new, target, end), Some(0.75));
+        assert_well_formed(&new);
+        assert!(c.undo().unwrap());
+        assert_eq!(c.live(), &old);
+        assert!(c.redo().unwrap());
+        assert_eq!(c.live(), &new);
+        assert!(c.undo().unwrap());
+        apply(&mut c, ProjectOp::EraseAutomationRange { lane, range: cut });
+        assert_outside_preserved(&old, c.live(), target, &cut, &probes, &|_| false);
+        assert_eq!(value_at(c.live(), target, middle), None);
+        assert_eq!(value_at(c.live(), target, end), Some(0.75));
+        assert_well_formed(c.live());
+    }
+}
+
+#[test]
+fn aut_02_fractional_resume_sentinel_clips_to_nearby_explicit_next_region() {
+    let mut c = controller();
+    let (target, lane) = standard(&mut c);
+    let start = frac(96, 24_000);
+    let middle = frac(128, 24_000);
+    let end = frac(1, 125);
+    // With denominator residue 124 modulo 125, this point lies strictly
+    // within 1/u32::MAX beats after the cut endpoint.
+    let den = 4_294_967_249_u32;
+    assert_eq!(den % 125, 124);
+    let next = frac(i64::from(den / 125) + 1, den);
+    assert!(next > end);
+    write(
+        &mut c,
+        lane,
+        region(
+            start,
+            end,
+            Interpolation::Step,
+            vec![pt(start, 0.25), pt(middle, 0.75)],
+        ),
+    );
+    write(
+        &mut c,
+        lane,
+        region(next, bp(1), Interpolation::Step, vec![pt(next, 0.6)]),
+    );
+    let old = c.live().clone();
+    replace(
+        &mut c,
+        lane,
+        region(start, end, Interpolation::Step, vec![pt(start, 0.125)]),
+    );
+    let new = c.live();
+    assert_outside_preserved(
+        &old,
+        new,
+        target,
+        &span(start, end),
+        &[end, next, bp(1)],
+        &|_| false,
+    );
+    let sentinel = new.control.lanes[&lane]
+        .regions
+        .iter()
+        .find(|region| region.range.start() == end)
+        .unwrap();
+    assert_eq!(sentinel.range.end(), next);
+    assert_eq!(sentinel.points, vec![pt(end, 0.75)]);
+    assert_eq!(value_at(new, target, next), Some(0.6));
+    assert_well_formed(new);
+}
+
+#[test]
+fn aut_02_true_unrepresentable_resume_preserves_live_and_undo() {
+    let mut c = controller();
+    let (_, lane) = standard(&mut c);
+    let start = bp(i64::MAX - 2);
+    let end = bp(i64::MAX);
+    write(
+        &mut c,
+        lane,
+        region(start, end, Interpolation::Step, vec![pt(start, 0.25)]),
+    );
+    let old = c.live().clone();
+    let rev = c.live_revision();
+    let history: Vec<_> = c.history_states().cloned().collect();
+    assert_eq!(
+        try_apply(
+            &mut c,
+            ProjectOp::WriteAutomationRegion {
+                lane,
+                region: region(start, end, Interpolation::Step, vec![pt(start, 0.5)]),
+                policy: ConflictPolicy::Replace
+            }
+        ),
+        Err(Error::Overflow)
+    );
+    assert_eq!(c.live(), &old);
+    assert_eq!(c.live_revision(), rev);
+    assert_eq!(c.history_states().cloned().collect::<Vec<_>>(), history);
+}

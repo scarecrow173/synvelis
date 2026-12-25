@@ -472,3 +472,6 @@ mod depth;
 
 #[path = "baked_recipe/random_hold.rs"]
 mod random_hold;
+
+#[path = "baked_recipe/raw_lane.rs"]
+mod raw_lane;
