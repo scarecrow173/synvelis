@@ -36,6 +36,8 @@ use crate::{controller::ProjectRevision, error::Error, id::ProjectId, project::P
 
 /// Read-only project media root observations for a local bundle.
 pub mod raw_asset_roots;
+/// Durable recording reservation retirement metadata and allocator evidence.
+pub mod recording_reservations;
 
 /// The schema version this build writes. Reading accepts every version
 /// reachable through `crate::migration`'s ordered step registry.
@@ -307,6 +309,20 @@ pub trait ProjectStore {
     fn read_sidecar(&self, name: &str) -> Result<Option<Vec<u8>>, Error> {
         let _ = name;
         Ok(None)
+    }
+
+    /// Read a size-bounded sidecar. Concrete disk stores enforce the
+    /// bound before an unbounded allocation; the compatibility default
+    /// validates the bytes from the existing sidecar port.
+    ///
+    /// # Errors
+    /// Read failure or bytes outside the supplied budget.
+    fn read_sidecar_bounded(&self, name: &str, limit: usize) -> Result<Option<Vec<u8>>, Error> {
+        let bytes = self.read_sidecar(name)?;
+        if bytes.as_ref().is_some_and(|bytes| bytes.len() > limit) {
+            return Err(Error::Store(format!("sidecar {name} exceeds read budget")));
+        }
+        Ok(bytes)
     }
 }
 
@@ -1240,6 +1256,13 @@ impl ProjectStore for DirectoryBundleStore {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
             Err(e) => Err(Error::Store(format!("read sidecar {name}: {e}"))),
         }
+    }
+
+    fn read_sidecar_bounded(&self, name: &str, limit: usize) -> Result<Option<Vec<u8>>, Error> {
+        check_sidecar_name(name)?;
+        let root = ruviform_io_file::rooted::RootedDir::open(&self.root)
+            .map_err(|e| Error::Store(format!("open bundle sidecar root: {e}")))?;
+        recording_reservations::read_rooted_optional(&root, name, limit)
     }
 }
 

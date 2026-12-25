@@ -75,6 +75,7 @@ impl ProjectController {
     /// # Errors
     /// The requested revision is not current.
     pub fn freeze_save(&self, expected: ProjectRevision) -> Result<FrozenSaveInput, Error> {
+        self.require_resolved_retirements()?;
         if expected != self.live_revision() {
             return Err(Error::StaleRevision {
                 expected: expected.0,

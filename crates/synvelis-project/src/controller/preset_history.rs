@@ -104,6 +104,8 @@ impl ProjectController {
                 "preset would not change the state".into(),
             ));
         }
+        self.validate_recording_retirements(&predecessor)?;
+        self.validate_recording_retirements(&candidate)?;
         predecessor.id_watermark = self.generator.peek();
         candidate.id_watermark = predecessor.id_watermark;
         let predecessor_provenance = if predecessor == self.live {
@@ -189,6 +191,7 @@ impl ProjectController {
             return Err(Error::Validation("prepared preset history changed".into()));
         }
         verify_pair(&self.live, &entry.project, prepared.processor, store)?;
+        self.validate_recording_retirements(&entry.project)?;
         let restored = match prepared.direction {
             PresetHistoryDirection::Undo => self.undo.pop(),
             PresetHistoryDirection::Redo => self.redo.pop(),
@@ -207,7 +210,8 @@ impl ProjectController {
             preset_processor: Some(prepared.processor),
         });
         self.live_revision = prepared.next_revision.0;
-        self.generator.reseed(self.live.id_watermark);
+        self.generator
+            .reseed(self.live.id_watermark.max(self.retirement_floor()));
         Ok(prepared.next_revision)
     }
 }
