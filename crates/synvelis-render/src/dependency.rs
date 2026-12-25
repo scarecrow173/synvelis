@@ -294,6 +294,7 @@ pub struct RecipeRequest<'a> {
 pub(crate) const NAMED_BOUNCE_RENDERER: &str = "synvelis-offline-post-fader-bounce";
 pub(crate) const NAMED_BOUNCE_BACKEND: &str = "ruviform-render-taps-sequential";
 const STRIP_MUSICAL_CONTROL_SEMANTICS: &str = "strip-musical-control-v1";
+const DEPTH_MUSICAL_CONTROL_SEMANTICS: &str = "one-level-depth-musical-control-v1";
 
 // Share the same qualification in the actual named bounce and the recipe
 // resolver. Existing static/hosted bounce admission is not changed.
@@ -310,9 +311,9 @@ fn internal_musical_strip_target(target: &synvelis_project::ParameterTarget) -> 
         && target.capability.is_none()
 }
 
-// Smooth capture is qualified only on its exact authored grid. The stored
+// Sample-grid capture is qualified only on its exact authored grid. The stored
 // region remains a musical Step hold, not a continuous-wave approximation.
-fn smooth_capture_grid_matches(project: &Project, target: ParameterTargetId, rate: u32) -> bool {
+fn exact_capture_grid_matches(project: &Project, target: ParameterTargetId, rate: u32) -> bool {
     let Some(baked) = project.baked_automation.get(&target) else {
         return true;
     };
@@ -343,6 +344,21 @@ fn smooth_capture_grid_matches(project: &Project, target: ParameterTargetId, rat
             .all(|(frame, point)| beat(frame) == Some(point.pos))
 }
 
+fn direct_grid_capture_ok(
+    project: &Project,
+    assignment: &synvelis_project::ModulationAssignment,
+    rate: u32,
+) -> bool {
+    assignment.enabled
+        && project
+            .control
+            .targets
+            .get(&assignment.target)
+            .is_some_and(|target| target.kind == ValueKind::Continuous)
+        && sole_enabled_input(project, assignment.target)
+        && exact_capture_grid_matches(project, assignment.target, rate)
+}
+
 fn named_bus_source_ok(
     project: &Project,
     assignment: &synvelis_project::ModulationAssignment,
@@ -364,24 +380,93 @@ fn named_bus_source_ok(
                     SourceKind::Lfo {
                         shape: LfoShape::Sine | LfoShape::Triangle,
                         ..
+                    } => direct_grid_capture_ok(project, assignment, rate),
+                    SourceKind::RandomHoldV1 {
+                        frames_per_second, ..
                     } => {
-                        assignment.enabled
-                            && project
-                                .control
-                                .targets
-                                .get(&assignment.target)
-                                .is_some_and(|target| target.kind == ValueKind::Continuous)
-                            && project
-                                .control
-                                .assignments
-                                .values()
-                                .filter(|other| other.enabled && other.target == assignment.target)
-                                .count()
-                                == 1
-                            && smooth_capture_grid_matches(project, assignment.target, rate)
+                        // This qualification uses the authored absolute frame
+                        // grid, not a rate-converted or beat-clock substitute.
+                        frames_per_second.get() == rate
+                            && direct_grid_capture_ok(project, assignment, rate)
                     }
                     _ => false,
                 }
+        })
+}
+
+fn selected_musical_target(project: &Project, strip: StripId, id: ParameterTargetId) -> bool {
+    project.control.targets.get(&id).is_some_and(|target| {
+        target.owner == ControlOwner::Strip(strip) && internal_musical_strip_target(target)
+    })
+}
+
+fn named_bus_depth_targets(project: &Project, strip: StripId) -> BTreeSet<ParameterTargetId> {
+    project
+        .control
+        .assignments
+        .values()
+        .filter(|assignment| {
+            assignment.enabled && selected_musical_target(project, strip, assignment.target)
+        })
+        .filter_map(|assignment| assignment.depth_source)
+        .collect()
+}
+
+fn known_named_depth_source(
+    project: &Project,
+    link: &synvelis_project::ModulationAssignment,
+) -> bool {
+    project
+        .control
+        .sources
+        .get(&link.source)
+        .is_some_and(|source| {
+            source.owner == ControlOwner::Project
+                && matches!(
+                    source.kind,
+                    SourceKind::Macro { .. }
+                        | SourceKind::StepSeq { .. }
+                        | SourceKind::Lfo {
+                            shape: LfoShape::Square,
+                            ..
+                        }
+                )
+        })
+}
+
+fn sole_enabled_input(project: &Project, target: ParameterTargetId) -> bool {
+    project
+        .control
+        .assignments
+        .values()
+        .filter(|a| a.enabled && a.target == target)
+        .count()
+        <= 1
+}
+
+fn certified_named_depth_driver(project: &Project, id: ParameterTargetId) -> bool {
+    let direct = |link: &synvelis_project::ModulationAssignment| {
+        link.target == id && link.depth_source.is_none() && known_named_depth_source(project, link)
+    };
+    project.control.targets.get(&id).is_some_and(|target| {
+        target.owner == ControlOwner::Project
+            && target.role == ParameterRole::Generic
+            && target.time_scope == AutomationTimeScope::ProjectMusical
+            && target.kind == ValueKind::Continuous
+            && target.capability.is_none()
+    }) && sole_enabled_input(project, id)
+        && project
+            .control
+            .assignments
+            .values()
+            .filter(|link| link.target == id)
+            .all(direct)
+        && project.baked_automation.get(&id).is_none_or(|region| {
+            project
+                .control
+                .assignments
+                .get(&region.assignment())
+                .is_some_and(direct)
         })
 }
 
@@ -390,11 +475,8 @@ pub(crate) fn certified_named_bus_musical_controls(
     strip: StripId,
     rate: u32,
 ) -> bool {
-    let target_ok = |id: ParameterTargetId| {
-        project.control.targets.get(&id).is_some_and(|target| {
-            target.owner == ControlOwner::Strip(strip) && internal_musical_strip_target(target)
-        })
-    };
+    let target_ok = |id| selected_musical_target(project, strip, id);
+    let drivers = named_bus_depth_targets(project, strip);
     project.routing.processors.is_empty()
         && project.comp.take_groups.is_empty()
         && project.monitoring.tracks.is_empty()
@@ -404,11 +486,34 @@ pub(crate) fn certified_named_bus_musical_controls(
             .buses
             .values()
             .any(|bus| bus.strip == strip && bus.kind != BusKind::Master)
-        && project.baked_automation.keys().copied().all(&target_ok)
-        && project.control.assignments.values().all(|assignment| {
-            target_ok(assignment.target)
-                && assignment.depth_source.is_none()
-                && named_bus_source_ok(project, assignment, rate)
+        && drivers
+            .iter()
+            .copied()
+            .all(|id| certified_named_depth_driver(project, id))
+        && project
+            .baked_automation
+            .keys()
+            .copied()
+            .all(|id| target_ok(id) || drivers.contains(&id))
+        && project.control.assignments.values().all(|link| {
+            if drivers.contains(&link.target) {
+                // The driver validator already checked this direct input.
+                return true;
+            }
+            if !target_ok(link.target) {
+                return false;
+            }
+            if let Some(driver) = link.depth_source {
+                // All users must be this actual selected bus; the narrower
+                // receiver law excludes mixed/multiple/smooth depth sources.
+                drivers.contains(&driver)
+                    && link.enabled
+                    && sole_enabled_input(project, link.target)
+                    && project.control.targets[&link.target].kind == ValueKind::Continuous
+                    && known_named_depth_source(project, link)
+            } else {
+                named_bus_source_ok(project, link, rate)
+            }
         })
 }
 
@@ -505,10 +610,15 @@ struct Resolver<'a> {
     external_pins: BTreeMap<AssetId, ContentDigest>,
     seen: BTreeSet<(ObjectKind, String)>,
     visited_targets: BTreeSet<ParameterTargetId>,
+    named_depth_targets: BTreeSet<ParameterTargetId>,
 }
 
 impl<'a> Resolver<'a> {
-    fn new(project: &'a Project, env: &'a RecipeEnvironment<'a>) -> Self {
+    fn new(
+        project: &'a Project,
+        env: &'a RecipeEnvironment<'a>,
+        named_depth_targets: BTreeSet<ParameterTargetId>,
+    ) -> Self {
         Self {
             project,
             env,
@@ -520,6 +630,7 @@ impl<'a> Resolver<'a> {
             external_pins: BTreeMap::new(),
             seen: BTreeSet::new(),
             visited_targets: BTreeSet::new(),
+            named_depth_targets,
         }
     }
 
@@ -1289,7 +1400,20 @@ impl<'a> Resolver<'a> {
         if internal_musical_strip_target(target)
             && has_authored_time_control(self.project, target_id)
         {
-            self.note_strip_musical_semantics(target_id, &tref);
+            self.note_musical_semantics(
+                target_id,
+                &tref,
+                "strip_musical_semantics",
+                STRIP_MUSICAL_CONTROL_SEMANTICS,
+            );
+        }
+        if self.named_depth_targets.contains(&target_id) {
+            self.note_musical_semantics(
+                target_id,
+                &tref,
+                "depth_musical_semantics",
+                DEPTH_MUSICAL_CONTROL_SEMANTICS,
+            );
         }
         for lane in self
             .project
@@ -1326,10 +1450,12 @@ impl<'a> Resolver<'a> {
         }
     }
 
-    fn note_strip_musical_semantics(
+    fn note_musical_semantics(
         &mut self,
         target_id: ParameterTargetId,
         tref: &SemanticObjectRef,
+        qualifier: &str,
+        semantics: &str,
     ) {
         // The node still carries the ordinary canonical target digest.
         // This explicit edge distinguishes rendered musical evaluation
@@ -1349,7 +1475,7 @@ impl<'a> Resolver<'a> {
                     tref,
                     DependencyEdgeKind::Control,
                     json!({
-                        "strip_musical_semantics": STRIP_MUSICAL_CONTROL_SEMANTICS,
+                        (qualifier): semantics,
                         "baked_region_digest": digest,
                     }),
                 );
@@ -1476,6 +1602,14 @@ fn digest_processor_closure(
                 && edge.detail.get("strip_musical_semantics").is_some()
         })
         .collect();
+    let depth_qualifiers: Vec<_> = closure
+        .edges
+        .iter()
+        .filter(|edge| {
+            edge.kind == DependencyEdgeKind::Control
+                && edge.detail.get("depth_musical_semantics").is_some()
+        })
+        .collect();
     let mut payload = json!({
         "nodes": nodes,
         "plugin_states": closure.plugin_states,
@@ -1483,6 +1617,9 @@ fn digest_processor_closure(
     });
     if !qualifiers.is_empty() {
         payload["strip_musical_control_qualifiers"] = json!(qualifiers);
+    }
+    if !depth_qualifiers.is_empty() {
+        payload["depth_musical_control_qualifiers"] = json!(depth_qualifiers);
     }
     Ok(ContentDigest::sha256(&serde_json::to_vec(&payload)?))
 }
@@ -1719,7 +1856,25 @@ pub fn resolve_recipe(request: &RecipeRequest<'_>) -> RecipeResolution {
         return early;
     }
 
-    let mut resolver = Resolver::new(request.project, request.environment);
+    // Input gates already admitted the exact named path. Do not introduce
+    // this new qualifier into unrelated, previously resolved recipes.
+    let named_depth = if request.renderer.renderer_id == NAMED_BOUNCE_RENDERER {
+        request
+            .boundary
+            .ports
+            .first()
+            .and_then(|port| request.project.routing.ports.get(port))
+            .and_then(|port| match port.owner {
+                PortOwner::Strip(strip) => Some(strip),
+                PortOwner::Processor(_) => None,
+            })
+            .map_or_else(BTreeSet::new, |strip| {
+                named_bus_depth_targets(request.project, strip)
+            })
+    } else {
+        BTreeSet::new()
+    };
+    let mut resolver = Resolver::new(request.project, request.environment, named_depth);
     resolver.run(&request.boundary);
 
     if !resolver.unknowns.is_empty() {
