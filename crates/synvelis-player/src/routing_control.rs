@@ -74,7 +74,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt;
 use std::sync::Arc;
 
-use ruviform_audio_plugin_bridge::ProcessOutcomeReport;
+use ruviform_audio_plugin_bridge::{NodeStatusSnapshot, ProcessOutcomeBatch, ProcessOutcomeReport};
 use ruviform_media_core::{
     ClockEpochId, EngineFrame, MediaTime, MidiEvent, PlanGeneration, ScheduleCorrelationToken,
     TimeBase, TransportCommand, TransportGeneration, TransportPlan, TransportSpan, TransportStatus,
@@ -82,9 +82,12 @@ use ruviform_media_core::{
 };
 use ruviform_plugin_core::{
     Event, EventKind, ParamInfo, ParamNotice, ParamWriteMeans, ParameterEnumerationStatus,
-    TimedParamEvent,
+    ProcessStatus, TimedParamEvent,
 };
-use ruviform_plugin_host::{HostError, PluginHandle, ReportDrain};
+use ruviform_plugin_host::{
+    EndpointDetachToken, HostError, PluginHandle, ProcessOutcomeProvenance,
+    ProcessOutcomeSubstitution, ReportDrain,
+};
 use synvelis_project::trace::ProbeObservation;
 use synvelis_project::{
     BeatPoint, ClipId, ControlGraph, ControlOwner, ControlTrace, EvalPlan, EvalScratch,
@@ -903,6 +906,98 @@ struct ReceiptAxes {
     plan: PlanGeneration,
 }
 
+/// Actual control-plane observations of a stopped preset target. This is
+/// not a state-capture authorization: the owner must independently prove
+/// its stopped manual transport and reconcile these calls with the host's
+/// accepted/settled block watermark.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct QuiescentPresetControlEvidence {
+    /// Exact attach identity from the same control node.
+    pub endpoint: EndpointDetachToken,
+    /// Physical calls issued and fully covered by the ordinary outcome drain.
+    pub physical_calls: u64,
+    /// Calls with an actual non-error outcome from the plugin.
+    pub observed_calls: u64,
+    /// Explicit latency warmup; never counted as an observed plugin outcome.
+    pub latency_warmup_calls: u64,
+}
+
+/// Constant-space cumulative evidence across ordinary production drains.
+/// A lost or unsupported observation permanently disqualifies this attach
+/// for the finite capture path. No changes to the RT producer or drain API.
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+struct PresetOutcomeLedger {
+    observed: u64,
+    latency_warmup: u64,
+    invalid: bool,
+}
+
+impl PresetOutcomeLedger {
+    fn observe(&mut self, batch: &ProcessOutcomeBatch) {
+        self.invalid |= batch.outcome_overflows_before != 0 || batch.outcome_overflows_after != 0;
+        for outcome in &batch.outcomes {
+            let counter = match outcome.provenance {
+                ProcessOutcomeProvenance::Observed
+                    if outcome.result.status != ProcessStatus::Error && outcome.frames > 0 =>
+                {
+                    &mut self.observed
+                }
+                ProcessOutcomeProvenance::Substituted(
+                    ProcessOutcomeSubstitution::LatencyWarmup,
+                ) if outcome.frames > 0 => &mut self.latency_warmup,
+                _ => {
+                    self.invalid = true;
+                    continue;
+                }
+            };
+            if let Some(next) = counter.checked_add(1) {
+                *counter = next;
+            } else {
+                self.invalid = true;
+            }
+        }
+    }
+
+    fn fully_observed(self, status: &NodeStatusSnapshot) -> bool {
+        let losses = [
+            status.undeliverable_spans,
+            status.endpoint_errors,
+            status.event_scratch_overflows,
+            status.control_overflows,
+            status.report_overflows,
+            status.outcome_overflows,
+            status.vault_overflows,
+            status.plan_generation_conflicts,
+            status.plan_retire_overflows,
+            status.chunk_plan_retire_overflows,
+            status.chase_overflows,
+            status.ledger_overflows,
+            status.stale_epoch_controls,
+            status.event_merge_truncated,
+            status.event_merge_ordering_overflow,
+            status.event_merge_fail_safe_sacrificed,
+            status.stale_param_events,
+            status.param_stamp_conflicts,
+            status.param_stamp_overflows,
+            status.chunk_calls_rejected,
+            status.chunk_vault_overflows,
+            status.chunk_stale_segments,
+            status.chunk_unsupported_domain_segments,
+            status.chunk_unsupported_law_segments,
+            status.chunk_unrepresentable_segments,
+            status.chunk_degenerate_segments,
+            status.chunk_unmaterializable_segments,
+            status.chunk_capacity_dropped_segments,
+            status.chunk_values_skipped,
+        ];
+        !self.invalid
+            && losses.iter().all(|loss| *loss == 0)
+            && self.observed != 0
+            && self.observed.checked_add(self.latency_warmup) == Some(status.physical_calls)
+    }
+}
+
 /// One chain processor's verified control pair.
 struct NodeSurface {
     session: PluginBindingSession,
@@ -967,6 +1062,9 @@ struct NodeSurface {
     /// baseline; outcomes overflowing before the first drain appear in
     /// `loss_since_previous_drain` as `Some(before)`.
     outcome_overflow_high_water: Option<u64>,
+    /// Evidence consumed by the ordinary outcome drain, tied to this
+    /// unique node/control attachment. Never reset on a clock refresh.
+    preset_outcomes: PresetOutcomeLedger,
 }
 
 /// A batch entry staged for one node — automation evaluations and
@@ -1314,6 +1412,41 @@ impl RoutingControlDispatch {
                 && node.scheduled_transport.is_empty()
                 && node.transport.is_quiescent_preset_origin()
                 && node.dispatch.is_quiescent_for_preset()
+        })
+    }
+
+    /// Return the finite capture control evidence only for the actual
+    /// active, settled single-node surface. The caller must first execute
+    /// the existing ordinary output/process-outcome drain and retain its
+    /// reports. This read does not consume reports or send commands.
+    ///
+    /// Silence/warmup and observed outcomes remain separate; matching
+    /// this count with a host watermark does not prove audible PCM or
+    /// plugin-private state. Any unknown or late history refuses.
+    #[must_use]
+    pub fn quiescent_preset_control_evidence(
+        &mut self,
+        generation: u64,
+        active_generation: Option<u64>,
+        processor: ProcessorId,
+    ) -> Option<QuiescentPresetControlEvidence> {
+        if active_generation != Some(generation)
+            || !self.is_quiescent_for_preset(generation, processor)
+        {
+            return None;
+        }
+        let node = self.surface.as_mut()?.nodes.get_mut(&processor)?;
+        let outcome_ledger = node.preset_outcomes;
+        let control = node.dispatch.control();
+        let status = control.status().snapshot();
+        if !outcome_ledger.fully_observed(&status) {
+            return None;
+        }
+        Some(QuiescentPresetControlEvidence {
+            endpoint: control.endpoint_detach_token()?,
+            physical_calls: status.physical_calls,
+            observed_calls: outcome_ledger.observed,
+            latency_warmup_calls: outcome_ledger.latency_warmup,
         })
     }
 
@@ -1987,6 +2120,7 @@ impl RoutingControlDispatch {
                 let control = node.dispatch.control();
                 let endpoint_detach_token = control.endpoint_detach_token();
                 let batch = control.drain_process_outcomes_with_loss();
+                node.preset_outcomes.observe(&batch);
                 let previous_high_water = node.outcome_overflow_high_water;
                 let loss_since_previous_drain = previous_high_water
                     .map(|previous| batch.outcome_overflows_before.saturating_sub(previous));
@@ -4036,6 +4170,7 @@ impl RoutingControlDispatch {
                 observed_end: None,
                 receipt_axes: None,
                 outcome_overflow_high_water: Some(0),
+                preset_outcomes: PresetOutcomeLedger::default(),
             };
             Self::query_node_parameter_status(&mut node);
             let fresh = node
@@ -4553,4 +4688,92 @@ pub fn instrument_node_for_clip(project: &Project, clip: ClipId) -> Option<Proce
     let strip = project.routing.strip_of_track(lane.track_id)?;
     let chain = project.routing.chains.get(&strip.chain)?;
     chain.processors.first().copied()
+}
+
+#[cfg(test)]
+mod preset_outcome_ledger_tests {
+    use super::*;
+    use ruviform_plugin_core::ProcessResult;
+    use ruviform_plugin_host::ProcessOutcomeUnobservability;
+
+    fn outcome(
+        provenance: ProcessOutcomeProvenance,
+        status: ProcessStatus,
+    ) -> ProcessOutcomeReport {
+        ProcessOutcomeReport {
+            start: 0,
+            frames: 256,
+            result: ProcessResult::new(status, 0),
+            provenance,
+        }
+    }
+
+    fn batch(outcomes: Vec<ProcessOutcomeReport>) -> ProcessOutcomeBatch {
+        ProcessOutcomeBatch {
+            outcomes,
+            outcome_overflows_before: 0,
+            outcome_overflows_after: 0,
+        }
+    }
+
+    #[test]
+    fn ordinary_drain_counts_warmup_separately_and_requires_every_actual_call() {
+        let mut ledger = PresetOutcomeLedger::default();
+        let warmup = outcome(
+            ProcessOutcomeProvenance::Substituted(ProcessOutcomeSubstitution::LatencyWarmup),
+            ProcessStatus::Continue,
+        );
+        let actual = outcome(ProcessOutcomeProvenance::Observed, ProcessStatus::Continue);
+        ledger.observe(&batch(vec![warmup]));
+        let mut status = NodeStatusSnapshot {
+            physical_calls: 1,
+            ..NodeStatusSnapshot::default()
+        };
+        assert!(
+            !ledger.fully_observed(&status),
+            "warmup alone is not actual evidence"
+        );
+        ledger.observe(&batch(vec![actual]));
+        status.physical_calls = 2;
+        assert!(ledger.fully_observed(&status));
+        assert_eq!((ledger.observed, ledger.latency_warmup), (1, 1));
+        status.physical_calls = 3;
+        assert!(!ledger.fully_observed(&status), "new undrained actual call");
+        status.physical_calls = 2;
+        status.report_overflows = 1;
+        assert!(!ledger.fully_observed(&status), "lost scheduler evidence");
+    }
+
+    #[test]
+    fn missing_error_dropped_and_overflow_never_become_capture_evidence() {
+        let status = NodeStatusSnapshot {
+            physical_calls: 2,
+            ..NodeStatusSnapshot::default()
+        };
+        let actual = outcome(ProcessOutcomeProvenance::Observed, ProcessStatus::Continue);
+        for bad in [
+            outcome(
+                ProcessOutcomeProvenance::Unobservable(ProcessOutcomeUnobservability::Missing),
+                ProcessStatus::Continue,
+            ),
+            outcome(
+                ProcessOutcomeProvenance::Substituted(ProcessOutcomeSubstitution::SubmitDropped),
+                ProcessStatus::Continue,
+            ),
+            outcome(ProcessOutcomeProvenance::Observed, ProcessStatus::Error),
+        ] {
+            let mut ledger = PresetOutcomeLedger::default();
+            ledger.observe(&batch(vec![bad, actual]));
+            assert!(!ledger.fully_observed(&status));
+        }
+        let mut ledger = PresetOutcomeLedger::default();
+        let mut lost = batch(vec![]);
+        lost.outcome_overflows_after = 1;
+        ledger.observe(&lost);
+        ledger.observe(&batch(vec![actual, actual]));
+        assert!(
+            !ledger.fully_observed(&status),
+            "cumulative loss cannot be erased"
+        );
+    }
 }
