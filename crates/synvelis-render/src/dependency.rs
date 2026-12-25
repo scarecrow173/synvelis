@@ -1858,7 +1858,7 @@ pub fn resolve_recipe(request: &RecipeRequest<'_>) -> RecipeResolution {
             .and_then(|port| request.project.routing.ports.get(port))
             .and_then(|port| match port.owner {
                 PortOwner::Strip(strip) => Some(strip),
-                _ => None,
+                PortOwner::Processor(_) => None,
             })
             .map_or_else(BTreeSet::new, |strip| {
                 named_bus_depth_targets(request.project, strip)
