@@ -294,6 +294,7 @@ fn mounted_learn_keeps_fixed_target_through_focus_and_explicit_replace_create_ca
     f.begin(f.a, f.ta);
     f.instrument(2, f.a);
     let cancel_candidate = f.current();
+    assert!(label(&cancel_candidate, "controller.learn.review").contains("MIDI1 Ch 3 CC 76"));
     assert!(
         component(&cancel_candidate.root, "controller.learn.confirm").is_some(),
         "expected fresh cancel candidate; App: {}; screen: {}; notice: {}; slots: {:?}; pending raw A/B: {}/{}",
