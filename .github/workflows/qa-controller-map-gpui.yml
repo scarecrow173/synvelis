@@ -44,7 +44,7 @@ jobs:
       - name: Install native test dependencies
         uses: scarecrow173/actions/actions/setup-gpui-linux-deps@d6d1f54d19dac43678409b2626738dc922953ee1
         with:
-          profile: runtime
+          profile: headless
       - name: Install ALSA development dependency
         run: sudo apt-get install --yes --no-install-recommends libasound2-dev
       - name: Fetch public locked graph
@@ -58,7 +58,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          echo "Testing candidate parent $(git rev-parse HEAD^)"
+          test "$(git diff --name-only cdc43c888fb221f576749e7fe15b4a198d83465a HEAD)" = ".github/workflows/qa-controller-map-gpui.yml"
+          echo "Product source: cdc43c888fb221f576749e7fe15b4a198d83465a"
           export CARGO_NET_OFFLINE=true
           cargo clippy --locked -p synvelis-app --features gpui-test --test controller_learn --profile ci -- -D warnings
           selected='playback::controller_screen::controller_map_real_app_projection_mounts_in_gpui_simulated_window'
