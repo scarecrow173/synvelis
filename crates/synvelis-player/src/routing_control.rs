@@ -2360,6 +2360,11 @@ impl RoutingControlDispatch {
         revision: ProjectRevision,
         clock_diverged: bool,
     ) -> Option<u32> {
+        // No extra host registry RPC on ordinary control cadence when
+        // this node has no explicit current readback requester.
+        if !node.readback.monitoring() {
+            return None;
+        }
         let Some(actual) = actual else {
             // Legacy externally supplied drains keep their ledger evidence,
             // but cannot authorize current actual-source readback.
@@ -2386,21 +2391,13 @@ impl RoutingControlDispatch {
         }
     }
 
-    /// Latest finite actual-host readback after the explicit empty
-    /// boundary, real accepted report and subsequent actual notice pass.
-    /// RT activation must be observed by the caller. This is neither
-    /// a transport-timestamp receipt nor a manual/automation reference.
-    ///
-    /// # Errors
-    /// Unproven owner/publication, stale graph/Project revision, inactive
-    /// generation, changed binding, or no exact current reported value.
-    pub fn current_plugin_readback(
+    fn readback_node(
         &mut self,
         project: &Project,
         revision: ProjectRevision,
         target: ParameterTargetId,
         active_generation: Option<u64>,
-    ) -> Result<CurrentPluginReadback, PluginReadbackBlock> {
+    ) -> Result<(&mut NodeSurface, u64), PluginReadbackBlock> {
         let surface = self
             .surface
             .as_mut()
@@ -2416,6 +2413,7 @@ impl RoutingControlDispatch {
         if active_generation != Some(surface.generation) {
             return Err(PluginReadbackBlock::InactiveGeneration);
         }
+        let generation = surface.generation;
         let target_row = project
             .control
             .targets
@@ -2444,23 +2442,73 @@ impl RoutingControlDispatch {
             node.readback.clear_target(target);
             return Err(PluginReadbackBlock::ChangedBinding);
         }
+        Ok((node, generation))
+    }
+
+    /// Explicitly request observation of this node's initial live report
+    /// publication. No write, scan, transport or output permission is
+    /// implied. The actual empty and notice boundaries will follow.
+    ///
+    /// # Errors
+    /// Stale or inactive surface, changed current binding, unsupported
+    /// publication or permanently retired initial owner.
+    pub fn request_plugin_readback(
+        &mut self,
+        project: &Project,
+        revision: ProjectRevision,
+        target: ParameterTargetId,
+        active_generation: Option<u64>,
+    ) -> Result<(), PluginReadbackBlock> {
+        let (node, generation) =
+            self.readback_node(project, revision, target, active_generation)?;
         let Some(endpoint) = node.parameter_snapshot.as_ref() else {
             return Err(PluginReadbackBlock::UnsupportedInitialPublication);
         };
         let status = endpoint.query().ok();
-        let fresh = endpoint.fresh_report_bound(surface.generation).is_some();
-        let _ = node.readback.current(
+        let fresh = endpoint.fresh_report_bound(generation).is_some();
+        node.readback.request(
             revision,
             node.transport.clock_epoch(),
             status.as_ref(),
             fresh,
-        );
+        )
+    }
+
+    /// Latest finite actual-host readback after the explicit request,
+    /// empty boundary, real accepted report and subsequent actual notice
+    /// pass. Active generation must be observed by the caller. This is
+    /// neither a transport-timestamp receipt nor a manual reference.
+    ///
+    /// # Errors
+    /// Unproven owner/publication, stale graph/Project revision, inactive
+    /// generation, changed binding, or no exact current reported value.
+    pub fn current_plugin_readback(
+        &mut self,
+        project: &Project,
+        revision: ProjectRevision,
+        target: ParameterTargetId,
+        active_generation: Option<u64>,
+    ) -> Result<CurrentPluginReadback, PluginReadbackBlock> {
+        let (node, generation) =
+            self.readback_node(project, revision, target, active_generation)?;
+        if node.readback.monitoring() {
+            let Some(endpoint) = node.parameter_snapshot.as_ref() else {
+                return Err(PluginReadbackBlock::UnsupportedInitialPublication);
+            };
+            let status = endpoint.query().ok();
+            let fresh = endpoint.fresh_report_bound(generation).is_some();
+            let _ = node.readback.current(
+                revision,
+                node.transport.clock_epoch(),
+                status.as_ref(),
+                fresh,
+            );
+        }
         let latest = node
             .dispatch
             .boundary_dispatch_mut()
             .latest_reported_observation(target);
-        node.readback
-            .observation(target, latest, surface.generation)
+        node.readback.observation(target, latest, generation)
     }
 
     /// Advances one node's dispatch ledger through one physical call

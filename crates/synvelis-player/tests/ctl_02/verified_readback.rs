@@ -53,10 +53,27 @@ impl ReadbackFixture {
             .unwrap();
         engine.run(1, PumpPolicy::Every(1)).unwrap();
         assert_eq!(active_generation(&engine), Some(1));
-        let dispatch =
+        let mut dispatch =
             RoutingControlDispatch::attach(&mut engine, 1, controller.live(), &catalog(processor))
                 .unwrap();
         assert!(dispatch.binding(target).is_some());
+        assert_eq!(
+            dispatch.current_plugin_readback(
+                controller.live(),
+                revision,
+                target,
+                active_generation(&engine),
+            ),
+            Err(PluginReadbackBlock::NotRequested)
+        );
+        dispatch
+            .request_plugin_readback(
+                controller.live(),
+                revision,
+                target,
+                active_generation(&engine),
+            )
+            .unwrap();
         Self {
             controller,
             media,
@@ -160,6 +177,15 @@ impl ReadbackFixture {
                 2,
                 self.controller.live(),
                 &catalog(self.processor),
+            )
+            .unwrap();
+        assert_eq!(self.readback(), Err(PluginReadbackBlock::NotRequested));
+        self.dispatch
+            .request_plugin_readback(
+                self.controller.live(),
+                revision,
+                self.target,
+                active_generation(&self.engine),
             )
             .unwrap();
     }

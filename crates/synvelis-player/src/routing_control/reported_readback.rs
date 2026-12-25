@@ -20,6 +20,8 @@ pub enum PluginReadbackBlock {
     UnsupportedInitialPublication,
     /// The initial owner, capability, revision, epoch or actual report source retired.
     RetiredSource,
+    /// No explicit current readback observation has been requested.
+    NotRequested,
     /// No actual empty output drain boundary and current notice observation yet.
     AwaitingEmptyBoundary,
     /// A real report was accepted but not followed by a current notice pass yet.
@@ -72,6 +74,7 @@ impl CurrentPluginReadback {
 #[derive(Copy, Clone, PartialEq, Eq)]
 enum Phase {
     Unsupported,
+    Dormant,
     EmptyRequired,
     InitialNoticeRequired,
     Ready,
@@ -103,13 +106,39 @@ impl ReadbackOwner {
             capability,
             epoch: None,
             phase: if capability.is_some() {
-                Phase::EmptyRequired
+                Phase::Dormant
             } else {
                 Phase::Unsupported
             },
             pending: BTreeMap::new(),
             confirmed: BTreeMap::new(),
         }
+    }
+
+    pub(super) fn monitoring(&self) -> bool {
+        matches!(
+            self.phase,
+            Phase::EmptyRequired | Phase::InitialNoticeRequired | Phase::Ready
+        )
+    }
+
+    pub(super) fn request(
+        &mut self,
+        revision: ProjectRevision,
+        epoch: ClockEpochId,
+        publication: Option<&ParameterEnumerationStatus>,
+        fresh: bool,
+    ) -> Result<(), PluginReadbackBlock> {
+        if self.phase == Phase::Unsupported {
+            return Err(PluginReadbackBlock::UnsupportedInitialPublication);
+        }
+        if !self.current(revision, epoch, publication, fresh) {
+            return Err(PluginReadbackBlock::RetiredSource);
+        }
+        if self.phase == Phase::Dormant {
+            self.phase = Phase::EmptyRequired;
+        }
+        Ok(())
     }
 
     pub(super) fn retire(&mut self) {
@@ -194,6 +223,7 @@ impl ReadbackOwner {
         match self.phase {
             Phase::Unsupported => return Err(PluginReadbackBlock::UnsupportedInitialPublication),
             Phase::Retired => return Err(PluginReadbackBlock::RetiredSource),
+            Phase::Dormant => return Err(PluginReadbackBlock::NotRequested),
             Phase::EmptyRequired | Phase::InitialNoticeRequired => {
                 return Err(PluginReadbackBlock::AwaitingEmptyBoundary);
             }
