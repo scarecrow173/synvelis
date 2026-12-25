@@ -751,3 +751,6 @@ fn smf_format0_export_format1_reimport() {
     assert_eq!(note_tuples(&c3.live().midi_sources[&source3]), notes_before);
     assert_eq!(doc3.controller_events(), controllers_before);
 }
+
+#[path = "tim_02_smf_roundtrip/cross_track_pairing.rs"]
+mod cross_track_pairing;

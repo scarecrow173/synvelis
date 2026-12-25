@@ -1,0 +1,272 @@
+//! Actual owner-thread Save As through the same registered service and pump.
+
+use super::*;
+
+fn call(f: &mut Fixture, op: &str, params: Value) -> Result<Value, ErrorBody> {
+    f.rt.dispatch_op("save-as-id", op, params)
+        .into_iter()
+        .find_map(|event| {
+            if let Event::Result {
+                id,
+                ok,
+                data,
+                error,
+            } = event
+                && id == "save-as-id"
+            {
+                return Some(if ok {
+                    Ok(data.expect("result body"))
+                } else {
+                    Err(error.expect("error body"))
+                });
+            }
+            None
+        })
+        .expect("actual service result")
+}
+
+fn pending_params(f: &mut Fixture, dest: &Path) -> Value {
+    let scope = call(f, "syn.project.save_as.status", json!({})).unwrap();
+    json!({
+        "project_id":scope["project_id"],
+        "expected_revision":scope["revision"],
+        "owner_epoch":scope["owner_epoch"],
+        "expected_head":scope["expected_head"],
+        "expected_saved_revision":scope["expected_saved_revision"],
+        "new_project_id":ProjectId::new(0x1717).to_tagged(),
+        "destination":dest,
+    })
+}
+
+fn begin(f: &mut Fixture, dest: &Path) -> u64 {
+    let params = pending_params(f, dest);
+    let ack = call(f, "syn.project.save_as.begin", params).unwrap();
+    assert_eq!(ack["state"], "copying", "{ack}");
+    ack["job"].as_u64().unwrap()
+}
+
+fn wait_state(f: &mut Fixture, job: u64, expected: &str) -> Value {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while Instant::now() < deadline {
+        f.service.borrow_mut().app_mut().ui_pump();
+        let value = call(f, "syn.project.save_as.status", json!({"job":job})).unwrap();
+        if value["state"] == expected {
+            return value;
+        }
+        assert!(
+            matches!(value["state"].as_str(), Some("copying" | "adopting")),
+            "expected {expected}, got {value}"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    panic!("Save As job did not finish");
+}
+
+fn unsaved_import(f: &Fixture) {
+    let mut service = f.service.borrow_mut();
+    let app = service.app_mut();
+    let view = open_view(app);
+    action(
+        app,
+        &view,
+        json!({"action":"provider.select","provider":PROVIDER_TAG}),
+    );
+    action(app, &view, json!({"action":"browse.refresh"}));
+    action_json(
+        app,
+        &view,
+        json!({
+            "action":"import.submit", "import_id":IMPORT_ID, "locator":"loc-a", "allow_full_object":true
+        }),
+    );
+    let done = wait_job(app, &import_key(IMPORT_ID));
+    assert_eq!(done["terminal"]["kind"], "committed-live", "{done}");
+}
+
+#[test]
+fn save_as_forks_fixed_live_and_only_explicit_verified_adoption_switches() {
+    // Saved source contains no raw import; the copied raw is a real
+    // committed, not-yet-saved Live import rather than historical material.
+    let mut f = Fixture::new(false);
+    unsaved_import(&f);
+    let source_bytes = files(&f.source);
+    let original = f.service.borrow().app().project_info();
+    let history = f
+        .service
+        .borrow()
+        .app()
+        .workspace()
+        .session()
+        .controller()
+        .history_states()
+        .cloned()
+        .collect::<Vec<_>>();
+    let raw = f.blob_path();
+    let dest = f.root.0.join("save-as");
+    let job = begin(&mut f, &dest);
+    let prepared = wait_state(&mut f, job, "verified-copy");
+    let expected_id = ProjectId::new(0x1717).to_tagged();
+    assert_eq!(prepared["project_id"], expected_id);
+    assert_eq!(prepared["source_project_id"], original["project_id"]);
+    assert_eq!(prepared["source_revision"], original["revision"]);
+    assert_eq!(prepared["saved_revision"], original["revision"]);
+    assert_eq!(prepared["switched"], false);
+    assert_eq!(f.service.borrow().app().project_info(), original);
+    assert_eq!(
+        f.service
+            .borrow()
+            .app()
+            .workspace()
+            .session()
+            .controller()
+            .history_states()
+            .cloned()
+            .collect::<Vec<_>>(),
+        history
+    );
+    assert_eq!(files(&f.source), source_bytes);
+    assert_eq!(
+        fs::read(dest.join(raw.strip_prefix(&f.source).unwrap())).unwrap(),
+        RAW
+    );
+    assert!(!dest.join("staging").exists());
+    assert!(!dest.join(".git").exists());
+    assert!(!dest.join("recording-reservation-retirements.json").exists());
+    assert!(!dest.join("library-jobs.json").exists());
+    let adopted = call(&mut f, "syn.project.save_as.adopt", json!({"job":job})).unwrap();
+    assert_eq!(adopted["state"], "adopting");
+    let switched = wait_state(&mut f, job, "switched");
+    assert_eq!(switched["switched"], true);
+    let service = f.service.borrow();
+    let app = service.app();
+    assert_eq!(app.project_info()["project_id"], expected_id);
+    assert_eq!(app.project_info()["name"], "unsaved");
+    assert_eq!(app.project_info()["revision"], original["revision"]);
+    let controller = app.workspace().session().controller();
+    assert_eq!(
+        controller.saved().unwrap().revision,
+        controller.live_revision()
+    );
+    assert!(controller.history_states().next().is_none());
+    assert!(!controller.has_recording_retirement_authority());
+    assert_eq!(controller.live().applied_imports.len(), 1);
+    assert_eq!(
+        files(&f.source),
+        source_bytes,
+        "old project unchanged on verified switch"
+    );
+}
+
+#[test]
+fn save_as_stale_owner_never_adopts_copy() {
+    let mut f = Fixture::new(false);
+    let dest = f.root.0.join("save-as");
+    let original_files = files(&f.source);
+    let job = begin(&mut f, &dest);
+    wait_state(&mut f, job, "verified-copy");
+    rename(f.service.borrow_mut().app_mut(), "after preparation");
+    let changed = f.service.borrow().app().project_info();
+    let error = call(&mut f, "syn.project.save_as.adopt", json!({"job":job})).unwrap_err();
+    assert!(error.message.contains("source Saved/Live owner changed"));
+    assert_eq!(f.service.borrow().app().project_info(), changed);
+    assert_eq!(files(&f.source), original_files);
+    assert!(dest.join("HEAD").is_file());
+    let status = call(&mut f, "syn.project.save_as.status", json!({"job":job})).unwrap();
+    assert_eq!(status["state"], "verified-copy");
+    assert_eq!(status["adoption_available"], false);
+}
+
+#[test]
+fn save_as_owner_reload_retires_copy_even_with_same_project_id_and_revision() {
+    let mut f = Fixture::new(false);
+    f.service.borrow_mut().app_mut().project_save().unwrap();
+    let initial = f.service.borrow().app().project_info();
+    let before = files(&f.source);
+    let destination = f.root.0.join("save-as");
+    let stale_destination = f.root.0.join("stale-request-after-reload");
+    let stale_params = pending_params(&mut f, &stale_destination);
+    let job = begin(&mut f, &destination);
+    wait_state(&mut f, job, "verified-copy");
+    let reloaded = f.service.borrow_mut().app_mut().project_reload().unwrap();
+    assert_eq!(reloaded["project_id"], initial["project_id"]);
+    assert_eq!(reloaded["revision"], initial["revision"]);
+    let status = call(&mut f, "syn.project.save_as.status", json!({"job":job})).unwrap();
+    assert_eq!(status["state"], "not-switched");
+    assert_eq!(status["reason"], "source-retired");
+    assert!(call(&mut f, "syn.project.save_as.adopt", json!({"job":job})).is_err());
+    assert!(call(&mut f, "syn.project.save_as.begin", stale_params).is_err());
+    assert!(!stale_destination.exists());
+    assert_eq!(
+        f.service.borrow().app().project_info()["project_id"],
+        initial["project_id"]
+    );
+    assert_eq!(files(&f.source), before);
+    assert!(destination.join("HEAD").is_file());
+}
+
+#[test]
+fn save_as_adoption_refuses_changed_source_saved_bytes_even_when_head_is_unchanged() {
+    let mut f = Fixture::new(false);
+    let original = f.service.borrow().app().project_info();
+    let dest = f.root.0.join("save-as");
+    let job = begin(&mut f, &dest);
+    wait_state(&mut f, job, "verified-copy");
+    let head = fs::read(f.source.join("HEAD")).unwrap();
+    let name = std::str::from_utf8(&head).unwrap().trim();
+    let saved_path = f.source.join("snapshots").join(name);
+    let mut bytes = fs::read(&saved_path).unwrap();
+    // A controlled external fixture modification, not an App edit. The
+    // current Live epoch and the bytes of HEAD stay unchanged.
+    bytes[0] = b'!';
+    fs::write(&saved_path, &bytes).unwrap();
+    call(&mut f, "syn.project.save_as.adopt", json!({"job":job})).unwrap();
+    let refused = wait_state(&mut f, job, "not-switched");
+    assert_eq!(refused["reason"], "source-basis-changed");
+    assert_eq!(f.service.borrow().app().project_info(), original);
+    assert_eq!(fs::read(f.source.join("HEAD")).unwrap(), head);
+    assert_eq!(fs::read(saved_path).unwrap(), bytes);
+    assert!(dest.join("HEAD").is_file());
+}
+
+#[test]
+fn save_as_adoption_revalidates_raw_bytes_and_never_switches_on_corruption() {
+    let mut f = Fixture::new(true);
+    let original_files = files(&f.source);
+    let original = f.service.borrow().app().project_info();
+    let raw = f.blob_path();
+    let dest = f.root.0.join("save-as");
+    let job = begin(&mut f, &dest);
+    wait_state(&mut f, job, "verified-copy");
+    let bad = dest.join(raw.strip_prefix(&f.source).unwrap());
+    let wrong = vec![0x5a; RAW.len()];
+    fs::write(&bad, &wrong).unwrap();
+    call(&mut f, "syn.project.save_as.adopt", json!({"job":job})).unwrap();
+    let refused = wait_state(&mut f, job, "not-switched");
+    assert_eq!(refused["reason"], "destination-content-changed");
+    assert_eq!(f.service.borrow().app().project_info(), original);
+    assert_eq!(files(&f.source), original_files);
+    assert_eq!(fs::read(&bad).unwrap(), wrong);
+}
+
+#[test]
+fn save_as_never_overwrites_existing_directory_and_cancel_keeps_copy_unswitched() {
+    let mut f = Fixture::new(false);
+    let original_files = files(&f.source);
+    let original = f.service.borrow().app().project_info();
+    let occupied = f.root.0.join("occupied");
+    fs::create_dir(&occupied).unwrap();
+    let job = begin(&mut f, &occupied);
+    let refused = wait_state(&mut f, job, "incomplete");
+    assert_eq!(refused["reason"], "destination-exists");
+    assert_eq!(refused["destination_created"], false);
+    assert_eq!(fs::read_dir(&occupied).unwrap().count(), 0);
+    let dest = f.root.0.join("cancel-copy");
+    let job = begin(&mut f, &dest);
+    wait_state(&mut f, job, "verified-copy");
+    let cancelled = call(&mut f, "syn.project.save_as.cancel", json!({"job":job})).unwrap();
+    assert_eq!(cancelled["state"], "not-switched");
+    assert_eq!(cancelled["reason"], "cancelled");
+    assert!(dest.join("HEAD").is_file());
+    assert_eq!(f.service.borrow().app().project_info(), original);
+    assert_eq!(files(&f.source), original_files);
+}
