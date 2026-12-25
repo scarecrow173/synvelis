@@ -243,7 +243,7 @@ pub enum HandleGateState {
 }
 
 /// Typed authorization for one input slice. Neither a handle nor its
-/// SourceFrame range is a timeline placement.
+/// `SourceFrame` range is a timeline placement.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AuthorizedCapturePiece {
     /// Distinct pre/body/post role.
