@@ -46,7 +46,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          cargo fmt --all -- --check
+          mise run fmt-check
           cargo clippy --locked -p synvelis-app --features real-os-scenario --test track_freeze --profile ci -- -D warnings
       - name: Bounded actual Windows selected Freeze case
         shell: bash
