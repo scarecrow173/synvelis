@@ -222,7 +222,7 @@ pub struct ControllerMappingSpec {
     pub source: ControllerSourceId,
     /// Qualified MIDI1 CC address.
     pub cc: ControllerCcAddress,
-    /// Stable semantic target, never a raw plugin ParamId.
+    /// Stable semantic target, never a raw plugin `ParamId`.
     pub target: ParameterTargetId,
     /// Authored enablement; not an actual endpoint grant.
     pub enabled: bool,
