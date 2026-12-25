@@ -746,6 +746,11 @@ pub fn build_payload(
     session_id: RecordingSessionId,
     draw: &mut dyn FnMut() -> u128,
 ) -> Result<(CommitPayload, Vec<RecoverableStream>), CommitError> {
+    if area.manifest.punch_handles.is_some() {
+        return Err(CommitError::Manifest(
+            "punch handles require explicit body-only adoption; ordinary aligned commit is unavailable".into(),
+        ));
+    }
     if area.manifest.native_clock.is_some() {
         return Err(CommitError::Manifest(
             "NativeOnly capture cannot enter aligned recording commit".into(),
@@ -1044,6 +1049,11 @@ fn prepare_manifest_checked(
     area: &StagingArea,
     check_media: impl Fn(&CommitPayload) -> Result<(), CommitError>,
 ) -> Result<PreparedCommit, CommitError> {
+    if area.manifest.punch_handles.is_some() {
+        return Err(CommitError::Manifest(
+            "punch handles require explicit body-only adoption; ordinary aligned commit is unavailable".into(),
+        ));
+    }
     if area.manifest.native_clock.is_some() {
         return Err(CommitError::Manifest(
             "NativeOnly capture cannot reserve an aligned commit".into(),

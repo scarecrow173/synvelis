@@ -559,6 +559,16 @@ pub fn publish_recorded_with(
     publisher: &dyn BlobPublisher,
     cx: &ProviderContext,
 ) -> Result<(CanonicalPublication, PublishReport), PublishError> {
+    if area.manifest.punch_handles.is_some() {
+        return Err(PublishError::Conflict {
+            stream_index: area
+                .manifest
+                .streams
+                .first()
+                .map_or(0, |stream| stream.stream_index),
+            detail: "punch handles require explicit role-aware adoption".into(),
+        });
+    }
     // Acquire before any writes. Bind only after observing the
     // successful publication/reuse evidence for this actual session.
     let mut publication =

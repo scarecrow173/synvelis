@@ -383,7 +383,7 @@ impl InputAdapter {
         spec: &InputStreamSpec,
         fault: FaultLatch,
     ) -> Result<OpenedInput, InputBindError> {
-        Self::open_with_native_gate(device, spec, fault, None)
+        Self::open_with_authorization(device, spec, fault, CaptureAuthorization::Aligned(None))
     }
 
     // NativeOnly is explicitly armed by the control owner and requires an
@@ -395,14 +395,30 @@ impl InputAdapter {
         fault: FaultLatch,
         enabled: Arc<AtomicBool>,
     ) -> Result<OpenedInput, InputBindError> {
-        Self::open_with_native_gate(device, spec, fault, Some(enabled))
+        Self::open_with_authorization(device, spec, fault, CaptureAuthorization::Native(enabled))
     }
 
-    fn open_with_native_gate(
+    fn open_aligned_gated(
         device: &dyn Device,
         spec: &InputStreamSpec,
         fault: FaultLatch,
-        native_enabled: Option<Arc<AtomicBool>>,
+        enabled: Arc<AtomicBool>,
+    ) -> Result<OpenedInput, InputBindError> {
+        // The explicit handle mode uses the same aligned stamp/frame
+        // placement as legacy capture, not the NativeOnly policy.
+        Self::open_with_authorization(
+            device,
+            spec,
+            fault,
+            CaptureAuthorization::Aligned(Some(enabled)),
+        )
+    }
+
+    fn open_with_authorization(
+        device: &dyn Device,
+        spec: &InputStreamSpec,
+        fault: FaultLatch,
+        authorization: CaptureAuthorization,
     ) -> Result<OpenedInput, InputBindError> {
         let expected_channels = validate_spec(spec)?;
 
@@ -433,7 +449,7 @@ impl InputAdapter {
         let max_frames = usize::try_from(spec.max_block_frames).unwrap_or(usize::MAX);
         let exp_channels = expected_channels;
         let frame_base = spec.config.format.sample_rate.time_base();
-        let mut position_policy = CapturePositionPolicy::new(native_enabled, spec);
+        let mut position_policy = CapturePositionPolicy::new(authorization, spec);
 
         let data_callback: InputDataCallback = Box::new(
             move |view: AudioBufferView<'_, f32>, info: InputCallbackInfo| {
@@ -626,8 +642,16 @@ impl InputAdapter {
 // A native stream has an explicitly authorized local bound and requires
 // exact device positions. Aligned recording retains the existing timestamp
 // placement policy and has no callback-side capture limit.
+enum CaptureAuthorization {
+    Aligned(Option<Arc<AtomicBool>>),
+    Native(Arc<AtomicBool>),
+}
+
 enum CapturePositionPolicy {
-    Aligned(StampState),
+    Aligned {
+        state: StampState,
+        enabled: Option<Arc<AtomicBool>>,
+    },
     Native {
         enabled: Arc<AtomicBool>,
         remaining: u64,
@@ -635,23 +659,27 @@ enum CapturePositionPolicy {
 }
 
 impl CapturePositionPolicy {
-    fn new(enabled: Option<Arc<AtomicBool>>, spec: &InputStreamSpec) -> Self {
-        if let Some(enabled) = enabled {
-            Self::Native {
+    fn new(authorization: CaptureAuthorization, spec: &InputStreamSpec) -> Self {
+        match authorization {
+            CaptureAuthorization::Native(enabled) => Self::Native {
                 enabled,
                 remaining: spec
                     .taps
                     .first()
                     .map_or(0, |tap| tap.session_end.value().cast_unsigned()),
-            }
-        } else {
-            Self::Aligned(StampState::default())
+            },
+            CaptureAuthorization::Aligned(enabled) => Self::Aligned {
+                state: StampState::default(),
+                enabled,
+            },
         }
     }
 
     fn accepting(&self) -> bool {
         match self {
-            Self::Aligned(_) => true,
+            Self::Aligned { enabled, .. } => enabled
+                .as_ref()
+                .is_none_or(|gate| gate.load(Ordering::Acquire)),
             Self::Native { enabled, remaining } => {
                 *remaining > 0 && enabled.load(Ordering::Acquire)
             }
@@ -665,14 +693,14 @@ impl CapturePositionPolicy {
         frames: u64,
     ) -> Result<u64, u32> {
         match self {
-            Self::Aligned(state) => resolve_first_frame(info, placement, frames, state),
+            Self::Aligned { state, .. } => resolve_first_frame(info, placement, frames, state),
             Self::Native { .. } => info.frame_position.ok_or(FAULT_INPUT_DISCONTINUITY),
         }
     }
 
     fn retain_frames(&mut self, frames: u32) -> u32 {
         match self {
-            Self::Aligned(_) => frames,
+            Self::Aligned { .. } => frames,
             Self::Native { remaining, .. } => {
                 let retained = u32::try_from((*remaining).min(u64::from(frames))).unwrap_or(frames);
                 *remaining = remaining.saturating_sub(u64::from(retained));
@@ -1101,6 +1129,7 @@ fn feed_tap(
 pub struct InputSession {
     adapters: Vec<InputAdapter>,
     fault: FaultLatch,
+    capture_gate: Option<Arc<AtomicBool>>,
 }
 
 impl InputSession {
@@ -1112,14 +1141,36 @@ impl InputSession {
         device: &dyn Device,
         spec: &InputStreamSpec,
     ) -> Result<(Self, Vec<TapWriterEnds>), InputBindError> {
+        Self::open_with_gate(device, spec, None)
+    }
+
+    pub(crate) fn open_handle_capture(
+        device: &dyn Device,
+        spec: &InputStreamSpec,
+        enabled: Arc<AtomicBool>,
+    ) -> Result<(Self, Vec<TapWriterEnds>), InputBindError> {
+        Self::open_with_gate(device, spec, Some(enabled))
+    }
+
+    fn open_with_gate(
+        device: &dyn Device,
+        spec: &InputStreamSpec,
+        capture_gate: Option<Arc<AtomicBool>>,
+    ) -> Result<(Self, Vec<TapWriterEnds>), InputBindError> {
         let fault = FaultLatch::new();
-        let opened = InputAdapter::open(device, spec, fault.clone())?;
+        let opened = match &capture_gate {
+            Some(enabled) => {
+                InputAdapter::open_aligned_gated(device, spec, fault.clone(), Arc::clone(enabled))
+            }
+            None => InputAdapter::open(device, spec, fault.clone()),
+        }?;
         let writer_ends = opened.writer_ends;
         let adapter = opened.adapter;
         Ok((
             Self {
                 adapters: vec![adapter],
                 fault,
+                capture_gate,
             },
             writer_ends,
         ))
@@ -1157,7 +1208,15 @@ impl InputSession {
                 return Err(InputBindError::DuplicateStreamIndex);
             }
         }
-        let opened = InputAdapter::open(device, spec, self.fault.clone())?;
+        let opened = match &self.capture_gate {
+            Some(enabled) => InputAdapter::open_aligned_gated(
+                device,
+                spec,
+                self.fault.clone(),
+                Arc::clone(enabled),
+            ),
+            None => InputAdapter::open(device, spec, self.fault.clone()),
+        }?;
         if !same_clock_domain(
             opened.adapter.stream().clock_domain(),
             first.stream().clock_domain(),

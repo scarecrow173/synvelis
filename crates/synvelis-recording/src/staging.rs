@@ -142,6 +142,10 @@ pub struct StagingManifest {
     /// Present only for an explicitly selected unplaced `NativeOnly` capture.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub native_clock: Option<NativeStageClock>,
+    /// Explicit consent and bounded pre/body/post capture selection. Ordinary
+    /// aligned stage/commit must not interpret the raw handles as clip spans.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub punch_handles: Option<crate::punch_capture::HandleStageManifest>,
 }
 
 /// `streams/stream-0000` 形式のファイル stem。
@@ -486,7 +490,7 @@ impl StagingArea {
     /// dir 作成・manifest 書込み・stream file 作成の失敗。
     /// manifest が既に存在する場合 `AlreadyExists`。
     pub fn create(root: &Path, cfg: &StagingSessionConfig) -> Result<Self, StagingError> {
-        Self::create_with_clock(root, cfg, None)
+        Self::create_with_capture_mode(root, cfg, None, None)
     }
 
     pub(crate) fn create_native(
@@ -494,13 +498,22 @@ impl StagingArea {
         cfg: &StagingSessionConfig,
         clock: NativeStageClock,
     ) -> Result<Self, StagingError> {
-        Self::create_with_clock(root, cfg, Some(clock))
+        Self::create_with_capture_mode(root, cfg, Some(clock), None)
     }
 
-    fn create_with_clock(
+    pub(crate) fn create_punch_handles(
+        root: &Path,
+        cfg: &StagingSessionConfig,
+        handles: crate::punch_capture::HandleStageManifest,
+    ) -> Result<Self, StagingError> {
+        Self::create_with_capture_mode(root, cfg, None, Some(handles))
+    }
+
+    fn create_with_capture_mode(
         root: &Path,
         cfg: &StagingSessionConfig,
         native_clock: Option<NativeStageClock>,
+        punch_handles: Option<crate::punch_capture::HandleStageManifest>,
     ) -> Result<Self, StagingError> {
         let session_dir = root.join(cfg.session_id.to_tagged());
         let manifest_path = session_dir.join("manifest.json");
@@ -549,6 +562,7 @@ impl StagingArea {
             streams,
             capabilities,
             native_clock,
+            punch_handles,
         };
         let bytes = serde_json::to_vec_pretty(&manifest)
             .map_err(|e| StagingError::ManifestInvalid(e.to_string()))?;
@@ -590,6 +604,11 @@ impl StagingArea {
                 "schema_version {} unsupported",
                 manifest.schema_version
             )));
+        }
+        if manifest.punch_handles.is_some() && manifest.native_clock.is_some() {
+            return Err(StagingError::ManifestInvalid(
+                "punch handles and NativeOnly are distinct capture modes".into(),
+            ));
         }
         if manifest.session_id != session_id.to_tagged() {
             return Err(StagingError::ManifestInvalid(format!(
