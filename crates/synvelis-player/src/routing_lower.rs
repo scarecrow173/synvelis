@@ -125,7 +125,8 @@ impl SemanticLowerError {
         match self {
             Self::ChannelMismatch { .. }
             | Self::UnsupportedDomain { .. }
-            | Self::BakedAutomationUnavailable { .. } => RoutingFault::UnsupportedFormatOrTimeMap,
+            | Self::BakedAutomationUnavailable { .. }
+            | Self::OutputFormat { .. } => RoutingFault::UnsupportedFormatOrTimeMap,
             Self::PortUnresolved { .. } => RoutingFault::PortUnresolved,
             Self::PresetStateInvalid { .. } => RoutingFault::InvalidRouting,
             Self::FrozenUnavailable { reason, .. } => match reason {
@@ -139,7 +140,6 @@ impl SemanticLowerError {
                 RoutingFault::InvalidRouting
             }
             Self::BudgetExceeded { .. } => RoutingFault::CompileResourceExceeded,
-            Self::OutputFormat { .. } => RoutingFault::UnsupportedFormatOrTimeMap,
         }
     }
 }
