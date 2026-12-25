@@ -1111,6 +1111,7 @@ struct PreEditIds {
     automation_lanes: BTreeSet<AutomationLaneId>,
     modulation_sources: BTreeSet<ModulationSourceId>,
     modulation_assignments: BTreeSet<ModulationAssignmentId>,
+    controller_mappings: BTreeSet<crate::id::ControllerMappingId>,
     connections: BTreeSet<RoutingConnectionId>,
     sends: BTreeSet<SendId>,
 }
@@ -1132,6 +1133,12 @@ impl PreEditIds {
             automation_lanes: project.control.lanes.keys().copied().collect(),
             modulation_sources: project.control.sources.keys().copied().collect(),
             modulation_assignments: project.control.assignments.keys().copied().collect(),
+            controller_mappings: project
+                .control
+                .controller_mappings
+                .keys()
+                .copied()
+                .collect(),
             connections: project.routing.connections.keys().copied().collect(),
             sends: project.routing.sends.keys().copied().collect(),
         }
@@ -1285,6 +1292,19 @@ pub(crate) fn edit_scoped_project_op_with_removal(
 
     Operation::apply(op, candidate, ids)?;
     candidate.validate_references()?;
+
+    // Controller mappings are project-level authored intent, outside every
+    // existing candidate scope. Do not silently retire one by a scoped
+    // target/owner deletion.
+    if before_ids
+        .controller_mappings
+        .iter()
+        .any(|id| !candidate.control.controller_mappings.contains_key(id))
+    {
+        return Err(VariantError::ScopeViolation {
+            detail: "scoped edit would retire an authored controller mapping".into(),
+        });
+    }
 
     // Strip send teardown and gain-target release can cascade into
     // modulation assignments excluded by the field mask. Check actual

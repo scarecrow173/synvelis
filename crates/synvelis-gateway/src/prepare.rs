@@ -1033,6 +1033,12 @@ pub(crate) fn op_name(op: &ProjectOp) -> &'static str {
         ProjectOp::AddModulationAssignment { .. } => "add-modulation-assignment",
         ProjectOp::SetModulationAssignment { .. } => "set-modulation-assignment",
         ProjectOp::RemoveModulationAssignment { .. } => "remove-modulation-assignment",
+        ProjectOp::AddControllerSource { .. } => "add-controller-source",
+        ProjectOp::RenameControllerSource { .. } => "rename-controller-source",
+        ProjectOp::RemoveControllerSource { .. } => "remove-controller-source",
+        ProjectOp::AddControllerMapping { .. } => "add-controller-mapping",
+        ProjectOp::ReplaceControllerMapping { .. } => "replace-controller-mapping",
+        ProjectOp::RemoveControllerMapping { .. } => "remove-controller-mapping",
         ProjectOp::AddBus { .. } => "add-bus",
         ProjectOp::RemoveBus { .. } => "remove-bus",
         ProjectOp::AddTrackStrip { .. } => "add-track-strip",
@@ -1100,15 +1106,15 @@ fn project_ref(project: &Project) -> ResourceRef {
 }
 
 /// Whether `owner`'s control closure — the entities
-/// `remove_control_owned` deletes with it — touches modulation
+/// `remove_control_owned` deletes with it — touches control
 /// entities no `ResourceKind` can name. Owned `ParameterTarget`s and
 /// their `AutomationLane`s are enumerable and surface in the
-/// before/after diff; `ModulationSource`s and `ModulationAssignment`s
-/// touching the closure are outside the resource model, so their
+/// before/after diff; modulation sources/assignments and authored controller
+/// mappings touching the closure are outside the resource model, so their
 /// cascade delete is unverifiable (SEC-14 fail-closed). Mirrors the
 /// domain cascade's firing set exactly: an assignment dies when its
 /// `target` or `depth_source` is a closure target, or its `source`
-/// is a closure source.
+/// is a closure source; a controller mapping dies with its target.
 fn control_closure_unverifiable(project: &Project, owner: ControlOwner) -> bool {
     let targets: BTreeSet<ParameterTargetId> = project
         .control
@@ -1125,6 +1131,11 @@ fn control_closure_unverifiable(project: &Project, owner: ControlOwner) -> bool 
         .map(|s| s.id)
         .collect();
     !sources.is_empty()
+        || project
+            .control
+            .controller_mappings
+            .values()
+            .any(|row| targets.contains(&row.target))
         || project.control.assignments.values().any(|a| {
             sources.contains(&a.source)
                 || targets.contains(&a.target)
@@ -1194,7 +1205,7 @@ pub(crate) fn op_facts(op: &ProjectOp, project: &Project) -> OpFacts {
                 && control_closure_unverifiable(project, ControlOwner::Strip(strip.id))
             {
                 unsupported.push(
-                    "strip-owned modulation entities are outside the observable model".to_owned(),
+                    "strip-owned control entities are outside the observable model".to_owned(),
                 );
             }
         }
@@ -1497,7 +1508,7 @@ pub(crate) fn op_facts(op: &ProjectOp, project: &Project) -> OpFacts {
             // fail closed (SEC-14) rather than under-report.
             if control_closure_unverifiable(project, ControlOwner::Send(*send_id)) {
                 unsupported.push(
-                    "send-owned modulation entities are outside the observable model".to_owned(),
+                    "send-owned control entities are outside the observable model".to_owned(),
                 );
             }
         }
@@ -1540,14 +1551,19 @@ pub(crate) fn op_facts(op: &ProjectOp, project: &Project) -> OpFacts {
                     target.owner == ControlOwner::Send(*send_id)
                         && target.role == ParameterRole::SendLevel
                 })
-                && project
+                && (project
                     .control
                     .assignments
                     .values()
                     .any(|a| a.target == old || a.depth_source == Some(old))
+                    || project
+                        .control
+                        .controller_mappings
+                        .values()
+                        .any(|row| row.target == old))
             {
                 unsupported.push(
-                    "released send gain target deletes modulation assignments outside the observable model"
+                    "released send gain target deletes control relations outside the observable model"
                         .to_owned(),
                 );
             }

@@ -299,7 +299,7 @@ fn legacy_v25_body_and_hash_preserved_and_future_ref_in_old_envelope_refused() {
         routing_fingerprint(loaded.live()).0,
         legacy_fingerprint(&original)
     );
-    assert_eq!(SCHEMA_VERSION, 29);
+    assert_eq!(SCHEMA_VERSION, 30);
     let mut blobs = InMemoryPluginStateStore::new();
     let state = PluginPresetStateRef::stage(&mut blobs, target, b"opaque").unwrap();
     let mut forged = InMemoryStore::new();

@@ -70,8 +70,10 @@ pub use comp::{
 pub use control::{
     AutomationConflict, AutomationCurveView, AutomationLane, AutomationPoint, AutomationRegion,
     AutomationTimeScope, BeatPoint, BeatRange, ConflictPolicy, Contribution, ControlEvaluation,
-    ControlGraph, ControlModel, ControlOwner, ControlPosition, CurveFeature, CurveFeatureKind,
-    CurveQuality, CurveQuery, EvalPlan, EvalScratch, Interpolation, LfoShape, MASTER_FADER_RAW,
+    ControlGraph, ControlModel, ControlOwner, ControlPosition, ControllerCcAddress,
+    ControllerMapping, ControllerMappingSpec, ControllerRange, ControllerSource,
+    ControllerTakeover, ControllerValueMode, CurveFeature, CurveFeatureKind, CurveQuality,
+    CurveQuery, EvalPlan, EvalScratch, Interpolation, LfoShape, MASTER_FADER_RAW,
     ModulationAssignment, ModulationSource, ParamMapping, ParameterRole, ParameterTarget, Polarity,
     ReferenceSource, STRIP_CHANNEL_ROLES, SourceKind, TargetCapability, Transform, ValueKind,
     ViewBin, automation_view, cut_range_points, detect_conflicts, dispatch_check, evaluate_control,
@@ -90,11 +92,11 @@ pub use host_param::{
 };
 pub use id::{
     AssetId, AutomationLaneId, BranchId, BusId, CaptureSegmentId, CaptureStreamId, ChainId, ClipId,
-    ClockEpochId, CompId, CompRegionId, CompTransitionId, CounterIdGenerator, CueId, IdGenerator,
-    ImportId, LaneId, MidiCompRegionId, ModulationAssignmentId, ModulationSourceId, NoteId,
-    ParameterTargetId, ProcessorId, ProjectId, RecordingPassId, RecordingSessionId,
-    RoutingConnectionId, SemanticPortId, SendId, SmpteSmfImportId, SourceId, StripId, TakeGroupId,
-    TakeId, TrackId, VariantSetId,
+    ClockEpochId, CompId, CompRegionId, CompTransitionId, ControllerMappingId, ControllerSourceId,
+    CounterIdGenerator, CueId, IdGenerator, ImportId, LaneId, MidiCompRegionId,
+    ModulationAssignmentId, ModulationSourceId, NoteId, ParameterTargetId, ProcessorId, ProjectId,
+    RecordingPassId, RecordingSessionId, RoutingConnectionId, SemanticPortId, SendId,
+    SmpteSmfImportId, SourceId, StripId, TakeGroupId, TakeId, TrackId, VariantSetId,
 };
 pub use midi::{MidiDivision, MidiNote, MidiSource};
 pub use midi_comp::{

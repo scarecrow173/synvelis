@@ -68,6 +68,8 @@ impl_entity_key!(
     crate::id::AutomationLaneId,
     crate::id::ModulationSourceId,
     crate::id::ModulationAssignmentId,
+    crate::id::ControllerMappingId,
+    crate::id::ControllerSourceId,
     crate::id::ProcessorId,
     crate::id::ChainId,
     crate::id::SendId,
@@ -565,6 +567,12 @@ fn raw_kind_map(project: &Project) -> BTreeMap<u128, BTreeSet<ObjectKind>> {
     }
     for id in control.assignments.keys() {
         add(ObjectKind::ModulationAssignment, id.raw());
+    }
+    for id in control.controller_sources.keys() {
+        add(ObjectKind::ControllerSource, id.raw());
+    }
+    for id in control.controller_mappings.keys() {
+        add(ObjectKind::ControllerMapping, id.raw());
     }
     let routing = &project.routing;
     for id in routing.buses.keys() {
