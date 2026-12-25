@@ -2069,17 +2069,29 @@ mod native_wire {
         for (field, value) in [("consent", json!(false)), ("gap_observed", json!(true))] {
             let mut bad = request.clone();
             bad[field] = value;
-            err(&mut f.rt, "syn.recorder.native.derive", bad);
+            assert_eq!(
+                err(&mut f.rt, "syn.recorder.native.derive", bad).code,
+                ruviform_ui::ipc::codes::INVALID_PARAMS,
+            );
         }
         let mut bad = request.clone();
         bad["source"]["backend_epoch"] = Value::Null;
-        err(&mut f.rt, "syn.recorder.native.derive", bad);
+        assert_eq!(
+            err(&mut f.rt, "syn.recorder.native.derive", bad).code,
+            ruviform_ui::ipc::codes::INVALID_PARAMS,
+        );
         let mut bad = request.clone();
         bad["pairs"][1]["target_backend_epoch"] = json!(999);
-        err(&mut f.rt, "syn.recorder.native.derive", bad);
+        assert_eq!(
+            err(&mut f.rt, "syn.recorder.native.derive", bad).code,
+            ruviform_ui::ipc::codes::INVALID_PARAMS,
+        );
         let mut bad = request.clone();
         bad["reference"]["expected_raw_sha256"] = json!("sha256:wrong");
-        err(&mut f.rt, "syn.recorder.native.derive", bad);
+        assert_eq!(
+            err(&mut f.rt, "syn.recorder.native.derive", bad).code,
+            ruviform_ui::ipc::codes::INVALID_PARAMS,
+        );
         assert_eq!(with_live(&f, Clone::clone), before);
         assert_eq!(
             std::fs::read_dir(media.join("blobs/sha256"))
@@ -2087,10 +2099,20 @@ mod native_wire {
                 .count(),
             count
         );
+        let held_staging = dir.join("held-staging");
+        std::fs::rename(&staging, &held_staging).unwrap();
+        assert_eq!(
+            err(&mut f.rt, "syn.recorder.native.derive", request.clone()).code,
+            ruviform_ui::ipc::codes::SERVICE_ERROR,
+        );
+        std::fs::rename(&held_staging, &staging).unwrap();
         let held = dir.join("held-media");
         std::fs::rename(&media, &held).unwrap();
         std::fs::write(&media, b"not selected media").unwrap();
-        err(&mut f.rt, "syn.recorder.native.derive", request.clone());
+        assert_eq!(
+            err(&mut f.rt, "syn.recorder.native.derive", request.clone()).code,
+            ruviform_ui::ipc::codes::SERVICE_ERROR,
+        );
         std::fs::remove_file(&media).unwrap();
         std::fs::rename(&held, &media).unwrap();
         assert_eq!(with_live(&f, Clone::clone), before);

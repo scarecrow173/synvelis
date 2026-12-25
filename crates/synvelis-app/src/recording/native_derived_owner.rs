@@ -12,7 +12,8 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use synvelis_player::{
     native_clock_sync::{
-        MeasuredClockPair, NativeClockSource, OfflineClockRequest, StreamDirection, StreamRef,
+        MeasuredClockPair, NativeClockSource, OfflineClockError, OfflineClockRequest,
+        StreamDirection, StreamRef,
     },
     native_derivation::{
         NativeDerivationError, NativeDerivationPrepare, commit_native_derivation_with_root_check,
@@ -77,6 +78,22 @@ struct DeriveRequest {
 
 fn spec(reason: &str) -> RecorderError {
     RecorderError::Spec(reason.to_owned())
+}
+
+fn derive_error(error: NativeDerivationError) -> RecorderError {
+    match error {
+        NativeDerivationError::ConsentOrPolicy | NativeDerivationError::Identity => {
+            RecorderError::Spec(error.to_string())
+        }
+        NativeDerivationError::Conversion(
+            OfflineClockError::Media(_) | OfflineClockError::Numeric(_),
+        )
+        | NativeDerivationError::Stage(_)
+        | NativeDerivationError::Media(_) => RecorderError::Io(error.to_string()),
+        NativeDerivationError::Conversion(_) => RecorderError::Plan(error.to_string()),
+        NativeDerivationError::Project(reason) => RecorderError::Project(reason),
+        NativeDerivationError::Cancelled => RecorderError::Phase("native derivation cancelled"),
+    }
 }
 
 fn selected(
@@ -246,7 +263,7 @@ impl SynvelisApp {
             },
             &|| false,
         )
-        .map_err(|e| RecorderError::Io(e.to_string()))?;
+        .map_err(derive_error)?;
         let before = session.revision();
         let committed = commit_native_derivation_with_root_check(
             session.controller_mut(),
@@ -258,7 +275,7 @@ impl SynvelisApp {
                     .map_err(|e| NativeDerivationError::Media(e.to_string()))
             },
         )
-        .map_err(|e| RecorderError::Io(e.to_string()))?;
+        .map_err(derive_error)?;
         if session.revision() != before {
             session.notify_committed_change();
         }
