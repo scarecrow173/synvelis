@@ -348,7 +348,7 @@ fn current_resolution(c: &ProjectController, e: &BounceEvidence, mode: &str) -> 
             branch = Some(RecipeBranchPin {
                 scope_digest: ContentDigest::sha256(b"scope"),
                 shared_context_digest: ContentDigest::sha256(b"context"),
-            })
+            });
         }
         _ => panic!("unknown test mode"),
     }
