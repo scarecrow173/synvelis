@@ -1,6 +1,6 @@
 //! Actual same-clock input/writer path for explicitly authorized Punch
 //! handles. Durable stage evidence is distinct from Project placement. The
-//! ordinary CommitRecording and canonical publisher cannot adopt this mode.
+//! ordinary `CommitRecording` and canonical publisher cannot adopt this mode.
 
 use std::{
     collections::BTreeMap,
@@ -419,7 +419,7 @@ impl PunchCaptureSession {
         Ok(())
     }
 
-    /// Drain prior authorized input work. Existing bounded CaptureEngine
+    /// Drain prior authorized input work. Existing bounded `CaptureEngine`
     /// retains only the frozen handle window, not the preceding queue.
     pub fn pump(&mut self) {
         if !self.attempted {
