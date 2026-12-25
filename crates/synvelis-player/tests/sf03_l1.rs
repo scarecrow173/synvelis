@@ -1656,3 +1656,6 @@ fn safe_only_mixed_track_route_refuses_realtime_live_input_and_offline_builds() 
     );
     assert!(lower(&c).is_ok());
 }
+
+#[path = "sf03_l1/strip_control_pcm.rs"]
+mod strip_control_pcm;

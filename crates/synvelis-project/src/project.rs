@@ -943,6 +943,11 @@ impl Project {
         crate::comp::validate_registry(self)?;
         // -- parameter control model (issue #40, issue #121) -----------
         let ctl = &self.control;
+        crate::control::validate_controller_model(
+            &ctl.controller_sources,
+            &ctl.controller_mappings,
+            &ctl.targets,
+        )?;
         // The bootstrap master-strip fader is structural (synvelis#185):
         // `Project::new` seeds it, ops cannot remove it, and the v7→v8
         // migration restores it — a snapshot without it is foreign
@@ -1172,6 +1177,8 @@ impl Project {
         fold!(max, self.control.lanes);
         fold!(max, self.control.sources);
         fold!(max, self.control.assignments);
+        fold!(max, self.control.controller_sources);
+        fold!(max, self.control.controller_mappings);
         // -- semantic routing model (issue #104) ----------------------
         fold!(max, self.routing.buses);
         fold!(max, self.routing.strips);

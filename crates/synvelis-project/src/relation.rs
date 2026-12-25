@@ -2,7 +2,7 @@
 //! (issue #99, PC-C2).
 //!
 //! [`RelationIndex`] is a derived projection — never a second source of
-//! truth. It is built from the four `BTreeMap`s of [`ControlModel`] at
+//! truth. It is built from the persisted maps of [`ControlModel`] at
 //! one [`ProjectRevision`], answers bounded [`RelationQuery`]s in both
 //! directions, and reports its own generation so a consumer can detect
 //! staleness. Building or querying never mutates the project, the
@@ -17,6 +17,11 @@
 //! | `ModulationDrives` | `ModulationSource(a.source)` | `Assignment(a)` |
 //! | `ModulationDrives` | `Assignment(a)` | `Parameter(a.target)` |
 //! | `DepthControlledBy` | `Parameter(a.depth_source)` | `Assignment(a)` |
+//! | `ExternalControlDrives` | `ControllerSource(m.source)` | `ControllerMapping(m)` |
+//! | `ExternalControlDrives` | `ControllerMapping(m)` | `Parameter(m.target)` |
+//!
+//! External-controller relations describe authored state only, not actual endpoint
+//! connectivity, capability, delivery or authority.
 //!
 //! State is fixed at build time: a dangling endpoint is `Unresolved`, a
 //! disabled assignment's edges are `Disabled`, an edge whose endpoints
@@ -31,11 +36,14 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use crate::{
     ProjectRevision,
-    id::{AutomationLaneId, ModulationAssignmentId, ModulationSourceId, ParameterTargetId},
+    id::{
+        AutomationLaneId, ControllerMappingId, ControllerSourceId, ModulationAssignmentId,
+        ModulationSourceId, ParameterTargetId,
+    },
     project::Project,
 };
 
-/// A node of the control relation graph — one of the four entity kinds
+/// A node of the control relation graph — one of the entity kinds
 /// persisted in [`ControlModel`]. `Copy + Ord` keeps adjacency order
 /// deterministic.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -50,6 +58,10 @@ pub enum ControlEntityRef {
     /// — assignments are explicit nodes so duplicate source→target
     /// bindings stay distinguishable.
     Assignment(ModulationAssignmentId),
+    /// Project-local logical controller source.
+    ControllerSource(ControllerSourceId),
+    /// Authored controller mapping.
+    ControllerMapping(ControllerMappingId),
 }
 
 impl From<ParameterTargetId> for ControlEntityRef {
@@ -76,6 +88,18 @@ impl From<ModulationAssignmentId> for ControlEntityRef {
     }
 }
 
+impl From<ControllerSourceId> for ControlEntityRef {
+    fn from(id: ControllerSourceId) -> Self {
+        Self::ControllerSource(id)
+    }
+}
+
+impl From<ControllerMappingId> for ControlEntityRef {
+    fn from(id: ControllerMappingId) -> Self {
+        Self::ControllerMapping(id)
+    }
+}
+
 /// The semantic kind of a relation edge.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum RelationKind {
@@ -88,6 +112,8 @@ pub enum RelationKind {
     /// `ParameterTarget(depth_source) → Assignment`: the parameter's
     /// evaluated value scales the assignment's depth.
     DepthControlledBy,
+    /// Authored external controller source → mapping → parameter. No live grant is implied.
+    ExternalControlDrives,
 }
 
 /// Which adjacency a [`RelationQuery`] walks. The emitted
@@ -108,9 +134,10 @@ pub enum RelationDirection {
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum RelationState {
     /// Both endpoints resolve and the edge participates in no enabled
-    /// cycle — contributes to evaluation.
+    /// cycle — contributes to evaluation for automation/modulation, or
+    /// is authored enabled for external controller relations.
     Enabled,
-    /// The owning assignment is disabled — visible only when the query
+    /// The owning assignment or authored mapping is disabled — visible only when the query
     /// sets `include_disabled`, and never traversed otherwise (matches
     /// "disabled contributes nothing").
     Disabled,
@@ -166,7 +193,7 @@ pub struct ControlRelation {
     /// Stored-direction target entity.
     pub target: ControlEntityRef,
     /// Owning assignment for modulation/depth edges; `None` for
-    /// automation edges.
+    /// automation and external controller edges.
     pub assignment_id: Option<ModulationAssignmentId>,
     /// Build-time evidence state.
     pub state: RelationState,
@@ -207,6 +234,39 @@ impl RelationEdge {
     }
 }
 
+fn push_controller_mapping_edges(
+    control: &crate::control::ControlModel,
+    push: &mut impl FnMut(
+        RelationKind,
+        ControlEntityRef,
+        ControlEntityRef,
+        Option<ModulationAssignmentId>,
+        bool,
+        bool,
+    ),
+) {
+    // Authored external mapping edges never feed ControlGraph evaluation.
+    for mapping in control.controller_mappings.values() {
+        let row = ControlEntityRef::ControllerMapping(mapping.id);
+        push(
+            RelationKind::ExternalControlDrives,
+            ControlEntityRef::ControllerSource(mapping.source),
+            row,
+            None,
+            !control.controller_sources.contains_key(&mapping.source),
+            mapping.enabled,
+        );
+        push(
+            RelationKind::ExternalControlDrives,
+            row,
+            ControlEntityRef::Parameter(mapping.target),
+            None,
+            !control.targets.contains_key(&mapping.target),
+            mapping.enabled,
+        );
+    }
+}
+
 /// A revision-tagged, read-only bidirectional index over
 /// [`Project::control`]. Build once per project revision; queries are
 /// bounded BFS walks over precomputed adjacency.
@@ -240,6 +300,13 @@ impl RelationIndex {
         }
         for id in control.assignments.keys() {
             entities.insert(ControlEntityRef::Assignment(*id));
+        }
+
+        for id in control.controller_sources.keys() {
+            entities.insert(ControlEntityRef::ControllerSource(*id));
+        }
+        for id in control.controller_mappings.keys() {
+            entities.insert(ControlEntityRef::ControllerMapping(*id));
         }
 
         let mut edges: Vec<RelationEdge> = Vec::new();
@@ -305,6 +372,8 @@ impl RelationIndex {
                 );
             }
         }
+
+        push_controller_mapping_edges(control, &mut push);
 
         // Enabled-graph SCC (non-disabled edges only): endpoints sharing
         // a non-trivial component are cycle participants → Unresolved,

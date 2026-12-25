@@ -1,15 +1,14 @@
-//! Until the explicit time-varying strip processor route is connected,
-//! a persisted result cannot produce a falsely successful old audio graph.
+//! Unconnected target kinds must not claim supported strip audio.
 
 use synvelis_player::{
     lowering::EngineConfig,
     routing_lower::{SemanticLowerError, SemanticOutput, lower_semantic, lower_semantic_offline},
 };
 use synvelis_project::{
-    BuildBudget, BuildMode, Command, ControlOwner, CounterIdGenerator, LOWERING_POLICY_VERSION,
-    MASTER_FADER_RAW, ParameterTargetId, Polarity, Project, ProjectController, ProjectId,
-    ProjectOp, Range, RoutingBuildKey, RoutingFault, RuntimeClockEpochRef, RuntimeInstanceId,
-    SessionFrame, SourceKind, Transform,
+    AutomationTimeScope, BuildBudget, BuildMode, Command, ControlOwner, CounterIdGenerator,
+    LOWERING_POLICY_VERSION, ParamMapping, ParameterRole, ParameterTargetId, Polarity, Project,
+    ProjectController, ProjectId, ProjectOp, Range, RoutingBuildKey, RoutingFault,
+    RuntimeClockEpochRef, RuntimeInstanceId, SessionFrame, SourceKind, Transform,
     control::bake::{BakePreviewIntent, prepare_bake},
     port_capability_generation, routing_fingerprint,
 };
@@ -22,13 +21,32 @@ fn apply(c: &mut ProjectController, op: ProjectOp) {
     .unwrap();
 }
 
-#[test]
-fn authored_bake_refuses_unconnected_audio_in_both_build_modes() {
+fn with_baked_generic() -> (ProjectController, ParameterTargetId) {
     let mut c = ProjectController::new(
         Project::new(ProjectId::new(31), "baked"),
         Box::new(CounterIdGenerator::new(1)),
     );
-    let target = ParameterTargetId::new(MASTER_FADER_RAW);
+    apply(
+        &mut c,
+        ProjectOp::AddParameterTarget {
+            name: "unconnected generic control".into(),
+            owner: ControlOwner::Project,
+            role: ParameterRole::Generic,
+            time_scope: AutomationTimeScope::ProjectMusical,
+            kind: synvelis_project::ValueKind::Continuous,
+            mapping: ParamMapping::Linear,
+            capability: None,
+            base: 0.5,
+        },
+    );
+    let target = c
+        .live()
+        .control
+        .targets
+        .values()
+        .find(|target| target.owner == ControlOwner::Project)
+        .unwrap()
+        .id;
     apply(
         &mut c,
         ProjectOp::AddModulationSource {
@@ -64,6 +82,12 @@ fn authored_bake_refuses_unconnected_audio_in_both_build_modes() {
         .into_command(&c)
         .unwrap();
     c.apply(command).unwrap();
+    (c, target)
+}
+
+#[test]
+fn authored_bake_refuses_unconnected_audio_in_both_build_modes() {
+    let (c, target) = with_baked_generic();
     let p = c.live();
     let engine = EngineConfig {
         sample_rate: 48_000,

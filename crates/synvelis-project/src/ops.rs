@@ -8,16 +8,18 @@
 use crate::{
     control::{
         AutomationLane, AutomationRegion, AutomationTimeScope, BeatRange, ConflictPolicy,
-        ControlOwner, ParamMapping, ParameterRole, Polarity, SourceKind, TargetCapability,
-        Transform, ValueKind, cut_range_points, dispatch_check, modulation_allowed,
-        validate_control_binding, validate_control_owner,
+        ControlOwner, ControllerMapping, ControllerMappingSpec, ControllerSource, ParamMapping,
+        ParameterRole, Polarity, SourceKind, TargetCapability, Transform, ValueKind,
+        cut_range_points, dispatch_check, modulation_allowed, validate_control_binding,
+        validate_control_owner, validate_controller_replace, validate_controller_source_name,
+        validate_controller_write,
     },
     controller::Operation,
     error::Error,
     id::{
-        AssetId, AutomationLaneId, BusId, ChainId, ClipId, IdGenerator, LaneId,
-        ModulationAssignmentId, ModulationSourceId, NoteId, ParameterTargetId, ProcessorId,
-        RoutingConnectionId, SemanticPortId, SendId, SourceId, StripId, TrackId,
+        AssetId, AutomationLaneId, BusId, ChainId, ClipId, ControllerMappingId, ControllerSourceId,
+        IdGenerator, LaneId, ModulationAssignmentId, ModulationSourceId, NoteId, ParameterTargetId,
+        ProcessorId, RoutingConnectionId, SemanticPortId, SendId, SourceId, StripId, TrackId,
     },
     midi::{MidiDivision, MidiNote, MidiSource},
     monitoring_data::{PunchMarks, TrackMonitorDecl},
@@ -345,10 +347,49 @@ pub enum ProjectOp {
         base: f64,
     },
     /// Remove a parameter target (only when no lane or assignment
-    /// references it and it is not a depth source).
+    /// references it and it is not a depth source). Authored controller
+    /// mappings to this target retire with it in the same operation.
     RemoveParameterTarget {
         /// Target to remove.
         target: ParameterTargetId,
+    },
+    /// Add a logical controller source slot. Does not open a physical endpoint.
+    AddControllerSource {
+        /// User-authored label.
+        name: String,
+    },
+    /// Rename a logical controller source slot.
+    RenameControllerSource {
+        /// Existing stable slot.
+        source_id: ControllerSourceId,
+        /// User-authored label.
+        name: String,
+    },
+    /// Retire a logical source and its authored mapping rows atomically.
+    RemoveControllerSource {
+        /// Existing stable slot.
+        source_id: ControllerSourceId,
+    },
+    /// Add a MIDI1 mapping to a semantic target.
+    AddControllerMapping {
+        /// New authored values.
+        spec: ControllerMappingSpec,
+    },
+    /// Explicitly replace a row in place; never silently evict a collision.
+    ReplaceControllerMapping {
+        /// Stable mapping identity.
+        mapping_id: ControllerMappingId,
+        /// Exact before row observed by the caller.
+        expected: ControllerMapping,
+        /// New authored values.
+        spec: ControllerMappingSpec,
+    },
+    /// Unlearn an observed mapping.
+    RemoveControllerMapping {
+        /// Stable mapping identity.
+        mapping_id: ControllerMappingId,
+        /// Exact before row observed by the caller.
+        expected: ControllerMapping,
     },
     /// Set a target's persistent base value — the `Off`-mode edit and
     /// the fallback when no automation/manual value applies. Rejected
@@ -1250,6 +1291,56 @@ impl Operation for ProjectOp {
                     )));
                 }
                 Ok(())
+            }
+            Self::AddControllerSource { name } => validate_controller_source_name(name),
+            Self::RenameControllerSource { source_id, name } => {
+                if !project.control.controller_sources.contains_key(source_id) {
+                    return Err(Error::NotFound(format!("controller slot {source_id}")));
+                }
+                validate_controller_source_name(name)
+            }
+            Self::RemoveControllerSource { source_id } => project
+                .control
+                .controller_sources
+                .contains_key(source_id)
+                .then_some(())
+                .ok_or_else(|| Error::NotFound(format!("controller slot {source_id}"))),
+            Self::AddControllerMapping { spec } => validate_controller_write(
+                *spec,
+                &project.control.controller_sources,
+                &project.control.controller_mappings,
+                &project.control.targets,
+                None,
+            ),
+            Self::ReplaceControllerMapping {
+                mapping_id,
+                expected,
+                spec,
+            } => {
+                let row = project
+                    .control
+                    .controller_mappings
+                    .get(mapping_id)
+                    .ok_or_else(|| Error::NotFound(format!("controller mapping {mapping_id}")))?;
+                validate_controller_replace(row, expected)?;
+                validate_controller_write(
+                    *spec,
+                    &project.control.controller_sources,
+                    &project.control.controller_mappings,
+                    &project.control.targets,
+                    Some(*mapping_id),
+                )
+            }
+            Self::RemoveControllerMapping {
+                mapping_id,
+                expected,
+            } => {
+                let row = project
+                    .control
+                    .controller_mappings
+                    .get(mapping_id)
+                    .ok_or_else(|| Error::NotFound(format!("controller mapping {mapping_id}")))?;
+                validate_controller_replace(row, expected)
             }
             Self::SetParameterBase { target, value } => {
                 let t = project
@@ -2269,7 +2360,51 @@ impl Operation for ProjectOp {
                 );
             }
             Self::RemoveParameterTarget { target } => {
+                project
+                    .control
+                    .controller_mappings
+                    .retain(|_, row| row.target != *target);
                 project.control.targets.remove(target);
+            }
+            Self::AddControllerSource { name } => {
+                let id = ControllerSourceId::new(ids.next());
+                project.control.controller_sources.insert(
+                    id,
+                    ControllerSource {
+                        id,
+                        name: name.clone(),
+                    },
+                );
+            }
+            Self::RenameControllerSource { source_id, name } => {
+                if let Some(source) = project.control.controller_sources.get_mut(source_id) {
+                    source.name.clone_from(name);
+                }
+            }
+            Self::RemoveControllerSource { source_id } => {
+                project
+                    .control
+                    .controller_mappings
+                    .retain(|_, row| row.source != *source_id);
+                project.control.controller_sources.remove(source_id);
+            }
+            Self::AddControllerMapping { spec } => {
+                let id = ControllerMappingId::new(ids.next());
+                project
+                    .control
+                    .controller_mappings
+                    .insert(id, ControllerMapping::from_spec(id, *spec));
+            }
+            Self::ReplaceControllerMapping {
+                mapping_id, spec, ..
+            } => {
+                project.control.controller_mappings.insert(
+                    *mapping_id,
+                    ControllerMapping::from_spec(*mapping_id, *spec),
+                );
+            }
+            Self::RemoveControllerMapping { mapping_id, .. } => {
+                project.control.controller_mappings.remove(mapping_id);
             }
             Self::SetParameterBase { target, value } => {
                 if let Some(t) = project.control.targets.get_mut(target) {
@@ -2945,8 +3080,8 @@ fn set_strip_channel_base(
 /// Releases a send's sealed `SendLevel` target on gain rebind /
 /// unconfigure (synvelis#552): the target and the control entities
 /// exclusively bound to it — its automation lanes and the modulation
-/// assignments that target it or use it as `depth_source` — die with
-/// the seal, mirroring `RemoveSend`'s `remove_control_owned` cascade
+/// assignments that target it or use it as `depth_source`, plus its
+/// authored controller mappings — die with the seal, mirroring `RemoveSend`'s `remove_control_owned` cascade
 /// at single-target granularity. Send-owned modulation *sources*
 /// survive: they are independent entities that may feed other
 /// targets, and an unassigned source is legal state.
@@ -2959,6 +3094,10 @@ fn release_send_level_target(project: &mut Project, target: ParameterTargetId) {
         .control
         .assignments
         .retain(|_, a| a.target != target && a.depth_source != Some(target));
+    project
+        .control
+        .controller_mappings
+        .retain(|_, row| row.target != target);
     project.control.targets.remove(&target);
 }
 
@@ -2967,7 +3106,8 @@ fn release_send_level_target(project: &mut Project, target: ParameterTargetId) {
 /// mutual reference makes oracle-rejection a deadlock otherwise), and
 /// a removed strip's registered channel targets (issue #122) cannot
 /// outlive the strip. Lanes and assignments feeding the removed
-/// targets and assignments driven by the removed sources go with them.
+/// targets and assignments driven by the removed sources go with them,
+/// as do authored controller mappings to the retired targets.
 fn remove_control_owned(project: &mut Project, owner: ControlOwner) {
     let targets: std::collections::BTreeSet<ParameterTargetId> = project
         .control
@@ -2992,6 +3132,10 @@ fn remove_control_owned(project: &mut Project, owner: ControlOwner) {
             && !a.depth_source.is_some_and(|ds| targets.contains(&ds))
             && !sources.contains(&a.source)
     });
+    project
+        .control
+        .controller_mappings
+        .retain(|_, row| !targets.contains(&row.target));
     for id in targets {
         project.control.targets.remove(&id);
     }
