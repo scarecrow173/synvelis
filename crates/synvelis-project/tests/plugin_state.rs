@@ -2399,12 +2399,18 @@ fn directory_store_exact_republish_cleans_only_its_completed_stage() {
     // The successful replay must never scan/delete existing siblings.
     let previous = root.join("blobs/older-stage.fixture");
     std::fs::write(&previous, b"previous retained fixture").unwrap();
-    let manifest = store.read_manifest(&name).unwrap();
+    let manifest = PluginStateStore::read_manifest(&store, &name).unwrap();
     let head = std::fs::read(root.join("HEAD")).unwrap();
     store.put_blob(&digest, original).unwrap();
     assert_eq!(store.publish_manifest(&manifest).unwrap(), name);
-    assert_eq!(store.read_blob(&digest).unwrap(), original);
-    assert_eq!(store.read_manifest(&name).unwrap(), manifest);
+    assert_eq!(
+        PluginStateStore::read_blob(&store, &digest).unwrap(),
+        original
+    );
+    assert_eq!(
+        PluginStateStore::read_manifest(&store, &name).unwrap(),
+        manifest
+    );
     assert_eq!(std::fs::read(root.join("HEAD")).unwrap(), head);
     assert_eq!(
         std::fs::read(&previous).unwrap(),
@@ -2425,7 +2431,10 @@ fn directory_store_exact_republish_cleans_only_its_completed_stage() {
 
     // Differing bytes are still a collision, never an idempotent success.
     assert!(store.put_blob(&digest, b"different bytes").is_err());
-    assert_eq!(store.read_blob(&digest).unwrap(), original);
+    assert_eq!(
+        PluginStateStore::read_blob(&store, &digest).unwrap(),
+        original
+    );
     assert_eq!(std::fs::read(root.join("HEAD")).unwrap(), head);
     assert_eq!(
         std::fs::read(&previous).unwrap(),
