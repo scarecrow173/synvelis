@@ -313,3 +313,71 @@ fn ordinary_macro_and_square_fader_reach_actual_callback_samples() {
         fs::remove_dir_all(root).unwrap();
     }
 }
+
+#[test]
+fn piecewise_tempo_changes_both_live_control_time_and_captured_bake_coordinates() {
+    let (root, mut c, _) = loop_fixture("strip-tempo");
+    let target = ParameterTargetId::new(MASTER_FADER_RAW);
+    let assignment = add_step(&mut c, target);
+    let prior = routing_fingerprint(c.live());
+    // Default 960 PPQN, 120 BPM; tick 4 is frame 100 at 48 kHz.
+    apply(
+        &mut c,
+        ProjectOp::AddTempoEvent {
+            tick: 4,
+            bpm_milli: 60_000,
+        },
+    );
+    assert_ne!(routing_fingerprint(c.live()), prior);
+    let media = root.join("media");
+    let play = |c: &ProjectController| {
+        let mut engine = loop_engine();
+        let revision = c.live_revision();
+        let prepared = engine
+            .prepare(
+                &request(1, revision),
+                c.live(),
+                revision,
+                deps_for(c.live(), &media),
+            )
+            .unwrap()
+            .expect_built();
+        engine.publish(prepared, c.live(), revision).unwrap();
+        let pcm = engine.run(16, PumpPolicy::Every(0)).unwrap().pcm;
+        assert_eq!(engine.strip_control_faults(), 0);
+        pcm
+    };
+    let before = play(&c);
+    let intent = BakePreviewIntent {
+        project: c.live().project_id,
+        revision: c.live_revision(),
+        target,
+        assignment,
+        frames: Range::try_new(
+            SessionFrame::new(80).unwrap(),
+            SessionFrame::new(155).unwrap(),
+        )
+        .unwrap(),
+        sample_rate: 48_000,
+        max_points: 75,
+    };
+    let prepared = prepare_bake(intent, &c, || false).unwrap();
+    let command = prepared.into_command(&c).unwrap();
+    c.apply(command).unwrap();
+    assert_eq!(play(&c), before);
+    for (channel, plane) in before.iter().enumerate() {
+        for (frame, sample) in plane.iter().enumerate() {
+            // Independent piecewise rational beat, no production TempoMap or
+            // evaluator borrowed for the numerical oracle.
+            let cell = if frame < 100 {
+                frame * 512 / 24_000
+            } else {
+                (frame + 100) * 512 / 48_000
+            };
+            let gain = if cell % 2 == 0 { 0.5_f32 } else { 0.75_f32 };
+            let dry = synvelis_player::fixture::fixture_sample_f32(channel, 10 + frame % 3);
+            assert_eq!(sample.to_bits(), (dry * gain).to_bits(), "frame {frame}");
+        }
+    }
+    fs::remove_dir_all(root).unwrap();
+}
