@@ -770,6 +770,33 @@ impl MonitorRtNode {
             && (0..channels).all(|channel| view.channel(channel).is_some())
     }
 
+    // Exclusive schedules retain the original shape-fault mute. An explicit
+    // mix drops the entire malformed input plane while preserving valid disk
+    // playback. The contract fault remains independently observable.
+    fn admit_input_shapes(
+        &self,
+        schedule: &MonitorRtSchedule,
+        playback: Option<&InputView<'_>>,
+        monitor_input: Option<&InputView<'_>>,
+        frames: usize,
+    ) -> Option<bool> {
+        let invalid_input =
+            monitor_input.is_some_and(|view| !Self::input_shape_valid(view, self.channels, frames));
+        let explicit_mix = schedule.segments[..usize::from(schedule.len)]
+            .iter()
+            .any(|segment| segment.route == MonitorRoute::InputAndPlayback);
+        if playback.is_some_and(|view| !Self::input_shape_valid(view, self.channels, frames))
+            || (invalid_input && !explicit_mix)
+        {
+            self.status.flag(MONITOR_RT_FAULT_IO_CONTRACT);
+            return None;
+        }
+        if invalid_input {
+            self.status.flag(MONITOR_RT_FAULT_IO_CONTRACT);
+        }
+        Some(invalid_input)
+    }
+
     fn render_valid_schedule(
         &mut self,
         output: &mut OutputView<'_>,
@@ -905,27 +932,12 @@ impl GraphProcessor for MonitorRtNode {
 
         let playback = io.input(0);
         let monitor_input = io.input(1);
-        let invalid_input = monitor_input
-            .as_ref()
-            .is_some_and(|view| !Self::input_shape_valid(view, self.channels, frames));
-        let explicit_mix = schedule.segments[..usize::from(schedule.len)]
-            .iter()
-            .any(|segment| segment.route == MonitorRoute::InputAndPlayback);
-        if playback
-            .as_ref()
-            .is_some_and(|view| !Self::input_shape_valid(view, self.channels, frames))
-            || (invalid_input && !explicit_mix)
-        {
-            self.status.flag(MONITOR_RT_FAULT_IO_CONTRACT);
+        let Some(invalid_input) =
+            self.admit_input_shapes(&schedule, playback.as_ref(), monitor_input.as_ref(), frames)
+        else {
             self.ramp_muted(&mut output, frames);
             return;
-        }
-        // A malformed input is absent for every segment of an explicitly
-        // mixed block: never leak its partially supplied channel or prefix.
-        // Exclusive schedules retain their existing fail-closed behaviour.
-        if invalid_input {
-            self.status.flag(MONITOR_RT_FAULT_IO_CONTRACT);
-        }
+        };
         if audition != 0 && playback.is_none() {
             self.status.flag(MONITOR_RT_STATUS_PLAYBACK_MISSING);
             MonitorRtStatus::add(&self.status.playback_missing_blocks, 1);

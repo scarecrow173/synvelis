@@ -779,9 +779,11 @@ fn explicit_mix_rt_node_matches_independent_oracle_and_missing_input_returns_pla
     let segments = [
         MonitorRtSegment::new(0, 31, MonitorRoute::Playback),
         MonitorRtSegment::new(31, 96, MonitorRoute::InputAndPlayback),
-        MonitorRtSegment::new(96, FRAMES as u32, MonitorRoute::Playback),
+        MonitorRtSegment::new(96, u32::try_from(FRAMES).unwrap(), MonitorRoute::Playback),
     ];
-    ramp.control.push_tile(0, FRAMES as u32, &segments).unwrap();
+    ramp.control
+        .push_tile(0, u32::try_from(FRAMES).unwrap(), &segments)
+        .unwrap();
     write_inputs(&mut ramp, &pb, Some(&input), FRAMES);
     ramp.process(FRAMES);
     assert_bit_eq(

@@ -50,7 +50,7 @@ pub struct MonitorBlock {
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
 pub struct MonitorOutputNotices {
     /// `route == Input` だったが input PCM が未供給で `Muted`
-    /// に降格した。
+    /// に降格した。`InputAndPlayback` の未供給は `Playback` へ降格。
     pub input_missing: bool,
 }
 

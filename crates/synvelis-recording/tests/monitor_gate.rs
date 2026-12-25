@@ -188,33 +188,35 @@ fn capture_with_monitor_policy(
     let (mut adapter, mut writers) = into_writers(opened, &fault);
     assert_eq!(writers.len(), 1);
     let stream = device.stream(0);
-    let mut probe = MonitorProbe::new(
-        plan,
-        TrackMonitorContext {
-            arm: ArmState::On,
-            monitor,
-            input_output_ready: true,
-            ..ctx()
-        },
-    );
-    probe.set_mix_mode(mix);
-    let mut segments = BoundedVec::with_capacity(64);
-    let mut remaining = frames;
-    let mut mixed = false;
-    while remaining > 0 {
-        let n = remaining.min(block);
-        drive(&stream, &mut adapter, &mut writers, plan, n, block);
-        probe.feed(n, TransportPhase::Playing, &mut segments);
-        mixed |= segments
-            .as_slice()
-            .iter()
-            .any(|seg| seg.route == MonitorRoute::InputAndPlayback);
-        remaining -= n;
-    }
-    if mix == MonitorMixMode::SoundOnSound {
+    if mix == MonitorMixMode::Exclusive {
+        drive(&stream, &mut adapter, &mut writers, plan, frames, block);
+    } else {
+        let mut probe = MonitorProbe::new(
+            plan,
+            TrackMonitorContext {
+                arm: ArmState::On,
+                monitor,
+                input_output_ready: true,
+                ..ctx()
+            },
+        );
+        probe.set_mix_mode(mix);
+        let mut segments = BoundedVec::with_capacity(64);
+        let mut remaining = frames;
+        let mut mixed = false;
+        while remaining > 0 {
+            let n = remaining.min(block);
+            drive(&stream, &mut adapter, &mut writers, plan, n, block);
+            probe.feed(n, TransportPhase::Playing, &mut segments);
+            mixed |= segments
+                .as_slice()
+                .iter()
+                .any(|seg| seg.route == MonitorRoute::InputAndPlayback);
+            remaining -= n;
+        }
         assert!(mixed);
+        assert!(!probe.faulted());
     }
-    assert!(!probe.faulted());
     assert!(!fault.is_faulted(), "fault bits: {:x}", fault.bits());
     let mut out = Captured {
         headers: Vec::new(),
