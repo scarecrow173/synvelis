@@ -102,6 +102,7 @@ pub(crate) struct ControllerRead {
     pub drained: usize,
     pub pressure_notifications: u64,
     pub unsupported: u64,
+    pub read_performed: bool,
 }
 
 struct CatalogPort {
@@ -207,6 +208,7 @@ impl Grant {
             drained: self.batch.len(),
             pressure_notifications: stats.pressure_notifications,
             unsupported: stats.unsupported,
+            read_performed: true,
         })
     }
 }
@@ -410,7 +412,7 @@ impl ControllerInputOwner {
     fn current_grant(&self, id: ControllerGrantId, current: &ControllerClockWitness) -> bool {
         self.grants
             .get(&id)
-            .is_some_and(|grant| grant.owner.same_owner(current))
+            .is_some_and(|grant| grant.owner.same_owner(current) && grant.port.info() == grant.info)
     }
 
     pub(crate) fn active_ids(&self) -> Vec<ControllerGrantId> {
@@ -558,6 +560,24 @@ impl ControllerInputOwner {
     ) -> Result<ControllerRead, ControllerInputFault> {
         let was_learning = self.arm.as_ref().is_some_and(|arm| arm.grant == grant);
         self.tick_learn(clock, revision, now_ms);
+        // UI cadence can exceed callback cadence. With no newly
+        // reserved device frames, do not drain on an old time witness;
+        // no candidate or normal event may be fabricated while the
+        // device clock is stopped. The Learn deadline above still runs.
+        if self.current_grant(grant, clock)
+            && self
+                .grants
+                .get(&grant)
+                .is_some_and(|g| g.owner.now == clock.now)
+        {
+            return Ok(ControllerRead {
+                samples: Vec::new(),
+                drained: 0,
+                pressure_notifications: 0,
+                unsupported: 0,
+                read_performed: false,
+            });
+        }
         let mut read = self.read_raw(grant, clock)?;
         if was_learning {
             if let Some(arm) = self.arm.as_ref()
@@ -794,7 +814,7 @@ mod tests {
             .unwrap();
         assert_eq!(read.drained, 3);
         assert_eq!(read.pressure_notifications, 0);
-        assert!(read.samples.is_empty());
+        assert_eq!(read.samples, [] as [ControllerCcSample; 0]);
         let review = owner
             .review(learn, &clock(&c, 110, 4), c.live_revision(), 101)
             .unwrap();
@@ -814,12 +834,12 @@ mod tests {
         // A later change is neither a replacement Learn candidate nor a
         // normal mapped input while the user reviews the frozen candidate.
         a.push(cc(DOMAIN, 111, 4, 78, 4));
-        assert!(
+        assert_eq!(
             owner
                 .pump(grant, &clock(&c, 120, 4), c.live_revision(), 102)
                 .unwrap()
-                .samples
-                .is_empty()
+                .samples,
+            [] as [ControllerCcSample; 0]
         );
         assert_eq!(
             owner
@@ -861,12 +881,12 @@ mod tests {
                 .begin_learn(grant, target(), c.live_revision(), &clock(&c, 100, 4), 7)
                 .unwrap();
             port.push(cc(DOMAIN, 101, 0, 74, 1));
-            assert!(
+            assert_eq!(
                 owner
                     .pump(grant, &clock(&c, 110, 4), c.live_revision(), 7 + elapsed)
                     .unwrap()
-                    .samples
-                    .is_empty()
+                    .samples,
+                [] as [ControllerCcSample; 0]
             );
             let result = owner.review(learn, &clock(&c, 110, 4), c.live_revision(), 7 + elapsed);
             assert_eq!(result.is_ok(), eligible);
@@ -1060,7 +1080,7 @@ mod tests {
         assert_eq!(read.unsupported, 1);
         assert_eq!(read.drained, 2);
         assert_eq!(owner.status(), ControllerLearnStatus::Armed(learn));
-        assert!(read.samples.is_empty());
+        assert_eq!(read.samples, [] as [ControllerCcSample; 0]);
         port.push(cc(DOMAIN, 111, 0, 74, 3));
         owner
             .pump(grant, &clock(&c, 120, 4), c.live_revision(), 3)
@@ -1131,12 +1151,12 @@ mod tests {
         assert_eq!(independent.samples[0].grant, cb);
         assert_eq!(owner.status(), ControllerLearnStatus::Armed(learn));
         a.push(cc(DOMAIN, 101, 0, 74, 87));
-        assert!(
+        assert_eq!(
             owner
                 .pump(ca, &clock(&c, 110, 4), c.live_revision(), 11)
                 .unwrap()
-                .samples
-                .is_empty()
+                .samples,
+            [] as [ControllerCcSample; 0]
         );
         let review = owner
             .review(learn, &clock(&c, 110, 4), c.live_revision(), 11)
@@ -1178,5 +1198,57 @@ mod tests {
             ControllerLearnStatus::Blocked(learn, ControllerInputFault::WrongFormat)
         );
         assert!(port.is_closed());
+    }
+    #[test]
+    fn unchanged_device_cursor_does_not_drain_or_claim_clock_progress() {
+        let c = controller();
+        let (mut owner, port, grant) = fixture(&c);
+        let learn = owner
+            .begin_learn(grant, target(), c.live_revision(), &clock(&c, 100, 4), 0)
+            .unwrap();
+        port.push(cc(DOMAIN, 101, 0, 74, 9));
+        let idle = owner
+            .pump(grant, &clock(&c, 100, 4), c.live_revision(), 1)
+            .unwrap();
+        assert!(!idle.read_performed);
+        assert_eq!(idle.drained, 0);
+        assert_eq!(port.pending_len(), 1);
+        assert_eq!(owner.status(), ControllerLearnStatus::Armed(learn));
+        let actual = owner
+            .pump(grant, &clock(&c, 110, 4), c.live_revision(), 2)
+            .unwrap();
+        assert!(actual.read_performed);
+        assert_eq!(actual.drained, 1);
+        assert_eq!(actual.samples, [] as [ControllerCcSample; 0]);
+        assert_eq!(
+            owner
+                .review(learn, &clock(&c, 110, 4), c.live_revision(), 2)
+                .unwrap()
+                .sample
+                .value,
+            9
+        );
+        let idle = owner
+            .pump(
+                grant,
+                &clock(&c, 110, 4),
+                c.live_revision(),
+                LEARN_TIMEOUT_MS,
+            )
+            .unwrap();
+        assert!(!idle.read_performed);
+        assert_eq!(
+            owner.status(),
+            ControllerLearnStatus::Blocked(learn, ControllerInputFault::TimedOut)
+        );
+        assert_eq!(
+            owner.review(
+                learn,
+                &clock(&c, 110, 4),
+                c.live_revision(),
+                LEARN_TIMEOUT_MS
+            ),
+            Err(ControllerInputFault::TimedOut)
+        );
     }
 }
