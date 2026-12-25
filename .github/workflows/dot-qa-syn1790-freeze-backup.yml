@@ -14,13 +14,13 @@ jobs:
         include:
           - os: ubuntu-latest
             profile: strict
-            sha: 2a3582d3167aea579b863c021df44d75d9252b61
+            sha: 34656a32780947f023f79810301602f4d9ae5174
           - os: ubuntu-latest
             profile: combined
-            sha: 2a3582d3167aea579b863c021df44d75d9252b61
+            sha: 34656a32780947f023f79810301602f4d9ae5174
           - os: windows-latest
             profile: combined
-            sha: 2a3582d3167aea579b863c021df44d75d9252b61
+            sha: 34656a32780947f023f79810301602f4d9ae5174
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     env:
