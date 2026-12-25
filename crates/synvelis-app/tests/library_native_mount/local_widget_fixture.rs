@@ -23,7 +23,6 @@ pub(crate) struct Fixture {
 }
 
 impl Fixture {
-    #[cfg(all(feature = "gpui-test", feature = "uitest"))]
     pub(crate) fn new() -> Self {
         Self::with_other(true)
     }
