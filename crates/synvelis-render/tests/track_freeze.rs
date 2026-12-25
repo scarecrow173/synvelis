@@ -729,3 +729,190 @@ fn reopened_freeze_wav_matches_verified_pcm_even_without_original() {
         Err(ResolveError::Cancelled)
     ));
 }
+
+fn staged_solo_safe_snapshot(
+    fixture: &Fixture,
+    label: &str,
+) -> synvelis_render::track_freeze::FreezeWavSnapshot {
+    let cancel = CancellationToken::new();
+    let intent = fixture.prepare(&cancel).unwrap();
+    let mut staged = intent
+        .stage_wav(&fixture.temp.0.join(label), &cancel)
+        .unwrap();
+    staged
+        .detach_for(&fixture.control, u64::MAX, &cancel)
+        .unwrap()
+}
+
+#[test]
+fn solo_safe_does_not_change_frozen_pre_fader_identity() {
+    let mut fixture = Fixture::new();
+    let baseline = staged_solo_safe_snapshot(&fixture, "safe-off.wav");
+    let strip_id = fixture.strip;
+    apply(
+        &mut fixture.control,
+        ProjectOp::SetStripSoloSafe {
+            strip_id,
+            solo_safe: true,
+        },
+    );
+    let safe = staged_solo_safe_snapshot(&fixture, "safe-on.wav");
+    let off = baseline.frozen_binding(SourceId::new(99_999));
+    let on = safe.frozen_binding(SourceId::new(99_999));
+    assert_eq!(off.recipe, on.recipe);
+    assert_eq!(off.output, on.output);
+    assert_eq!(baseline.as_bytes(), safe.as_bytes());
+    // Independent historical observation from exact main 6bbfb961
+    // before the fix (hosted job 160046955124); default false is unchanged.
+    assert_eq!(off.authoring.to_string(), LEGACY_SAFE_OFF);
+    assert_eq!(on.authoring.to_string(), LEGACY_SAFE_OFF);
+}
+
+const LEGACY_SAFE_OFF: &str =
+    "sha256:22ef8286016ac5df198185d0aa2b21bb234389464ac310e8d6654809ae4996e1";
+const LEGACY_SAFE_ON: &str =
+    "sha256:b21e63f97432882e3bbe8e0a114dd7dc056dd17c2e28bb0f1193acb659b525c7";
+
+fn legacy_safe_frozen_controller(
+    fixture: &mut Fixture,
+) -> (
+    ProjectController,
+    synvelis_project::track_freeze::FrozenTrack,
+    PathBuf,
+) {
+    // Reproduce the precise older producer fixture, not a hash from the
+    // new normalization. Stage real bytes and use the observed old digest.
+    let strip_id = fixture.strip;
+    apply(
+        &mut fixture.control,
+        ProjectOp::SetStripSoloSafe {
+            strip_id,
+            solo_safe: true,
+        },
+    );
+    let snapshot = staged_solo_safe_snapshot(fixture, "legacy-safe.wav");
+    let mut binding = snapshot.frozen_binding(SourceId::new(99_999));
+    assert_eq!(binding.authoring.to_string(), LEGACY_SAFE_OFF);
+    let digest = binding.artifact_digest.to_string();
+    let media = fixture.temp.0.join("media");
+    let artifact = media
+        .join("blobs/sha256")
+        .join(digest.strip_prefix("sha256:").unwrap());
+    fs::create_dir_all(artifact.parent().unwrap()).unwrap();
+    fs::write(&artifact, snapshot.as_bytes()).unwrap();
+    apply(
+        &mut fixture.control,
+        ProjectOp::RegisterAsset {
+            digest: digest.clone(),
+        },
+    );
+    let asset_id = *fixture.control.live().assets.keys().next_back().unwrap();
+    apply(
+        &mut fixture.control,
+        ProjectOp::RegisterSource {
+            asset_id,
+            content_digest: digest,
+        },
+    );
+    let source_id = *fixture.control.live().sources.keys().next_back().unwrap();
+    apply(
+        &mut fixture.control,
+        ProjectOp::SetSourceState {
+            source_id,
+            state: synvelis_project::SourceState::Verified,
+        },
+    );
+    binding.artifact_source = source_id;
+    binding.authoring = LEGACY_SAFE_ON.parse().unwrap();
+
+    let mut historical = fixture.control.live().clone();
+    binding.validate_for(&historical).unwrap();
+    historical
+        .frozen_tracks
+        .insert(fixture.track, binding.clone());
+    historical.validate_references().unwrap();
+    let controller = ProjectController::new_at_revision(
+        historical,
+        fixture.control.live_revision(),
+        Box::new(CounterIdGenerator::new(100_000)),
+    );
+    (controller, binding, media)
+}
+
+#[test]
+fn legacy_true_solo_safe_identity_reopens_both_policies_without_relaxing_cut_or_recipe() {
+    use synvelis_player::freeze_wav::prepare_frozen_playback;
+    use synvelis_project::{ContentDigest, DirectoryBundleStore};
+
+    let mut fixture = Fixture::new();
+    let (mut historical, binding, media) = legacy_safe_frozen_controller(&mut fixture);
+    // An existing verified old true binding is accepted across an actual
+    // policy edit, one undo/redo, and a fresh persisted Project load.
+    let strip_id = fixture.strip;
+    apply(
+        &mut historical,
+        ProjectOp::SetStripSoloSafe {
+            strip_id,
+            solo_safe: false,
+        },
+    );
+    assert_eq!(historical.live().frozen_tracks[&fixture.track], binding);
+    assert!(historical.undo().unwrap());
+    assert!(historical.live().routing.strips[&strip_id].solo_safe);
+    assert!(historical.redo().unwrap());
+    assert!(!historical.live().routing.strips[&strip_id].solo_safe);
+    let mut store =
+        DirectoryBundleStore::create(fixture.temp.0.join("legacy-safe-bundle")).unwrap();
+    historical.save(&mut store).unwrap();
+    let mut reopened = ProjectController::new(
+        Project::new(ProjectId::new(1046), "reopen legacy"),
+        Box::new(CounterIdGenerator::new(1)),
+    );
+    reopened.load(&store).unwrap();
+    assert_eq!(reopened.live().frozen_tracks[&fixture.track], binding);
+    assert!(!reopened.live().routing.strips[&strip_id].solo_safe);
+
+    let cancel = CancellationToken::new();
+    let ready = prepare_frozen_playback(reopened.live(), &binding, &media, &cancel).unwrap();
+    assert_eq!(ready.facts(), binding.output);
+    assert_eq!(ready.digest(), binding.artifact_digest);
+    let mut reader = ready.into_reader().unwrap();
+    let mut left = [0.0_f32; 64];
+    let mut right = [0.0_f32; 64];
+    assert_eq!(
+        reader
+            .read_planar(&mut [&mut left, &mut right], 64)
+            .unwrap()
+            .frames,
+        64
+    );
+    for (channel, plane) in [&left, &right].into_iter().enumerate() {
+        for (frame, sample) in plane.iter().enumerate() {
+            let expected = if frame < 16 {
+                0.0
+            } else {
+                fixture_sample_f32(channel, frame)
+            };
+            assert_eq!(sample.to_bits(), expected.to_bits());
+        }
+    }
+    // The historical digest alone cannot authorize altered inputs,
+    // recipe, or a genuinely changed pre-cut layout.
+    let mut invalid_recipe = binding.clone();
+    invalid_recipe.recipe = ContentDigest::sha256(b"not the frozen recipe");
+    let mut invalid_input = binding.clone();
+    invalid_input
+        .inputs
+        .get_mut(&fixture.imported.commit.source_id)
+        .unwrap()
+        .digest = ContentDigest::sha256(b"changed original");
+    let mut invalid_authoring = binding.clone();
+    invalid_authoring.authoring = ContentDigest::sha256(b"not a valid old cut");
+    let mut changed = reopened.live().clone();
+    changed.clips.values_mut().next().unwrap().muted = true;
+    assert!(binding.validate_for(&changed).is_err());
+    for invalid in [invalid_recipe, invalid_input, invalid_authoring] {
+        assert!(invalid.validate_for(reopened.live()).is_err());
+        assert!(prepare_frozen_playback(reopened.live(), &invalid, &media, &cancel).is_err());
+    }
+}
