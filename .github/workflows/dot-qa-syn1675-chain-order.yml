@@ -1,0 +1,68 @@
+name: dot-qa-syn1675-chain-order
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened]
+permissions:
+  contents: read
+concurrency:
+  group: syn1675-order-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  qualify:
+    if: github.event.pull_request.head.ref == 'dot-qa/syn1675-chain-order' && github.event.pull_request.draft && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      MISE_ENV: ci
+      CARGO_INCREMENTAL: "0"
+      CARGO_BUILD_JOBS: "2"
+      PRODUCT_SHA: dfd39f07aa43d28704cb9a681271711b5c4e6526
+      EXPECT_RED: "1"
+    steps:
+      - name: Checkout exact baseline or product
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ env.PRODUCT_SHA }}
+          persist-credentials: false
+      - shell: bash
+        run: test "$(git rev-parse HEAD)" = "$PRODUCT_SHA"
+      - name: Setup pinned tools
+        uses: scarecrow173/actions/actions/setup-ci-toolchain@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          tools: rust sccache node cargo-nextest
+          cache_save: "false"
+          mise_version: '2026.12.13'
+      - uses: scarecrow173/actions/actions/ruviform-dep-access@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          verify_lockfile: 'true'
+      - uses: scarecrow173/actions/actions/compiler-cache@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          mode: read-only
+          namespace: synvelis-v1-${{ runner.os }}
+      - name: Linux prerequisites
+        run: |
+          sudo apt-get -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- update
+          sudo apt-get -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- install --yes --no-install-recommends libasound2-dev
+      - name: Exact red assertion or qualified candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +e
+          cargo test --locked --profile ci -p synvelis-project --test cb06_strip_fields chain_order:: -- --test-threads=1 --nocapture |& tee "$RUNNER_TEMP/order.log"
+          rc=${PIPESTATUS[0]}
+          set -e
+          if [[ "$EXPECT_RED" == 1 ]]; then
+            test "$rc" = 101
+            grep -F 'test result: FAILED. 1 passed; 1 failed' "$RUNNER_TEMP/order.log"
+            grep -F 'fresh CAS cannot claim the candidate processor order' "$RUNNER_TEMP/order.log"
+          else
+            test "$rc" = 0
+            grep -F 'test result: ok. 2 passed; 0 failed' "$RUNNER_TEMP/order.log"
+          fi
+      - name: Strict and relevant actual suites
+        if: env.EXPECT_RED == '0'
+        run: |
+          cargo fmt --all -- --check
+          cargo clippy --locked --profile ci -p synvelis-project --test cb06_strip_fields -- -D warnings
+          cargo nextest run --locked --no-fail-fast --no-tests=fail --cargo-profile ci -p synvelis-project -p synvelis-player -p synvelis-render -p synvelis-gateway --test cb06_strip_fields --test sf06_send_path_pcm --test cb06_strip_render --test cb06_strip_gateway
