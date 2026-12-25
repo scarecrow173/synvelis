@@ -256,3 +256,38 @@ fn composite_dock_gpui_learn_preserves_logical_main_target_and_uses_actual_app_r
     f.press("project.undo");
     assert_eq!(f.map_rows(), before);
 }
+
+#[test]
+fn composite_gpui_unlearn_requires_explicit_review_and_preserves_other_mapping() {
+    let mut f = Fixture::new(DomainFixture::new(AutomationMode::Off));
+    f.outer(0);
+    f.controller_tab();
+    let before = f.map_rows();
+    let rev = f.map_revision();
+    f.choose("controller.learn.unlearn-mappings", &f.ma.to_tagged());
+    assert!(label(&f.spec(), "controller.learn.unlearn-review").contains(&f.ma.to_tagged()));
+    assert_eq!(f.map_rows(), before);
+    assert_eq!(f.map_revision(), rev);
+    f.outer(1);
+    f.outer(0);
+    assert!(label(&f.spec(), "controller.learn.unlearn-review").contains(&f.ma.to_tagged()));
+    f.press("controller.learn.unlearn-confirm");
+    let after = f.map_rows();
+    assert_eq!(after.len(), before.len() - 1);
+    assert!(!after.iter().any(|row| row[0] == f.ma.to_tagged()));
+    assert_eq!(
+        row_for(&after, &f.mb.to_tagged()),
+        row_for(&before, &f.mb.to_tagged())
+    );
+    assert_eq!(f.map_revision(), rev + 1);
+    f.input();
+    assert_eq!(
+        row_for(&rows(&f.spec(), "controller.map.sources"), &f.a.to_tagged())[4],
+        "Unmapped"
+    );
+    assert_eq!(f.map_revision(), rev + 1);
+    f.press("project.undo");
+    assert_eq!(f.map_rows(), before);
+    f.press("project.redo");
+    assert_eq!(f.map_rows(), after);
+}
