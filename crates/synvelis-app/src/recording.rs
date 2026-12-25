@@ -17,6 +17,9 @@
 //! is a later slice — callers inject `Device`s via
 //! [`RecorderOwner::set_devices`].
 
+mod native_owner;
+use native_owner::NativeActive;
+
 use std::collections::BTreeMap;
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -165,6 +168,9 @@ pub fn recording_info(session: &ProjectSession, recorder: &RecorderOwner) -> Val
         "streams": streams,
         "segments": segments,
         "takes": takes,
+        // Persisted native receipts remain inspectable after the live
+        // recorder owner is gone. No unplaced Source becomes a Take/Clip.
+        "native_recordings": reg.native_recordings.values().collect::<Vec<_>>(),
         "counts": {
             "sessions": reg.sessions.len(),
             "passes": reg.passes.len(),
@@ -932,6 +938,7 @@ pub struct RecorderOwner {
     devices: Vec<Box<dyn Device>>,
     /// 稼働中の recorder session。
     active: Option<ActiveRecording>,
+    native: Option<NativeActive>,
 }
 
 impl RecorderOwner {
@@ -952,12 +959,19 @@ impl RecorderOwner {
     /// 未 commit media を失わないため veto する）。
     #[must_use]
     pub fn active(&self) -> bool {
-        self.active.is_some()
+        self.active.is_some() || self.native.is_some()
+    }
+
+    pub(crate) fn is_native(&self) -> bool {
+        self.native.is_some()
     }
 
     /// 位相文字列 — `"idle"` / `"recording"` / `"stopped"`。
     #[must_use]
     pub fn status(&self) -> &'static str {
+        if let Some(native) = &self.native {
+            return native.phase();
+        }
         match self.active.as_ref().map(|a| a.phase) {
             None => "idle",
             Some(RecorderPhase::Recording) => "recording",
@@ -968,6 +982,9 @@ impl RecorderOwner {
     /// `syn.recorder.status` の投影。
     #[must_use]
     pub fn status_json(&self) -> Value {
+        if let Some(native) = &self.native {
+            return native.status_json(self.devices.len());
+        }
         let (state, session_id, name, sample_rate, staging_root, fault_bits) =
             match self.active.as_ref() {
                 None => (
@@ -1016,7 +1033,7 @@ impl RecorderOwner {
         session: &mut ProjectSession,
         params: RecorderStartParams,
     ) -> Result<RecorderStartOutcome, RecorderError> {
-        if self.active.is_some() {
+        if self.active() {
             return Err(RecorderError::Busy);
         }
         if self.devices.is_empty() {
@@ -1117,6 +1134,10 @@ impl RecorderOwner {
     /// # Errors
     /// session 無し・位相が `Recording` でない場合。
     pub fn pump(&mut self) -> Result<bool, RecorderError> {
+        if let Some(native) = &mut self.native {
+            return native.pump();
+        }
+
         let active = self.active.as_mut().ok_or(RecorderError::NoSession)?;
         if active.phase != RecorderPhase::Recording {
             return Err(RecorderError::Phase("pump requires a recording session"));
@@ -1137,6 +1158,10 @@ impl RecorderOwner {
     /// session 無し・位相が `Recording` でない場合、stop/checkpoint/
     /// finalize の失敗（失敗時は位相を進めない）。
     pub fn stop(&mut self) -> Result<RecorderStopOutcome, RecorderError> {
+        if let Some(native) = &mut self.native {
+            return native.stop();
+        }
+
         let active = self.active.as_mut().ok_or(RecorderError::NoSession)?;
         if active.phase != RecorderPhase::Recording {
             return Err(RecorderError::Phase("stop requires a recording session"));
@@ -1342,6 +1367,16 @@ impl RecorderOwner {
     /// # Errors
     /// session 無しの場合。
     pub fn discard(&mut self, session: &mut ProjectSession) -> Result<bool, RecorderError> {
+        if let Some(native) = &mut self.native {
+            if native.phase() == "recording" {
+                native.stop()?;
+            }
+            // Explicit discard does not adopt or delete a raw native stage.
+            // There is no Open Project recording session to close.
+            self.native = None;
+            return Ok(true);
+        }
+
         let active = self.active.take().ok_or(RecorderError::NoSession)?;
         if active.phase == RecorderPhase::Recording {
             for adapter in active.input.adapters() {
@@ -1375,6 +1410,9 @@ impl RecorderOwner {
     /// op は適用しない）。Recording 中なら stream を停止する。
     /// 注入 device は保持する。
     pub fn reset(&mut self) {
+        // NativeCaptureBatch::drop revokes every selected worker first.
+        drop(self.native.take());
+
         if let Some(active) = self.active.take()
             && active.phase == RecorderPhase::Recording
         {
