@@ -894,19 +894,24 @@ fn backup(
         reopened_controller
             .load(&reopened)
             .map_err(|_| Failure::new("retirement-reopen-failed"))?;
+        let reopened_ledger = RecordingRetirementLedger::read(&reopened, project_id)
+            .map_err(|_| Failure::new("retirement-reopen-failed"))?;
+        if reopened_controller.live_revision() != saved.revision {
+            return Err(Failure::new("retirement-reopen-mismatch"));
+        }
         let retirement_floor = if let Some(expected) = &plan.retirement {
-            if reopened_controller.recording_retirements() != expected
+            if &reopened_ledger != expected
                 || reopened_controller.peek_raw_id() < expected.allocator_floor()
-                || reopened_controller.live_revision() != saved.revision
+                || expected.entries().iter().any(|entry| {
+                    !reopened_controller
+                        .recording_reservation_retired(entry.session_id(), entry.content_hash())
+                })
             {
                 return Err(Failure::new("retirement-reopen-mismatch"));
             }
             Some(expected.allocator_floor().to_string())
         } else {
-            if !reopened_controller
-                .recording_retirements()
-                .entries()
-                .is_empty()
+            if !reopened_ledger.entries().is_empty()
                 || target.join(RECORDING_RETIREMENTS_SIDECAR).exists()
             {
                 return Err(Failure::new("retirement-reopen-mismatch"));

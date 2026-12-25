@@ -13,14 +13,11 @@ jobs:
       matrix:
         include:
           - os: ubuntu-latest
-            profile: ordinary-baseline
-            sha: d6296a3106cef65d1f4fd8e9cab9b2a4cba3e964
-          - os: ubuntu-latest
             profile: extended
-            sha: 2aaa922b1451e8ee32c325c2d98a40ea0abceaab
+            sha: 744c203d0b80307b2284503c693dbc4edf5a3d8e
           - os: windows-latest
             profile: extended
-            sha: 2aaa922b1451e8ee32c325c2d98a40ea0abceaab
+            sha: 744c203d0b80307b2284503c693dbc4edf5a3d8e
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     env:
@@ -68,14 +65,6 @@ jobs:
           set -euo pipefail
           cargo fmt --all -- --check
           cargo clippy --locked -p synvelis-project -p synvelis-app --lib --tests --profile ci -- -D warnings
-      - name: Ordinary actual ledger refusal
-        if: matrix.profile == 'ordinary-baseline'
-        shell: bash
-        run: |
-          set -euo pipefail
-          cargo test --locked --profile ci -p synvelis-app --lib ordinary_backup_refuses_an_actual_retirement_ledger_without_claiming_complete -- --nocapture 2>&1 | tee ordinary-backup.log
-          grep -F 'ordinary_backup_refuses_an_actual_retirement_ledger_without_claiming_complete ... ok' ordinary-backup.log
-          git diff --exit-code -- Cargo.lock
       - name: Extended actual retirement and ordinary backup matrix
         if: matrix.profile == 'extended'
         shell: bash
