@@ -1,4 +1,4 @@
-//! AUT-F03-A: actual ProjectController authored-controller contract;
+//! AUT-F03-A: actual `ProjectController` authored-controller contract;
 //! a mapping is not a device grant or a modulation graph edge.
 
 use ruviform_plugin_core::ParamFlags;

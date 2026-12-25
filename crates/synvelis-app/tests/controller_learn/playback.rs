@@ -3,7 +3,9 @@
 
 use super::*;
 use ruviform_audio_core::midi_input::mock::MockPort;
-use synvelis_app::controller_input::{ControllerDomainBlock, ControllerDomainStatus};
+use synvelis_app::controller_input::{
+    ControllerDomainBlock, ControllerDomainStatus, ControllerPortChoice,
+};
 use synvelis_project::{ControllerCcAddress, ControllerMappingId, ControllerMappingSpec};
 use synvelis_workspace::{AutomationMode, ControlSession, GestureEnd, WriterState};
 
@@ -12,7 +14,7 @@ struct DomainFixture {
     app: SynvelisApp,
     control: synvelis_app::SessionRoutingControl,
     callback: synvelis_app::SessionRoutingCallback,
-    backend: MockBackend,
+    old_choice: ControllerPortChoice,
     pa: MockPort,
     pb: MockPort,
     a: ControllerSourceId,
@@ -106,7 +108,7 @@ impl DomainFixture {
             app,
             control,
             callback,
-            backend,
+            old_choice: choices[0].clone(),
             pa,
             pb,
             a,
@@ -266,13 +268,21 @@ fn actual_app_read_revoke_reselect_and_learn_reserve_only_its_exact_source() {
     assert_eq!(f.reference(f.ta), 0.5_f64.to_bits());
     assert_eq!(f.reference(f.tb), 0.75_f64.to_bits());
     // A fresh grant cannot inherit prior physical/pickup state.
+    // RF mock ports are one-shot handles, like the actual port contract.
+    // Enumerating the same backend also explicitly retires its grants.
+    // A newly enumerated independent backend gives this source a fresh
+    // actual handle without retiring B's already qualified subscription.
+    let old_port = f.pa.clone();
+    let mut renewed = MockBackend::new();
+    f.pa = renewed.add_port(info("a", DOMAIN));
     let choices = f
         .app
-        .enumerate_controller_inputs("mock", &f.backend)
+        .enumerate_controller_inputs("mock-reselected", &renewed)
         .unwrap();
     f.app
         .attach_controller_input(f.a, &choices[0], anchor(&f.app, DOMAIN))
         .unwrap();
+    assert!(old_port.is_closed() && f.pa.is_open() && f.pb.is_open());
     f.tick(2, Some(127), None);
     assert_eq!(f.status(f.a), Some(ControllerDomainStatus::PickupWaiting));
     f.tick(3, Some(0), None);
@@ -393,10 +403,9 @@ fn actual_app_engine_replacement_retires_active_previews_without_off_commit() {
     assert_eq!(f.reference(f.ta), 1.0_f64.to_bits());
     assert_eq!(f.reference(f.tb), 0.75_f64.to_bits());
     let old_clock = anchor(&f.app, DOMAIN);
-    let old_choices = f
-        .app
-        .enumerate_controller_inputs("mock", &f.backend)
-        .unwrap();
+    // Keep the actual previous selection. Re-enumeration itself
+    // retires that backend, which would bypass the engine-swap oracle.
+    assert!(f.pa.is_open() && f.pb.is_open());
     drop(f.callback);
     let split = compose_split_routing_engine(&mut f.app, config(&f.root.0, 5), Vec::new()).unwrap();
     publish_current(&f.app, split.control.clone());
@@ -436,7 +445,7 @@ fn actual_app_engine_replacement_retires_active_previews_without_off_commit() {
     );
     assert!(
         f.app
-            .attach_controller_input(f.a, &old_choices[0], old_clock)
+            .attach_controller_input(f.a, &f.old_choice, old_clock)
             .is_err()
     );
     f.app.set_ui_now(251);
