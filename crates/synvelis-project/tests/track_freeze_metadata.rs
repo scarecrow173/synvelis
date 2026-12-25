@@ -183,7 +183,7 @@ fn schema27_preserves_empty_legacy_bytes_and_refuses_a_legacy_binding() {
         .unwrap();
     current.load(&store).unwrap();
     assert_eq!(serde_json::to_vec(current.live()).unwrap(), raw);
-    assert_eq!(SCHEMA_VERSION, 27);
+    assert_eq!(SCHEMA_VERSION, 28);
     let revision = current.live_revision();
     let mut bad = InMemoryStore::new();
     bad.save(
@@ -207,7 +207,7 @@ fn schema27_preserves_empty_legacy_bytes_and_refuses_a_legacy_binding() {
             "v27",
             revision,
             &serde_json::to_vec(&SnapshotEnvelope {
-                schema_version: SCHEMA_VERSION,
+                schema_version: 27,
                 project_id: frozen.project_id,
                 revision,
                 project: frozen.clone(),

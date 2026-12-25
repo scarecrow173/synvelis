@@ -587,3 +587,217 @@ fn sf03_render_02_fail_closed_same_fault() {
     ));
     assert!(root.join("verified.wav").exists());
 }
+
+fn policy_port(
+    project: &Project,
+    strip: synvelis_project::StripId,
+    direction: PortDirection,
+) -> synvelis_project::SemanticPortId {
+    project.routing.strips[&strip]
+        .port_ids
+        .iter()
+        .copied()
+        .find(|id| project.routing.ports[id].direction == direction)
+        .unwrap()
+}
+
+// Independent RIFF chunk traversal. Do not use the exporter to decode
+// its own bytes, or infer output solely from the RT/Offline equality.
+fn assert_policy_wav(path: &Path) {
+    use synvelis_player::fixture::fixture_sample_f32;
+    let bytes = fs::read(path).unwrap();
+    assert_eq!(&bytes[..4], b"RIFF");
+    assert_eq!(&bytes[8..12], b"WAVE");
+    let mut rest = &bytes[12..];
+    while rest.len() >= 8 {
+        let length = u32::from_le_bytes(rest[4..8].try_into().unwrap()) as usize;
+        if &rest[..4] == b"data" {
+            assert_eq!(length, 512 * 2 * 4);
+            let (samples, tail) = rest[8..8 + length].as_chunks::<4>();
+            assert!(tail.is_empty());
+            for (index, sample) in samples.iter().enumerate() {
+                assert_eq!(
+                    u32::from_le_bytes(*sample),
+                    fixture_sample_f32(index % 2, (index / 2) % 256).to_bits(),
+                    "offline sample {index}"
+                );
+            }
+            return;
+        }
+        rest = &rest[8 + length + length % 2..];
+    }
+    panic!("exported WAV has no data chunk");
+}
+
+#[test]
+#[allow(clippy::too_many_lines)] // same product revision and independent RT/Offline PCM oracles
+fn sf03_advanced_solo_and_pre_exception_share_one_runtime_and_offline_route() {
+    use synvelis_player::fixture::fixture_sample_f32;
+    use synvelis_project::{
+        BusKind, ConnectionKind, MappingResolution, NotLoweredReason, SendMuteFollow, SendTap,
+    };
+    let root = scratch("advanced-solo-pre");
+    let mut c = controller();
+    let source_id = import_stereo(&mut c, &root, 4_800);
+    let lane_a = lane(&mut c);
+    let lane_b = lane(&mut c);
+    add_clip(&mut c, lane_a, source_id, 0, 256);
+    add_clip(&mut c, lane_b, source_id, 256, 512);
+    let strips = |lane| {
+        let p = c.live();
+        p.routing
+            .strip_of_track(p.lanes[&lane].track_id)
+            .unwrap()
+            .id
+    };
+    let a = strips(lane_a);
+    let b = strips(lane_b);
+    let master = c.live().routing.buses[&c.live().routing.master].strip;
+    apply(
+        &mut c,
+        ProjectOp::AddBus {
+            name: "return".into(),
+            kind: BusKind::Return,
+        },
+    );
+    let ret = c
+        .live()
+        .routing
+        .buses
+        .values()
+        .find(|bus| bus.kind == BusKind::Return)
+        .unwrap()
+        .strip;
+    let ret_out = policy_port(c.live(), ret, PortDirection::Output);
+    let master_in = policy_port(c.live(), master, PortDirection::Input);
+    let a_out = policy_port(c.live(), a, PortDirection::Output);
+    let ret_in = policy_port(c.live(), ret, PortDirection::Input);
+    apply(
+        &mut c,
+        ProjectOp::AddConnection {
+            source: ret_out,
+            destination: master_in,
+            kind: ConnectionKind::Main,
+            channel_map: None,
+        },
+    );
+    for tap in [SendTap::PreFader, SendTap::PreFader, SendTap::PostFader] {
+        apply(
+            &mut c,
+            ProjectOp::AddSend {
+                source: a_out,
+                destination: ret_in,
+                tap,
+                gain_target: None,
+            },
+        );
+    }
+    let ids: Vec<_> = c
+        .live()
+        .routing
+        .sends
+        .values()
+        .map(|send| send.id)
+        .collect();
+    let chosen = ids[0];
+    let selected_edge = c.live().routing.sends[&chosen].connection;
+    let other_edges = [
+        c.live().routing.sends[&ids[1]].connection,
+        c.live().routing.sends[&ids[2]].connection,
+    ];
+    let a_main = c
+        .live()
+        .routing
+        .connections
+        .values()
+        .find(|conn| {
+            conn.source == a_out
+                && conn.destination == master_in
+                && conn.kind == ConnectionKind::Main
+        })
+        .unwrap()
+        .id;
+    apply(
+        &mut c,
+        ProjectOp::SetStripMute {
+            strip_id: a,
+            muted: true,
+        },
+    );
+    apply(
+        &mut c,
+        ProjectOp::SetStripSolo {
+            strip_id: a,
+            soloed: true,
+        },
+    );
+    apply(
+        &mut c,
+        ProjectOp::SetSendMuteFollow {
+            send_id: chosen,
+            mute_follow: SendMuteFollow::IgnoreSourceMute,
+        },
+    );
+    apply(
+        &mut c,
+        ProjectOp::SetStripSoloSafe {
+            strip_id: b,
+            solo_safe: true,
+        },
+    );
+    let revision = c.live_revision();
+    let snapshot = RenderSnapshot::freeze(&c, root.join("media"));
+    let path = root.join("advanced.wav");
+    let receipt = completed(export(
+        &snapshot,
+        &export_request(path.clone(), 2),
+        OutputHooks::default(),
+        &ExportJob::new(),
+    ));
+    assert_same_revision_evidence(&receipt.source_map, c.live(), revision, BuildMode::Offline);
+    assert_policy_wav(&path);
+
+    let mut engine = RoutingEngine::new(
+        engine_config(2),
+        RuntimeInstanceId(1),
+        RuntimeClockEpochRef(1),
+    );
+    let deps = routing_deps(c.live(), &root.join("media"), &|_| Some(canonical_format()));
+    let prepared = engine
+        .prepare(&realtime_request(revision), c.live(), revision, deps)
+        .unwrap()
+        .expect_built();
+    let player_map = prepared.source_map.clone();
+    assert_same_revision_evidence(&player_map, c.live(), revision, BuildMode::Realtime);
+    for map in [&player_map, &receipt.source_map] {
+        assert!(matches!(
+            map.connections[&selected_edge],
+            MappingResolution::Resolved(_)
+        ));
+        for edge in other_edges.into_iter().chain([a_main]) {
+            assert_eq!(
+                map.connections[&edge],
+                MappingResolution::NotLowered(NotLoweredReason::MutedStrip)
+            );
+        }
+    }
+    engine.publish(prepared, c.live(), revision).unwrap();
+    let report = engine.run(2, PumpPolicy::Every(1)).unwrap();
+    assert!(matches!(
+        engine.receipt().unwrap().state,
+        synvelis_project::RoutingActivationState::Active { .. }
+    ));
+    assert_eq!(report.frames, 512);
+    assert_eq!(report.pcm.len(), 2);
+    for (channel, plane) in report.pcm.iter().enumerate() {
+        assert_eq!(plane.len(), 512);
+        for (frame, sample) in plane.iter().enumerate() {
+            // A: one unity pre-send only. B: independent safe dry unity.
+            assert_eq!(
+                sample.to_bits(),
+                fixture_sample_f32(channel, frame % 256).to_bits(),
+                "RT ch{channel} frame{frame}"
+            );
+        }
+    }
+}

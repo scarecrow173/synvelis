@@ -174,8 +174,8 @@ pub use restore::{
 pub use routing::{
     Bus, BusKind, ChannelStrip, ConnectionKind, ExplicitChannelMap, PluginRef, PortBinding,
     PortDirection, PortOwner, PortRole, Processor, ProcessorBinding, ProcessorChain,
-    RoutingConnection, RoutingModel, SemanticPort, SendConfig, SendTap, SignalDomain, StripOwner,
-    WELL_KNOWN_BASE, is_issuable_raw,
+    RoutingConnection, RoutingModel, SemanticPort, SendConfig, SendMuteFollow, SendTap,
+    SignalDomain, StripOwner, WELL_KNOWN_BASE, is_issuable_raw,
 };
 pub use routing_build::{
     AvailabilityReason, BuildBudget, BuildMode, ExecutionEquivalence, LOWERING_POLICY_VERSION,

@@ -635,7 +635,18 @@ impl<'a> Lower<'a> {
         let fader_in = fader_ports[0];
         let post_out = fader_ports[1];
         let pre_out = fader_ports[2];
-        let gains = strip_gains(self.project, strip.id, self.engine_channels);
+        let gains = if self
+            .routing
+            .buses
+            .get(&self.routing.master)
+            .is_some_and(|bus| bus.strip == strip.id)
+            && self.routing.has_advanced_solo_policy()
+            && self.routing.strip_muted(&self.project.control, strip.id)
+        {
+            [0.0; 2]
+        } else {
+            strip_gains(self.project, strip.id, self.engine_channels)
+        };
         self.node_roles.insert(
             fader_node,
             SemanticNodeRole::StripFader {
@@ -1187,7 +1198,10 @@ impl<'a> Lower<'a> {
 
         // Audibility gate — the same authority the semantic oracle
         // uses.
-        if !self.audible.allows(ends.src_strip, ends.dst_strip) {
+        if !self
+            .audible
+            .allows_connection(conn.id, ends.src_strip, ends.dst_strip)
+        {
             return Ok(MappingResolution::NotLowered(NotLoweredReason::MutedStrip));
         }
 

@@ -910,8 +910,18 @@ pub(crate) fn plan_adopt_writes(
                 ),
             });
         }
-        let cval = scope::scope_value(candidate, cref)?;
+        let mut cval = scope::scope_value(candidate, cref)?;
         let lval = scope::scope_value(live, cref)?;
+        // Solo Safe is a routing policy, not the StripField::Solo
+        // Boolean parameter. Existing strip masks cannot author it.
+        // The render composition uses this same plan, so it must retain
+        // the live policy rather than copy a historical candidate's.
+        let preserve_safe = cref.kind == ObjectKind::Strip
+            && matches!(scope, VariantScope::StripFields { .. })
+            && lval.is_some();
+        if preserve_safe && let (Some(value), Some(live_value)) = (&mut cval, &lval) {
+            preserve_strip_solo_safe(value, live_value);
+        }
         if cval == lval {
             continue;
         }
@@ -932,8 +942,11 @@ pub(crate) fn plan_adopt_writes(
         } else {
             ChangeKind::Modified
         };
-        let payload = entity::payload_for(live, candidate, cref, change_kind, is_added)
+        let mut payload = entity::payload_for(live, candidate, cref, change_kind, is_added)
             .map_err(VariantError::from)?;
+        if preserve_safe && let Some(live_value) = &lval {
+            preserve_strip_solo_safe(&mut payload, live_value);
+        }
         writes.push(PlannedWrite {
             object: cref.clone(),
             change_id: ChangeId(format!("adopt-{:04}", writes.len())),
@@ -942,6 +955,16 @@ pub(crate) fn plan_adopt_writes(
         });
     }
     Ok(writes)
+}
+
+fn preserve_strip_solo_safe(value: &mut serde_json::Value, live: &serde_json::Value) {
+    if let Some(fields) = value.as_object_mut() {
+        if let Some(safe) = live.get("solo_safe") {
+            fields.insert("solo_safe".into(), safe.clone());
+        } else {
+            fields.remove("solo_safe");
+        }
+    }
 }
 
 /// Plan an overlay replacement/clear only through the selected MIDI clip.
