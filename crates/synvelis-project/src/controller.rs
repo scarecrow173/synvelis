@@ -347,6 +347,17 @@ impl ProjectController {
                 .is_some_and(|ledger| ledger.contains(session, content_hash))
     }
 
+    /// An explicitly retired or indeterminate session cannot implicitly
+    /// reserve replacement IDs for the same abandoned capture.
+    #[must_use]
+    pub fn recording_session_has_retirement(&self, session: crate::RecordingSessionId) -> bool {
+        self.recording_retirements.contains_session(session)
+            || self
+                .pending_recording_retirements
+                .as_ref()
+                .is_some_and(|ledger| ledger.contains_session(session))
+    }
+
     pub(crate) fn recording_retirements(&self) -> &RecordingRetirementLedger {
         &self.recording_retirements
     }

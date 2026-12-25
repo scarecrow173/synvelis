@@ -750,5 +750,171 @@ fn two_tracks_freeze_independently_share_verified_bytes_and_keep_the_other_mix()
     );
 }
 
+fn assert_frozen_solo_mix(
+    session: &ProjectSession,
+    live: &SessionRoutingEngine,
+    media: &std::path::Path,
+    out: PathBuf,
+    gain: f32,
+) -> Box<ExportReceipt> {
+    let oracle: Vec<Vec<f32>> = (0..2)
+        .map(|ch| (0..16).map(|f| fixture_sample_f32(ch, f) * gain).collect())
+        .collect();
+    let actual = live.run(1, PumpPolicy::Every(1)).unwrap().pcm;
+    assert_eq!(actual.len(), oracle.len());
+    for (plane, expected) in actual.iter().zip(&oracle) {
+        assert!(
+            plane[..16]
+                .iter()
+                .zip(expected)
+                .all(|(a, b)| a.to_bits() == b.to_bits())
+        );
+        assert!(plane[16..].iter().all(|v| *v == 0.0));
+    }
+    completed(export_master(session, media, out, Some(oracle)))
+}
+
+#[test]
+fn frozen_track_solo_safe_is_live_policy_not_a_new_raw_cut() {
+    let (root, bundle, mut app) = selected_bundle("frozen solo safe");
+    let media = bundle.join("media");
+    let bytes = wav_pcm16(2, 48_000, 32);
+    let (original, source) = register_fixture_source(&mut app, &media, &bytes);
+    let session = app.workspace_mut().session_mut();
+    let (a, clip_a, fader_a) = plain_track(session, "frozen", source);
+    let (b, clip_b, fader_b) = plain_track(session, "solo", source);
+    let strip_a = session.project().routing.strip_of_track(a).unwrap().id;
+    let strip_b = session.project().routing.strip_of_track(b).unwrap().id;
+    for (target, value) in [(fader_a, 0.25), (fader_b, 0.5)] {
+        op(session, ProjectOp::SetParameterBase { target, value });
+    }
+    app.attach_routing_engine(engine(media.clone()));
+    app.freeze_track(a, ENGINE, &ExportJob::new()).unwrap();
+    let binding = app.workspace().session().project().frozen_tracks[&a].clone();
+    let address = binding.artifact_digest.to_string();
+    let derived = media
+        .join("blobs/sha256")
+        .join(address.strip_prefix("sha256:").unwrap());
+    let raw = fs::read(&derived).unwrap();
+
+    let live = engine(media.clone());
+    app.attach_routing_engine(live.clone());
+    op(
+        app.workspace_mut().session_mut(),
+        ProjectOp::SetStripSolo {
+            strip_id: strip_b,
+            soloed: true,
+        },
+    );
+    assert_frozen_solo_mix(
+        app.workspace().session(),
+        &live,
+        &media,
+        root.0.join("solo.wav"),
+        0.5,
+    );
+
+    let live = engine(media.clone());
+    app.attach_routing_engine(live.clone());
+    let session = app.workspace_mut().session_mut();
+    let revision = session.revision();
+    let result = session.apply(
+        ProjectOp::SetStripSoloSafe {
+            strip_id: strip_a,
+            solo_safe: true,
+        },
+        revision,
+    );
+    assert!(
+        result.is_ok(),
+        "the v1 pre-fader cut must not freeze the post-cut Solo Safe policy: {result:?}"
+    );
+    assert_eq!(session.revision().0, revision.0 + 1);
+    assert_eq!(session.project().frozen_tracks[&a], binding);
+    let receipt = assert_frozen_solo_mix(session, &live, &media, root.0.join("safe.wav"), 0.75);
+    assert_two_track_mix(
+        &receipt,
+        [
+            PlaybackContentRef::FrozenTrack(a),
+            PlaybackContentRef::Clip(clip_b),
+        ],
+        1,
+    );
+    assert!(
+        !receipt
+            .source_map
+            .playback_bindings
+            .iter()
+            .any(|entry| entry.content == PlaybackContentRef::Clip(clip_a))
+    );
+
+    assert_frozen_solo_safe_history(&mut app, &media, &root.0, strip_a, a, &binding);
+    assert_eq!(fs::read(&derived).unwrap(), raw);
+    assert_eq!(fs::read(original).unwrap(), bytes);
+}
+
+fn assert_frozen_solo_safe_history(
+    app: &mut SynvelisApp,
+    media: &std::path::Path,
+    root: &std::path::Path,
+    strip_a: synvelis_project::StripId,
+    track: synvelis_project::TrackId,
+    binding: &synvelis_project::track_freeze::FrozenTrack,
+) {
+    // Explicit mute still wins over Solo Safe.
+    let live = engine(media.to_owned());
+    app.attach_routing_engine(live.clone());
+    op(
+        app.workspace_mut().session_mut(),
+        ProjectOp::SetStripMute {
+            strip_id: strip_a,
+            muted: true,
+        },
+    );
+    assert_frozen_solo_mix(
+        app.workspace().session(),
+        &live,
+        media,
+        root.join("muted.wav"),
+        0.5,
+    );
+    for (label, gain, redo) in [
+        ("undo-mute", 0.75, false),
+        ("undo-safe", 0.5, false),
+        ("redo-safe", 0.75, true),
+    ] {
+        let live = engine(media.to_owned());
+        app.attach_routing_engine(live.clone());
+        let session = app.workspace_mut().session_mut();
+        assert!(if redo {
+            session.redo().unwrap()
+        } else {
+            session.undo().unwrap()
+        });
+        assert_eq!(&session.project().frozen_tracks[&track], binding);
+        assert_frozen_solo_mix(
+            session,
+            &live,
+            media,
+            root.join(format!("{label}.wav")),
+            gain,
+        );
+    }
+    app.project_save().unwrap();
+    app.project_reload().unwrap();
+    let live = engine(media.to_owned());
+    app.attach_routing_engine(live.clone());
+    op(
+        app.workspace_mut().session_mut(),
+        ProjectOp::SetProjectName {
+            name: "reopened solo safe".into(),
+        },
+    );
+    let session = app.workspace().session();
+    assert_eq!(&session.project().frozen_tracks[&track], binding);
+    assert!(session.project().routing.strips[&strip_a].solo_safe);
+    assert_frozen_solo_mix(session, &live, media, root.join("reopened.wav"), 0.75);
+}
+
 #[path = "track_freeze/baked_controls.rs"]
 mod baked_controls;

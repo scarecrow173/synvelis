@@ -189,9 +189,10 @@ impl RecordingRetirementLedger {
         }
         entries
             .sort_by(|a, b| (a.session_id, &a.content_hash).cmp(&(b.session_id, &b.content_hash)));
-        if entries.windows(2).any(|pair| {
-            pair[0].session_id == pair[1].session_id && pair[0].content_hash == pair[1].content_hash
-        }) {
+        if entries
+            .windows(2)
+            .any(|pair| pair[0].session_id == pair[1].session_id)
+        {
             return Err(refused("duplicate retirement identity"));
         }
         let mut ids = BTreeSet::new();
@@ -214,9 +215,11 @@ impl RecordingRetirementLedger {
 
     fn with_entry(&self, entry: &RetiredRecordingReservation) -> Result<Self, Error> {
         entry.validate()?;
-        if let Some(old) = self.entries.iter().find(|old| {
-            old.session_id == entry.session_id && old.content_hash == entry.content_hash
-        }) {
+        if let Some(old) = self
+            .entries
+            .iter()
+            .find(|old| old.session_id == entry.session_id)
+        {
             return if old == entry {
                 Ok(self.clone())
             } else {
@@ -262,6 +265,12 @@ impl RecordingRetirementLedger {
             .any(|entry| entry.session_id == session && entry.content_hash == content_hash)
     }
 
+    /// Whether the session's reservation has already been retired.
+    #[must_use]
+    pub fn contains_session(&self, session: RecordingSessionId) -> bool {
+        self.entries.iter().any(|entry| entry.session_id == session)
+    }
+
     pub(crate) fn validate_project(&self, project: &Project) -> Result<(), Error> {
         if project.project_id != self.project_id {
             return Err(refused("retirement ledger belongs to another Project"));
@@ -276,8 +285,7 @@ impl RecordingRetirementLedger {
                 project
                     .recording
                     .applied_commits
-                    .get(&entry.session_id)
-                    .is_some_and(|applied| applied.content_hash == entry.content_hash)
+                    .contains_key(&entry.session_id)
             })
         {
             return Err(refused("Project contains a retired reservation or ID"));
@@ -347,7 +355,7 @@ fn check_snapshot_roots(
             };
             if names.len() >= MAX_SNAPSHOTS
                 || entry.kind != NodeKind::File
-                || !snapshot_revision(&name).is_some_and(|r| snapshot_name(r) == name)
+                || snapshot_revision(&name).is_none_or(|r| snapshot_name(r) != name)
             {
                 return EntryFlow::Stop;
             }

@@ -251,6 +251,19 @@ pub fn freeze_cut_identity(
     output: &FreezeWavFacts,
     inputs: &BTreeMap<SourceId, FreezeInputPin>,
 ) -> Result<(ContentDigest, ContentDigest), Error> {
+    freeze_cut_identity_v1(project, cut, output, inputs, false)
+}
+
+// The only historical variant is the optional Solo Safe bit introduced
+// after Freeze V1. It is a post-cut routing policy, not raw audio. All
+// other authored material and the producer recipe remain identical.
+fn freeze_cut_identity_v1(
+    project: &Project,
+    cut: &FreezeCutV1,
+    output: &FreezeWavFacts,
+    inputs: &BTreeMap<SourceId, FreezeInputPin>,
+    legacy_solo_safe: bool,
+) -> Result<(ContentDigest, ContentDigest), Error> {
     if cut.project != project.project_id
         || cut.lowering_version != 1
         || cut.block_frames == 0
@@ -299,6 +312,11 @@ pub fn freeze_cut_identity(
 
     let (windows, recipe) = recipe_windows(project, cut, output, inputs, &active)?;
     let source_identity = input_identities(project, inputs)?;
+    let mut strip = (*closed.strip).clone();
+    // False is omitted by the existing strip wire representation,
+    // preserving all pre-Solo-Safe and default V1 authoring identities.
+    // True is used only to re-derive the exact older material on read.
+    strip.solo_safe = legacy_solo_safe;
     let authored = AuthoredCut {
         project: cut.project,
         track: cut.track,
@@ -312,7 +330,7 @@ pub fn freeze_cut_identity(
         lane_order: &track.lane_ids,
         lanes,
         clips,
-        strip: closed.strip,
+        strip: &strip,
         route: closed.route,
         ports: closed.ports,
         source_identity,
@@ -478,10 +496,23 @@ impl FrozenTrack {
         }
         let (authoring, recipe) =
             freeze_cut_identity(project, &self.cut, &self.output, &self.inputs)?;
-        if authoring != self.authoring || recipe != self.recipe {
+        if recipe != self.recipe {
             return Err(invalid(
                 "frozen authored cut or recipe identity changed; unfreeze first",
             ));
+        }
+        if authoring != self.authoring {
+            // Older V1 producers after the Solo Safe addition hashed the
+            // true bit. Do not discard those verified artifacts: accept
+            // only that precise alternative authored digest, with the
+            // same strict validated cut, original pins and recipe.
+            let (legacy, legacy_recipe) =
+                freeze_cut_identity_v1(project, &self.cut, &self.output, &self.inputs, true)?;
+            if legacy != self.authoring || legacy_recipe != self.recipe {
+                return Err(invalid(
+                    "frozen authored cut or recipe identity changed; unfreeze first",
+                ));
+            }
         }
         Ok(())
     }
