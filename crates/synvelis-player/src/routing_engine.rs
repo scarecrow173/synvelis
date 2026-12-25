@@ -34,6 +34,7 @@
 
 use std::cell::{Ref, RefMut};
 use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -169,7 +170,7 @@ struct RetainedConnection {
     /// Generation-local graph node the processor fills.
     node: NodeId,
     /// Host teardown token — drop runs the lifecycle teardown once.
-    _lease: ProcessorLease,
+    _lease: Rc<ProcessorLease>,
     /// Non-RT plugin control half, `Some` only for real plugin
     /// hosts; `None` for [`StaticProcessorHost`] connections.
     control: Option<ruviform_audio_plugin_bridge::PluginNodeControl>,
@@ -232,6 +233,8 @@ pub struct PreparedRouting {
     drain_nonces: Vec<Arc<AtomicU64>>,
     /// Staged per-content playback stats.
     stats: Vec<(NodeContent, Arc<PlaybackStats>)>,
+    // Exact verified raw identities of the retained prefetch consumers.
+    playback_digests: Vec<String>,
     /// Host connections for this build's chain processors —
     /// committed to the engine's generation ledger on `publish`.
     connections: Vec<RetainedConnection>,
@@ -331,6 +334,8 @@ struct StagedBuild {
     seek_nonces: Vec<Arc<AtomicU64>>,
     drain_nonces: Vec<Arc<AtomicU64>>,
     stats: Vec<(NodeContent, Arc<PlaybackStats>)>,
+    // Exact verified raw identities of the retained prefetch consumers.
+    playback_digests: Vec<String>,
     /// Non-RT boundary handle for this generation's terminal-output event ring.
     nonfinite_boundary: Option<TerminalNonFiniteBoundary>,
     // Held until the actual compiler has certified each strip's timeline.
@@ -347,6 +352,8 @@ struct StagedPlayback {
     seek_nonces: Vec<Arc<AtomicU64>>,
     drain_nonces: Vec<Arc<AtomicU64>>,
     stats: Vec<(NodeContent, Arc<PlaybackStats>)>,
+    // Exact verified raw identities of the retained prefetch consumers.
+    playback_digests: Vec<String>,
 }
 
 /// A published plan awaiting RT-observed activation.
@@ -462,6 +469,8 @@ pub struct RoutingEngine {
     drain_nonces: Vec<Arc<AtomicU64>>,
     bindings: Vec<PlaybackBinding>,
     stats: Vec<(NodeContent, Arc<PlaybackStats>)>,
+    // Exact verified raw identities of the retained prefetch consumers.
+    playback_digests: Vec<String>,
     device_in: Option<PortId>,
     /// Published plan's live-input boundary bindings in declaration
     /// order — empty when the build declared no [`SemanticInput`]s.
@@ -673,6 +682,7 @@ impl RoutingEngine {
             drain_nonces: Vec::new(),
             bindings: Vec::new(),
             stats: Vec::new(),
+            playback_digests: Vec::new(),
             device_in: None,
             inputs: Vec::new(),
             source_map: None,
@@ -818,6 +828,7 @@ impl RoutingEngine {
             seek_nonces,
             drain_nonces,
             stats,
+            playback_digests,
             nonfinite_boundary,
             strip_controls,
         } = staged;
@@ -890,6 +901,7 @@ impl RoutingEngine {
             seek_nonces,
             drain_nonces,
             stats,
+            playback_digests,
             connections,
             host_capability_generation,
             nonfinite_boundary,
@@ -1182,6 +1194,7 @@ impl RoutingEngine {
             seek_nonces: staged.seek_nonces,
             drain_nonces: staged.drain_nonces,
             stats: staged.stats,
+            playback_digests: staged.playback_digests,
             nonfinite_boundary,
             strip_controls,
         })
@@ -1205,6 +1218,7 @@ impl RoutingEngine {
             seek_nonces: Vec::with_capacity(playbacks.len()),
             drain_nonces: Vec::with_capacity(playbacks.len()),
             stats: Vec::with_capacity(playbacks.len()),
+            playback_digests: Vec::with_capacity(playbacks.len()),
         };
         let mut clips = clips.into_iter();
         for binding in playbacks {
@@ -1236,6 +1250,7 @@ impl RoutingEngine {
                 ),
             );
             staged.stats.push((binding.content, stat));
+            staged.playback_digests.push(clip.digest);
             if binding.loop_window.is_none()
                 && clip
                     .handle
@@ -1280,7 +1295,7 @@ impl RoutingEngine {
         connections.push(RetainedConnection {
             processor,
             node,
-            _lease: connection.lease,
+            _lease: Rc::new(connection.lease),
             control: connection.control,
             state_handle: connection.state_handle,
             plugin,
@@ -1568,6 +1583,7 @@ impl RoutingEngine {
             Ok(()) => {
                 self.bindings = prepared.playbacks;
                 self.stats = prepared.stats;
+                self.playback_digests = prepared.playback_digests;
                 self.producers = prepared.producers;
                 self.handles = prepared.handles;
                 self.seek_nonces = prepared.seek_nonces;
@@ -2932,3 +2948,9 @@ fn compile_fault(error: &CompileError) -> RoutingFault {
         _ => RoutingFault::InvalidRouting,
     }
 }
+
+// Detached finite feasibility module; production App activation waits for
+// the retained control-surface/one-Undo integration and its own proof.
+#[cfg(test)]
+#[path = "routing_engine/targeted_preset.rs"]
+mod targeted_preset;
