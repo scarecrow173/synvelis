@@ -53,8 +53,18 @@ fn mapping(
 
 impl DomainFixture {
     fn new(mode: AutomationMode) -> Self {
+        Self::with_app(mode, Scratch::new(), app())
+    }
+
+    fn with_bundle(mode: AutomationMode) -> Self {
         let root = Scratch::new();
         let mut app = app();
+        app.project_new(root.0.to_str().unwrap(), Some("controller persistence"))
+            .unwrap();
+        Self::with_app(mode, root, app)
+    }
+
+    fn with_app(mode: AutomationMode, root: Scratch, mut app: SynvelisApp) -> Self {
         finite_clip(&mut app, &root.0);
         let ta = ParameterTargetId::new(MASTER_FADER_RAW);
         let (a, b, tb, ma, mb) = {
