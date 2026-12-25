@@ -1812,6 +1812,16 @@ impl<B: SessionRoutingBackend + ProbeTracePort> SessionRoutingEngine<B> {
         &self,
         baseline: ProjectBaselineIdentity,
     ) -> Option<crate::controller_input::ControllerClockWitness> {
+        self.controller_clock_witness_with_generation(baseline)
+            .map(|(clock, _)| clock)
+    }
+
+    /// Pair the same bracketing current device observation with the
+    /// actual active plan generation for read-only controller feedback.
+    pub(crate) fn controller_clock_witness_with_generation(
+        &self,
+        baseline: ProjectBaselineIdentity,
+    ) -> Option<(crate::controller_input::ControllerClockWitness, u64)> {
         let inner = self.inner.borrow();
         let before = observed_active_generation(&inner.bridge.rt_status())?;
         let frame = inner.bridge.non_finite_output_frames();
@@ -1820,17 +1830,20 @@ impl<B: SessionRoutingBackend + ProbeTracePort> SessionRoutingEngine<B> {
             return None;
         }
         let device_epoch = inner.config.device_clock_epoch;
-        Some(crate::controller_input::ControllerClockWitness {
-            baseline,
-            runtime: inner.config.runtime_instance,
-            geometry: inner.config.engine_config_generation,
-            device_epoch,
-            now: EngineFrame::new(
-                ruviform_media_core::ClockEpochId::new(device_epoch.0),
-                frame,
-            ),
-            frame_base: TimeBase::sample_rate(inner.config.engine.sample_rate).ok()?,
-        })
+        Some((
+            crate::controller_input::ControllerClockWitness {
+                baseline,
+                runtime: inner.config.runtime_instance,
+                geometry: inner.config.engine_config_generation,
+                device_epoch,
+                now: EngineFrame::new(
+                    ruviform_media_core::ClockEpochId::new(device_epoch.0),
+                    frame,
+                ),
+                frame_base: TimeBase::sample_rate(inner.config.engine.sample_rate).ok()?,
+            },
+            before,
+        ))
     }
 
     /// Node-cursor time from an actual block of the currently attached generation.

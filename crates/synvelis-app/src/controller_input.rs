@@ -5,17 +5,22 @@
 //! No physical port/permission/candidate is a persisted Project value.
 
 mod app;
+mod feedback;
 mod playback;
 pub(crate) use app::ControllerInputApp;
 pub use app::{
     ControllerAppError, ControllerLearnApplied, ControllerLearnChoice, ControllerLearnProgress,
     ControllerLearnReview, ControllerReadObservation, ControllerSlotStatus,
 };
+pub use feedback::{
+    FeedbackOutcome as ControllerFeedbackOutcome, OutputChoice as ControllerOutputChoice,
+    OutputFault as ControllerOutputFault,
+};
 pub use playback::{
     PlaybackBlock as ControllerDomainBlock, SampleOutcome as ControllerDomainStatus,
 };
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use ruviform_audio_core::{
     device::DeviceError,
@@ -28,8 +33,8 @@ use ruviform_media_core::{
     MidiKind, MidiValue, TimeBase, TimestampProvenance, map_stamp_to_frame,
 };
 use synvelis_project::{
-    ParameterTargetId, ProjectRevision, RuntimeClockEpochRef, RuntimeInstanceId,
-    controller::ProjectBaselineIdentity,
+    ControllerCcAddress, ParameterTargetId, ProjectRevision, RuntimeClockEpochRef,
+    RuntimeInstanceId, controller::ProjectBaselineIdentity,
 };
 
 const MAX_READ: usize = 256;
@@ -149,6 +154,7 @@ pub(crate) struct ControllerRead {
     pub drained: usize,
     pub pressure_notifications: u64,
     pub unsupported: u64,
+    pub feedback_suppressed: usize,
     pub read_performed: bool,
 }
 
@@ -255,6 +261,7 @@ impl Grant {
             drained: self.batch.len(),
             pressure_notifications: stats.pressure_notifications,
             unsupported: stats.unsupported,
+            feedback_suppressed: 0,
             read_performed: true,
         })
     }
@@ -609,12 +616,24 @@ impl ControllerInputOwner {
     /// One real physical read. While selected for Learn the grant's
     /// samples are not also returned for normal delivery; the first
     /// qualified address after the arm boundary is frozen.
-    pub(crate) fn pump(
+    #[cfg(test)]
+    fn pump(
         &mut self,
         grant: ControllerGrantId,
         clock: &ControllerClockWitness,
         revision: ProjectRevision,
         now_ms: u64,
+    ) -> Result<ControllerRead, ControllerInputFault> {
+        self.pump_with_reservations(grant, clock, revision, now_ms, &BTreeSet::new())
+    }
+
+    pub(crate) fn pump_with_reservations(
+        &mut self,
+        grant: ControllerGrantId,
+        clock: &ControllerClockWitness,
+        revision: ProjectRevision,
+        now_ms: u64,
+        reserved: &BTreeSet<ControllerCcAddress>,
     ) -> Result<ControllerRead, ControllerInputFault> {
         let was_learning = self.arm.as_ref().is_some_and(|arm| arm.grant == grant);
         self.tick_learn(clock, revision, now_ms);
@@ -633,10 +652,20 @@ impl ControllerInputOwner {
                 drained: 0,
                 pressure_notifications: 0,
                 unsupported: 0,
+                feedback_suppressed: 0,
                 read_performed: false,
             });
         }
         let mut read = self.read_raw(grant, clock)?;
+        // Filter exact reserved feedback addresses before *either* Learn
+        // adjudication or normal domain delivery. Raw timestamps and loss
+        // qualification still apply to the real backend read.
+        let qualified = read.samples.len();
+        read.samples.retain(|sample| {
+            ControllerCcAddress::absolute7(sample.channel.get(), sample.controller.get())
+                .is_ok_and(|address| !reserved.contains(&address))
+        });
+        read.feedback_suppressed = qualified - read.samples.len();
         if was_learning {
             if let Some(arm) = self.arm.as_ref()
                 && matches!(self.status, Some(ControllerLearnStatus::Armed(_)))
