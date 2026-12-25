@@ -731,3 +731,8 @@ mod artifact_audition;
 
 #[path = "cb09_variant_diff/arrangement_pcm.rs"]
 mod arrangement_pcm;
+
+#[path = "cb09_variant_diff/audio_take_pcm.rs"]
+mod audio_take_pcm;
+#[path = "cb09_variant_diff/pcm_fixture.rs"]
+mod pcm_fixture;
