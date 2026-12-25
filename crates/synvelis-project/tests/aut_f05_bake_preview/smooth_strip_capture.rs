@@ -40,7 +40,7 @@ fn expected(frame: i64, shape: LfoShape, bipolar: bool) -> f32 {
     let raw = match shape {
         LfoShape::Sine => (std::f64::consts::TAU * phase).sin(),
         LfoShape::Triangle => 4.0 * (phase - (phase + 0.5).floor()).abs() - 1.0,
-        _ => panic!("not a smooth source"),
+        LfoShape::Square => panic!("not a smooth source"),
     };
     let value = if bipolar { raw } else { raw.midpoint(1.0) };
     (0.5 + 0.25 * value) as f32
