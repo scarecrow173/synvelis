@@ -3,9 +3,11 @@
 use std::{
     cell::RefCell,
     fs,
-    path::PathBuf,
+    io::ErrorKind,
+    path::{Path, PathBuf},
     rc::Rc,
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    sync::atomic::{AtomicU64, Ordering},
+    time::{Duration, Instant},
 };
 
 use ruviform_ui::{
@@ -37,6 +39,25 @@ impl Service for SharedService {
     }
 }
 
+static FIXTURE_SEQUENCE: AtomicU64 = AtomicU64::new(0);
+
+fn claim_fixture_root(parent: &Path, sequence: &AtomicU64) -> PathBuf {
+    loop {
+        let nonce = sequence.fetch_add(1, Ordering::Relaxed);
+        let candidate = parent.join(format!("sv1145-{}-{nonce}", std::process::id()));
+        // Claim ownership atomically. A previous run may have left a
+        // directory (including after PID reuse); never reuse or remove it.
+        match fs::create_dir(&candidate) {
+            Ok(()) => return candidate,
+            Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
+            Err(error) => panic!(
+                "create frozen-save fixture root {}: {error}",
+                candidate.display()
+            ),
+        }
+    }
+}
+
 struct Fixture {
     rt: UiRuntime,
     service: Rc<RefCell<AppService>>,
@@ -45,13 +66,7 @@ struct Fixture {
 }
 impl Fixture {
     fn new() -> Self {
-        let nonce = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let root = synvelis_test_support::test_tmp_dir()
-            .join(format!("sv1145-{}-{nonce}", std::process::id()));
-        fs::create_dir(&root).unwrap();
+        let root = claim_fixture_root(&synvelis_test_support::test_tmp_dir(), &FIXTURE_SEQUENCE);
         let bundle = root.join("bundle");
         let service = Rc::new(RefCell::new(AppService::new(SynvelisApp::new(
             BackendReport::available("headless-frozen-save", "test".into()),
@@ -277,6 +292,39 @@ impl Drop for Fixture {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.root);
     }
+}
+
+#[test]
+fn frozen_save_fixture_roots_are_claimed_concurrently_without_reusing_existing_dir() {
+    use std::{collections::BTreeSet, sync::Barrier, thread};
+    // Distinct, owned parent; deliberately force a stale-candidate collision
+    // independently of actual system-clock granularity.
+    let parent = claim_fixture_root(&synvelis_test_support::test_tmp_dir(), &FIXTURE_SEQUENCE);
+    let stale = parent.join(format!("sv1145-{}-0", std::process::id()));
+    fs::create_dir(&stale).unwrap();
+    fs::write(stale.join("sentinel"), b"prior owner").unwrap();
+    let sequence = AtomicU64::new(0);
+    let barrier = Barrier::new(4);
+    let claimed = thread::scope(|scope| {
+        let handles: Vec<_> = (0..4)
+            .map(|_| {
+                scope.spawn(|| {
+                    barrier.wait();
+                    claim_fixture_root(&parent, &sequence)
+                })
+            })
+            .collect();
+        handles
+            .into_iter()
+            .map(|handle| handle.join().unwrap())
+            .collect::<BTreeSet<_>>()
+    });
+    assert_eq!(claimed.len(), 4);
+    assert_eq!(sequence.load(Ordering::Relaxed), 5);
+    assert!(!claimed.contains(&stale));
+    assert!(claimed.iter().all(|path| path.is_dir()));
+    assert_eq!(fs::read(stale.join("sentinel")).unwrap(), b"prior owner");
+    fs::remove_dir_all(parent).unwrap();
 }
 
 #[test]
