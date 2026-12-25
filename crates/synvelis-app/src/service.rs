@@ -682,6 +682,7 @@ impl AppService {
         if let Some(result) = self
             .dispatch_surface_ops(op, params)
             .or_else(|| self.dispatch_smpte(op, params))
+            .or_else(|| self.dispatch_project_persistence(op, params))
         {
             return result;
         }
@@ -706,14 +707,6 @@ impl AppService {
             }
             BUNDLE_ACTION_OP => self.bundle_form.apply(&mut self.app, params),
             "syn.project.save" => self.app.project_save().map_err(AppError::into_body),
-            "syn.project.backup.scope" => self.app.directory_backup_scope(),
-            "syn.project.save_as.begin" => self.app.begin_directory_save_as(params),
-            "syn.project.save_as.status" => self.app.directory_save_as_status(params),
-            "syn.project.save_as.adopt" => self.app.adopt_directory_save_as(params),
-            "syn.project.save_as.cancel" => self.app.cancel_directory_save_as(params),
-            "syn.project.save.begin" => self.app.begin_frozen_save(params),
-            "syn.project.save.status" => self.app.frozen_save_status(params),
-            "syn.project.save.cancel" => self.app.cancel_frozen_save(params),
             "syn.project.reload" => self.app.project_reload().map_err(AppError::into_body),
             "syn.project.info" => Ok(self.app.project_info()),
             "syn.project.set_ppqn" => self.app.project_set_ppqn(params),
@@ -784,6 +777,25 @@ impl AppService {
                 format!("unhandled op: {op}"),
             )),
         }
+    }
+
+    /// Keep nonblocking project persistence and scope dispatch together.
+    fn dispatch_project_persistence(
+        &mut self,
+        op: &str,
+        params: &Value,
+    ) -> Option<Result<Value, ErrorBody>> {
+        Some(match op {
+            "syn.project.backup.scope" => self.app.directory_backup_scope(),
+            "syn.project.save.begin" => self.app.begin_frozen_save(params),
+            "syn.project.save.status" => self.app.frozen_save_status(params),
+            "syn.project.save.cancel" => self.app.cancel_frozen_save(params),
+            "syn.project.save_as.begin" => self.app.begin_directory_save_as(params),
+            "syn.project.save_as.status" => self.app.directory_save_as_status(params),
+            "syn.project.save_as.adopt" => self.app.adopt_directory_save_as(params),
+            "syn.project.save_as.cancel" => self.app.cancel_directory_save_as(params),
+            _ => return None,
+        })
     }
 
     /// `syn.recorder.*` family dispatch — recorder lifecycle ops

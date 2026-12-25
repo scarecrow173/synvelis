@@ -13,17 +13,14 @@ jobs:
       matrix:
         include:
           - os: ubuntu-latest
-            profile: old-owner
-            sha: da3c379d4d223d7a384dfafef0c19c8d24c739b4
-          - os: ubuntu-latest
             profile: strict
-            sha: 0adaf8c1fedd8ea461c2794d1c7197aa015ab87b
+            sha: 11d951c2949fc1943e41557f2cabfe7588b68551
           - os: ubuntu-latest
             profile: combined
-            sha: 0adaf8c1fedd8ea461c2794d1c7197aa015ab87b
+            sha: 11d951c2949fc1943e41557f2cabfe7588b68551
           - os: windows-latest
             profile: combined
-            sha: 0adaf8c1fedd8ea461c2794d1c7197aa015ab87b
+            sha: 11d951c2949fc1943e41557f2cabfe7588b68551
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     env:
@@ -64,18 +61,6 @@ jobs:
         with:
           namespace: synvelis-v1-${{ runner.os }}
           mode: read-only
-      - name: Expected old-owner failure with observed wrong bundle
-        if: matrix.profile == 'old-owner'
-        shell: bash
-        run: |
-          set -euo pipefail
-          set +e
-          cargo test --locked --profile ci -p synvelis-app --test directory_backup directory_backup_stale_owner_baseline_wrong_bundle -- --exact --nocapture 2>&1 | tee old-owner.log
-          status=${PIPESTATUS[0]}
-          set -e
-          test "$status" = 101
-          grep -F 'STALE_BACKUP_OWNER_COPIED_OTHER_BUNDLE' old-owner.log
-          grep -F '1 failed' old-owner.log
       - name: Strict exact product scope
         if: matrix.profile == 'strict'
         shell: bash

@@ -803,7 +803,7 @@ fn backup(
 ) -> Result<Value> {
     interrupted(cancelled)?;
     backup_from_root(
-        open_backup_source(source_path)?,
+        &open_backup_source(source_path)?,
         source_path,
         target_path,
         project_id,
@@ -814,7 +814,7 @@ fn backup(
 
 #[allow(clippy::too_many_lines)] // one ordered publication transaction; HEAD is deliberately last
 fn backup_from_root(
-    source: RootedDir,
+    source: &RootedDir,
     source_path: &Path,
     target_path: &Path,
     project_id: ProjectId,
@@ -822,10 +822,10 @@ fn backup_from_root(
     cancelled: &dyn Fn() -> bool,
 ) -> Result<Value> {
     interrupted(cancelled)?;
-    if !same_directory(&source, source_path)? {
+    if !same_directory(source, source_path)? {
         return Err(Failure::new("source-changed"));
     }
-    let target = destination(&source, target_path)?;
+    let target = destination(source, target_path)?;
     let store = DirectoryBundleStore::open_existing(source.canonical_root())
         .map_err(|_| Failure::new("source-unavailable"))?;
     // Existing cooperating Saved writer fence, never a promise that external
@@ -834,8 +834,8 @@ fn backup_from_root(
         .try_acquire_raw_asset_maintenance_lease()
         .map_err(|_| Failure::new("source-busy"))?
         .ok_or(Failure::new("source-busy"))?;
-    let plan = plan(&source, project_id, saved, None, cancelled)?;
-    if !lease.still_ours() || !same_directory(&source, source_path)? {
+    let plan = plan(source, project_id, saved, None, cancelled)?;
+    if !lease.still_ours() || !same_directory(source, source_path)? {
         return Err(Failure::new("source-changed"));
     }
     interrupted(cancelled)?;
@@ -851,7 +851,7 @@ fn backup_from_root(
                 fs::create_dir(target.join(name))
                     .map_err(|_| Failure::new("destination-directory-failed"))?;
             } else if name != "HEAD" {
-                let proof = copy_file(&source, &dest, &target, name, cancelled)?;
+                let proof = copy_file(source, &dest, &target, name, cancelled)?;
                 check_proof(&plan, name, &proof)?;
                 proofs.insert(name.clone(), proof);
             }
@@ -861,19 +861,19 @@ fn backup_from_root(
         let mut expected_dest = plan.entries.clone();
         expected_dest.remove("HEAD");
         if inventory(&dest, false, cancelled)? != expected_dest
-            || inventory(&source, true, cancelled)? != plan.entries
+            || inventory(source, true, cancelled)? != plan.entries
         {
             return Err(Failure::new("inventory-changed"));
         }
         for (name, proof) in &proofs {
-            if file_proof(&source, name, cancelled, None)? != *proof
+            if file_proof(source, name, cancelled, None)? != *proof
                 || file_proof(&dest, name, cancelled, None)? != *proof
             {
                 return Err(Failure::new("content-changed"));
             }
         }
         if !lease.still_ours()
-            || !same_directory(&source, source_path)?
+            || !same_directory(source, source_path)?
             || !same_directory(&dest, &target)?
             || store
                 .head()
@@ -883,8 +883,8 @@ fn backup_from_root(
         {
             return Err(Failure::new("saved-basis-changed"));
         }
-        check_retirement_source(&source, &plan, cancelled)?;
-        let head_bytes = read_small(&source, "HEAD", 1024, cancelled)?;
+        check_retirement_source(source, &plan, cancelled)?;
+        let head_bytes = read_small(source, "HEAD", 1024, cancelled)?;
         let head = FileProof::of(&head_bytes);
         check_proof(&plan, "HEAD", &head)?;
         interrupted(cancelled)?;
@@ -957,7 +957,7 @@ fn backup_from_root(
             }
             None
         };
-        check_retirement_source(&source, &plan, cancelled)?;
+        check_retirement_source(source, &plan, cancelled)?;
         if !lease.still_ours() {
             return Err(Failure::new("saved-basis-changed"));
         }
@@ -1047,9 +1047,14 @@ impl SynvelisApp {
         Ok(CallOutcome::Job(JobSpec::new(
             "Directory backup",
             move |ctx: &JobContext| {
-                backup_from_root(admitted_root, &source, &target, project_id, &saved, &|| {
-                    ctx.is_cancelled()
-                })
+                backup_from_root(
+                    &admitted_root,
+                    &source,
+                    &target,
+                    project_id,
+                    &saved,
+                    &|| ctx.is_cancelled(),
+                )
                 .map_err(Failure::wire)
             },
         )))
@@ -1110,7 +1115,7 @@ mod tests {
         assert_eq!(current.live().project_id, id);
         assert_eq!(current.saved().unwrap().head, saved.head);
         assert_eq!(current.saved().unwrap().revision, saved.revision);
-        let error = backup_from_root(admitted, &path, &dest, id, &saved, &|| false).unwrap_err();
+        let error = backup_from_root(&admitted, &path, &dest, id, &saved, &|| false).unwrap_err();
         assert_eq!(error.reason, "source-changed");
         assert!(!error.destination_created);
         assert!(!dest.exists());
