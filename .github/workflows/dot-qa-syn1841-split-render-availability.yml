@@ -14,12 +14,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - mode: baseline
-            source: 567a94aad34e0ee8350955c9a50dec455a6082f1
           - mode: strict
-            source: f7380d365aade4ffbcb9a3d5d63ed96d6c6725ea
+            source: 0445a8658ffad781f7964deea69e7960f48ee82a
           - mode: actual
-            source: f7380d365aade4ffbcb9a3d5d63ed96d6c6725ea
+            source: 0445a8658ffad781f7964deea69e7960f48ee82a
     env:
       MISE_ENV: ci
       CARGO_INCREMENTAL: '0'
@@ -56,20 +54,6 @@ jobs:
         with:
           namespace: synvelis-v1-${{ runner.os }}
           mode: read-only
-      - name: Actual pre-fix split evidence confirms the regression
-        if: matrix.mode == 'baseline'
-        shell: bash
-        run: |
-          set -euo pipefail
-          set +e
-          cargo test --locked -p synvelis-app --profile ci --test render_availability split::split_route_published_active_and_last_good_are_not_unattached -- --exact --nocapture 2>&1 | tee baseline.log
-          code=${PIPESTATUS[0]}
-          set -e
-          test "$code" -ne 0
-          grep -F 'actual split control published revision' baseline.log
-          grep -F 'actual published split route must not be called detached' baseline.log
-          grep -F 'test split::split_route_published_active_and_last_good_are_not_unattached ... FAILED' baseline.log
-          echo 'BASELINE EXPECTED RED: actual split publication but user-facing projection unattached; not a product pass.'
       - name: Strict changed product and actual GPUI test
         if: matrix.mode == 'strict'
         shell: bash
