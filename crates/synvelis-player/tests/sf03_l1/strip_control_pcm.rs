@@ -520,3 +520,109 @@ fn split_nonzero_pdc_callback_is_allocation_free_and_sample_exact() {
     assert_eq!(rt.strip_control_unqualified_frames(), 0);
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn baked_generic_depth_only_split_callback_is_allocation_free_and_sample_exact() {
+    use synvelis_project::{AutomationTimeScope, ParamMapping, ValueKind};
+    let (root, mut c, _) = loop_fixture("baked-depth-rt");
+    apply(
+        &mut c,
+        ProjectOp::AddParameterTarget {
+            name: "internal depth".into(),
+            owner: ControlOwner::Project,
+            role: ParameterRole::Generic,
+            time_scope: AutomationTimeScope::ProjectMusical,
+            kind: ValueKind::Continuous,
+            mapping: ParamMapping::Linear,
+            capability: None,
+            base: 0.5,
+        },
+    );
+    let driver = c
+        .live()
+        .control
+        .targets
+        .values()
+        .find(|target| target.name == "internal depth")
+        .unwrap()
+        .id;
+    let assignment = add_step(&mut c, driver);
+    let fader = ParameterTargetId::new(MASTER_FADER_RAW);
+    apply(
+        &mut c,
+        ProjectOp::SetParameterBase {
+            target: fader,
+            value: 0.5,
+        },
+    );
+    apply(
+        &mut c,
+        ProjectOp::AddModulationSource {
+            owner: ControlOwner::Project,
+            kind: SourceKind::Macro { value: 1.0 },
+        },
+    );
+    let source = *c.live().control.sources.keys().next_back().unwrap();
+    apply(
+        &mut c,
+        ProjectOp::AddModulationAssignment {
+            source,
+            target: fader,
+            depth: 0.5,
+            depth_source: Some(driver),
+            polarity: Polarity::Bipolar,
+            transform: Transform::Identity,
+            enabled: true,
+        },
+    );
+    let intent = BakePreviewIntent {
+        project: c.live().project_id,
+        revision: c.live_revision(),
+        target: driver,
+        assignment,
+        frames: Range::try_new(
+            SessionFrame::new(80).unwrap(),
+            SessionFrame::new(155).unwrap(),
+        )
+        .unwrap(),
+        sample_rate: 48_000,
+        max_points: 75,
+    };
+    let command = prepare_bake(intent, &c, || false)
+        .unwrap()
+        .into_command(&c)
+        .unwrap();
+    c.apply(command).unwrap();
+
+    let (mut control, mut runtime) = loop_engine().split_rt_ownership();
+    let revision = c.live_revision();
+    let prepared = control
+        .prepare(
+            &request(1, revision),
+            c.live(),
+            revision,
+            deps_for(c.live(), &root.join("media")),
+        )
+        .unwrap()
+        .expect_built();
+    control.publish(prepared, c.live(), revision).unwrap();
+    let port = control.device_input().unwrap();
+    assert_no_alloc::permit_alloc(|| {});
+    runtime.process(LOOP_BLOCK).unwrap();
+    let mut actual = [0.0_f32; 4096];
+    assert_no_alloc::assert_no_alloc(|| {
+        for chunk in actual.as_chunks_mut::<LOOP_BLOCK>().0 {
+            runtime.process(LOOP_BLOCK).unwrap();
+            let output = runtime.output_reader(port).unwrap();
+            chunk.copy_from_slice(&output.data.channel(0).unwrap()[..LOOP_BLOCK]);
+        }
+    });
+    for (i, sample) in actual.into_iter().enumerate() {
+        let frame = i + LOOP_BLOCK;
+        let dry = synvelis_player::fixture::fixture_sample_f32(0, 10 + frame % 3);
+        let expected = dry * (0.5 + 0.5 * gain(frame));
+        assert_eq!(sample.to_bits(), expected.to_bits());
+    }
+    assert_eq!(runtime.strip_control_faults(), 0);
+    fs::remove_dir_all(root).unwrap();
+}
