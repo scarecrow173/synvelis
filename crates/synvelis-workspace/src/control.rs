@@ -52,8 +52,10 @@ use synvelis_project::{
 
 use crate::probe_trace::ProbeTraceSession;
 
+mod controller_gesture;
 /// Explicitly retained automation passes, independent of active project automation.
 pub mod takes;
+pub use controller_gesture::{ControllerGestureError, ControllerGestureLease};
 
 /// The UI-facing automation mode (`#6` 決定④). Selected per target;
 /// default is `Read`. **Selecting a mode never mutates the project** —
@@ -992,6 +994,8 @@ pub enum WriterCloseReason {
     /// The selected mode changed (held `Latch`/`Write` state only —
     /// an in-flight return is mode-independent and completes).
     ModeChanged,
+    /// A controller-owned gesture or held writer lost its authority.
+    ControllerAuthorityChanged,
     /// The gesture was cancelled explicitly.
     Cancelled,
 }
@@ -1153,6 +1157,7 @@ pub struct ControlSession {
     playback: PlaybackState,
     transport_generation: Option<u64>,
     gestures: BTreeMap<ParameterTargetId, ControlGesture>,
+    controller_owners: BTreeMap<ParameterTargetId, std::sync::Arc<()>>,
     manual_overrides: BTreeMap<ParameterTargetId, f64>,
     latch_held: BTreeMap<ParameterTargetId, f64>,
     recording: Option<RecordingTransaction>,
@@ -1204,6 +1209,7 @@ impl ControlSession {
             playback: PlaybackState::default(),
             transport_generation: Some(0),
             gestures: BTreeMap::new(),
+            controller_owners: BTreeMap::new(),
             manual_overrides: BTreeMap::new(),
             latch_held: BTreeMap::new(),
             recording: None,
@@ -1281,6 +1287,9 @@ impl ControlSession {
             // mode lands so a held `Write` writer is still counted
             // for coverage at the boundary (issue #133).
             self.seal_fixed_target(project, target, SealReason::ModeChanged);
+            if self.controller_owners.contains_key(&target) {
+                self.close_target_runtime(target, WriterCloseReason::ModeChanged);
+            }
             self.modes.insert(target, mode);
         }
         // Leaving `Latch`/`Write` drops the held write value — an
@@ -1322,12 +1331,18 @@ impl ControlSession {
         if self.arm(target) != arm {
             self.arms.insert(target, arm);
             self.seal_fixed_target(project, target, SealReason::ArmChanged);
+            if self.controller_owners.contains_key(&target) {
+                self.close_target_runtime(target, WriterCloseReason::ControllerAuthorityChanged);
+            }
         }
         Ok(())
     }
 
     /// Enables/disables automation recording (session-only).
     pub fn set_record_enabled(&mut self, enabled: bool) {
+        if self.record_enabled != enabled {
+            self.close_controller_owners();
+        }
         self.record_enabled = enabled;
     }
 
@@ -1443,6 +1458,9 @@ impl ControlSession {
     /// lands while paused. A no-op when not `Playing`.
     pub fn transport_pause(&mut self) {
         if self.playback.status == PlaybackStatus::Playing {
+            // A controller's rolling clock authority must not survive the
+            // pause, while the existing UI-held reference may resume.
+            self.close_controller_owners();
             self.playback.status = PlaybackStatus::Paused;
         }
     }
@@ -1587,6 +1605,7 @@ impl ControlSession {
         }
         if self.playback.loop_range != range {
             self.close_write_range(project, SealReason::LoopChanged, self.playback.position);
+            self.close_controller_owners();
         }
         self.playback.loop_range = range;
         Ok(())
@@ -1674,6 +1693,7 @@ impl ControlSession {
         let (now_v, dur) = (self.clock_now.value(), self.return_ticks);
         self.touch_returns
             .retain(|_, ret| now_v - ret.released_at.value() < dur);
+        self.prune_controller_owners();
         Ok(())
     }
 
@@ -1747,12 +1767,16 @@ impl ControlSession {
         self.gestures.get(&target).map(|g| &g.fixation)
     }
 
-    /// Window/IME/plugin-GUI input focus moved away: every in-flight
-    /// gesture and held state is explicitly closed (issue #131 — a
-    /// gesture cannot silently continue against a focus it no longer
-    /// owns). Session-only; the recording transaction is untouched.
+    /// Window/IME/plugin-GUI input focus moved away: close UI-owned
+    /// gestures and held state (issue #131). An explicitly authorized
+    /// external controller's fixed semantic target is independent of focus.
+    /// Session-only; the recording transaction is untouched.
     pub fn note_focus_lost(&mut self) {
-        self.close_runtime_state(WriterCloseReason::FocusLost);
+        for target in self.runtime_targets() {
+            if !self.controller_owners.contains_key(&target) {
+                self.close_target_runtime(target, WriterCloseReason::FocusLost);
+            }
+        }
     }
 
     /// The owning processor reported a plugin crash: runtime state of
@@ -1799,6 +1823,7 @@ impl ControlSession {
             .chain(self.manual_overrides.keys())
             .chain(self.latch_held.keys())
             .chain(self.touch_returns.keys())
+            .chain(self.controller_owners.keys())
             .copied()
             .collect()
     }
@@ -1818,6 +1843,7 @@ impl ControlSession {
     /// and any in-flight return, and logs a [`WriterClosure`].
     fn close_target_runtime(&mut self, target: ParameterTargetId, reason: WriterCloseReason) {
         let state = self.writer_state(target);
+        self.controller_owners.remove(&target);
         if matches!(state, WriterState::Idle) {
             return;
         }
@@ -1860,6 +1886,24 @@ impl ControlSession {
     /// # Errors
     /// [`Error::NotFound`]/[`Error::WriteRejected`]/[`Error::Validation`].
     pub fn gesture_begin(
+        &mut self,
+        project: &Project,
+        target: ParameterTargetId,
+        at: BeatPoint,
+        revision: ProjectRevision,
+    ) -> Result<(), Error> {
+        self.gesture_begin_inner(project, target, at, revision)?;
+        // A successful UI retouch may take over a previously held runtime
+        // value, but an in-flight gesture already fails in the inner gate.
+        // The previous controller's held value cannot reappear if the new
+        // UI gesture is cancelled; it was used only to seed the retouch.
+        if self.controller_owners.remove(&target).is_some() {
+            self.latch_held.remove(&target);
+        }
+        Ok(())
+    }
+
+    fn gesture_begin_inner(
         &mut self,
         project: &Project,
         target: ParameterTargetId,
@@ -1912,6 +1956,16 @@ impl ControlSession {
         at: BeatPoint,
         value: f64,
     ) -> Result<(), Error> {
+        self.require_ui_gesture_owner(target)?;
+        self.gesture_update_inner(target, at, value)
+    }
+
+    fn gesture_update_inner(
+        &mut self,
+        target: ParameterTargetId,
+        at: BeatPoint,
+        value: f64,
+    ) -> Result<(), Error> {
         if !self.gestures.contains_key(&target) {
             return Err(Error::Validation(format!("no gesture on {target}")));
         }
@@ -1938,6 +1992,15 @@ impl ControlSession {
     /// # Errors
     /// [`Error::Validation`] on no active gesture.
     pub fn gesture_end(
+        &mut self,
+        project: &Project,
+        target: ParameterTargetId,
+    ) -> Result<GestureEnd, Error> {
+        self.require_ui_gesture_owner(target)?;
+        self.gesture_end_inner(project, target)
+    }
+
+    fn gesture_end_inner(
         &mut self,
         project: &Project,
         target: ParameterTargetId,
@@ -2017,6 +2080,7 @@ impl ControlSession {
     /// # Errors
     /// [`Error::Validation`] on no active gesture.
     pub fn gesture_cancel(&mut self, target: ParameterTargetId) -> Result<(), Error> {
+        self.require_ui_gesture_owner(target)?;
         if !self.gestures.contains_key(&target) {
             return Err(Error::Validation(format!("no gesture on {target}")));
         }
@@ -2103,6 +2167,10 @@ impl ControlSession {
         // position outside the target's scope domain has no Reference
         // to hold — the target simply stays unheld rather than
         // failing the transaction open.
+        let next_id = self.next_txn_id.checked_add(1).ok_or(Error::Overflow)?;
+        // A previous remote gesture was admitted without this fixed
+        // transaction. It cannot acquire recording authority retroactively.
+        self.close_controller_owners();
         let mut write_seeds = Vec::new();
         for target in &fixed {
             if self.mode(*target) == AutomationMode::Write
@@ -2112,7 +2180,7 @@ impl ControlSession {
                 write_seeds.push((*target, eval.reference));
             }
         }
-        self.next_txn_id = self.next_txn_id.checked_add(1).ok_or(Error::Overflow)?;
+        self.next_txn_id = next_id;
         let id = RecordingTransactionId(self.next_txn_id);
         self.recording = Some(RecordingTransaction {
             id,
@@ -2935,6 +3003,7 @@ impl ControlSession {
             revision: applied_revision,
             was_sealed: tx.sealed.is_some(),
         };
+        self.close_controller_owners();
         self.last_disposition = Some(RecordDisposition::Committed {
             id: tx.id,
             revision: applied_revision,
@@ -2978,6 +3047,9 @@ impl ControlSession {
     /// reports `Conflict`.
     pub fn note_project_changed(&mut self, project: &Project) {
         self.close_write_range(project, SealReason::ProjectChange, self.playback.position);
+        // Remote mapping authority is bound to the committed project
+        // revision; another edit retires only remote-owned runtime state.
+        self.close_controller_owners();
         for target in self.runtime_targets() {
             if !project.control.targets.contains_key(&target) {
                 self.close_target_runtime(target, WriterCloseReason::TargetDeleted);
@@ -3102,6 +3174,7 @@ impl ControlSession {
     /// last disposition.
     pub fn record_abort(&mut self) {
         if let Some(tx) = self.recording.take() {
+            self.close_controller_owners();
             self.last_disposition = Some(RecordDisposition::Aborted { id: tx.id });
         }
     }
@@ -3285,6 +3358,9 @@ impl ControlSession {
         if epoch_changed {
             self.close_write_range(project, SealReason::EpochChange, self.playback.position);
         }
+        if self.playback.epoch != anchor.frame.epoch() {
+            self.close_controller_owners();
+        }
         self.playback.epoch = anchor.frame.epoch();
         self.clock_anchor = Some(anchor);
     }
@@ -3297,6 +3373,7 @@ impl ControlSession {
     /// No-op with no open transaction.
     pub fn note_graph_stale(&mut self, project: &Project) {
         self.close_write_range(project, SealReason::GraphStale, self.playback.position);
+        self.close_controller_owners();
     }
 
     /// Maps a native [`InputStamp`] to an engine frame exactly once via
