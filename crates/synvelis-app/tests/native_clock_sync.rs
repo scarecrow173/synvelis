@@ -7,7 +7,9 @@ use ruviform_audio_core::{
     device::{BufferSize, InputStreamConfig, SupportedBufferSize, SupportedInputFormat},
 };
 use ruviform_audio_test::{
-    backend::{DeviceSpec, InputSpec, ScriptedBackend, StreamFault, StreamScript},
+    backend::{
+        DeviceSpec, InputSpec, ScriptedBackend, ScriptedDeviceHandle, StreamFault, StreamScript,
+    },
     clock::{JitterSpec, VirtualClock, VirtualClockConfig, VirtualClockDriver},
     oracle::pcm_reference_block,
     pcm::{PcmFixture, PcmPattern, PcmScenario, PcmSegment},
@@ -52,6 +54,47 @@ fn format(rate: u32, channels: u32) -> AudioFormat {
         sample_format: SampleFormat::F32,
     }
 }
+fn scripted_device(
+    backend: &mut ScriptedBackend,
+    index: u16,
+    format: AudioFormat,
+    first: u64,
+    fixture: PcmFixture,
+) -> ScriptedDeviceHandle {
+    let rate = format.sample_rate.get();
+    let channels = format.layout.channels();
+    let mut stream = StreamScript::new(1024);
+    stream.faults = vec![StreamFault::FramePosition {
+        at_callback: 0,
+        position: first,
+    }];
+    backend
+        .add_device(DeviceSpec {
+            name: format!("clock fixture {index}"),
+            id: Some(format!("fixture-{index}")),
+            clock: None,
+            output: None,
+            input: Some(InputSpec {
+                default_format: format,
+                supported_formats: vec![SupportedInputFormat {
+                    channels,
+                    min_sample_rate: rate,
+                    max_sample_rate: rate,
+                    buffer_size: SupportedBufferSize::Unknown,
+                    sample_format: SampleFormat::F32,
+                }],
+                pcm: PcmScenario::new(vec![PcmSegment {
+                    frame_start: 0,
+                    frame_len: 200_000,
+                    fixture,
+                }])
+                .unwrap(),
+                stream,
+                capture_reporting: true,
+            }),
+        })
+        .unwrap()
+}
 fn capture(
     root: &Path,
     index: u16,
@@ -79,38 +122,8 @@ fn capture(
         pattern,
     )
     .unwrap();
-    let mut stream = StreamScript::new(1024);
-    stream.faults = vec![StreamFault::FramePosition {
-        at_callback: 0,
-        position: first,
-    }];
     let mut backend = ScriptedBackend::new(Arc::clone(&clock));
-    let device = backend
-        .add_device(DeviceSpec {
-            name: format!("clock fixture {index}"),
-            id: Some(format!("fixture-{index}")),
-            clock: None,
-            output: None,
-            input: Some(InputSpec {
-                default_format: format,
-                supported_formats: vec![SupportedInputFormat {
-                    channels,
-                    min_sample_rate: rate,
-                    max_sample_rate: rate,
-                    buffer_size: SupportedBufferSize::Unknown,
-                    sample_format: SampleFormat::F32,
-                }],
-                pcm: PcmScenario::new(vec![PcmSegment {
-                    frame_start: 0,
-                    frame_len: 200_000,
-                    fixture,
-                }])
-                .unwrap(),
-                stream,
-                capture_reporting: true,
-            }),
-        })
-        .unwrap();
+    let device = scripted_device(&mut backend, index, format, first, fixture);
     let request = NativeCaptureSpec {
         project_id: ProjectId::new(1),
         session_id: RecordingSessionId::new(2),
@@ -444,16 +457,27 @@ fn consent_identity_gap_coverage_latency_and_budget_fail_closed() {
     req.max_source_frames = 160_000;
     req.expected_raw_sha256 = "foreign";
     assert_eq!(refuse(&req, &source.pcm), OfflineClockError::RawDigest);
-    req.expected_raw_sha256 = &source.raw_sha;
+    check_clock_grid_ratio_and_degradation(&source, &target, &pairs);
+    assert_eq!(fs::read(&source.path).unwrap(), source.original);
+    assert_eq!(fs::read(&target.path).unwrap(), target.original);
+    fs::remove_dir_all(root).unwrap();
+}
+
+fn check_clock_grid_ratio_and_degradation(
+    source: &Captured,
+    target: &Captured,
+    pairs: &[MeasuredClockPair],
+) {
+    let mut req = request(source, target, pairs);
     // Distinct synthetic measurement evidence with residuals that cannot all
     // lie on one linear output grid; zero placement budget must refuse.
-    let mut noisy = pairs.clone();
+    let mut noisy = pairs.to_vec();
     noisy[4].target_frame += 2;
     noisy[5].target_frame -= 2;
     req.pairs = &noisy;
     req.max_placement_error_frames = 0;
     assert_eq!(refuse(&req, &source.pcm), OfflineClockError::PlacementError);
-    req.pairs = &pairs;
+    req.pairs = pairs;
     req.max_placement_error_frames = 3;
     // A synthetic 3:1 descriptor is intentionally outside RF's admitted
     // step range. The stage reader would reject its format mismatch first.
@@ -470,7 +494,7 @@ fn consent_identity_gap_coverage_latency_and_budget_fail_closed() {
     assert_eq!(refuse(&req, &source.pcm), OfflineClockError::Ratio);
     req.source = &source.source;
     req.target = &target.source;
-    req.pairs = &pairs;
+    req.pairs = pairs;
     req.sync.budget.max_buffer_frames = 160_000;
     req.max_output_frames = 160_000;
     req.sync.budget.max_drift_ppm = 1;
@@ -487,7 +511,4 @@ fn consent_identity_gap_coverage_latency_and_budget_fail_closed() {
             .degradations
             .contains(&DegradationKind::RelationDowngrade)
     );
-    assert_eq!(fs::read(&source.path).unwrap(), source.original);
-    assert_eq!(fs::read(&target.path).unwrap(), target.original);
-    fs::remove_dir_all(root).unwrap();
 }
