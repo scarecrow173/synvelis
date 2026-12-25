@@ -3,6 +3,8 @@
 
 use super::*;
 
+#[path = "playback/controller_screen.rs"]
+mod controller_screen;
 #[path = "playback/feedback.rs"]
 mod feedback;
 #[path = "playback/future.rs"]

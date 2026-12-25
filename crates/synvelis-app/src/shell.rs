@@ -183,6 +183,7 @@ pub struct NativeShell {
     )>,
     picture_cut_inbox: crate::picture_cut_surface::Inbox,
     random_hold_inbox: crate::random_hold_screen::Inbox,
+    track_freeze_inbox: crate::freeze_track_screen::Inbox,
     native_branch_inbox: crate::ui_ops::native_smf_branch_surface::Inbox,
     script_editor_mounts: BTreeMap<ViewInstanceId, ScriptEditorMount>,
     pending_script_launches: BTreeMap<ViewInstanceId, ScriptLaunch>,
@@ -305,6 +306,7 @@ impl NativeShell {
         let script_editor_screens = Rc::clone(&app.script_editor_screens);
         let picture_cut_inbox = Rc::clone(&app.picture_cut_inbox);
         let random_hold_inbox = Rc::clone(&app.random_hold_inbox);
+        let track_freeze_inbox = Rc::clone(&app.track_freeze_inbox);
         let native_branch_inbox = Rc::clone(&app.native_branch_inbox);
         let initial_notify = app.app_state_notify();
         let mut rt = UiRuntime::new(data);
@@ -330,6 +332,7 @@ impl NativeShell {
             pending_picture: None,
             picture_cut_inbox,
             random_hold_inbox,
+            track_freeze_inbox,
             native_branch_inbox,
             script_editor_mounts: BTreeMap::new(),
             pending_script_launches: BTreeMap::new(),
@@ -1477,6 +1480,10 @@ impl NativeShell {
                 self.dispatch_picture_cut_action(window, &view, &cmd, driver);
                 return;
             }
+            if crate::freeze_track_screen::owns_target(target) {
+                self.dispatch_track_freeze_action(window, &view, &cmd, driver);
+                return;
+            }
             if crate::random_hold_screen::owns_target(target) {
                 self.dispatch_random_hold_action(window, &view, &cmd, driver);
                 return;
@@ -1533,22 +1540,28 @@ impl NativeShell {
                 return;
             }
         }
-        let Some(generation) = self.view_generation.get(&view).copied() else {
+        self.forward_view_control_command(window, &view, &cmd, intent.id, driver);
+    }
+
+    fn forward_view_control_command(
+        &mut self,
+        window: WindowId,
+        view: &str,
+        cmd: &ViewCommand,
+        intent_id: String,
+        driver: &mut dyn WindowDriver,
+    ) {
+        let Some(generation) = self.view_generation.get(view).copied() else {
             Self::reject_view_command(
                 driver,
                 window,
-                intent.id,
+                intent_id,
                 format!("view {view} has no attach-adopted generation"),
             );
             return;
         };
-        let dispatch = view_command_dispatch(
-            &cmd,
-            &view,
-            &window.to_string(),
-            generation,
-            self.clock.get(),
-        );
+        let dispatch =
+            view_command_dispatch(cmd, view, &window.to_string(), generation, self.clock.get());
         for re in self.rt.dispatch_window_intent(window, dispatch) {
             self.observe_result(&re);
             if matches!(&re.event, Event::Result { ok: true, .. }) {
@@ -1667,6 +1680,57 @@ impl NativeShell {
         if let Err(e) = result {
             Self::reject_view_command(driver, window, cmd.command_id.clone(), e.to_string());
         }
+    }
+
+    fn dispatch_track_freeze_action(
+        &mut self,
+        window: WindowId,
+        view: &str,
+        cmd: &ViewCommand,
+        driver: &mut dyn WindowDriver,
+    ) {
+        use crate::freeze_track_screen::{Delivery, OP, decode};
+        let CommandIntent::Action {
+            target,
+            control_id,
+            action,
+            ..
+        } = &cmd.intent
+        else {
+            return;
+        };
+        let delivery = (view == crate::screens::main_view_id()
+            && cmd.origin_view.as_deref() == Some(view)
+            && cmd.expect_receipt
+            && self.is_ready(window))
+        .then(|| self.view_generation.get(view).copied())
+        .flatten()
+        .zip(decode(
+            target,
+            control_id,
+            action,
+            cmd.action_params.as_ref(),
+        ))
+        .map(|(generation, command)| Delivery {
+            window,
+            generation,
+            command,
+        });
+        let Some(delivery) = delivery.filter(|_| self.track_freeze_inbox.borrow().is_none()) else {
+            Self::reject_view_command(
+                driver,
+                window,
+                cmd.command_id.clone(),
+                "Track Freeze requires the attached Arrangement panel.".to_owned(),
+            );
+            return;
+        };
+        self.track_freeze_inbox.replace(Some(delivery));
+        let intent = ruviform_ui::ipc::Intent::new(cmd.command_id.clone(), OP, json!({}));
+        for result in self.rt.dispatch_window_intent(window, intent) {
+            self.post_routed(&result, driver);
+        }
+        self.track_freeze_inbox.replace(None);
     }
 
     fn dispatch_random_hold_action(
