@@ -1,0 +1,55 @@
+name: dot-qa-syn1761-monitor-loop-entry-corrected
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened]
+permissions:
+  contents: read
+jobs:
+  actual-monitor-loop-entry-corrected:
+    if: github.event.pull_request.head.ref == 'dot-qa/syn1761-monitor-loop-entry-corrected' && github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      MISE_ENV: ci
+      CARGO_INCREMENTAL: "0"
+      CARGO_BUILD_JOBS: "2"
+      CARGO_NET_GIT_FETCH_WITH_CLI: "true"
+      GIT_LFS_SKIP_SMUDGE: "1"
+      GIT_TERMINAL_PROMPT: "0"
+    steps:
+      - name: Checkout exact product-only candidate
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 8f2bef4b657448fa5caa3a7719db6cd4a1e71a7e
+          persist-credentials: false
+      - name: Check exact revision
+        shell: bash
+        run: test "$(git rev-parse HEAD)" = '8f2bef4b657448fa5caa3a7719db6cd4a1e71a7e'
+      - name: Set up locked CI tools
+        uses: scarecrow173/actions/actions/setup-ci-toolchain@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          tools: rust sccache git-lfs node cargo-nextest
+          cache_save: "false"
+          mise_version: '2026.12.13'
+      - name: Verify pinned Ruviform dependency
+        uses: scarecrow173/actions/actions/ruviform-dep-access@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          verify_lockfile: 'true'
+      - name: Read-only compiler cache
+        if: vars.CI_SCCACHE_DISABLE != '1'
+        uses: scarecrow173/actions/actions/compiler-cache@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          mode: read-only
+          namespace: synvelis-v1-${{ runner.os }}
+      - name: Install existing Linux ALSA test dependency
+        shell: bash
+        run: |
+          sudo apt-get -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- update
+          sudo apt-get -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- install --yes --no-install-recommends libasound2-dev
+      - name: Actual first loop entry and existing monitor output PCM
+        run: cargo nextest run --locked --no-tests=fail --no-fail-fast --cargo-profile ci -p synvelis-app --test monitor_click_loop_entry --test monitor_output_pcm
+      - name: Actual bounded click planner and repeat origin regressions
+        run: cargo nextest run --locked --no-tests=fail --no-fail-fast --cargo-profile ci -p synvelis-player --test monitor_click
+      - name: Strict existing player and headless app all-target lint
+        run: cargo clippy --locked -p synvelis-player -p synvelis-app --all-targets --profile ci -- -D warnings
