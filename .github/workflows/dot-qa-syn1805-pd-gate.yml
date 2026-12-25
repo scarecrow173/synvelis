@@ -1,0 +1,67 @@
+name: PD native-dock locked fixture gate
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, reopened, synchronize]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pd-locked-fixture-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+env:
+  MISE_ENV: ci
+  CARGO_INCREMENTAL: "0"
+  CARGO_BUILD_JOBS: "2"
+  CARGO_NET_GIT_FETCH_WITH_CLI: "true"
+  GIT_LFS_SKIP_SMUDGE: "1"
+  GIT_TERMINAL_PROMPT: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
+
+jobs:
+  windows-pd-gate:
+    if: ${{ github.event.pull_request.draft && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'dot-qa/syn1805-pd-gate' }}
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 1b8305dae9fe94f90f096f0e7551f4e0d7e86c80
+          persist-credentials: false
+      - name: Verify exact tested revision
+        shell: bash
+        run: test "$(git rev-parse HEAD)" = 1b8305dae9fe94f90f096f0e7551f4e0d7e86c80
+      - uses: scarecrow173/actions/actions/setup-ci-toolchain@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          tools: rust node sccache
+          cache_save: 'false'
+          mise_version: '2026.12.13'
+      - uses: scarecrow173/actions/actions/ruviform-dep-access@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          verify_lockfile: 'true'
+      - uses: scarecrow173/actions/actions/compiler-cache@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          namespace: synvelis-v1-Windows
+          mode: read-only
+      - name: Test canonical wrapper and blocker gate orchestration
+        run: node --test tools/run-fixture-test.test.mjs tools/run-pd-native-dock-gate.test.mjs
+      - name: Run the public blocker gate without manually supplied artifact paths
+        shell: pwsh
+        run: |
+          $artifactVariables = @('SYNVELIS_TIM03_REAL_ABI_VST3', 'SYNVELIS_TIM03_REAL_ABI_CLAP', 'RUVIFORM_PLUGIN_DOCK_TEST_VST3', 'RUVIFORM_PLUGIN_DOCK_TEST_CLAP', 'SYNVELIS_TIM03_L1_VST3_RUNNER', 'SYNVELIS_TIM03_L1_CLAP_RUNNER', 'SYNVELIS_PLUGIN_REGISTRY_VST3', 'SYNVELIS_PLUGIN_REGISTRY_CLAP')
+          foreach ($variable in $artifactVariables) {
+            if (Test-Path "Env:$variable") { throw "Unexpected manual override: $variable" }
+          }
+          mise run test-pd-native-dock-gate
+          $gateStatus = $LASTEXITCODE
+          Get-ChildItem 'target/pd-native-dock-gate/work/logs' -Filter '*.log' -ErrorAction SilentlyContinue | ForEach-Object {
+            Write-Output $_.Name
+            Get-Content $_.FullName | Select-Object -Last 40
+          }
+          if ($gateStatus -ne 0) { exit $gateStatus }
+          git diff --exit-code -- Cargo.lock
+          exit $LASTEXITCODE
