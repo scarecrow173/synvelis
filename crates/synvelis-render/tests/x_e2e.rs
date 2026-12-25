@@ -46,6 +46,9 @@ use synvelis_render::{
     TailPolicy, export,
 };
 
+#[path = "x_e2e/recording_commit_lifecycle.rs"]
+mod recording_commit_lifecycle;
+
 const RATE: u32 = 48_000;
 const CHANNELS: u32 = 2;
 /// 120 BPM @ PPQN 960 → 0.5 s per quarter → 25 frames per tick @48k.
