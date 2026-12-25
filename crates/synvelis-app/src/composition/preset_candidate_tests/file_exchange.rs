@@ -3,10 +3,12 @@
 use super::*;
 use crate::vstpreset::{Vst3PresetExportError, Vst3PresetExportReceipt};
 use ruviform_io_file::{
-    DurabilityEvidence, PublishEffect, PublishFailureKind, PublishParent, TempState,
+    DurabilityEvidence, PublishEffect, PublishFailureKind, PublishParent, PublishPhase, TempState,
 };
 use ruviform_plugin_vst3::preset::{PresetError, decode_v1};
-use std::{ffi::OsStr, fs::File, path::Path};
+use std::{
+    error::Error, ffi::OsStr, fs::File, io::ErrorKind, os::unix::fs::MetadataExt, path::Path,
+};
 
 // Independent small canonical fixture bytes. The RFST payload oracle is
 // the same known test fixture law used by the existing real Apply tests;
@@ -130,6 +132,50 @@ fn qualify_donor(
     (original, revision, history)
 }
 
+// RF's held anonymous link adapter deliberately preserves uncertainty
+// even on real EEXIST; actual readback/identity in this isolated fixture
+// must not be used to relabel that general SDK receipt as NotPublished.
+fn require_existing_leaf_refusal(
+    export: &impl Fn(PresetLayout) -> Result<Vst3PresetExportReceipt, Vst3PresetExportError>,
+    layout: PresetLayout,
+    path: &Path,
+    bytes: &[u8],
+) {
+    let old_metadata = std::fs::metadata(path).unwrap();
+    let error = export(layout).expect_err("CreateNew cannot overwrite the live file");
+    let Vst3PresetExportError::Publish(mut failure) = error else {
+        panic!("expected held publication failure, got {error:?}");
+    };
+    assert_eq!(failure.kind(), PublishFailureKind::Io);
+    assert_eq!(failure.phase(), PublishPhase::Publish);
+    assert_eq!(failure.effect(), PublishEffect::Indeterminate);
+    let cause = failure
+        .source()
+        .unwrap()
+        .downcast_ref::<std::io::Error>()
+        .unwrap();
+    assert_eq!(cause.kind(), ErrorKind::AlreadyExists);
+    let recovery = failure
+        .take_recovery_handle()
+        .expect("owned anonymous stage");
+    assert!(recovery.info().temp_path().is_none());
+    assert_eq!(
+        recovery.inspect().unwrap().temp_state(),
+        TempState::Retained
+    );
+    assert_eq!(recovery.cleanup().unwrap().temp_state(), TempState::Absent);
+    let current_metadata = std::fs::metadata(path).unwrap();
+    assert_eq!(
+        (old_metadata.dev(), old_metadata.ino(), old_metadata.len()),
+        (
+            current_metadata.dev(),
+            current_metadata.ino(),
+            current_metadata.len()
+        )
+    );
+    assert_eq!(std::fs::read(path).unwrap(), bytes);
+}
+
 fn export_donor(
     donor: &FixtureRun,
     layout: PresetLayout,
@@ -161,13 +207,7 @@ fn export_donor(
     );
     assert_eq!(receipt.publication.temp_state(), TempState::Absent);
     assert!(receipt.publication.recovery_handle().is_none());
-    assert!(matches!(
-        export(layout),
-        Err(Vst3PresetExportError::Publish(failure))
-            if failure.kind() == PublishFailureKind::DestinationExists
-                && failure.effect() == PublishEffect::NotPublished
-    ));
-    assert_eq!(std::fs::read(&path).unwrap(), bytes);
+    require_existing_leaf_refusal(&export, layout, &path, &bytes);
     assert_single_file(directory);
     assert_original(donor, &original, revision, history);
     assert_eq!(
