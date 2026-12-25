@@ -389,7 +389,6 @@ fn named_bus_source_ok(
                         frames_per_second.get() == rate
                             && direct_grid_capture_ok(project, assignment, rate)
                     }
-                    _ => false,
                 }
         })
 }
