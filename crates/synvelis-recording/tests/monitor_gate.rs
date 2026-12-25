@@ -1082,6 +1082,6 @@ fn explicit_mix_selection_keeps_monitor_default_and_preserves_capture() {
         2,
         ChannelMap::stereo(0, 1),
     );
-    assert!(!legacy.pcm.is_empty());
+    assert_eq!(legacy.pcm.len(), 800); // 400 retained frames × stereo
     assert_eq!(legacy, mixed);
 }
