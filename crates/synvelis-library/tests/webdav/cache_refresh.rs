@@ -9,11 +9,36 @@ fn cache(tree: &TempTree) -> LibraryCache {
     LibraryCache::open(
         tree.join("catalog-cache"),
         CachePolicy {
-            catalog_ttl: Duration::from_secs(60 * 60),
+            catalog_ttl: Duration::from_hours(1),
             ..CachePolicy::default()
         },
     )
     .expect("real cache")
+}
+
+fn assert_fresh_pinned_continuation(
+    cache: &LibraryCache,
+    p: &WebDavProvider,
+    generation: CatalogGeneration,
+    cx: &ProviderContext,
+) {
+    let mut cursor_req = scope_req(None, 1);
+    let first = cache
+        .browse(p, &cursor_req, generation, cx)
+        .expect("fresh cached page");
+    assert_eq!(first.coverage, Coverage::Partial);
+    cursor_req.cursor = first.next_cursor;
+    let next = cache
+        .browse_with_mode(
+            p,
+            &cursor_req,
+            generation,
+            CatalogFetchMode::ForceRefresh,
+            cx,
+        )
+        .expect("pinned continuation");
+    assert_eq!(next.coverage, Coverage::Complete);
+    assert_eq!(names(&next), ["b.wav"]);
 }
 
 #[test]
@@ -60,23 +85,7 @@ fn forced_refresh_reveals_actual_webdav_transient_within_ttl_and_recovers() {
     assert_eq!(names(&initial), ["a.wav", "b.wav"]);
     assert_eq!(initial.coverage, Coverage::Complete);
     let hits = state.lock().unwrap().1;
-    let mut cursor_req = scope_req(None, 1);
-    let first = cache
-        .browse(&p, &cursor_req, generation, &cx)
-        .expect("fresh cached page");
-    assert_eq!(first.coverage, Coverage::Partial);
-    cursor_req.cursor = first.next_cursor;
-    let next = cache
-        .browse_with_mode(
-            &p,
-            &cursor_req,
-            generation,
-            CatalogFetchMode::ForceRefresh,
-            &cx,
-        )
-        .expect("pinned continuation");
-    assert_eq!(next.coverage, Coverage::Complete);
-    assert_eq!(names(&next), ["b.wav"]);
+    assert_fresh_pinned_continuation(&cache, &p, generation, &cx);
     assert_eq!(
         state.lock().unwrap().1,
         hits,
