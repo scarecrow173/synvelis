@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   actual-opaque-backup-corrected:
-    if: github.event.pull_request.head.ref == 'dot-qa/syn1761-monitor-loop-entry-corrected' && github.event.pull_request.draft
+    if: github.event.pull_request.head.ref == 'dot-qa/syn1771-opaque-backup-corrected' && github.event.pull_request.draft
     strategy:
       fail-fast: false
       matrix:
