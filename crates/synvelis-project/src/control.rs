@@ -35,8 +35,8 @@ use serde::{Deserialize, Serialize, de::Error as _};
 use crate::{
     error::Error,
     id::{
-        AutomationLaneId, ClipId, ModulationAssignmentId, ModulationSourceId, NoteId,
-        ParameterTargetId, ProcessorId, SendId, StripId, TrackId,
+        AutomationLaneId, ClipId, ControllerMappingId, ControllerSourceId, ModulationAssignmentId,
+        ModulationSourceId, NoteId, ParameterTargetId, ProcessorId, SendId, StripId, TrackId,
     },
     placement::{ClipExtent, TimeAnchor},
     project::Project,
@@ -46,6 +46,15 @@ use crate::{
 
 /// Bounded read-only modulation preview on the project sample grid.
 pub mod bake;
+mod controller_mapping;
+pub use controller_mapping::{
+    ControllerCcAddress, ControllerMapping, ControllerMappingSpec, ControllerRange,
+    ControllerSource, ControllerTakeover, ControllerValueMode,
+};
+pub(crate) use controller_mapping::{
+    deserialize_controller_rows, validate_controller_model, validate_controller_replace,
+    validate_controller_source_name, validate_controller_write,
+};
 pub mod random_hold_recipe;
 
 // ---------------------------------------------------------------------------
@@ -1256,6 +1265,20 @@ pub struct ControlModel {
     pub sources: BTreeMap<ModulationSourceId, ModulationSource>,
     /// Modulation assignments by ID.
     pub assignments: BTreeMap<ModulationAssignmentId, ModulationAssignment>,
+    /// Project-local logical controller slots; no physical endpoint permissions.
+    #[serde(
+        default,
+        skip_serializing_if = "BTreeMap::is_empty",
+        deserialize_with = "deserialize_controller_rows"
+    )]
+    pub controller_sources: BTreeMap<ControllerSourceId, ControllerSource>,
+    /// Authored controller mappings; runtime authorization is never persisted.
+    #[serde(
+        default,
+        skip_serializing_if = "BTreeMap::is_empty",
+        deserialize_with = "deserialize_controller_rows"
+    )]
+    pub controller_mappings: BTreeMap<ControllerMappingId, ControllerMapping>,
 }
 
 impl ControlModel {
@@ -1292,6 +1315,8 @@ impl ControlModel {
             lanes: BTreeMap::new(),
             sources: BTreeMap::new(),
             assignments: BTreeMap::new(),
+            controller_sources: BTreeMap::new(),
+            controller_mappings: BTreeMap::new(),
         }
     }
 }

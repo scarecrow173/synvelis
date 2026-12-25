@@ -131,6 +131,10 @@ const STEPS: &[MigrationStep] = &[
         from: 28,
         migrate: migrate_v28_baked_automation,
     },
+    MigrationStep {
+        from: 29,
+        migrate: migrate_v29_controller_mapping,
+    },
 ];
 
 /// Runs the ordered ladder from `version` to [`SCHEMA_VERSION`].
@@ -165,6 +169,14 @@ pub(crate) fn migrate_to_current(version: u32, mut project: Project) -> Result<P
     if version < 29 && !project.baked_automation.is_empty() {
         return Err(Error::Validation(
             "authored baked automation requires schema v29".into(),
+        ));
+    }
+    if version < 30
+        && (!project.control.controller_sources.is_empty()
+            || !project.control.controller_mappings.is_empty())
+    {
+        return Err(Error::Validation(
+            "authored controller mapping requires schema v30".into(),
         ));
     }
     let mut version = version;
@@ -728,5 +740,11 @@ fn migrate_v27_solo_send_policy(project: Project) -> Result<Project, Error> {
 /// v28 → v29: the absent bake map owns no derived control result.
 #[allow(clippy::unnecessary_wraps)] // uniform migration registry signature
 fn migrate_v28_baked_automation(project: Project) -> Result<Project, Error> {
+    Ok(project)
+}
+
+/// v29 → v30: the absent source/mapping registries own no controller intent.
+#[allow(clippy::unnecessary_wraps)] // uniform migration registry signature
+fn migrate_v29_controller_mapping(project: Project) -> Result<Project, Error> {
     Ok(project)
 }

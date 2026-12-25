@@ -215,6 +215,10 @@ pub enum ObjectKind {
     RecordedMidiTake,
     /// A full-length native SMPTE clip in the existing lane order.
     SmpteSmfClip,
+    /// Project-local logical controller source.
+    ControllerSource,
+    /// Authored MIDI controller mapping (not a runtime device grant).
+    ControllerMapping,
 }
 
 impl ObjectKind {
@@ -238,7 +242,9 @@ impl ObjectKind {
             Self::ParameterTarget
             | Self::AutomationLane
             | Self::ModulationSource
-            | Self::ModulationAssignment => ComparisonDomain::Control,
+            | Self::ModulationAssignment
+            | Self::ControllerSource
+            | Self::ControllerMapping => ComparisonDomain::Control,
             Self::RoutingModel
             | Self::Bus
             | Self::Strip

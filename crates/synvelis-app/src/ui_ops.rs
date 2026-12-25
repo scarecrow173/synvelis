@@ -1793,8 +1793,8 @@ fn ui_kebab(text: &str) -> String {
 }
 
 /// One `ControlEntityRef` wire value — `{"kind": "parameter"|
-/// "automation-lane"|"modulation-source"|"assignment", "id":
-/// "<tagged>"}` — or a bare tagged id string. Mirrors [`sf_entity`]'s
+/// "automation-lane"|"modulation-source"|"assignment"|"controller-source"|
+/// "controller-mapping", "id": "<tagged>"}` — or a bare tagged id string. Mirrors [`sf_entity`]'s
 /// contract so relation rows, inspect targets and edge endpoints all
 /// speak the same shape.
 fn control_entity(value: &Value, path: &str) -> Result<ControlEntityRef, ErrorBody> {
@@ -1826,6 +1826,12 @@ fn control_entity(value: &Value, path: &str) -> Result<ControlEntityRef, ErrorBo
         "assignment" => ControlEntityRef::Assignment(tagged!(
             synvelis_project::ModulationAssignmentId::from_tagged(id)
         )),
+        "controller-source" => ControlEntityRef::ControllerSource(tagged!(
+            synvelis_project::ControllerSourceId::from_tagged(id)
+        )),
+        "controller-mapping" => ControlEntityRef::ControllerMapping(tagged!(
+            synvelis_project::ControllerMappingId::from_tagged(id)
+        )),
         other => return Err(bad(&format!("unknown entity kind {other}"))),
     })
 }
@@ -1846,6 +1852,8 @@ fn control_entity_json(entity: ControlEntityRef) -> Value {
         ControlEntityRef::AutomationLane(id) => ("automation-lane", id.to_tagged()),
         ControlEntityRef::ModulationSource(id) => ("modulation-source", id.to_tagged()),
         ControlEntityRef::Assignment(id) => ("assignment", id.to_tagged()),
+        ControlEntityRef::ControllerSource(id) => ("controller-source", id.to_tagged()),
+        ControlEntityRef::ControllerMapping(id) => ("controller-mapping", id.to_tagged()),
     };
     json!({ "kind": kind, "id": id })
 }
@@ -1880,6 +1888,7 @@ fn relation_view_json(view: &RelationView) -> Value {
         synvelis_project::RelationKind::AutomationDrives => "automation-drives",
         synvelis_project::RelationKind::ModulationDrives => "modulation-drives",
         synvelis_project::RelationKind::DepthControlledBy => "depth-controlled-by",
+        synvelis_project::RelationKind::ExternalControlDrives => "external-control-drives",
     };
     let state = |s| match s {
         synvelis_project::RelationState::Enabled => "enabled",
