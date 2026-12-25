@@ -1161,6 +1161,10 @@ pub struct ControlSession {
     manual_overrides: BTreeMap<ParameterTargetId, f64>,
     latch_held: BTreeMap<ParameterTargetId, f64>,
     recording: Option<RecordingTransaction>,
+    // The exclusive loop end belongs to the open transaction's pass,
+    // even after a seal, wrap, or subsequent loop edit. Never derive it
+    // from current playback when preparing or inspecting that pass.
+    recording_loop_end: Option<(RecordingTransactionId, BeatPoint)>,
     retained_takes: Option<takes::RetainedAutomationTakes>,
     observations: BTreeMap<ParameterTargetId, ControlObservation>,
     write_lanes: BTreeMap<ParameterTargetId, AutomationLaneId>,
@@ -1213,6 +1217,7 @@ impl ControlSession {
             manual_overrides: BTreeMap::new(),
             latch_held: BTreeMap::new(),
             recording: None,
+            recording_loop_end: None,
             retained_takes: None,
             observations: BTreeMap::new(),
             write_lanes: BTreeMap::new(),
@@ -2201,6 +2206,7 @@ impl ControlSession {
             sealed: None,
             state: RecordingTxnState::Pending,
         });
+        self.recording_loop_end = self.playback.loop_range.map(|(_, end)| (id, end));
         for (target, value) in write_seeds {
             self.manual_overrides.insert(target, value);
         }
@@ -2811,6 +2817,7 @@ impl ControlSession {
         // Everything below is read-only against `tx`; failures mark
         // the transaction `Rejected` afterwards — `tx` borrows
         // `self.recording`, so no mutable call can happen inside.
+        let fixed_loop_end = self.fixed_loop_end_for(tx);
         let built = (|| {
             // Structural integrity: the write-back must land on the
             // same target/lane mapping the transaction fixed. A
@@ -2850,7 +2857,7 @@ impl ControlSession {
                     continue;
                 };
                 let (start, last_pos) = (first.pos, last.pos);
-                let end = recorded_write_end(tx, project, *lane, last_pos)?;
+                let end = recorded_write_end(tx, project, *lane, last_pos, fixed_loop_end)?;
                 let range = BeatRange::try_new(start, end)
                     .map_err(|e| RecordCommitError::Invalid(e.to_string()))?;
                 ops.push(ProjectOp::WriteAutomationRegion {
@@ -2865,7 +2872,7 @@ impl ControlSession {
             }
             Ok(PreparedRecordingCommit {
                 id: tx.id,
-                fingerprint: txn_fingerprint(tx),
+                fingerprint: txn_fingerprint(tx, fixed_loop_end),
                 expected_revision: tx.fixed_revision,
                 op: (!ops.is_empty()).then_some(ProjectOp::Composite { ops }),
                 was_sealed: tx.sealed.is_some(),
@@ -2901,7 +2908,7 @@ impl ControlSession {
         self.check_record_receipt(prepared)?;
         match self.recording.as_ref() {
             Some(tx) if tx.id == prepared.id => {
-                if txn_fingerprint(tx) != prepared.fingerprint {
+                if txn_fingerprint(tx, self.fixed_loop_end_for(tx)) != prepared.fingerprint {
                     return Err(RecordCommitError::IntegrityConflict { id: prepared.id });
                 }
                 Ok(())
@@ -2960,10 +2967,11 @@ impl ControlSession {
             self.recording = Some(tx);
             return Err(RecordCommitError::UnknownTransaction { id: prepared.id });
         }
-        if txn_fingerprint(&tx) != prepared.fingerprint {
+        if txn_fingerprint(&tx, self.fixed_loop_end_for(&tx)) != prepared.fingerprint {
             self.recording = Some(tx);
             return Err(RecordCommitError::IntegrityConflict { id: prepared.id });
         }
+        self.recording_loop_end = None;
         let outcome = RecordingOutcome {
             id: tx.id,
             applied: applied_revision.is_some(),
@@ -3032,6 +3040,12 @@ impl ControlSession {
         }
     }
 
+    fn fixed_loop_end_for(&self, tx: &RecordingTransaction) -> Option<BeatPoint> {
+        self.recording_loop_end
+            .filter(|(id, _)| *id == tx.id)
+            .map(|(_, end)| end)
+    }
+
     /// The user-facing report behind an explicit rebase approval:
     /// for every recorded lane, whether its fixed target and lane
     /// still exist, how much was recorded, and which existing regions
@@ -3052,6 +3066,7 @@ impl ControlSession {
         // Iterate the fixed target→lane mapping joined with the
         // recorded segments: a segment lane is always written through
         // `fixed_lanes`, so every recorded lane reports its target.
+        let fixed_loop_end = self.fixed_loop_end_for(tx);
         let mut lanes = Vec::new();
         for (target, lane) in &tx.fixed_lanes {
             let Some(points) = tx.segments.get(lane) else {
@@ -3063,7 +3078,7 @@ impl ControlSession {
                 .min()
                 .zip(points.iter().map(|point| point.pos).max());
             let overlapping_regions = if let Some((start, last)) = recorded_range {
-                let end = recorded_write_end(tx, project, *lane, last)?;
+                let end = recorded_write_end(tx, project, *lane, last, fixed_loop_end)?;
                 let rec_range = BeatRange::try_new(start, end)
                     .map_err(|e| RecordCommitError::Invalid(e.to_string()))?;
                 project
@@ -3142,6 +3157,7 @@ impl ControlSession {
     /// last disposition.
     pub fn record_abort(&mut self) {
         if let Some(tx) = self.recording.take() {
+            self.recording_loop_end = None;
             self.close_controller_owners();
             self.last_disposition = Some(RecordDisposition::Aborted { id: tx.id });
         }
@@ -3478,39 +3494,56 @@ impl ControlSession {
 
 /// The exclusive end of the write extent, shared by the actual
 /// prepare and non-mutating rebase preview. A held writer's captured
-/// coverage may extend beyond the final explicit point (#133).
+/// coverage may extend beyond the final explicit point (#133). A
+/// `ProjectMusical` recording can never write at its fixed pass end,
+/// including the small positive successor of a released Touch point.
 fn recorded_write_end(
     tx: &RecordingTransaction,
     project: &Project,
     lane: AutomationLaneId,
     last: BeatPoint,
+    fixed_loop_end: Option<BeatPoint>,
 ) -> Result<BeatPoint, RecordCommitError> {
+    let fixed_scope = tx
+        .fixed_lanes
+        .iter()
+        .find_map(|(target, fixed_lane)| (*fixed_lane == lane).then_some(*target))
+        .and_then(|target| tx.fixed_scopes.get(&target).copied());
     let coverage = tx
         .coverage_end
         .get(&lane)
         .and_then(|bound| {
-            let fixed_target = tx
-                .fixed_lanes
-                .iter()
-                .find_map(|(target, fixed_lane)| (*fixed_lane == lane).then_some(*target))?;
-            let (owner, scope) = tx.fixed_scopes.get(&fixed_target).copied()?;
+            let (owner, scope) = fixed_scope?;
             synvelis_project::resolve_scope_pos(project, owner, scope, *bound).ok()
         })
         .filter(|end| *end > last);
-    if let Some(end) = coverage {
-        return Ok(end);
+    let end = if let Some(end) = coverage {
+        end
+    } else {
+        last.checked_successor()
+            .map_err(|e| RecordCommitError::Invalid(e.to_string()))?
+    };
+    // The fixed project-musical bound is already in the lane coordinate.
+    // Do not reinterpret local-scope owner/anchor coordinates here.
+    if let Some(loop_end) = fixed_loop_end
+        && matches!(fixed_scope, Some((_, AutomationTimeScope::ProjectMusical)))
+    {
+        if loop_end <= last {
+            return Err(RecordCommitError::Invalid(format!(
+                "last point {last} is outside fixed loop end {loop_end}"
+            )));
+        }
+        return Ok(end.min(loop_end));
     }
-    last.checked_successor()
-        .map_err(|e| RecordCommitError::Invalid(e.to_string()))
+    Ok(end)
 }
 
 /// Deterministic fingerprint of a transaction's canonical payload —
 /// FNV-1a over the id, fixed revision, start position, epoch, loop
-/// pass, fixed targets/lanes/scopes, write-range coverage and every
-/// recorded point (position + value bits). Stable across runs and
-/// platforms; two transactions with the same fingerprint are
-/// byte-identical payloads.
-fn txn_fingerprint(tx: &RecordingTransaction) -> u64 {
+/// pass, fixed targets/lanes/scopes, write-range coverage, every
+/// recorded point (position + value bits), and the fixed loop boundary
+/// when present. Stable across runs and platforms for the same payload.
+fn txn_fingerprint(tx: &RecordingTransaction, fixed_loop_end: Option<BeatPoint>) -> u64 {
     const OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
     const PRIME: u64 = 0x0000_0100_0000_01b3;
     let mut h = OFFSET;
@@ -3550,6 +3583,13 @@ fn txn_fingerprint(tx: &RecordingTransaction) -> u64 {
             mix(&p.pos.den().to_le_bytes());
             mix(&p.value.to_bits().to_le_bytes());
         }
+    }
+    // Keep the historical no-loop fingerprint; a loop's immutable
+    // boundary is part of the prepared write authority.
+    if let Some(end) = fixed_loop_end {
+        mix(b"fixed-loop-end-v1");
+        mix(&end.num().to_le_bytes());
+        mix(&end.den().to_le_bytes());
     }
     h
 }

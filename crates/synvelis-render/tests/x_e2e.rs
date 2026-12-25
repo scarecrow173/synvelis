@@ -917,6 +917,10 @@ fn assert_recording_publication_scope_refused(
     assert!(read_commit_manifest(area).unwrap().is_none());
 }
 
+#[cfg(target_os = "linux")]
+#[path = "x_e2e/recording_publication_directory.rs"]
+mod recording_publication_directory;
+
 #[test]
 fn x_04_recording_publication_scope_matches_session_and_store() {
     let root = scratch("x04-recording-publication-scope");

@@ -183,6 +183,169 @@ fn replay_same_import_is_idempotent() {
 }
 
 #[test]
+fn generic_import_applied_replay_rejects_corrupt_blob_without_mutation() {
+    let tree = TempTree::new("imp-applied-corrupt");
+    let payload = b"\0generic-opaque-bytes";
+    tree.write("a.bin", payload);
+    let provider = LocalFolderProvider::new(pid(1), tree.path()).unwrap();
+    let mut c = controller();
+    let it = intent(&provider, 340, "a.bin", 0);
+    let first = run(&provider, &it, &tree, &mut c).unwrap();
+    let revision = c.live_revision();
+    let project = c.live().clone();
+    let history = c.history_states().cloned().collect::<Vec<_>>();
+    let manifest = store(&tree)
+        .staging_dir(it.import_id)
+        .join("import-manifest.json");
+    let original_manifest = fs::read(&manifest).unwrap();
+    let mut same_size = payload.to_vec();
+    same_size[0] ^= 0xff;
+    let mut longer = payload.to_vec();
+    longer.push(0);
+    for wrong in [
+        same_size.as_slice(),
+        longer.as_slice(),
+        &payload[..payload.len() - 1],
+    ] {
+        fs::write(&first.blob.destination, wrong).unwrap();
+        let result = run(&provider, &it, &tree, &mut c);
+        assert!(
+            matches!(&result, Err(ImportError::IntegrityMismatch { .. })),
+            "applied replay must reject corrupted canonical bytes, got {result:?}"
+        );
+        assert_eq!(fs::read(&first.blob.destination).unwrap(), wrong);
+        assert_eq!(fs::read(&manifest).unwrap(), original_manifest);
+        assert_eq!(c.live_revision(), revision);
+        assert_eq!(c.live(), &project);
+        assert_eq!(c.history_states().cloned().collect::<Vec<_>>(), history);
+    }
+    fs::write(&first.blob.destination, payload).unwrap();
+    let replay = run(&provider, &it, &tree, &mut c).unwrap();
+    assert!(replay.reused);
+    assert_eq!(replay.content_digest, sha256_of(payload));
+    assert_eq!(replay.commit.asset_id, first.commit.asset_id);
+    assert_eq!(replay.commit.source_id, first.commit.source_id);
+    assert_eq!(replay.source_state, SourceState::Imported);
+    assert_eq!(c.live_revision(), revision);
+    assert_eq!(c.live(), &project);
+    assert_eq!(c.history_states().cloned().collect::<Vec<_>>(), history);
+}
+
+#[test]
+fn generic_import_manifestless_replay_repairs_absent_blob() {
+    let tree = TempTree::new("imp-manifestless-missing");
+    let payload = b"\0repairable-generic-replay";
+    tree.write("a.bin", payload);
+    let provider = LocalFolderProvider::new(pid(1), tree.path()).unwrap();
+    let mut c = controller();
+    let it = intent(&provider, 341, "a.bin", 0);
+    let first = run(&provider, &it, &tree, &mut c).unwrap();
+    let revision = c.live_revision();
+    let project = c.live().clone();
+    let history = c.history_states().cloned().collect::<Vec<_>>();
+
+    // Model a previous removal of our own committed staging in this
+    // disposable fixture. This is not a claim about production GC.
+    fs::remove_dir_all(store(&tree).staging_dir(it.import_id)).unwrap();
+    fs::remove_file(&first.blob.destination).unwrap();
+    let repaired = run(&provider, &it, &tree, &mut c).unwrap();
+    assert!(repaired.reused);
+    assert_eq!(repaired.blob.materialized, BlobMaterialization::Created);
+    assert_eq!(fs::read(&first.blob.destination).unwrap(), payload);
+    assert_eq!(repaired.content_digest, sha256_of(payload));
+    assert_eq!(repaired.byte_len, payload.len() as u64);
+    assert_eq!(repaired.commit.asset_id, first.commit.asset_id);
+    assert_eq!(repaired.commit.source_id, first.commit.source_id);
+    assert_eq!(repaired.source_state, SourceState::Imported);
+    assert_eq!(c.live_revision(), revision);
+    assert_eq!(c.live(), &project);
+    assert_eq!(c.history_states().cloned().collect::<Vec<_>>(), history);
+
+    fs::remove_dir_all(store(&tree).staging_dir(it.import_id)).unwrap();
+    let reused = run(&provider, &it, &tree, &mut c).unwrap();
+    assert!(reused.reused);
+    assert_eq!(reused.blob.materialized, BlobMaterialization::Reused);
+    assert_eq!(fs::read(&first.blob.destination).unwrap(), payload);
+    assert_eq!(reused.commit.asset_id, first.commit.asset_id);
+    assert_eq!(reused.commit.source_id, first.commit.source_id);
+    assert_eq!(c.live_revision(), revision);
+    assert_eq!(c.live(), &project);
+    assert_eq!(c.history_states().cloned().collect::<Vec<_>>(), history);
+}
+
+#[test]
+fn generic_import_manifestless_replay_refuses_wrong_blob() {
+    let tree = TempTree::new("imp-manifestless-corrupt");
+    let payload = b"opaque-replay-bytes";
+    tree.write("a.bin", payload);
+    let provider = LocalFolderProvider::new(pid(1), tree.path()).unwrap();
+    let mut c = controller();
+    let it = intent(&provider, 342, "a.bin", 0);
+    let first = run(&provider, &it, &tree, &mut c).unwrap();
+    let revision = c.live_revision();
+    let project = c.live().clone();
+    let history = c.history_states().cloned().collect::<Vec<_>>();
+    fs::remove_dir_all(store(&tree).staging_dir(it.import_id)).unwrap();
+    let mut wrong = payload.to_vec();
+    wrong[0] ^= 0xff;
+    fs::write(&first.blob.destination, &wrong).unwrap();
+    let result = run(&provider, &it, &tree, &mut c);
+    assert!(
+        matches!(&result, Err(ImportError::IntegrityMismatch { .. })),
+        "manifestless replay must reverify canonical bytes, got {result:?}"
+    );
+    assert_eq!(fs::read(&first.blob.destination).unwrap(), wrong);
+    assert_eq!(c.live_revision(), revision);
+    assert_eq!(c.live(), &project);
+    assert_eq!(c.history_states().cloned().collect::<Vec<_>>(), history);
+    let recovered = read_import_recovery(&store(&tree), it.import_id).unwrap();
+    assert_ne!(recovered.manifest.stage, ImportStage::Committed);
+}
+
+#[test]
+fn generic_import_published_resume_checks_bytes_before_only_commit() {
+    let payload = b"published-opaque-before-bitrot";
+    let (tree, provider, mut c, it) = published_stale_fixture("imp-published-bitrot", 343, payload);
+    let store = store(&tree);
+    rebase_import(&store, it.import_id, c.live_revision(), c.live()).unwrap();
+    let revision = c.live_revision();
+    let project = c.live().clone();
+    let history = c.history_states().cloned().collect::<Vec<_>>();
+    let path = store.blob_path(&sha256_of(payload));
+    let manifest = store.staging_dir(it.import_id).join("import-manifest.json");
+    let original_manifest = fs::read(&manifest).unwrap();
+    let mut wrong = payload.to_vec();
+    wrong[0] ^= 0xff;
+    fs::write(&path, &wrong).unwrap();
+    let result = run(&provider, &it, &tree, &mut c);
+    assert!(
+        matches!(&result, Err(ImportError::IntegrityMismatch { .. })),
+        "pre-commit must reverify published bytes, got {result:?}"
+    );
+    assert_eq!(fs::read(&path).unwrap(), wrong);
+    assert_eq!(fs::read(&manifest).unwrap(), original_manifest);
+    assert_eq!(c.live_revision(), revision);
+    assert_eq!(c.live(), &project);
+    assert_eq!(c.history_states().cloned().collect::<Vec<_>>(), history);
+
+    // Only an actually missing destination can be republished from the
+    // still-owned staged object. Never overwrite a wrong occupant.
+    fs::remove_file(&path).unwrap();
+    let committed = run(&provider, &it, &tree, &mut c).unwrap();
+    assert!(!committed.reused);
+    assert_eq!(committed.blob.materialized, BlobMaterialization::Created);
+    assert_eq!(fs::read(&path).unwrap(), payload);
+    assert_eq!(committed.content_digest, sha256_of(payload));
+    assert_eq!(committed.source_state, SourceState::Imported);
+    assert_eq!(c.live_revision(), ProjectRevision(revision.0 + 1));
+    assert_eq!(c.history_states().count(), history.len() + 1);
+    assert_eq!(c.live().applied_imports.len(), 1);
+    assert_eq!(c.live().assets.len(), 1);
+    assert!(c.undo().unwrap());
+    assert_eq!(c.live(), &project);
+}
+
+#[test]
 fn same_import_id_different_content_is_conflict() {
     let tree = TempTree::new("imp-conflict");
     tree.write("a.bin", b"content-a");

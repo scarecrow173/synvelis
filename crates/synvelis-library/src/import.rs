@@ -53,7 +53,7 @@ use std::path::{Path, PathBuf};
 
 use ruviform_io_file::{
     Durability, DurabilityEvidence, PublishEffect, PublishFailureKind, PublishMode, PublishOptions,
-    PublishPhase, StagedFile,
+    PublishPhase, StagedFile, rooted::RootedDir,
 };
 use serde::{Deserialize, Serialize};
 use sha2::Digest as _;
@@ -333,14 +333,33 @@ impl BlobWriteLease {
     /// Media-root or guard creation/opening/locking failure, including a
     /// non-regular-file guard occupant.
     pub fn acquire(media_root: &Path) -> io::Result<Self> {
+        Self::acquire_inner(media_root, false).map(|(lease, _)| lease)
+    }
+
+    // Canonical recording publication also retains a directory-object
+    // witness from lease acquisition. Ordinary generic leases do not
+    // depend on the availability of the rooted-directory backend.
+    fn acquire_inner(
+        media_root: &Path,
+        retain_root: bool,
+    ) -> io::Result<(Self, Option<RootedDir>)> {
         fs::create_dir_all(media_root)?;
         let canonical_root = fs::canonicalize(media_root)?;
+        let root = if retain_root {
+            RootedDir::open(&canonical_root).ok()
+        } else {
+            None
+        };
         let guard = open_blob_write_guard(&canonical_root)?;
         guard.lock_shared()?;
-        Ok(Self {
-            _guard: guard,
-            media_root: canonical_root,
-        })
+        let root = root.filter(|root| same_directory(root, &canonical_root));
+        Ok((
+            Self {
+                _guard: guard,
+                media_root: canonical_root,
+            },
+            root,
+        ))
     }
 
     /// Canonical media root covered by this lease.
@@ -356,12 +375,24 @@ impl BlobWriteLease {
     }
 }
 
+// Compare actual live directory objects, not just their path strings.
+fn same_directory(expected: &RootedDir, current: &Path) -> bool {
+    let Ok(current) = RootedDir::open(current) else {
+        return false;
+    };
+    let (Ok(expected), Ok(observed)) = (expected.dir_identity(), current.dir_identity()) else {
+        return false;
+    };
+    expected == observed
+}
+
 /// A recording-specific scope established by observing the published
 /// bytes under the same live lease. Session IDs alone are insufficient
 /// because independent project/staging stores can allocate identical IDs.
 struct RecordingPublicationBinding {
     session_id: RecordingSessionId,
     session_dir: PathBuf,
+    session_scope: RootedDir,
     streams: BTreeMap<u16, (String, String)>,
 }
 
@@ -373,6 +404,7 @@ struct RecordingPublicationBinding {
 /// The capability is non-cloneable and never exposes its lease by value.
 pub struct CanonicalPublication {
     write_lease: BlobWriteLease,
+    recording_root: Option<RootedDir>,
     recording: Option<RecordingPublicationBinding>,
 }
 
@@ -393,8 +425,10 @@ impl CanonicalPublication {
     /// # Errors
     /// Same as [`BlobWriteLease::acquire`].
     pub fn acquire(media_root: &Path) -> io::Result<Self> {
+        let (write_lease, recording_root) = BlobWriteLease::acquire_inner(media_root, true)?;
         Ok(Self {
-            write_lease: BlobWriteLease::acquire(media_root)?,
+            write_lease,
+            recording_root,
             recording: None,
         })
     }
@@ -411,7 +445,8 @@ impl CanonicalPublication {
     ///
     /// # Errors
     /// An already-bound capability, duplicate stream, invalid content
-    /// identity, missing staging directory, or failed blob verification.
+    /// identity, missing or replaced media/staging directory, or failed
+    /// blob verification.
     pub fn bind_recorded_media<'a>(
         &mut self,
         session_id: RecordingSessionId,
@@ -426,6 +461,16 @@ impl CanonicalPublication {
         }
         let session_dir = fs::canonicalize(session_dir)
             .map_err(|e| io_import("canonicalize recording session directory", e))?;
+        let session_scope = RootedDir::open(&session_dir).map_err(|e| ImportError::Corrupt {
+            detail: format!("identify recording session directory: {e}"),
+        })?;
+        let observed_root = self
+            .recording_root
+            .as_ref()
+            .filter(|root| same_directory(root, self.media_root()))
+            .ok_or_else(|| ImportError::Corrupt {
+                detail: "recording publication media root no longer matches its lease".into(),
+            })?;
         let store = LocalBlobDir::new(self.media_root().join("blobs"));
         let mut verified = BTreeMap::new();
         for (index, sha256, raw, len) in streams {
@@ -439,9 +484,17 @@ impl CanonicalPublication {
             verify_existing_blob(&store, &identity, &digest, len, cx)?;
             verified.insert(index, (sha256.to_owned(), raw.to_owned()));
         }
+        if !same_directory(observed_root, self.media_root())
+            || !same_directory(&session_scope, &session_dir)
+        {
+            return Err(ImportError::Corrupt {
+                detail: "recording publication directory changed during binding".into(),
+            });
+        }
         self.recording = Some(RecordingPublicationBinding {
             session_id,
             session_dir,
+            session_scope,
             streams: verified,
         });
         Ok(())
@@ -463,7 +516,10 @@ impl CanonicalPublication {
     ) -> bool {
         self.recording.as_ref().is_some_and(|binding| {
             binding.session_id == session_id
-                && fs::canonicalize(session_dir).is_ok_and(|path| path == binding.session_dir)
+                && self.covers_media_root(self.media_root())
+                && fs::canonicalize(session_dir).is_ok_and(|path| {
+                    path == binding.session_dir && same_directory(&binding.session_scope, &path)
+                })
                 && streams.into_iter().all(|(index, digest, raw)| {
                     binding
                         .streams
@@ -487,9 +543,15 @@ impl CanonicalPublication {
     }
 
     /// Whether this publication covers `media_root` after canonicalization.
+    /// Bound recording evidence also requires the original directory object.
     #[must_use]
     pub fn covers_media_root(&self, media_root: &Path) -> bool {
         self.write_lease.covers_media_root(media_root)
+            && (self.recording.is_none()
+                || self
+                    .recording_root
+                    .as_ref()
+                    .is_some_and(|root| same_directory(root, media_root)))
     }
 }
 
@@ -1615,7 +1677,9 @@ fn verify_existing_blob(
     cx: &ProviderContext,
 ) -> Result<(), ImportError> {
     let object = blobs.open(identity)?;
-    let mut reader = object.reader;
+    // One extra byte is sufficient to detect a longer wrong occupant.
+    // Do not hash an arbitrary oversized file before rejecting it.
+    let mut reader = object.reader.take(expected_len.saturating_add(1));
     let (digest, bytes) = stream_digest(&mut reader, &cx.cancel, cx.limits.deadline, u64::MAX)?;
     if digest != *expected || bytes != expected_len {
         return Err(ImportError::IntegrityMismatch {
@@ -1964,15 +2028,54 @@ fn commit_op(manifest: &ImportManifest) -> Result<CommitVerifiedImport, ImportEr
     })
 }
 
+/// Reconcile the actual canonical blob before a generic byte-only
+/// import can commit or issue a reused applied-import receipt.
+/// An existing wrong blob is never overwritten. Only a genuinely
+/// missing destination can use the normal qualified staged publisher.
+fn ensure_generic_receipt_blob(
+    store: &ImportStore,
+    blobs: &dyn ProjectBlobStore,
+    publisher: &dyn BlobPublisher,
+    stage_dir: &Path,
+    manifest: &mut ImportManifest,
+    cx: &ProviderContext,
+) -> Result<(), ImportError> {
+    let digest = manifest
+        .content_digest
+        .clone()
+        .ok_or_else(|| ImportError::JobState {
+            detail: "receipt without measured digest".into(),
+        })?;
+    let identity = store.blob_identity(&digest);
+    match blobs.stat(&identity) {
+        Ok(_) => {
+            verify_existing_blob(blobs, &identity, &digest, manifest.byte_len, cx)?;
+            if manifest.materialized.is_none() {
+                manifest.materialized = Some(BlobMaterialization::Reused);
+                manifest.durability = Some("preexisting-verified".into());
+                manifest.directory_sync = Some(DirectorySync::NotRequested);
+            }
+        }
+        Err(e) if e.kind() == ProviderErrorKind::NotFound => {
+            publish_blob(store, blobs, publisher, stage_dir, manifest, cx)?;
+            verify_existing_blob(blobs, &identity, &digest, manifest.byte_len, cx)?;
+        }
+        Err(e) => return Err(ImportError::Provider(e)),
+    }
+    Ok(())
+}
+
 /// The registry-replay check shared by the entry fast path and the
 /// post-staging path. Returns `Some(outcome)` when the import is
-/// already applied — reconciling the manifest to `Committed`.
+/// already applied — reconciling the manifest to `Committed` only
+/// after the caller's byte qualification.
 fn applied_replay(
     project: &Project,
     live_revision: ProjectRevision,
     manifest: &mut ImportManifest,
     stage_dir: &Path,
     store: &ImportStore,
+    qualify_blob: impl FnOnce(&mut ImportManifest) -> Result<(), ImportError>,
 ) -> Result<Option<ImportOutcome>, ImportError> {
     let Some(content_digest) = manifest.content_digest.clone() else {
         return Ok(None);
@@ -1985,6 +2088,7 @@ fn applied_replay(
             import_id: manifest.import_id,
         });
     }
+    qualify_blob(manifest)?;
     // The registry is authoritative for the committed identities —
     // sync the manifest (a manifest-less replay reserves fresh IDs
     // that must not leak into the receipt). The clip is only reported
@@ -2209,7 +2313,18 @@ fn prepare_import_stage(
         Err(e) => return Err(io_import("stat manifest", e)),
     };
 
-    // Registry fast-path: digest already measured → replay cheaply.
+    // The decoded placement path independently verifies the actual blob
+    // before adoption. Generic byte imports have no later verification
+    // boundary, so they must qualify the blob before issuing a receipt.
+    let qualify_replay_blob = |manifest: &mut ImportManifest| {
+        if audio {
+            Ok(())
+        } else {
+            ensure_generic_receipt_blob(store, blobs, publisher, &stage_dir, manifest, cx)
+        }
+    };
+
+    // Registry fast-path: reconcile the previously applied import.
     if audio {
         validate_audio_replay(controller.live(), &manifest)?;
     }
@@ -2219,6 +2334,7 @@ fn prepare_import_stage(
         &mut manifest,
         &stage_dir,
         store,
+        qualify_replay_blob,
     )? {
         return Ok((manifest, Some(outcome)));
     }
@@ -2239,6 +2355,7 @@ fn prepare_import_stage(
         &mut manifest,
         &stage_dir,
         store,
+        qualify_replay_blob,
     )? {
         return Ok((manifest, Some(outcome)));
     }
@@ -2252,10 +2369,9 @@ fn prepare_import_stage(
     if manifest.stage < ImportStage::Published {
         publish_blob(store, blobs, publisher, &stage_dir, &mut manifest, cx)?;
     }
-    // The blob may have been lost between publish and commit (or the
-    // manifest resumed past a GC'd blob): re-stat before committing
-    // so the project never references a missing verified blob.
-    {
+    if audio {
+        // Explicit audio preparation retains its existing missing-blob
+        // reconciliation; decode and commit reverify independently.
         let digest = manifest
             .content_digest
             .clone()
@@ -2270,6 +2386,10 @@ fn prepare_import_stage(
             }
             Err(e) => return Err(ImportError::Provider(e)),
         }
+    } else {
+        // A generic commit requires actual byte evidence, not just a
+        // successful stat of a resumed or newly-published object.
+        ensure_generic_receipt_blob(store, blobs, publisher, &stage_dir, &mut manifest, cx)?;
     }
 
     Ok((manifest, None))
@@ -2428,6 +2548,7 @@ impl PreparedImportBytes {
                 &mut manifest,
                 &stage_dir,
                 store,
+                |_| Ok(()), // Canonical bytes were just reverified above.
             )?
             .ok_or_else(|| ImportError::JobState {
                 detail: "applied audio placement retired before replay".into(),
