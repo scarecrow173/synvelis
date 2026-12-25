@@ -625,6 +625,26 @@ impl<H: WindowHandle> WorkspaceManager<H> {
         self.dock.tree(window).and_then(|t| first_tabs(t.root()))
     }
 
+    /// Apply an action from a previously composed Dock projection to
+    /// this manager's sole layout. No parallel UI-side tree is mutated;
+    /// the SDK validates the original leaf and selection binding.
+    ///
+    /// # Errors
+    /// A stale, malformed or locked selection is rejected by the SDK.
+    pub fn select_dock_projection(
+        &mut self,
+        projection: &ruviform_ui::DockProjection,
+        intent: &ruviform_ui::behavior::CommandIntent,
+    ) -> Result<Option<ViewInstanceId>, ruviform_ui::DockProjectionError> {
+        let selected = projection.select(&mut self.dock, intent)?;
+        if let Some(view) = selected
+            && self.dock.owner_of(view) == self.focus.native_window
+        {
+            self.focus.active_view = Some(view);
+        }
+        Ok(selected)
+    }
+
     /// Drains dock events (test observability).
     pub fn drain_dock_events(&mut self) -> Vec<ruviform_ui::dock::DockEvent> {
         self.dock.drain_events()

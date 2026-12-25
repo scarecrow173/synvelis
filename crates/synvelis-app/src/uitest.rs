@@ -186,7 +186,9 @@ impl TestApp for SynvelisTestApp {
                 tracing::info!(view_id = %m.view_id, window = %m.window, "view attached");
                 m.window
             };
-            if matches!(mounts[i].spec_kind, MountSpec::Library(..)) {
+            if matches!(mounts[i].spec_kind, MountSpec::Library(..))
+                || self.shell.is_composite_dock_mount(window, &mounts)
+            {
                 continue; // one acknowledged push below, including on Ready
             }
             // A window that attached after the state cell moved must
@@ -207,10 +209,10 @@ impl TestApp for SynvelisTestApp {
             .iter()
             .map(|(inst, publish)| (*inst, publish.rev))
             .collect();
-        if state != self.applied_state
+        let state_changed = state != self.applied_state
             || vcs_state != self.applied_vcs
-            || autx_revs != self.applied_autx
-        {
+            || autx_revs != self.applied_autx;
+        if state_changed {
             self.applied_state = state.clone();
             self.applied_vcs = vcs_state.clone();
             self.applied_autx = autx_revs;
@@ -219,6 +221,7 @@ impl TestApp for SynvelisTestApp {
                 m.attached
                     && self.shell.view_window(&m.view_id) == Some(m.window)
                     && !matches!(m.spec_kind, MountSpec::Library(..))
+                    && !self.shell.is_composite_dock_mount(m.window, &mounts)
             }) {
                 if let Some(spec) = m.spec(&state, &vcs_state, &autx_state) {
                     match (self.push_spec)(m.window, spec) {
@@ -231,6 +234,8 @@ impl TestApp for SynvelisTestApp {
                 log_screen_state_update(&state);
             }
         }
+        self.shell
+            .refresh_composite_dock_mounts(&mounts, state_changed || !ready.is_empty(), drv);
         // Asset Library mounts hold no screen-state cell — the wire
         // spec is re-read through `syn.library.view` whenever a
         // `syn.library.*` op ran, then pushed like every other spec
