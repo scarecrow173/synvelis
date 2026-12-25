@@ -1,18 +1,22 @@
-//! Pull stopped internal references from the actual App domain session.
-//! A qualified input preview can suppress only its own origin; it does
-//! not grant authority to send or represent a plugin report.
+//! Pull stopped references from the actual App domain session or the
+//! current live host's separately attested initial plugin publication.
+//! A qualified internal input preview suppresses only its own origin,
+//! never an independent plugin readback.
 use std::collections::{BTreeMap, BTreeSet};
 
 use ruviform_audio_core::midi_output::{MidiOutputEnumerator, MidiOutputInfo};
+use synvelis_player::routing_control::CurrentPluginReadback;
 use synvelis_project::{
-    ControlOwner, ControllerCcAddress, ControllerMapping, ControllerMappingId, ControllerSourceId,
-    ParameterTarget, Project, ProjectRevision, controller::ProjectBaselineIdentity,
+    ControllerCcAddress, ControllerMapping, ControllerMappingId, ControllerSourceId,
+    ParameterTarget, ParameterTargetId, Project, ProjectRevision,
+    controller::ProjectBaselineIdentity,
 };
 use synvelis_workspace::{AutomationMode, PlaybackStatus, ProjectSession};
 
 use super::{
     ControllerClockWitness, ControllerGrantId, FeedbackContext, FeedbackOutcome, MAX_FEEDBACK_ROWS,
-    ObservedReference, OutputChoice, OutputFault, OutputOwner, ReferenceCause,
+    ObservedReference, OutputChoice, OutputFault, OutputOwner, ReferenceCause, ReferenceSource,
+    eligible_address, internal_reference_target, plugin_feedback_target,
 };
 
 // A marker comes exclusively from a synchronous, accepted domain
@@ -210,6 +214,7 @@ impl AppFeedback {
         observed_generation: u64,
         input_grants: &BTreeMap<ControllerSourceId, ControllerGrantId>,
         now_ms: u64,
+        mut readback: impl FnMut(ParameterTargetId) -> Option<CurrentPluginReadback>,
     ) {
         let ctx = FeedbackContext {
             project: session.project(),
@@ -243,6 +248,9 @@ impl AppFeedback {
                 && reference(session, target)
                     .is_some_and(|value| value.to_bits() == origin.value.to_bits())
         });
+        // Cache only within this current non-RT pass: multiple rows can
+        // refer to one parameter while each retains its own output grant.
+        let mut reports = BTreeMap::new();
         for row in ctx.project.control.controller_mappings.values() {
             let Some(grant) = self.owner.grants.get(&row.source).map(|g| g.id) else {
                 continue;
@@ -253,26 +261,32 @@ impl AppFeedback {
                 Err(OutputFault::NoFeedbackAddress)
             } else if ctx.generation == 0 {
                 Err(OutputFault::UnprovenReference)
-            } else if let Some(target) = ctx.project.control.targets.get(&row.target)
-                && let Some(value) = reference(session, target)
-            {
-                self.owner.publish_current(
-                    &ctx,
-                    &ObservedReference {
-                        grant,
-                        clock: clock.clone(),
-                        revision: ctx.revision,
-                        generation: ctx.generation,
-                        row: row.clone(),
-                        target: target.clone(),
-                        normalized: value,
-                        cause: if self.origins.contains_key(&row.id) {
-                            ReferenceCause::ControllerInput(row.id)
-                        } else {
-                            ReferenceCause::Independent
+            } else if let Some(target) = ctx.project.control.targets.get(&row.target) {
+                let source = reference_source(session, &ctx, row, target, |target| {
+                    *reports.entry(target).or_insert_with(|| readback(target))
+                });
+                source.and_then(|source| {
+                    let cause = if matches!(source, ReferenceSource::Internal(_))
+                        && self.origins.contains_key(&row.id)
+                    {
+                        ReferenceCause::ControllerInput(row.id)
+                    } else {
+                        ReferenceCause::Independent
+                    };
+                    self.owner.publish_current(
+                        &ctx,
+                        &ObservedReference {
+                            grant,
+                            clock: clock.clone(),
+                            revision: ctx.revision,
+                            generation: ctx.generation,
+                            row: row.clone(),
+                            target: target.clone(),
+                            source,
+                            cause,
                         },
-                    },
-                )
+                    )
+                })
             } else {
                 Err(OutputFault::UnprovenReference)
             };
@@ -289,20 +303,43 @@ impl AppFeedback {
     }
 }
 
-fn reference(session: &ProjectSession, target: &ParameterTarget) -> Option<f64> {
+fn stopped_reference_target(session: &ProjectSession, target: &ParameterTarget) -> bool {
     let control = session.control();
-    if control.playback().status != PlaybackStatus::Stopped
-        || control.transport_generation().is_none()
-        || !matches!(
+    control.playback().status == PlaybackStatus::Stopped
+        && control.transport_generation().is_some()
+        && matches!(
             control.mode(target.id),
             AutomationMode::Off | AutomationMode::Read
         )
-        || target.is_readonly()
-        || target.capability.is_some()
-        || matches!(target.owner, ControlOwner::Processor(_))
-    {
+        && !target.is_readonly()
+}
+
+fn reference_source(
+    session: &ProjectSession,
+    ctx: &FeedbackContext<'_>,
+    row: &ControllerMapping,
+    target: &ParameterTarget,
+    readback: impl FnOnce(ParameterTargetId) -> Option<CurrentPluginReadback>,
+) -> Result<ReferenceSource, OutputFault> {
+    if let Some(value) = reference(session, target) {
+        return Ok(ReferenceSource::Internal(value));
+    }
+    if !stopped_reference_target(session, target) || !plugin_feedback_target(ctx, target) {
+        return Err(OutputFault::UnprovenReference);
+    }
+    // Only an explicitly eligible live output may request additional
+    // Player observation. Readback cannot authorize an unsafe address.
+    eligible_address(ctx, row)?;
+    readback(target.id)
+        .map(ReferenceSource::Plugin)
+        .ok_or(OutputFault::UnprovenReference)
+}
+
+fn reference(session: &ProjectSession, target: &ParameterTarget) -> Option<f64> {
+    if !stopped_reference_target(session, target) || !internal_reference_target(target) {
         return None;
     }
+    let control = session.control();
     control
         .evaluate(session.project(), target.id, control.playback().position)
         .ok()

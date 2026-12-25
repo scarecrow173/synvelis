@@ -10,6 +10,7 @@ use ruviform_audio_core::{
     midi_output::{MidiOutputEnumerator, MidiOutputInfo},
 };
 use ruviform_media_core::{ClockAnchor, EngineFrame, TimeBase};
+use synvelis_player::routing_control::{CurrentPluginReadback, PluginReadbackBlock};
 use synvelis_project::{
     Command, ControllerCcAddress, ControllerMapping, ControllerMappingId, ControllerMappingSpec,
     ControllerSourceId, Error as ProjectError, ParameterTargetId, ProjectOp, ProjectRevision,
@@ -218,6 +219,53 @@ pub struct ControllerLearnApplied {
 enum ClockRoute {
     Legacy(SessionRoutingEngine),
     Split(SessionRoutingControl),
+}
+
+impl ClockRoute {
+    /// Query only the attached actual engine against its observed
+    /// active graph, never the workspace's estimated report channel.
+    fn current_plugin_feedback(
+        &self,
+        session: &ProjectSession,
+        clock: &ControllerClockWitness,
+        generation: u64,
+        target: ParameterTargetId,
+    ) -> Option<CurrentPluginReadback> {
+        let current = || match self {
+            Self::Legacy(engine) => engine
+                .controller_clock_witness_with_generation(session.controller().baseline_identity()),
+            Self::Split(engine) => engine
+                .controller_clock_witness_with_generation(session.controller().baseline_identity()),
+        };
+        let same_owner = |(actual, active): (ControllerClockWitness, u64)| {
+            active == generation && actual.same_owner(clock)
+        };
+        if !current().is_some_and(same_owner) {
+            return None;
+        }
+        let read = |dispatch: &mut synvelis_player::RoutingControlDispatch| {
+            let project = session.project();
+            let revision = session.revision();
+            let active = Some(generation);
+            match dispatch.current_plugin_readback(project, revision, target, active) {
+                Ok(report) => Some(report),
+                Err(PluginReadbackBlock::NotRequested) => {
+                    // The explicit current output is eligible to request
+                    // an initial observation. Empty+notice+accepted actual
+                    // report still need to happen on real drain cadence.
+                    let _ = dispatch.request_plugin_readback(project, revision, target, active);
+                    None
+                }
+                Err(_) => None,
+            }
+        };
+        let value = match self {
+            Self::Legacy(engine) => engine.with_control_dispatch(read),
+            Self::Split(engine) => engine.with_control_dispatch(read),
+        }
+        .flatten()?;
+        current().is_some_and(same_owner).then_some(value)
+    }
 }
 
 struct QualifiedRead {
@@ -549,8 +597,11 @@ impl ControllerInputApp {
             self.feedback.clear();
             return;
         };
+        let route = self.route.as_ref();
         self.feedback
-            .publish(session, &clock, generation, &self.slots, now_ms);
+            .publish(session, &clock, generation, &self.slots, now_ms, |target| {
+                route?.current_plugin_feedback(session, &clock, generation, target)
+            });
     }
 }
 
