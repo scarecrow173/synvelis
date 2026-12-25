@@ -1833,3 +1833,148 @@ fn rcp_store_06_external_manifest_attach_commit_sha_invariant() {
         pcm_compared: false,
     };
 }
+
+struct MultiChunkArtifact {
+    blob: Vec<u8>,
+    manifest: ArtifactManifest,
+    artifact: RenderArtifactId,
+    query: CacheLookup,
+    current: RecipeResolution,
+}
+
+fn multi_chunk_artifact() -> MultiChunkArtifact {
+    let frames = 20_000_u64;
+    let blob = wav_i16(usize::try_from(frames).unwrap(), |f, c| {
+        i16::try_from((sample_i32(f) * 17 + sample_i32(c) * 3) % 20_003 - 10_001).unwrap()
+    });
+    // Independently pin the 64 KiB wire boundary, including the short
+    // final fragment. This is a real WAV with distinct measured chunks.
+    let width = 65_536;
+    assert!(blob.len() > width && blob.len() < 2 * width);
+    let chunks = [
+        ContentDigest::sha256(&blob[..width]),
+        ContentDigest::sha256(&blob[width..]),
+    ];
+    assert_ne!(chunks[0], chunks[1]);
+    let key = recipe_key(0xC9);
+    let mut d = shared_draft(key);
+    d.temporal = temporal(frames);
+    let mut store = InMemoryArtifactStore::new();
+    let (artifact, manifest) =
+        match publish_artifact(&mut store, &d, &blob, &expect(frames), None, None, None) {
+            PublishOutcome::Published { artifact, manifest } => (artifact, *manifest),
+            other => panic!("real multi-chunk WAV failed to publish: {other:?}"),
+        };
+    assert_eq!(manifest.verification.chunk_digests, chunks);
+    assert_eq!(manifest.content_digest, ContentDigest::sha256(&blob));
+    let mut query = query(key);
+    query.requested_span = FrameInterval::new(0, frames).unwrap();
+    let current = resolved(key);
+    assert!(
+        matches!(lookup(&store, &query, &current).unwrap().outcome, LookupOutcome::EligibleExact { artifact: hit } if hit == artifact)
+    );
+    let preview = CacheLookup {
+        intended_use: IntendedUse::Preview,
+        ..query.clone()
+    };
+    assert!(
+        matches!(lookup(&store, &preview, &current).unwrap().outcome, LookupOutcome::EligiblePreview { artifact: hit } if hit == artifact)
+    );
+    MultiChunkArtifact {
+        blob,
+        manifest,
+        artifact,
+        query,
+        current,
+    }
+}
+
+#[test]
+fn rcp_store_04_local_lookup_refuses_incomplete_or_contradictory_chunk_receipts_like_remote() {
+    let fixture = multi_chunk_artifact();
+    let MultiChunkArtifact {
+        blob,
+        manifest,
+        artifact,
+        query,
+        current,
+    } = fixture;
+    let key = manifest.recipe_key;
+    let mut sink = InMemoryArtifactStore::new();
+    let valid = remote_bytes(artifact, manifest.canonical_bytes().unwrap(), &blob);
+    assert!(
+        matches!(register_remote(&mut sink, &valid).unwrap(), ShareRegistration::Registered { artifact: hit } if hit == artifact)
+    );
+    let old_bytes = sink.read_manifest(&artifact).unwrap().unwrap();
+    let mut observed = Vec::new();
+    let mut expected = Vec::new();
+    for case in [
+        "empty",
+        "wrong digest",
+        "reverse order",
+        "missing suffix",
+        "extra",
+    ] {
+        let mut bad = manifest.clone();
+        let chunks = &mut bad.verification.chunk_digests;
+        match case {
+            "empty" => chunks.clear(),
+            "wrong digest" => chunks[0] = ContentDigest::sha256(b"forged per-chunk receipt"),
+            "reverse order" => chunks.swap(0, 1),
+            "missing suffix" => {
+                chunks.pop().unwrap();
+            }
+            "extra" => chunks.push(chunks[0]),
+            _ => unreachable!("fixed variants only"),
+        }
+        // Real whole SHA, PCM, decode facts, codec and every port
+        // digest remain unchanged. Only the receipt sequence differs.
+        assert_eq!(bad.content_digest, manifest.content_digest);
+        assert_eq!(bad.verification.decode, manifest.verification.decode);
+        assert_eq!(bad.ports, manifest.ports);
+        let mut local = InMemoryArtifactStore::new();
+        let id = commit_manifest(&mut local, &bad, &blob);
+        let manifest_bytes = local.read_manifest(&id).unwrap().unwrap();
+        assert_eq!(verify_manifest(&id, &manifest_bytes).unwrap(), bad);
+        for usage in [IntendedUse::Exact, IntendedUse::Preview] {
+            let q = CacheLookup {
+                intended_use: usage,
+                ..query.clone()
+            };
+            let result = lookup(&local, &q, &current).unwrap();
+            let [candidate] = &result.candidates[..] else {
+                panic!("one actual indexed candidate")
+            };
+            observed.push((
+                case,
+                usage,
+                candidate.eligibility,
+                matches!(
+                    result.outcome,
+                    LookupOutcome::EligibleExact { .. } | LookupOutcome::EligiblePreview { .. }
+                ),
+            ));
+            let status = if case == "empty" {
+                ArtifactEligibility::Unverified
+            } else {
+                ArtifactEligibility::Corrupt
+            };
+            expected.push((case, usage, status, false));
+        }
+        // Remote registration already independently rejects the exact
+        // same receipt sequence, keeping the established artifact intact.
+        let remote = remote_bytes(id, manifest_bytes, &blob);
+        assert_share_rejected(&mut sink, &remote, &ShareRejection::BlobInvalid);
+        assert_eq!(sink.index_entries(&key).unwrap(), [artifact]);
+        assert_eq!(sink.read_manifest(&artifact).unwrap().unwrap(), old_bytes);
+        assert_eq!(
+            sink.read_blob(&manifest.content_digest).unwrap().unwrap(),
+            blob
+        );
+        assert_eq!(sink.staging_count(), 0);
+    }
+    assert_eq!(
+        observed, expected,
+        "a whole SHA cannot launder false ordered chunk receipt evidence"
+    );
+}
