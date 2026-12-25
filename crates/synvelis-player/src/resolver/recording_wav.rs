@@ -6,7 +6,9 @@ use std::io::{Read, Seek};
 
 use ruviform_audio_core::{ChannelLayout, SampleFormat};
 use ruviform_media_core::Fact;
-use ruviform_media_io::{CodecFormat, CodecId, ContainerFormat, DecodeMode, Demuxer};
+use ruviform_media_io::{
+    CodecFormat, CodecId, ContainerFormat, ContainerObservation, DecodeMode, Demuxer,
+};
 use ruviform_media_reader::SourceReader;
 use sha2::{Digest, Sha256};
 
@@ -88,33 +90,68 @@ fn verify(
     checkpoint(cancelled)?;
     file.rewind().map_err(corrupt)?;
 
-    let demuxer = ruviform_io_symphonia::open_demuxer(file).map_err(corrupt)?;
+    verify_geometry(file, byte_len, cancelled)
+}
+
+fn verify_geometry(
+    file: File,
+    byte_len: u64,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<u64, ResolveError> {
+    let demuxer =
+        ruviform_io_symphonia::open_demuxer_with_wav_observation(file).map_err(corrupt)?;
+    let Fact::Known(ContainerObservation::Wav(observation)) = demuxer.container_observation()
+    else {
+        return Err(corrupt("missing exact classic RIFF observation"));
+    };
+    let wire = observation.format;
+    // The ordinary publisher writes Mono/Stereo as classical 16-byte
+    // WAVEFORMATEX IEEE float (tag 3), with no declared speaker mask.
+    // Do not reinterpret an explicitly masked extensible WAV as that profile.
+    if wire.tag != 3
+        || wire.bits_per_sample != 32
+        || !wire.pcm_geometry_valid()
+        || !matches!(wire.channels, 1 | 2)
+        || observation.extensible != Fact::NotDeclared
+        || !observation
+            .chunks
+            .iter()
+            .any(|chunk| &chunk.id == b"fmt " && chunk.size == 16)
+    {
+        return Err(corrupt("not a classic ordinary recording WAV"));
+    }
+    let Fact::Known(wire_frames) = observation.frame_count else {
+        return Err(corrupt("invalid recording RIFF data extent"));
+    };
+    let channels = u32::from(wire.channels);
+    // No speaker role is declared by a classic one-channel WAV. The
+    // actual decoder may name the sole plane FrontLeft or Mono; verify
+    // its exact one-channel geometry and PCM, not a fabricated mask.
+    // Stereo still must have the existing ordered stereo layout.
+    let layout_ok = |layout: ChannelLayout| {
+        layout.channels() == channels
+            && (channels == 1 || layout.speaker_mask() == ChannelLayout::Stereo.speaker_mask())
+    };
     let [stream] = demuxer.streams() else {
         return Err(corrupt("expected exactly one recording WAV stream"));
     };
     let Some(CodecFormat::Audio(native)) = stream.codec.native_format.get() else {
         return Err(corrupt("missing recording native format"));
     };
-    let channels = native.layout.channels();
-    let expected_layout = match channels {
-        1 => ChannelLayout::Mono,
-        2 => ChannelLayout::Stereo,
-        _ => return Err(corrupt("unsupported ordinary recording channel geometry")),
-    };
     if demuxer.container().format != ContainerFormat::Wav
         || stream.codec.codec != CodecId::Pcm
         || native.sample_format != SampleFormat::F32
-        || native.layout.speaker_mask() != expected_layout.speaker_mask()
+        || native.sample_rate.get() != wire.sample_rate
+        || !layout_ok(native.layout)
     {
         return Err(corrupt("not an ordinary canonical recording WAV"));
     }
-    let rate = native.sample_rate;
     let stream_id = stream.stream.id;
     let mut reader =
         SourceReader::open(Box::new(demuxer), stream_id, DecodeMode::Canonical).map_err(corrupt)?;
     let known = reader.metadata().canonical;
-    if known.sample_rate != rate
-        || known.layout.speaker_mask() != expected_layout.speaker_mask()
+    if known.sample_rate.get() != wire.sample_rate
+        || !layout_ok(known.layout)
         || known.sample_format != SampleFormat::F32
     {
         return Err(corrupt("canonical recording decode geometry mismatch"));
@@ -122,7 +159,7 @@ fn verify(
     let Fact::Known(declared) = reader.metadata().frame_count else {
         return Err(corrupt("unknown recording frame extent"));
     };
-    if declared == 0 || declared > byte_len / (4 * u64::from(channels)) {
+    if declared == 0 || declared != wire_frames || declared > byte_len / (4 * u64::from(channels)) {
         return Err(corrupt("invalid recording frame extent"));
     }
     decode_extent(&mut reader, channels, declared, cancelled)

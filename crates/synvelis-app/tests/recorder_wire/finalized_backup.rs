@@ -466,3 +466,56 @@ fn finalized_recording_directory_backup_refuses_actual_partially_adopted_session
         "unsupported-project-profile",
     );
 }
+
+#[test]
+fn finalized_recording_profile_refuses_explicit_speaker_mask_as_classic_mono() {
+    let r = recorded("saved-recording-masked-contrast", 1);
+    let mut offset = 12;
+    while &r.wav[offset..offset + 4] != b"fmt " {
+        let size = usize::try_from(u32::from_le_bytes(
+            r.wav[offset + 4..offset + 8].try_into().unwrap(),
+        ))
+        .unwrap();
+        offset += 8 + size + (size % 2);
+    }
+    assert_eq!(
+        u32::from_le_bytes(r.wav[offset + 4..offset + 8].try_into().unwrap()),
+        16
+    );
+    assert_eq!(
+        u16::from_le_bytes(r.wav[offset + 8..offset + 10].try_into().unwrap()),
+        3
+    );
+    // Valid extensible float headers preserve the actual same raw PCM
+    // while making a speaker-role declaration. Neither is the classic
+    // maskless ordinary recording profile emitted by our publisher.
+    for mask in [0x4_u32, 0x8] {
+        let mut wav = r.wav.clone();
+        wav[offset + 4..offset + 8].copy_from_slice(&40_u32.to_le_bytes());
+        wav[offset + 8..offset + 10].copy_from_slice(&0xfffe_u16.to_le_bytes());
+        let mut extension = Vec::from(22_u16.to_le_bytes());
+        extension.extend_from_slice(&32_u16.to_le_bytes());
+        extension.extend_from_slice(&mask.to_le_bytes());
+        extension.extend_from_slice(&[
+            3, 0, 0, 0, 0, 0, 0x10, 0, 0x80, 0, 0, 0xaa, 0, 0x38, 0x9b, 0x71,
+        ]);
+        assert_eq!(extension.len(), 24);
+        drop(wav.splice(offset + 24..offset + 24, extension));
+        let riff_size = u32::try_from(wav.len() - 8).unwrap();
+        wav[4..8].copy_from_slice(&riff_size.to_le_bytes());
+        assert_eq!(recording_wav_pcm(&wav), recording_wav_pcm(&r.wav));
+        let path = r.dir.join(format!("explicit-mask-{mask}.wav"));
+        fs::write(&path, &wav).unwrap();
+        let digest = format!("sha256:{:x}", Sha256::digest(&wav));
+        let error = synvelis_player::resolver::verify_finalized_recording_wav(
+            fs::File::open(path).unwrap(),
+            wav.len() as u64,
+            &digest,
+            &|| false,
+        )
+        .unwrap_err();
+        assert!(
+            matches!(error, synvelis_player::ResolveError::Corrupt { detail } if detail.contains("not a classic ordinary recording WAV"))
+        );
+    }
+}
