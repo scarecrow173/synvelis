@@ -862,7 +862,7 @@ fn legacy_true_solo_safe_identity_reopens_both_policies_without_relaxing_cut_or_
     assert!(historical.redo().unwrap());
     assert!(!historical.live().routing.strips[&strip_id].solo_safe);
     let mut store =
-        DirectoryBundleStore::create(&fixture.temp.0.join("legacy-safe-bundle")).unwrap();
+        DirectoryBundleStore::create(fixture.temp.0.join("legacy-safe-bundle")).unwrap();
     historical.save(&mut store).unwrap();
     let mut reopened = ProjectController::new(
         Project::new(ProjectId::new(1046), "reopen legacy"),
