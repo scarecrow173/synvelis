@@ -42,6 +42,8 @@ mod plugin_profile;
 #[cfg(test)]
 #[path = "directory_backup/plugin_profile_tests.rs"]
 mod plugin_profile_tests;
+#[path = "directory_backup/recording_profile.rs"]
+mod recording_profile;
 #[path = "directory_backup/save_as.rs"]
 pub(crate) mod save_as;
 
@@ -290,7 +292,7 @@ impl Roots {
                 .validate_project(project)
                 .map_err(|_| Failure::new("invalid-retirement-ledger-project"))?;
         }
-        if project.recording != RecordingRegistry::default() {
+        if project.recording != RecordingRegistry::default() && profile != SavedProfile::Recording {
             let Some(ledger) = ledger else {
                 return Err(Failure::new("unsupported-project-profile"));
             };
@@ -528,6 +530,7 @@ enum SavedProfile {
     RetiredClosed,
     Opaque,
     Picture,
+    Recording,
 }
 
 impl SavedProfile {
@@ -548,6 +551,7 @@ impl SavedProfile {
             Self::RetiredClosed => "retired-closed-directory/1",
             Self::Opaque => "opaque-saved-directory/1",
             Self::Picture => "picture-saved-directory/1",
+            Self::Recording => "finalized-recording-directory/1",
         }
     }
 }
@@ -610,6 +614,7 @@ fn plan(
         SavedProfile::Ordinary
     };
     let mut pictures = picture_profile::PictureProof::default();
+    let mut recordings = recording_profile::Verifier::default();
     let mut roots = Roots::default();
     let resolver = SnapshotResolver::new();
     let view = ReadOnlyStore { root, cancelled };
@@ -645,6 +650,15 @@ fn plan(
             }
             profile.include(SavedProfile::Picture)?;
             pictures.verify(root, fixed.projection.project(), cancelled)?;
+        }
+        if fixed.projection.project().recording != RecordingRegistry::default()
+            && retirement.is_none()
+        {
+            if extra_live.is_some() {
+                return Err(Failure::new("unsupported-project-profile"));
+            }
+            profile.include(SavedProfile::Recording)?;
+            recordings.verify_snapshot(root, fixed.projection.project(), cancelled)?;
         }
         roots.add_for_profile(fixed.projection.project(), retirement.as_ref(), profile)?;
         verify_smpte_originals(root, fixed.projection.project(), cancelled)?;
