@@ -24,6 +24,10 @@ use crate::blob::open_blob_verified;
 use crate::error::ResolveError;
 use crate::freeze_wav::{FrozenPlaybackReady, prepare_frozen_playback};
 
+#[path = "resolver/recording_wav.rs"]
+mod recording_wav;
+pub use recording_wav::verify_finalized_recording_wav;
+
 /// A fully prepared clip playback path: reader inside the producer,
 /// consumer ready for the RT side, canonical format recorded.
 pub struct PreparedClip {
