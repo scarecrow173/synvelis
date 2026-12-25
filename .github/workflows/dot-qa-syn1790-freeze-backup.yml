@@ -1,0 +1,90 @@
+name: dot-qa-syn1790-freeze-backup
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened]
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.event.pull_request.head.ref == 'dot-qa/syn1790-freeze-backup' && github.event.pull_request.draft
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            profile: strict
+            sha: 2a3582d3167aea579b863c021df44d75d9252b61
+          - os: ubuntu-latest
+            profile: combined
+            sha: 2a3582d3167aea579b863c021df44d75d9252b61
+          - os: windows-latest
+            profile: combined
+            sha: 2a3582d3167aea579b863c021df44d75d9252b61
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    env:
+      MISE_ENV: ci
+      CARGO_INCREMENTAL: "0"
+      CARGO_BUILD_JOBS: "2"
+      CARGO_NET_GIT_FETCH_WITH_CLI: "true"
+      GIT_LFS_SKIP_SMUDGE: "1"
+      GIT_TERMINAL_PROMPT: "0"
+    steps:
+      - name: Checkout exact baseline or product candidate
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ matrix.sha }}
+          persist-credentials: false
+      - name: Verify exact checkout SHA
+        shell: bash
+        run: test "$(git rev-parse HEAD)" = '${{ matrix.sha }}'
+      - name: Set up locked CI tools
+        uses: scarecrow173/actions/actions/setup-ci-toolchain@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          tools: rust sccache git-lfs node
+          mise_version: 2026.12.13
+          cache_save: false
+      - name: Verify locked dependency contract
+        uses: scarecrow173/actions/actions/ruviform-dep-access@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          verify_lockfile: 'true'
+      - name: Install ALSA Linux build dependency
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y libasound2-dev
+      - name: Restore compiler cache only
+        uses: scarecrow173/actions/actions/compiler-cache@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          namespace: synvelis-v1-${{ runner.os }}
+          mode: read-only
+      - name: Strict exact product candidate
+        if: matrix.profile == 'strict'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo fmt --all -- --check
+          cargo clippy --locked -p synvelis-app --lib --test directory_backup --profile ci -- -D warnings
+      - name: Use short ordinary Windows test root
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force 'C:/t/syn1790' | Out-Null
+          "SYNVELIS_TEST_TMP=C:/t/syn1790" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+      - name: Actual saved Freeze PCM and existing backup profiles
+        if: matrix.profile == 'combined'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --locked --profile ci -p synvelis-app --test directory_backup -- --nocapture 2>&1 | tee backup.log
+          grep -F 'directory_backup_frozen_current_and_historic_pcm_reopen_exact ... ok' backup.log
+          grep -F 'directory_backup_frozen_requires_original_and_historical_derived_file ... ok' backup.log
+          grep -F 'directory_backup_keeps_saved_identity_history_raw_and_live_selection ... ok' backup.log
+          grep -F 'directory_backup_smpte_actual_saved_originals_and_absolute_clip_reopen_exact ... ok' backup.log
+          cargo test --locked --profile ci -p synvelis-app --lib directory_backup -- --nocapture 2>&1 | tee unit-backup.log
+          grep -F 'retirement_backup_exact_same_id_reopen_retires_old_ids ... ok' unit-backup.log
+          grep -F 'picture_backup_keeps_current_historical_avi_and_actual_picture_frames ... ok' unit-backup.log
+          git diff --exit-code -- Cargo.lock
