@@ -1679,7 +1679,12 @@ impl NativeShell {
             && self.is_ready(window))
         .then(|| self.view_generation.get(view).copied())
         .flatten()
-        .zip(decode(target, control_id, action, cmd.action_params.as_ref()))
+        .zip(decode(
+            target,
+            control_id,
+            action,
+            cmd.action_params.as_ref(),
+        ))
         .map(|(generation, command)| Delivery {
             window,
             generation,
