@@ -819,6 +819,10 @@ pub fn canonical_entity_value(
     };
     if let Some(v) = &mut value {
         strip_display_name(v);
+        // Preserve the canonical BTreeMap order even when another
+        // workspace member enables serde_json's preserve_order feature.
+        // Sort after name removal (which can swap entries in IndexMap).
+        v.sort_all_objects();
     }
     Ok(value)
 }
