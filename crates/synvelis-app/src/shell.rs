@@ -1540,18 +1540,29 @@ impl NativeShell {
                 return;
             }
         }
-        let Some(generation) = self.view_generation.get(&view).copied() else {
+        self.forward_view_control_command(window, &view, &cmd, intent.id, driver);
+    }
+
+    fn forward_view_control_command(
+        &mut self,
+        window: WindowId,
+        view: &str,
+        cmd: &ViewCommand,
+        intent_id: String,
+        driver: &mut dyn WindowDriver,
+    ) {
+        let Some(generation) = self.view_generation.get(view).copied() else {
             Self::reject_view_command(
                 driver,
                 window,
-                intent.id,
+                intent_id,
                 format!("view {view} has no attach-adopted generation"),
             );
             return;
         };
         let dispatch = view_command_dispatch(
-            &cmd,
-            &view,
+            cmd,
+            view,
             &window.to_string(),
             generation,
             self.clock.get(),
