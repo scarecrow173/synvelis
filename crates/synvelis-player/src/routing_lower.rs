@@ -90,6 +90,11 @@ pub enum SemanticLowerError {
         /// The failure encountered during lowering.
         reason: FrozenSkipReason,
     },
+    /// Advanced solo would mix an unselected track's local and relayed sources.
+    UnsupportedSoloSafeRelay {
+        /// Unqualified mixed track.
+        strip: StripId,
+    },
     /// The project has no master bus/strip to terminate at.
     MasterMissing,
     /// A send references a gain target absent from the control model.
@@ -133,7 +138,9 @@ impl SemanticLowerError {
                 RoutingFault::InvalidRouting
             }
             Self::BudgetExceeded { .. } => RoutingFault::CompileResourceExceeded,
-            Self::OutputFormat { .. } => RoutingFault::UnsupportedFormatOrTimeMap,
+            Self::OutputFormat { .. } | Self::UnsupportedSoloSafeRelay { .. } => {
+                RoutingFault::UnsupportedFormatOrTimeMap
+            }
         }
     }
 }
@@ -1592,6 +1599,9 @@ fn lower_semantic_inner(
         }
     }
     let mut lower = Lower::new(project, engine, output);
+    if let Some(strip) = lower.audible.unsupported_safe_relay() {
+        return Err(SemanticLowerError::UnsupportedSoloSafeRelay { strip });
+    }
 
     lower.emit_device_sink();
     lower.emit_strips()?;

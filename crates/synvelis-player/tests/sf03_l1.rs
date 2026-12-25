@@ -1570,3 +1570,89 @@ fn authored_preset_state_cannot_fall_through_to_default_processor() {
         Err(synvelis_project::RoutingFault::PluginUnavailable)
     ));
 }
+
+#[test]
+fn safe_only_mixed_track_route_refuses_realtime_live_input_and_offline_builds() {
+    use synvelis_player::routing_lower::{
+        SemanticInput, SemanticLowerError, SemanticOutput, lower_semantic_offline,
+        lower_semantic_with_inputs,
+    };
+    use synvelis_project::ConnectionKind;
+
+    let mut c = controller();
+    let (solo, _) = add_track_strip(&mut c);
+    let (safe, _) = add_track_strip(&mut c);
+    let (receiver, _) = add_track_strip(&mut c);
+    let solo = strip_of_track(c.live(), solo);
+    let safe = strip_of_track(c.live(), safe);
+    let receiver = strip_of_track(c.live(), receiver);
+    let source = strip_port(c.live(), safe, PortDirection::Output, PortRole::Main);
+    let destination = strip_port(c.live(), receiver, PortDirection::Input, PortRole::Main);
+    apply(
+        &mut c,
+        ProjectOp::AddConnection {
+            source,
+            destination,
+            kind: ConnectionKind::Main,
+            channel_map: None,
+        },
+    );
+    let lower = |c: &ProjectController| {
+        lower_semantic_with_inputs(
+            c.live(),
+            &|_| Some(canonical_format()),
+            &engine(),
+            &build_key(c.live(), c.live_revision()),
+            1,
+            &test_budget(),
+            &[SemanticInput { strip: receiver }],
+        )
+    };
+    assert!(lower(&c).is_ok());
+    apply(
+        &mut c,
+        ProjectOp::SetStripSoloSafe {
+            strip_id: safe,
+            solo_safe: true,
+        },
+    );
+    apply(
+        &mut c,
+        ProjectOp::SetStripSolo {
+            strip_id: solo,
+            soloed: true,
+        },
+    );
+    let expected = SemanticLowerError::UnsupportedSoloSafeRelay { strip: receiver };
+    assert_eq!(lower(&c).unwrap_err(), expected);
+    assert_eq!(expected.fault(), RoutingFault::UnsupportedFormatOrTimeMap);
+    let realtime = lower_semantic(
+        c.live(),
+        &|_| Some(canonical_format()),
+        &engine(),
+        &build_key(c.live(), c.live_revision()),
+        1,
+        &test_budget(),
+    );
+    assert_eq!(realtime.unwrap_err(), expected);
+    let mut key = build_key(c.live(), c.live_revision());
+    key.build_mode = BuildMode::Offline;
+    let offline = lower_semantic_offline(
+        c.live(),
+        &|_| Some(canonical_format()),
+        &engine(),
+        &key,
+        1,
+        &test_budget(),
+        SemanticOutput::default(),
+    );
+    assert_eq!(offline.unwrap_err(), expected);
+    apply(
+        &mut c,
+        ProjectOp::SetStripSolo {
+            strip_id: receiver,
+            soloed: true,
+        },
+    );
+    assert!(lower(&c).is_ok());
+}

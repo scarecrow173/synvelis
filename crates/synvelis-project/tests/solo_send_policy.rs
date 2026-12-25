@@ -272,6 +272,59 @@ fn safe_key_source_does_not_solo_its_unselected_sidechain_receiver() {
 }
 
 #[test]
+fn safe_only_track_relay_is_explicitly_unqualified_until_local_sources_are_separated() {
+    let mut c = controller();
+    let solo = track(&mut c);
+    let safe = track(&mut c);
+    let receiver = track(&mut c);
+    let relay = connect(&mut c, safe, receiver);
+    let marker = |c: &ProjectController| {
+        c.live()
+            .routing
+            .audible_routes(&c.live().control)
+            .unsupported_safe_relay()
+    };
+    assert!(allows(&c, relay));
+    assert_eq!(marker(&c), None);
+    apply(
+        &mut c,
+        ProjectOp::SetStripSoloSafe {
+            strip_id: safe,
+            solo_safe: true,
+        },
+    );
+    // The authored policy alone does not change an ordinary un-soloed mix.
+    assert_eq!(marker(&c), None);
+    apply(
+        &mut c,
+        ProjectOp::SetStripSolo {
+            strip_id: solo,
+            soloed: true,
+        },
+    );
+    assert_eq!(marker(&c), Some(receiver));
+    // The normal explicit-solo contract still admits a selected receiver.
+    apply(
+        &mut c,
+        ProjectOp::SetStripSolo {
+            strip_id: receiver,
+            soloed: true,
+        },
+    );
+    assert_eq!(marker(&c), None);
+    assert!(c.undo().unwrap());
+    assert_eq!(marker(&c), Some(receiver));
+    apply(
+        &mut c,
+        ProjectOp::SetStripSoloSafe {
+            strip_id: receiver,
+            solo_safe: true,
+        },
+    );
+    assert_eq!(marker(&c), None);
+}
+
+#[test]
 fn muted_bus_receives_only_for_its_explicit_pre_exception() {
     let mut c = controller();
     let input = track(&mut c);

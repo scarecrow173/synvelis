@@ -1318,6 +1318,18 @@ fn input_gates(request: &RecipeRequest<'_>) -> Option<RecipeResolution> {
             },
         });
     }
+    if let Some(strip) = request
+        .project
+        .routing
+        .audible_routes(&request.project.control)
+        .unsupported_safe_relay()
+    {
+        return Some(RecipeResolution::Unsupported {
+            reason: UnsupportedReason::InputRejected {
+                detail: format!("unqualified solo-safe mixed track relay {strip}"),
+            },
+        });
+    }
     // Boundary ports must exist and be outputs.
     for port_id in &request.boundary.ports {
         match request.project.routing.ports.get(port_id) {
