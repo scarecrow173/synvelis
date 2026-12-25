@@ -37,7 +37,7 @@ use synvelis_player::publish::publish_recorded;
 use synvelis_project::project::{AssetDigest, DigestKind};
 use synvelis_project::{
     CaptureStreamId, ClockEpochId, MusicalTick, Project, RecordingSessionId, SessionState,
-    TakeState, TempoMapRef,
+    TakeState, TempoMapRef, TrackId,
 };
 use synvelis_recording::{
     ArmState, BufferBudget, CaptureTarget, ChannelMap, ChunkSink, CommitError, CommitOutcome,
@@ -875,6 +875,7 @@ struct RigInputs<'a> {
     writer_ends: Vec<TapWriterEnds>,
     /// open 済み `InputSession`（未 start）。
     input: &'a InputSession,
+    layered_track: Option<TrackId>,
 }
 
 /// `syn.recorder.start` の project mutation 以降 —
@@ -894,6 +895,7 @@ fn rig_session(
         session_id,
         writer_ends,
         input,
+        layered_track,
     } = inputs;
     apply_recording(session, RecordingOp::OpenSession { session_id })?;
     let mut stream_ids = Vec::with_capacity(plan.targets.len());
@@ -912,20 +914,50 @@ fn rig_session(
         );
     }
     let streams_cfg = staging_configs(plan, specs, &stream_ids)?;
-    let area = StagingArea::create(
-        &params.staging_root,
-        &StagingSessionConfig {
-            session_id,
-            sample_rate: params.sample_rate,
-            streams: streams_cfg,
-        },
-    )
+    let config = StagingSessionConfig {
+        session_id,
+        sample_rate: params.sample_rate,
+        streams: streams_cfg,
+    };
+    let area = match layered_track {
+        Some(track) => StagingArea::create_layered(&params.staging_root, &config, track),
+        None => StagingArea::create(&params.staging_root, &config),
+    }
     .map_err(RecorderError::Staging)?;
     let writers = build_writers(&area, writer_ends, input.fault())?;
     for adapter in input.adapters() {
         adapter.stream().start().map_err(RecorderError::Device)?;
     }
     Ok((area, writers))
+}
+
+fn selected_layer_track(
+    project: &Project,
+    params: &RecorderStartParams,
+    layered: bool,
+) -> Result<Option<TrackId>, RecorderError> {
+    if !layered {
+        return Ok(None);
+    }
+    if params.targets.len() != 1
+        || params.streams.len() != 1
+        || params.loop_marks.is_some()
+        || !matches!(params.targets[0].channels, 1 | 2)
+    {
+        return Err(RecorderError::Spec(
+            "layered recording requires one mono/stereo stream and target, without loop".into(),
+        ));
+    }
+    let lane = project
+        .lanes
+        .get(&params.targets[0].lane_id)
+        .ok_or_else(|| RecorderError::Spec("layer capture lane not found".into()))?;
+    if project.frozen_tracks.contains_key(&lane.track_id) {
+        return Err(RecorderError::Spec(
+            "layered recording requires an unfrozen selected track".into(),
+        ));
+    }
+    Ok(Some(lane.track_id))
 }
 
 /// recorder session owner — `SynvelisApp` が保持し、
@@ -1004,7 +1036,7 @@ impl RecorderOwner {
                     json!(format!("{:#06x}", a.input.fault().bits())),
                 ),
             };
-        json!({
+        let mut status = json!({
             "state": state,
             "active": self.active.is_some(),
             "session_id": session_id,
@@ -1013,7 +1045,13 @@ impl RecorderOwner {
             "staging_root": staging_root,
             "devices": self.devices.len(),
             "fault_bits": fault_bits,
-        })
+        });
+        if let Some(a) = &self.active
+            && a.area.manifest.layered_track.is_some()
+        {
+            status["mode"] = json!("layered");
+        }
+        status
     }
 
     /// `syn.recorder.start` — preflight → `InputSession::open`/`add`
@@ -1033,6 +1071,24 @@ impl RecorderOwner {
         session: &mut ProjectSession,
         params: RecorderStartParams,
     ) -> Result<RecorderStartOutcome, RecorderError> {
+        self.start_aligned(session, params, false)
+    }
+
+    // Explicit layer entry only. Preserve the ordinary public start API.
+    pub(crate) fn start_layered(
+        &mut self,
+        session: &mut ProjectSession,
+        params: RecorderStartParams,
+    ) -> Result<RecorderStartOutcome, RecorderError> {
+        self.start_aligned(session, params, true)
+    }
+
+    fn start_aligned(
+        &mut self,
+        session: &mut ProjectSession,
+        params: RecorderStartParams,
+        layered: bool,
+    ) -> Result<RecorderStartOutcome, RecorderError> {
         if self.active() {
             return Err(RecorderError::Busy);
         }
@@ -1041,6 +1097,7 @@ impl RecorderOwner {
         }
         validate_stream_params(&params, self.devices.len())?;
         let project = session.project();
+        let layered_track = selected_layer_track(project, &params, layered)?;
         let clock_epoch = params
             .clock_epoch
             .or_else(|| project.clock_epochs.keys().next().copied())
@@ -1098,6 +1155,7 @@ impl RecorderOwner {
                 session_id,
                 writer_ends,
                 input: &input,
+                layered_track,
             },
         );
         match rig {

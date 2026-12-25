@@ -1156,6 +1156,15 @@ impl Project {
         max
     }
 
+    /// Whether this raw generator-issuable identity is already owned by
+    /// any serialized entity. Reserved well-known values are not issued IDs.
+    #[must_use]
+    pub fn contains_issued_raw_id(&self, candidate: u128) -> bool {
+        let mut issued = false;
+        self.for_each_issuable_raw(|raw| issued |= raw == candidate);
+        issued
+    }
+
     /// One authoritative enumeration for watermark and explicit reservations.
     /// The same numeric ID can occur in different typed maps; visitors that
     /// validate ownership must observe every occurrence.

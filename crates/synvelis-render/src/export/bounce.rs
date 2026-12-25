@@ -147,11 +147,9 @@ fn check_snapshot(
         return Err(capability("bounce has no exact hosted processor state"));
     }
     if has_authored_bounce_controls(project)
-        && !project
-            .routing
-            .buses
-            .get(&request.bus)
-            .is_some_and(|bus| certified_named_bus_musical_controls(project, bus.strip))
+        && !project.routing.buses.get(&request.bus).is_some_and(|bus| {
+            certified_named_bus_musical_controls(project, bus.strip, request.sample_rate)
+        })
     {
         return Err(capability(
             "bounce has no exact automation or modulation execution for this scope",

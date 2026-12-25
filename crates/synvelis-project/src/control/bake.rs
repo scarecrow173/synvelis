@@ -14,8 +14,8 @@ use ruviform_dsp::{HoldCoordinate, HoldStream, UniformHoldV1};
 use ruviform_media_core::{MediaTime, TimeBase};
 
 use super::{
-    AutomationTimeScope, BeatPoint, ControlOwner, ControlPosition, LfoShape, ParameterRole,
-    SourceKind, ValueKind, eval_inner,
+    AutomationTimeScope, BeatPoint, ControlGraph, ControlOwner, ControlPosition, EvalPlan,
+    EvalScratch, LfoShape, MusicalControlTarget, ParameterRole, SourceKind, ValueKind, eval_inner,
 };
 use crate::{
     Error, ModulationAssignment, ModulationAssignmentId, ParameterTargetId, Project,
@@ -26,6 +26,8 @@ use crate::{
 pub const MAX_BAKE_PREVIEW_POINTS: usize = 65_536;
 
 /// One preview of a macro, step sequence, square LFO or authored `RandomHoldV1` assignment.
+/// Internal strip Fader/Pan additionally admit a direct smooth sine/triangle
+/// on the verified same capture grid, with no interpolation/other-rate claim.
 ///
 /// Frames are relative to the project's media-time zero at the requested rate.
 /// Authored preview supports internal, continuous project-musical,
@@ -290,6 +292,7 @@ impl BakePreviewIntent {
         let count = self.point_count()?;
         check_cancelled(cancelled)?;
         let source = self.source(project, law.is_some())?;
+        let mut smooth_proof = SmoothGridProof::prepare(project, self.target, source)?;
         let dynamic_depth = project
             .control
             .assignments
@@ -351,6 +354,9 @@ impl BakePreviewIntent {
             // contribution from the original, shadowed source.
             if let Some(driver) = dynamic_depth {
                 certify_dynamic_depth_grid(project, driver, position, frame, &mut visiting)?;
+            }
+            if let Some(proof) = smooth_proof.as_mut() {
+                proof.verify(position, frame, evaluation.host_normalized)?;
             }
             if !evaluation.reference.is_finite() || !evaluation.raw_total.is_finite() {
                 return Err(
@@ -416,23 +422,30 @@ impl BakePreviewIntent {
         {
             return Err(BakePreviewError::UnsupportedAssignment);
         }
-        let source = &model
+        let authored = model
             .sources
             .get(&assignment.source)
-            .ok_or_else(|| Error::NotFound(format!("mod source {}", assignment.source)))?
-            .kind;
-        if !matches!(
-            source,
-            SourceKind::Macro { .. } | SourceKind::StepSeq { .. }
-        ) && (audition
-            || !matches!(
+            .ok_or_else(|| Error::NotFound(format!("mod source {}", assignment.source)))?;
+        let source = &authored.kind;
+        let direct_smooth_strip = !audition
+            && is_smooth_lfo(source)
+            && assignment.depth_source.is_none()
+            && authored.owner == ControlOwner::Project
+            && is_internal_musical_strip(project, self.target);
+        if !direct_smooth_strip
+            && !matches!(
                 source,
-                SourceKind::RandomHoldV1 { .. }
-                    | SourceKind::Lfo {
-                        shape: LfoShape::Square,
-                        ..
-                    }
-            ))
+                SourceKind::Macro { .. } | SourceKind::StepSeq { .. }
+            )
+            && (audition
+                || !matches!(
+                    source,
+                    SourceKind::RandomHoldV1 { .. }
+                        | SourceKind::Lfo {
+                            shape: LfoShape::Square,
+                            ..
+                        }
+                ))
         {
             return Err(BakePreviewError::UnsupportedSource);
         }
@@ -470,6 +483,65 @@ fn fixed_project_depth(project: &Project, id: ParameterTargetId) -> bool {
                 .values()
                 .any(|lane| lane.target == id && !lane.regions.is_empty())
     })
+}
+
+fn is_smooth_lfo(source: &SourceKind) -> bool {
+    matches!(
+        source,
+        SourceKind::Lfo {
+            shape: LfoShape::Sine | LfoShape::Triangle,
+            ..
+        }
+    )
+}
+
+// For the newly admitted smooth source, the captured value must be exactly
+// the existing prepared musical-control value at this frame. This is not an
+// ideal continuous-wave or between-grid error claim. The one plan and scratch
+// are made off RT and reused for every bounded preview/admission sample.
+struct SmoothGridProof {
+    plan: EvalPlan,
+    binding: MusicalControlTarget,
+    scratch: EvalScratch,
+}
+
+impl SmoothGridProof {
+    fn prepare(
+        project: &Project,
+        target: ParameterTargetId,
+        source: &SourceKind,
+    ) -> Result<Option<Self>, BakePreviewError> {
+        if !is_smooth_lfo(source) {
+            return Ok(None);
+        }
+        let plan = ControlGraph::compile(project)?;
+        let binding = plan.bind_project_musical(target)?;
+        let scratch = plan.scratch();
+        Ok(Some(Self {
+            plan,
+            binding,
+            scratch,
+        }))
+    }
+
+    fn verify(
+        &mut self,
+        position: ControlPosition,
+        frame: SessionFrame,
+        preview_value: f64,
+    ) -> Result<(), BakePreviewError> {
+        let prepared =
+            self.plan
+                .eval_bound_musical_rt_at(self.binding, position, &mut self.scratch)?;
+        if !prepared.is_finite() || prepared.to_bits() != preview_value.to_bits() {
+            return Err(Error::Validation(format!(
+                "smooth bake preview differs from the prepared control value at frame {}",
+                frame.value()
+            ))
+            .into());
+        }
+        Ok(())
+    }
 }
 
 fn is_internal_musical_strip(project: &Project, id: ParameterTargetId) -> bool {
@@ -755,5 +827,35 @@ mod tests {
                 Some(value.to_bits())
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod smooth_proof_tests {
+    use super::*;
+    use crate::MASTER_FADER_RAW;
+
+    #[test]
+    fn smooth_proof_refuses_any_nonidentical_prepared_value() {
+        let project = Project::new(ProjectId::new(19), "smooth proof");
+        let target = ParameterTargetId::new(MASTER_FADER_RAW);
+        let source = SourceKind::Lfo {
+            rate: BeatPoint::new(2, 375).unwrap(),
+            shape: LfoShape::Sine,
+            bipolar: false,
+        };
+        let mut proof = SmoothGridProof::prepare(&project, target, &source)
+            .unwrap()
+            .unwrap();
+        let frame = SessionFrame::ZERO;
+        let pos = ControlPosition::at(
+            BeatPoint::ZERO,
+            MediaTime::new(0, TimeBase::new(1, 48_000).unwrap()),
+        );
+        proof.verify(pos, frame, 1.0).unwrap();
+        assert!(matches!(
+            proof.verify(pos, frame, 0.9999),
+            Err(BakePreviewError::Project(Error::Validation(_)))
+        ));
     }
 }
