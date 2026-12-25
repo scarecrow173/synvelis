@@ -42,12 +42,15 @@ use synvelis_project::{
     RecordingSessionId,
     project::{AssetDigest, DigestKind},
 };
-use synvelis_recording::load_finalized;
 use synvelis_recording::staging::{
     CANONICAL_MEDIA_FORMAT, CANONICAL_SCHEMA_VERSION, CanonicalSourceRef, StagingArea,
     publish_atomic,
 };
 use synvelis_recording::writer::FinalizedOutcome;
+use synvelis_recording::{
+    load_finalized,
+    native::{NativeCaptureStatus, inspect_native},
+};
 
 use crate::blob::open_blob_verified;
 use crate::error::ResolveError;
@@ -566,6 +569,28 @@ pub fn publish_recorded_with(
             op: "acquire canonical publication lease",
             detail: e.to_string(),
         })?;
+    if area.manifest.native_clock.is_some() {
+        let receipt = inspect_native(area).map_err(|error| PublishError::CorruptMedia {
+            stream_index: area
+                .manifest
+                .streams
+                .first()
+                .map_or(0, |stream| stream.stream_index),
+            detail: error.to_string(),
+        })?;
+        if receipt.status != NativeCaptureStatus::Complete {
+            return Ok((
+                publication,
+                PublishReport {
+                    skipped: vec![SkippedStream {
+                        stream_index: receipt.finalized.stream_index,
+                        reason: "native-not-complete".into(),
+                    }],
+                    ..PublishReport::default()
+                },
+            ));
+        }
+    }
     let fins = load_finalized(area);
     let capture_fault = if area.capture_fault_marker_exists() {
         Some(
@@ -676,6 +701,25 @@ fn encode_stream_wav(
     r: &synvelis_recording::FinalizedSourceRef,
 ) -> Result<Vec<u8>, PublishError> {
     let raw = fs::read(area.media_path(ms.stream_index)).map_err(io_err("read media"))?;
+    if area.manifest.native_clock.is_some() {
+        let length = usize::try_from(r.media_byte_len).map_err(|_| PublishError::CorruptMedia {
+            stream_index: ms.stream_index,
+            detail: "native prefix length overflow".into(),
+        })?;
+        let prefix = raw
+            .get(..length)
+            .ok_or_else(|| PublishError::CorruptMedia {
+                stream_index: ms.stream_index,
+                detail: "native prefix missing".into(),
+            })?;
+        if r.verified_sha256.as_deref() != Some(sha256_content_digest(prefix).to_string().as_str())
+        {
+            return Err(PublishError::CorruptMedia {
+                stream_index: ms.stream_index,
+                detail: "native raw PCM digest differs from verified prefix".into(),
+            });
+        }
+    }
     encode_canonical_wav(ms.stream_index, r, &raw)
 }
 
@@ -804,6 +848,15 @@ fn publish_stream(
     }
     match read_receipt(area, ms.stream_index)? {
         Some(can) if receipt_matches(r, &can) => {
+            if area.manifest.native_clock.is_some() {
+                let wav = encode_stream_wav(area, ms, r)?;
+                if sha256_content_digest(&wav).to_string() != can.digest {
+                    return Err(PublishError::Conflict {
+                        stream_index: ms.stream_index,
+                        detail: "native canonical digest differs from exact PCM publication".into(),
+                    });
+                }
+            }
             reuse_stream(area, media_root, ms, r, &can, publisher, cx).map(StreamAction::Reused)
         }
         Some(can) => Err(PublishError::Conflict {
