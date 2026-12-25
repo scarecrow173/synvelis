@@ -1318,6 +1318,18 @@ fn input_gates(request: &RecipeRequest<'_>) -> Option<RecipeResolution> {
             },
         });
     }
+    // Until baked control is admitted in the product render path, do not
+    // create an Exact recipe or reuse an old artifact on an unlowered result.
+    if let Some(target) = request.project.baked_automation.keys().next() {
+        return Some(RecipeResolution::Unknown {
+            dependencies: vec![UnknownDependency {
+                cause: UnknownCause::OpaqueDependency {
+                    locator: target.to_tagged(),
+                },
+                locator: format!("baked automation {target} is not yet lowered by RCP"),
+            }],
+        });
+    }
     // Boundary ports must exist and be outputs.
     for port_id in &request.boundary.ports {
         match request.project.routing.ports.get(port_id) {

@@ -570,6 +570,9 @@ pub fn routing_fingerprint(project: &Project) -> RoutingFingerprint {
     if !project.frozen_tracks.is_empty() {
         projection["frozen_tracks"] = serde_json::json!(project.frozen_tracks);
     }
+    if !project.baked_automation.is_empty() {
+        projection["baked_automation"] = serde_json::json!(project.baked_automation);
+    }
     let bytes = serde_json::to_vec(&projection).unwrap_or_default();
     let mut hash = 0xcbf2_9ce4_8422_2325u64;
     for byte in bytes {

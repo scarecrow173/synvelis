@@ -1,4 +1,11 @@
-//! Read-only, sample-grid modulation preview. This is not an Automation write API.
+//! Sample-grid modulation preview and explicit non-destructive bake admission.
+
+mod apply;
+pub(crate) use apply::deserialize_baked_automation;
+pub use apply::{
+    BakeApplyError, BakeApplyReceipt, BakedAutomationRegion, PreparedBake, prepare_bake,
+    validate_baked_automation, validate_install_baked_automation,
+};
 
 use std::{collections::BTreeSet, fmt, num::NonZeroU64};
 
@@ -266,6 +273,18 @@ impl BakePreviewIntent {
             }
             .into());
         }
+        self.collect_project(project, law, cancelled)
+    }
+
+    // Canonical per-frame law shared by read-only preview and fresh result
+    // admission. The latter validates an explicit ProjectOp payload; persisted
+    // results are not re-evaluated after later edits to their original source.
+    fn collect_project(
+        self,
+        project: &Project,
+        law: Option<UniformHoldV1>,
+        cancelled: &mut impl FnMut() -> bool,
+    ) -> Result<Vec<BakePreviewSample>, BakePreviewError> {
         let count = self.point_count()?;
         check_cancelled(cancelled)?;
         let source = self.source(project, law.is_some())?;
@@ -347,6 +366,11 @@ impl BakePreviewIntent {
     }
 
     fn source(self, project: &Project, audition: bool) -> Result<&SourceKind, BakePreviewError> {
+        if project.baked_automation.contains_key(&self.target) {
+            // Do not report a result already shadowing its source as an
+            // independent original-assignment preview.
+            return Err(BakePreviewError::UnsupportedAssignment);
+        }
         let model = &project.control;
         let target = model
             .targets
@@ -411,6 +435,7 @@ fn fixed_project_depth(project: &Project, id: ParameterTargetId) -> bool {
         driver.owner == ControlOwner::Project
             && driver.time_scope == AutomationTimeScope::ProjectMusical
             && driver.capability.is_none()
+            && !project.baked_automation.contains_key(&id)
             && control
                 .assignments
                 .values()

@@ -1670,6 +1670,8 @@ pub enum ReferenceSource {
     Base,
     /// The merged automation series.
     Automation,
+    /// A separately authored, half-open baked result.
+    Baked,
     /// An injected manual gesture value (pre-modulation).
     Manual,
     /// An injected touch-return runtime blend (issue #131, pre-modulation
@@ -2333,15 +2335,26 @@ fn eval_inner(
             .get(&target_id)
             .ok_or_else(|| Error::NotFound(format!("param {target_id}")))?;
         let local = resolve_scope_pos(project, target.owner, target.time_scope, pos.beat)?;
-        let automation = lane_value(project, target_id, local);
-        let (reference, reference_source) = match (manual, automation) {
-            (Some(m), _) => (m, ReferenceSource::Manual),
-            (None, Some(a)) => (a, ReferenceSource::Automation),
-            (None, None) => (target.base, ReferenceSource::Base),
+        let baked = project.baked_automation.get(&target_id).and_then(|region| {
+            region
+                .value_at(local)
+                .map(|value| (region.assignment(), value))
+        });
+        let automation = baked
+            .map(|(_, value)| value)
+            .or_else(|| lane_value(project, target_id, local));
+        let (reference, reference_source) = match (manual, baked, automation) {
+            (Some(m), _, _) => (m, ReferenceSource::Manual),
+            (None, Some((_, value)), _) => (value, ReferenceSource::Baked),
+            (None, None, Some(a)) => (a, ReferenceSource::Automation),
+            (None, None, None) => (target.base, ReferenceSource::Base),
         };
         let mut contributions = Vec::new();
         for assignment in project.control.assignments.values() {
-            if assignment.target != target_id || !assignment.enabled {
+            if assignment.target != target_id
+                || !assignment.enabled
+                || baked.is_some_and(|(id, _)| id == assignment.id)
+            {
                 continue;
             }
             let source = referenced_source_kind(&project.control, assignment.source)?;
@@ -2432,12 +2445,16 @@ struct PreparedTarget {
     series: Box<[(BeatPoint, f64, Interpolation)]>,
     /// Enabled assignments, depth sources pre-resolved to order indices.
     assignments: Box<[PreparedAssignment]>,
+    /// A separately authored result, frozen with the rest of the plan.
+    baked: Option<bake::BakedAutomationRegion>,
 }
 
 /// An enabled assignment with its depth driver resolved to an `order`
 /// index (topo guarantees the driver index precedes the dependent's).
 #[derive(Clone, Debug, PartialEq)]
 struct PreparedAssignment {
+    /// Identity needed to suppress only the original assignment in the baked span.
+    id: ModulationAssignmentId,
     /// Signal source definition (cloned — `SourceKind::value` is pure).
     source: SourceKind,
     /// Depth scale.
@@ -2485,6 +2502,7 @@ impl ControlGraph {
     /// zero-delay dependency cycle. [`Error::NotFound`] or
     /// [`Error::Validation`] if a used enabled source is missing or malformed.
     pub fn compile(project: &Project) -> Result<EvalPlan, Error> {
+        bake::validate_baked_automation(project)?;
         let mut edges: BTreeMap<ParameterTargetId, Vec<ParameterTargetId>> = BTreeMap::new();
         for target_id in project.control.targets.keys() {
             edges.entry(*target_id).or_default();
@@ -2523,6 +2541,7 @@ impl ControlGraph {
                         let source = referenced_source_kind(&project.control, a.source)?;
                         source.validate()?;
                         Ok(PreparedAssignment {
+                            id: a.id,
                             source: source.clone(),
                             depth: a.depth,
                             polarity: a.polarity,
@@ -2538,6 +2557,7 @@ impl ControlGraph {
                     kind: target.kind,
                     series: merged_series(project, *id).into_boxed_slice(),
                     assignments,
+                    baked: project.baked_automation.get(id).cloned(),
                 })
             })
             .collect::<Result<_, Error>>()?;
@@ -2643,7 +2663,14 @@ impl EvalPlan {
         }
         let t = &self.prepared[idx];
         let local = resolve_scope_pos(project, t.owner, t.time_scope, pos.beat)?;
-        let automation = prepared_lane_value(&t.series, local);
+        let baked = t.baked.as_ref().and_then(|region| {
+            region
+                .value_at(local)
+                .map(|value| (region.assignment(), value))
+        });
+        let automation = baked
+            .map(|(_, value)| value)
+            .or_else(|| prepared_lane_value(&t.series, local));
         let reference = match (manual, automation) {
             (Some(m), _) => m,
             (None, Some(a)) => a,
@@ -2651,6 +2678,9 @@ impl EvalPlan {
         };
         let mut raw_total = reference;
         for a in &t.assignments {
+            if baked.is_some_and(|(id, _)| id == a.id) {
+                continue;
+            }
             let raw = a.source.prepared_value(pos.at_local_beat(local))?;
             let mut transformed = a.transform.apply(raw);
             if a.polarity == Polarity::Unipolar {

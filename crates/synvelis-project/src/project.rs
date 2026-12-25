@@ -545,6 +545,15 @@ pub struct Project {
     /// maps are omitted so older authored bytes retain their identity.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub frozen_tracks: BTreeMap<TrackId, crate::track_freeze::FrozenTrack>,
+    /// Non-destructive, explicitly installed automation for one target.
+    /// The original lanes and modulation assignments remain authored.
+    #[serde(
+        default,
+        skip_serializing_if = "BTreeMap::is_empty",
+        deserialize_with = "crate::control::bake::deserialize_baked_automation"
+    )]
+    pub baked_automation:
+        BTreeMap<crate::id::ParameterTargetId, crate::control::bake::BakedAutomationRegion>,
 }
 
 impl Project {
@@ -597,6 +606,7 @@ impl Project {
             cues: BTreeMap::new(),
             picture: None,
             frozen_tracks: BTreeMap::new(),
+            baked_automation: BTreeMap::new(),
         }
     }
 
@@ -1060,6 +1070,7 @@ impl Project {
         // watermark range, plugin refs verbatim.
         self.plugin_instances.validate_against(self)?;
         crate::track_freeze::validate_registry(self)?;
+        crate::control::bake::validate_baked_automation(self)?;
         // -- creative branch variant sets (synvelis#278, v14) --------
         crate::variant::engine::validate_persisted(self)
     }

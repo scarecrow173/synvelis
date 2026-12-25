@@ -368,6 +368,7 @@ impl DomainAdapter for ProjectMetaAdapter {
                 "cues":p.cues,
                 "picture":p.picture,
                 "frozen_tracks":p.frozen_tracks,
+                "baked_automation":p.baked_automation,
             })
         };
         let before = view(ctx.before);

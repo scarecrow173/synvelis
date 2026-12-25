@@ -1311,3 +1311,5 @@ fn v19_macro_migration_preserves_old_project_and_source_bytes() {
     assert_eq!(store.read_snapshot(&head).unwrap(), old);
     assert_eq!(store.head().unwrap().as_deref(), Some(head.as_str()));
 }
+
+mod bake_apply;

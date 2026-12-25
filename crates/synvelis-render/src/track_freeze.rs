@@ -42,6 +42,8 @@ pub enum FreezeError {
     OpenRouting,
     /// Nonempty insert chains require verified offline state and tail evidence.
     ProcessorEvidenceRequired,
+    /// A separate bake result exists with no verified dependency projection.
+    BakedControlEvidenceRequired,
     /// The track has an authored live-input/recording declaration.
     LiveInputDeclaration,
     /// Active comp projections need their own interval/transition proof.
@@ -108,6 +110,9 @@ impl FreezeIntent {
         checkpoint(cancel)?;
         let snapshot = RenderSnapshot::freeze(controller, media_root);
         let project = &snapshot.project;
+        if !project.baked_automation.is_empty() {
+            return Err(FreezeError::BakedControlEvidenceRequired);
+        }
         if project.frozen_tracks.contains_key(&track) {
             return Err(FreezeError::AlreadyFrozen);
         }

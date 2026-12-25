@@ -1,0 +1,104 @@
+//! Until the explicit time-varying strip processor route is connected,
+//! a persisted result cannot produce a falsely successful old audio graph.
+
+use synvelis_player::{
+    lowering::EngineConfig,
+    routing_lower::{SemanticLowerError, lower_semantic, lower_semantic_offline},
+};
+use synvelis_project::{
+    BuildBudget, BuildMode, Command, ControlOwner, CounterIdGenerator, LOWERING_POLICY_VERSION,
+    MASTER_FADER_RAW, ParameterTargetId, Polarity, Project, ProjectController, ProjectId,
+    ProjectOp, Range, RoutingBuildKey, RoutingFault, RuntimeClockEpochRef, RuntimeInstanceId,
+    SessionFrame, SourceKind, Transform,
+    control::bake::{BakePreviewIntent, prepare_bake},
+    port_capability_generation, routing_fingerprint,
+};
+
+fn apply(c: &mut ProjectController, op: ProjectOp) {
+    c.apply(Command {
+        expected_revision: c.live_revision(),
+        op,
+    })
+    .unwrap();
+}
+
+#[test]
+fn authored_bake_refuses_unconnected_audio_in_both_build_modes() {
+    let mut c = ProjectController::new(
+        Project::new(ProjectId::new(31), "baked"),
+        Box::new(CounterIdGenerator::new(1)),
+    );
+    let target = ParameterTargetId::new(MASTER_FADER_RAW);
+    apply(
+        &mut c,
+        ProjectOp::AddModulationSource {
+            owner: ControlOwner::Project,
+            kind: SourceKind::Macro { value: -0.5 },
+        },
+    );
+    let source = *c.live().control.sources.keys().next_back().unwrap();
+    apply(
+        &mut c,
+        ProjectOp::AddModulationAssignment {
+            source,
+            target,
+            depth: 0.5,
+            depth_source: None,
+            polarity: Polarity::Bipolar,
+            transform: Transform::Identity,
+            enabled: true,
+        },
+    );
+    let assignment = *c.live().control.assignments.keys().next_back().unwrap();
+    let intent = BakePreviewIntent {
+        project: c.live().project_id,
+        revision: c.live_revision(),
+        target,
+        assignment,
+        frames: Range::try_new(SessionFrame::ZERO, SessionFrame::new(3).unwrap()).unwrap(),
+        sample_rate: 48_000,
+        max_points: 3,
+    };
+    let command = prepare_bake(intent, &c, || false)
+        .unwrap()
+        .into_command(&c)
+        .unwrap();
+    c.apply(command).unwrap();
+    let p = c.live();
+    let engine = EngineConfig {
+        sample_rate: 48_000,
+        channels: 2,
+        block_frames: 64,
+    };
+    let mut key = RoutingBuildKey {
+        project_id: p.project_id,
+        project_revision: c.live_revision(),
+        routing_fingerprint: routing_fingerprint(p),
+        capability_generation: port_capability_generation(p),
+        engine_config_generation: 1,
+        source_format_generation: 1,
+        lowering_policy_version: LOWERING_POLICY_VERSION,
+        build_mode: BuildMode::Realtime,
+        device_clock_epoch: RuntimeClockEpochRef(1),
+        runtime_instance: RuntimeInstanceId(1),
+    };
+    let budget = BuildBudget {
+        max_nodes: 64,
+        max_connections: 128,
+        max_frames: 64,
+    };
+    let blocked = lower_semantic(p, &|_| None, &engine, &key, 1, &budget).unwrap_err();
+    assert_eq!(
+        blocked,
+        SemanticLowerError::BakedAutomationUnavailable { target }
+    );
+    assert_eq!(blocked.fault(), RoutingFault::UnsupportedFormatOrTimeMap);
+    key.build_mode = BuildMode::Offline;
+    let blocked =
+        lower_semantic_offline(p, &|_| None, &engine, &key, 1, &budget, Default::default())
+            .unwrap_err();
+    assert_eq!(
+        blocked,
+        SemanticLowerError::BakedAutomationUnavailable { target }
+    );
+}

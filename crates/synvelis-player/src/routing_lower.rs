@@ -78,6 +78,12 @@ pub enum SemanticLowerError {
         /// What could not be resolved.
         detail: String,
     },
+    /// A baked result is authored, but its audio application is not yet
+    /// connected. Never render the original assignment instead.
+    BakedAutomationUnavailable {
+        /// Named target whose result is not executable by the audio graph.
+        target: synvelis_project::ParameterTargetId,
+    },
     /// Authored opaque state does not match the Project owner or binding.
     PresetStateInvalid {
         /// Affected processor.
@@ -117,9 +123,9 @@ impl SemanticLowerError {
     #[must_use]
     pub const fn fault(&self) -> RoutingFault {
         match self {
-            Self::ChannelMismatch { .. } | Self::UnsupportedDomain { .. } => {
-                RoutingFault::UnsupportedFormatOrTimeMap
-            }
+            Self::ChannelMismatch { .. }
+            | Self::UnsupportedDomain { .. }
+            | Self::BakedAutomationUnavailable { .. } => RoutingFault::UnsupportedFormatOrTimeMap,
             Self::PortUnresolved { .. } => RoutingFault::PortUnresolved,
             Self::PresetStateInvalid { .. } => RoutingFault::InvalidRouting,
             Self::FrozenUnavailable { reason, .. } => match reason {
@@ -1581,6 +1587,9 @@ fn lower_semantic_inner(
     device_nonfinite_output: bool,
     tap_strips: &[StripId],
 ) -> Result<(SemanticLowered, Vec<PortId>), SemanticLowerError> {
+    if let Some((&target, _)) = project.baked_automation.first_key_value() {
+        return Err(SemanticLowerError::BakedAutomationUnavailable { target });
+    }
     if let Some(format) = output.format {
         let engine_format = engine_format(engine);
         if format.sample_rate != engine_format.sample_rate

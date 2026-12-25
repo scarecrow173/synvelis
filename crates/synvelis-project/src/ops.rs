@@ -667,6 +667,18 @@ pub enum ProjectOp {
         /// Punch-out tick.
         punch_out: Option<MusicalTick>,
     },
+    /// Install a separate, validated bake result. Never replaces an existing one.
+    InstallBakedAutomation {
+        /// Named internal target.
+        target: ParameterTargetId,
+        /// The canonical preview-derived result.
+        region: crate::control::bake::BakedAutomationRegion,
+    },
+    /// Remove the separately authored result, exposing the original control graph.
+    RemoveBakedAutomation {
+        /// Target whose installed result is removed.
+        target: ParameterTargetId,
+    },
     /// Atomic routing transaction (issue #105 / SF-02): a whole
     /// routing gesture — temporary references resolved to stable IDs,
     /// per-edit semantics, generic graph validation, and the project
@@ -1770,6 +1782,14 @@ impl Operation for ProjectOp {
                 .contains_key(track)
                 .then_some(())
                 .ok_or_else(|| Error::NotFound(format!("track {track}"))),
+            Self::InstallBakedAutomation { target, region } => {
+                crate::control::bake::validate_install_baked_automation(project, *target, region)
+            }
+            Self::RemoveBakedAutomation { target } => project
+                .baked_automation
+                .contains_key(target)
+                .then_some(())
+                .ok_or_else(|| Error::NotFound(format!("baked automation {target}"))),
             Self::Routing { intent } => {
                 // Whole-transaction staging on a dry generator: the
                 // watermark seed issues non-colliding raws so every
@@ -2732,6 +2752,12 @@ impl Operation for ProjectOp {
                     punch_in: *punch_in,
                     punch_out: *punch_out,
                 };
+            }
+            Self::InstallBakedAutomation { target, region } => {
+                project.baked_automation.insert(*target, region.clone());
+            }
+            Self::RemoveBakedAutomation { target } => {
+                project.baked_automation.remove(target);
             }
             Self::Routing { intent } => {
                 // One preflight stages the whole intent; the validated
