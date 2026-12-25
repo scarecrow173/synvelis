@@ -1,5 +1,5 @@
 //! AUT-F03-B: actual App slot/endpoint/Learn/project transaction and
-//! device-boundary clock. RF MockBackend and callback-driven finite PCM;
+//! device-boundary clock. RF `MockBackend` and callback-driven finite PCM;
 //! not a physical MIDI/Windows/GPUI measurement.
 
 use ruviform_audio_core::midi_input::{
