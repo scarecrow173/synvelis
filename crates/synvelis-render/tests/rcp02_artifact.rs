@@ -1978,3 +1978,134 @@ fn rcp_store_04_local_lookup_refuses_incomplete_or_contradictory_chunk_receipts_
         "a whole SHA cannot launder false ordered chunk receipt evidence"
     );
 }
+
+struct SaturatedGcFixture {
+    store: InMemoryArtifactStore,
+    artifact: RenderArtifactId,
+    root_artifact: RenderArtifactId,
+    digest: ContentDigest,
+    root: ArtifactReference,
+}
+
+fn saturated_gc_fixture(released: bool, quarantined: bool) -> SaturatedGcFixture {
+    let mut store = InMemoryArtifactStore::new();
+    let blob = sine_blob();
+    let reference = ArtifactReference::InFlightJob {
+        job_id: "finite-released".to_owned(),
+    };
+    // In one case the grace base is publish; in the other, the latest
+    // actual release long after publish. Both bases must equal MAX-2.
+    if !released {
+        store.advance_clock(u64::MAX - 2);
+    }
+    let (artifact, manifest) = publish_ok(&mut store, recipe_key(0xD0), &blob);
+    if released {
+        store
+            .attach_reference(&artifact, reference.clone())
+            .unwrap();
+        store.advance_clock(u64::MAX - 2);
+        store.release_reference(&artifact, &reference).unwrap();
+    }
+    assert_eq!(store.now(), u64::MAX - 2);
+    if quarantined {
+        // Same actual tick as the intended grace base: no new policy
+        // regarding the quarantine timestamp is needed in this case.
+        store.quarantine(&artifact, "test-integrity");
+    }
+    let (root_artifact, root_manifest) = publish_ok(&mut store, recipe_key(0xD1), &blob);
+    assert_ne!(artifact, root_artifact);
+    let digest = manifest.content_digest;
+    assert_eq!(root_manifest.content_digest, digest);
+    let root = ArtifactReference::InFlightJob {
+        job_id: "still-reachable".to_owned(),
+    };
+    store
+        .attach_reference(&root_artifact, root.clone())
+        .unwrap();
+    SaturatedGcFixture {
+        store,
+        artifact,
+        root_artifact,
+        digest,
+        root,
+    }
+}
+
+fn verify_exact_expiry_and_shared_root(fixture: &mut SaturatedGcFixture, quarantined: bool) {
+    let SaturatedGcFixture {
+        store,
+        artifact,
+        root_artifact,
+        digest,
+        root,
+    } = fixture;
+    // No elapsed tick can be manufactured by saturating again.
+    store.advance_clock(10);
+    assert_eq!(store.now(), u64::MAX);
+    let still = sweep(store, &GcPolicy { grace_ticks: 3 }).unwrap();
+    assert_eq!(still.kept_grace, [*artifact]);
+    assert_eq!(still.kept_reachable, [*root_artifact]);
+    let elapsed = sweep(store, &GcPolicy { grace_ticks: 2 }).unwrap();
+    if quarantined {
+        assert_eq!(elapsed.quarantined_collected, [*artifact]);
+        assert_eq!(elapsed.collected, []);
+    } else {
+        assert_eq!(elapsed.collected, [*artifact]);
+        assert_eq!(elapsed.quarantined_collected, []);
+    }
+    assert_eq!(store.tombstone(artifact), Some(u64::MAX));
+    assert!(store.read_manifest(artifact).unwrap().is_none());
+    assert_eq!(elapsed.kept_reachable, [*root_artifact]);
+    assert_eq!(elapsed.blobs_freed, []);
+    assert!(store.read_blob(digest).unwrap().is_some());
+    // Zero grace at the exact same tick remains a valid immediate
+    // expiry, and the shared CAS blob is freed exactly once at last root.
+    store.release_reference(root_artifact, root).unwrap();
+    let last = sweep(store, &GcPolicy { grace_ticks: 0 }).unwrap();
+    assert_eq!(last.collected, [*root_artifact]);
+    assert_eq!(last.blobs_freed, [*digest]);
+    assert_eq!(store.tombstone(root_artifact), Some(u64::MAX));
+    assert_eq!(store.blob_count(), 0);
+    assert!(store.read_blob(digest).unwrap().is_none());
+}
+
+#[test]
+fn rcp_store_05_gc_saturated_clock_cannot_manufacture_elapsed_grace() {
+    let mut observed = Vec::new();
+    let mut expected = Vec::new();
+    for released in [false, true] {
+        for quarantined in [false, true] {
+            let mut fixture = saturated_gc_fixture(released, quarantined);
+            let before = sweep(&mut fixture.store, &GcPolicy { grace_ticks: 3 }).unwrap();
+            assert_eq!(before.kept_grace, [fixture.artifact]);
+            assert_eq!(before.kept_reachable, [fixture.root_artifact]);
+            fixture.store.advance_clock(2);
+            assert_eq!(fixture.store.now(), u64::MAX);
+            let at_max = sweep(&mut fixture.store, &GcPolicy { grace_ticks: 3 }).unwrap();
+            let retained = at_max.kept_grace.contains(&fixture.artifact);
+            observed.push((
+                released,
+                quarantined,
+                retained,
+                fixture
+                    .store
+                    .read_manifest(&fixture.artifact)
+                    .unwrap()
+                    .is_some(),
+                fixture.store.tombstone(&fixture.artifact).is_some(),
+                fixture.store.read_blob(&fixture.digest).unwrap().is_some(),
+            ));
+            expected.push((released, quarantined, true, true, false, true));
+            assert_eq!(at_max.kept_reachable, [fixture.root_artifact]);
+            // In the pre-fix red case the artifact is already lost;
+            // collect all four real observations before failing.
+            if retained {
+                verify_exact_expiry_and_shared_root(&mut fixture, quarantined);
+            }
+        }
+    }
+    assert_eq!(
+        observed, expected,
+        "saturation must not shorten the three-tick grace to two"
+    );
+}
