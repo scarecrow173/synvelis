@@ -1546,3 +1546,6 @@ fn sf06_solo_safe_never_promotes_other_return_suppliers_or_overrides_mute() {
         "explicit Master mute",
     );
 }
+
+#[path = "sf06_send_path_pcm/pcm_switch.rs"]
+mod pcm_switch;
