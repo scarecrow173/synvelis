@@ -1,4 +1,4 @@
-//! Actual composition-host reports → explicit RF MockOutput. The driver
+//! Actual composition-host reports → explicit RF `MockOutput`. The driver
 //! uses real product input/output subscription and control report cadence;
 //! it is not a VST3/CLAP or physical device measurement.
 use super::*;
