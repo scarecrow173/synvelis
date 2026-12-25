@@ -1439,8 +1439,9 @@ pub fn cut_range_points(regions: &mut Vec<AutomationRegion>, cut: &BeatRange) {
 // cut boundary preservation (issue #132, AUT-02)
 // ---------------------------------------------------------------------------
 
-/// Smallest representable sentinel-region extent: `1/u32::MAX` beats —
-/// the same half-open extension `prepare_record_commit` uses.
+/// Preferred tiny extent when the position and resulting end both fit
+/// the canonical rational beat representation. The end may need a
+/// different exact lattice when the sum's reduced denominator overflows.
 const SENTINEL_EPS_NUM: i64 = 1;
 const SENTINEL_EPS_DEN: u32 = u32::MAX;
 
@@ -1654,9 +1655,74 @@ fn stitch_into_host(
     Ok(())
 }
 
-/// `pos + 1/u32::MAX` beats — the default sentinel-region extent.
+/// Default tiny sentinel extent, falling back only when the resulting
+/// rational is not representable. A sentinel stores just the boundary
+/// point, so changing its positive extent does not change the curve.
 fn sentinel_eps_end(pos: BeatPoint) -> Result<BeatPoint, Error> {
-    pos.checked_add(BeatPoint::new(SENTINEL_EPS_NUM, SENTINEL_EPS_DEN)?)
+    if let Ok(end) = pos.checked_add(BeatPoint::new(SENTINEL_EPS_NUM, SENTINEL_EPS_DEN)?) {
+        return Ok(end);
+    }
+    // Use the finest lattice compatible with the reduced denominator
+    // and signed numerator. Both products fit i128; the chosen factor
+    // bounds the eventual i64/u32 conversion without rounding `pos`.
+    let num = i128::from(pos.num());
+    let den = i128::from(pos.den());
+    let den_factor = i128::from(u32::MAX) / den;
+    let num_factor = if num > 0 {
+        (i128::from(i64::MAX) - 1) / num
+    } else if num < 0 {
+        (1 - i128::from(i64::MIN)) / -num
+    } else {
+        den_factor
+    };
+    let factor = den_factor.min(num_factor);
+    if factor > 0 {
+        let n = i64::try_from(num * factor + 1).map_err(|_| Error::Overflow)?;
+        let d = u32::try_from(den * factor).map_err(|_| Error::Overflow)?;
+        return BeatPoint::new(n, d);
+    }
+    // At the maximum positive numerator, a lower denominator can still
+    // represent a larger beat. The next lattice point is exact. Only
+    // the maximum integral beat has no representable right endpoint.
+    if let Some(d) = pos.den().checked_sub(1).filter(|d| *d > 0) {
+        let n = (num * i128::from(d)).div_euclid(den) + 1;
+        return BeatPoint::new(i64::try_from(n).map_err(|_| Error::Overflow)?, d);
+    }
+    Err(Error::Overflow)
+}
+
+#[cfg(test)]
+mod sentinel_end_tests {
+    use super::*;
+
+    #[test]
+    fn sentinel_preserves_exact_old_extent_and_uses_strict_compatible_grid() {
+        let integer = BeatPoint::new(8, 1).unwrap();
+        let eps = BeatPoint::new(1, u32::MAX).unwrap();
+        assert_eq!(sentinel_eps_end(integer), integer.checked_add(eps));
+        for position in [
+            BeatPoint::new(1, 125).unwrap(),
+            BeatPoint::new(-3, 8000).unwrap(),
+        ] {
+            assert_eq!(position.checked_add(eps), Err(Error::Overflow));
+            let end = sentinel_eps_end(position).unwrap();
+            let denominator = (u32::MAX / position.den()) * position.den();
+            assert!(end > position);
+            assert_eq!(
+                end.checked_sub(position).unwrap(),
+                BeatPoint::new(1, denominator).unwrap()
+            );
+        }
+        let near_limit = BeatPoint::new(i64::MAX, 2).unwrap();
+        assert_eq!(
+            sentinel_eps_end(near_limit).unwrap(),
+            BeatPoint::new(i64::MAX / 2 + 1, 1).unwrap()
+        );
+        assert_eq!(
+            sentinel_eps_end(BeatPoint::new(i64::MAX, 1).unwrap()),
+            Err(Error::Overflow)
+        );
+    }
 }
 
 /// Sentinel-region end when the anchor is not followed by a known
