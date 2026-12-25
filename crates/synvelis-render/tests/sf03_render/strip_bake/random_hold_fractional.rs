@@ -1,4 +1,4 @@
-//! Raw RandomHoldV1 on a fractional authored/device frame ratio.
+//! Raw `RandomHoldV1` on a fractional authored/device frame ratio.
 use super::*;
 
 // The fixed published Shared/epoch-zero V1 vectors for seed zero,
