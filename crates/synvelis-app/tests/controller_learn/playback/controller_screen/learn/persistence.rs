@@ -101,8 +101,8 @@ fn mounted_save_reopen_and_unlearn_preserve_authored_mapping_but_never_runtime_g
     assert!(output.is_open());
 
     let mut expected = domain.app.workspace().session().project().clone();
+    let path = domain.root.0.clone();
     let mut f = Mounted::new(domain);
-    let path = f._root.0.clone();
     let before = authored_rows(&f);
     let rev = f.map_revision();
     assert!(row_for(&before, &f.ma.to_tagged())[6].contains("CC 75"));
