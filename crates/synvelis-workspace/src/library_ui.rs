@@ -4952,6 +4952,7 @@ mod tests {
         /// Provider `browse` invocations — the cache-hit oracle for
         /// the ALIB-CACHE-UX-1 dispatch tests (synvelis#89).
         browse_calls: std::sync::atomic::AtomicU64,
+        browse_fault: Mutex<Option<ProviderErrorKind>>,
     }
 
     impl FakeProvider {
@@ -4998,6 +4999,7 @@ mod tests {
                 pin_unsupported: !pinnable,
                 pinned_supported: false,
                 browse_calls: std::sync::atomic::AtomicU64::new(0),
+                browse_fault: Mutex::new(None),
             }
         }
 
@@ -5044,6 +5046,12 @@ mod tests {
         ) -> Result<BrowsePage, ProviderError> {
             self.browse_calls
                 .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            if let Some(kind) = *self.browse_fault.lock().unwrap() {
+                return Err(ProviderError::new(
+                    kind,
+                    "controlled catalog observation failure",
+                ));
+            }
             let pages = self.pages.lock().unwrap();
             if pages.is_empty() {
                 return Ok(BrowsePage {
@@ -5449,6 +5457,75 @@ mod tests {
                 .expect("open test cache"),
         );
         (cache, dir)
+    }
+
+    fn accumulated_catalog_coverage_after_failure(kind: ProviderErrorKind, expected: &str) {
+        let entries = (0..65)
+            .map(|i| {
+                let name = format!("asset-{i:02}.wav");
+                entry(&name, &name, EntryKind::Asset)
+            })
+            .collect();
+        let provider = Arc::new(FakeProvider::new(1, true, true, true).with_page(page(
+            entries,
+            Coverage::Complete,
+            None,
+        )));
+        let (cache, dir) = open_test_cache(expected);
+        let mut m = model_with_arc(provider.clone());
+        m.set_cache(Some(cache));
+        select(&mut m);
+        m.apply(&LibraryAction::BrowseRefresh {}, None, None);
+        assert_eq!(m.state().entries.len(), 64);
+        assert_eq!(m.state().coverage.as_deref(), Some("partial"));
+        let first = m.state().entries.clone();
+        let token = m.state().next_cursor.clone().expect("real cache cursor");
+        let first_hits = provider.browse_calls();
+        m.apply(&LibraryAction::BrowseMore {}, None, None);
+        assert_eq!(m.state().entries.len(), 65);
+        assert_eq!(m.state().coverage.as_deref(), Some("complete"));
+        let full = m.state().entries.clone();
+        assert_eq!(provider.browse_calls(), first_hits);
+
+        *provider.browse_fault.lock().unwrap() = Some(kind);
+        m.apply(&LibraryAction::BrowseRefresh {}, None, None);
+        assert_eq!(provider.browse_calls(), first_hits + 1);
+        assert_eq!(m.state().entries, first);
+        assert_eq!(m.state().next_cursor.as_deref(), Some(token.as_str()));
+        assert_eq!(m.state().coverage.as_deref(), Some(expected));
+        assert!(m.state().fault.is_none());
+
+        // This is a real pinned cache continuation, not another
+        // provider observation. It cannot establish recovery.
+        m.apply(&LibraryAction::BrowseMore {}, None, None);
+        assert_eq!(m.state().entries, full);
+        assert!(m.state().next_cursor.is_none());
+        assert_eq!(provider.browse_calls(), first_hits + 1);
+        let accumulated = m.state().coverage.clone();
+
+        *provider.browse_fault.lock().unwrap() = None;
+        *provider.pages.lock().unwrap() = vec![page(
+            vec![entry("reobserved.wav", "reobserved", EntryKind::Asset)],
+            Coverage::Complete,
+            None,
+        )];
+        m.apply(&LibraryAction::BrowseRefresh {}, None, None);
+        assert_eq!(provider.browse_calls(), first_hits + 2);
+        assert_eq!(m.state().entries.len(), 1);
+        assert_eq!(m.state().entries[0].display_name, "reobserved.wav");
+        assert_eq!(m.state().coverage.as_deref(), Some("complete"));
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(accumulated.as_deref(), Some(expected));
+    }
+
+    #[test]
+    fn cached_listing_append_preserves_offline_until_reobserved() {
+        accumulated_catalog_coverage_after_failure(ProviderErrorKind::Offline, "offline-cached");
+    }
+
+    #[test]
+    fn cached_listing_append_preserves_stale_until_reobserved() {
+        accumulated_catalog_coverage_after_failure(ProviderErrorKind::TransientIo, "stale");
     }
 
     #[test]
