@@ -2112,7 +2112,7 @@ mod native_wire {
         assert_eq!(samples.len(), 441 * 8);
         assert_eq!(
             row.derivation.derived_pcm_sha256,
-            format!("sha256:{:x}", Sha256::digest(&samples))
+            format!("sha256:{:x}", Sha256::digest(samples))
         );
         with_live(&f, |p| {
             assert_eq!(
@@ -2131,7 +2131,7 @@ mod native_wire {
                 ClipExtent::Absolute(MediaDuration::new(441, 1, 44100).unwrap())
             );
         });
-        assert_derivative_master(&f, &media, &samples);
+        assert_derivative_master(&f, &media, samples);
         let again = ok(&mut f.rt, "syn.recorder.native.derive", request.clone());
         assert_eq!(again["outcome"], "already_applied");
         assert_eq!(again["revision"], response["revision"]);
@@ -2139,7 +2139,7 @@ mod native_wire {
         ok(&mut f.rt, "syn.project.undo", json!({}));
         assert_eq!(with_live(&f, Clone::clone), before);
         ok(&mut f.rt, "syn.project.redo", json!({}));
-        assert_derivative_master(&f, &media, &samples);
+        assert_derivative_master(&f, &media, samples);
         ok(&mut f.rt, "syn.project.save", json!({}));
         ok(
             &mut f.rt,
@@ -2150,7 +2150,7 @@ mod native_wire {
             recording_info(&mut f)["native_derivations"][0],
             response["recording"]
         );
-        assert_derivative_master(&f, &media, &samples);
+        assert_derivative_master(&f, &media, samples);
         assert_eq!(
             ok(&mut f.rt, "syn.recorder.native.derive", request)["outcome"],
             "already_applied"
