@@ -1571,6 +1571,21 @@ fn authored_preset_state_cannot_fall_through_to_default_processor() {
     ));
 }
 
+fn insert_unqualified_relay_processor(c: &mut ProjectController, strip: StripId) {
+    apply(
+        c,
+        ProjectOp::InsertProcessor {
+            strip_id: strip,
+            index: 0,
+            name: "unqualified generator".into(),
+            binding: synvelis_project::ProcessorBinding::Unresolved {
+                descriptor: "test.generator".into(),
+            },
+            sidechain_input: false,
+        },
+    );
+}
+
 #[test]
 fn safe_only_mixed_track_with_unqualified_generator_refuses_every_build() {
     use synvelis_player::routing_lower::{
@@ -1635,18 +1650,7 @@ fn safe_only_mixed_track_with_unqualified_generator_refuses_every_build() {
             .iter()
             .all(|edge| { edge.from().node != qualified.inputs[0].node_id })
     );
-    apply(
-        &mut c,
-        ProjectOp::InsertProcessor {
-            strip_id: receiver,
-            index: 0,
-            name: "unqualified generator".into(),
-            binding: synvelis_project::ProcessorBinding::Unresolved {
-                descriptor: "test.generator".into(),
-            },
-            sidechain_input: false,
-        },
-    );
+    insert_unqualified_relay_processor(&mut c, receiver);
     let expected = SemanticLowerError::UnsupportedSoloSafeRelay { strip: receiver };
     assert_eq!(lower(&c).unwrap_err(), expected);
     assert_eq!(expected.fault(), RoutingFault::UnsupportedFormatOrTimeMap);
