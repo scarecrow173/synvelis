@@ -11,7 +11,6 @@ use serde::{
     Deserialize, Deserializer, Serialize,
     de::{Error as _, MapAccess, Visitor},
 };
-use sha2::{Digest as _, Sha256};
 
 use crate::{
     Asset, AssetId, CaptureStream, CaptureStreamId, ClockEpoch, ClockEpochId, Error, IdGenerator,
@@ -242,7 +241,10 @@ fn content_hash(
 ) -> Result<String, Error> {
     let bytes = serde_json::to_vec(&(session_id, observations))
         .map_err(|e| Error::Validation(e.to_string()))?;
-    Ok(format!("{:x}", Sha256::digest(bytes)))
+    Ok(crate::ContentDigest::sha256(&bytes)
+        .to_string()
+        .trim_start_matches("sha256:")
+        .to_owned())
 }
 
 /// The same validation oracle is used by edit and reload.
