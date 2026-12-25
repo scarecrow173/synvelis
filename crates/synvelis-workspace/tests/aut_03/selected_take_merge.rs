@@ -1720,10 +1720,27 @@ fn aut_f01_many_comp_64_explicit_passes_accepted_65_rejected() {
         .unwrap();
     assert_eq!(receipt.takes.len(), 64);
     assert_eq!(receipt.revision.0, revision.0 + 1);
-    assert_eq!(
-        ws.session().project().control.lanes[&lane].regions.len(),
-        64
-    );
+    // Every later replacement preserves the preceding chase source by
+    // the AUT-02 right-resume anchor. Check 64 recorded regions AND all
+    // 63 explicit boundary sentinels, rather than counting records only.
+    let regions = &ws.session().project().control.lanes[&lane].regions;
+    assert_eq!(regions.len(), 127);
+    let epsilon = BeatPoint::new(1, u32::MAX).unwrap();
+    for i in 0..64 {
+        let first = bp(i * 2);
+        let last = bp(i * 2 + 1);
+        let end = last.checked_add(epsilon).unwrap();
+        let recorded = regions.iter().find(|r| r.range.start() == first).unwrap();
+        assert_eq!(recorded.range.end(), end);
+        assert_eq!(recorded.interpolation, Interpolation::Linear);
+        assert_eq!(recorded.points, [pt(first, 0.25), pt(last, 0.75)]);
+        if i != 0 {
+            let anchor = regions.iter().find(|r| r.range.start() == end).unwrap();
+            assert_eq!(anchor.range.end(), end.checked_add(epsilon).unwrap());
+            assert_eq!(anchor.interpolation, Interpolation::Linear);
+            assert_eq!(anchor.points, [pt(end, 0.75)]);
+        }
+    }
     assert!(ws.session_mut().undo().unwrap());
     assert_eq!(ws.session().project(), &before);
 }
