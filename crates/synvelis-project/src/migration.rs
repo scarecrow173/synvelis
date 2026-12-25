@@ -135,6 +135,10 @@ const STEPS: &[MigrationStep] = &[
         from: 29,
         migrate: migrate_v29_controller_mapping,
     },
+    MigrationStep {
+        from: 30,
+        migrate: migrate_v30_native_recording,
+    },
 ];
 
 /// Runs the ordered ladder from `version` to [`SCHEMA_VERSION`].
@@ -177,6 +181,11 @@ pub(crate) fn migrate_to_current(version: u32, mut project: Project) -> Result<P
     {
         return Err(Error::Validation(
             "authored controller mapping requires schema v30".into(),
+        ));
+    }
+    if version < 31 && !project.recording.native_recordings.is_empty() {
+        return Err(Error::Validation(
+            "native recording observations require schema v31".into(),
         ));
     }
     let mut version = version;
@@ -746,5 +755,11 @@ fn migrate_v28_baked_automation(project: Project) -> Result<Project, Error> {
 /// v29 → v30: the absent source/mapping registries own no controller intent.
 #[allow(clippy::unnecessary_wraps)] // uniform migration registry signature
 fn migrate_v29_controller_mapping(project: Project) -> Result<Project, Error> {
+    Ok(project)
+}
+
+/// v30 → v31: an old project contains no explicitly unaligned native capture receipts.
+#[allow(clippy::unnecessary_wraps)] // uniform migration registry signature
+fn migrate_v30_native_recording(project: Project) -> Result<Project, Error> {
     Ok(project)
 }

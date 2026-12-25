@@ -495,3 +495,57 @@ fn report_carries_provenance_fields() {
     assert_eq!(can.sample_rate, fin.sample_rate);
     assert_eq!(can.channels, fin.channels);
 }
+
+#[test]
+fn declared_punch_handle_stage_refuses_ordinary_canonical_publication_before_writes() {
+    use synvelis_project::{ClockEpochId, ProjectId, SessionFrame};
+    use synvelis_recording::{
+        punch_capture::{HandleStageManifest, HandleStageTarget},
+        punch_handles::{HandleRequest, HandleRetention, HandleWindow},
+    };
+    let dir = scratch("punch-handle-guard");
+    let media_root = dir.join("media");
+    let (mut area, _fin) = setup_session(&dir.join("staging"), 0);
+    let frame = |n| SessionFrame::new(n).unwrap();
+    // This is a dispatch-boundary control: a declared durable mode must be
+    // refused even before inspecting its finalized content. Actual worker
+    // and raw journal verification are covered in recording::punch_capture.
+    area.manifest.punch_handles = Some(HandleStageManifest {
+        project_id: ProjectId::new(1),
+        clock_epoch: ClockEpochId::new(22),
+        domain: ruviform_media_core::ClockDomainId::SAMPLE_CLOCK.get(),
+        request: HandleRequest {
+            pre_frames: 10,
+            post_frames: 10,
+            max_pcm_bytes: 400,
+            retention: Some(HandleRetention::KeepForReview),
+        },
+        window: HandleWindow {
+            capture_start: frame(0),
+            body_start: frame(10),
+            body_end: frame(90),
+            capture_end: frame(100),
+        },
+        pcm_bytes: 400,
+        targets: vec![HandleStageTarget {
+            stream_index: 0,
+            input_channels: 1,
+            input_speaker_mask: ruviform_audio_core::ChannelLayout::Mono
+                .speaker_mask()
+                .bits(),
+            channel_map: vec![0],
+        }],
+    });
+    fs::write(
+        area.session_dir.join("manifest.json"),
+        serde_json::to_vec(&area.manifest).unwrap(),
+    )
+    .unwrap();
+    let reopened = StagingArea::open(&area.root, RecordingSessionId::new(1)).unwrap();
+    assert!(
+        matches!(publish_recorded(&reopened,&media_root),Err(PublishError::Conflict{detail,..}) if detail.contains("punch handles"))
+    );
+    assert!(!media_root.exists());
+    assert!(!reopened.canonical_path(0).exists());
+    assert_eq!(fs::read(reopened.media_path(0)).unwrap(), media_bytes());
+}

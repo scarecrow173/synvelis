@@ -1046,6 +1046,11 @@ impl DomainAdapter for RecordingAdapter {
     fn diff(&self, ctx: &mut DiffContext<'_>) -> Result<(), DiffError> {
         let rec_b = &ctx.before.recording;
         let rec_a = &ctx.after.recording;
+        if rec_b.native_recordings != rec_a.native_recordings {
+            // The AppliedCommit digest binds these observations, but the
+            // typed branch application path cannot yet adopt their record.
+            ctx.emit_suppressed(ComparisonDomain::Recording, "native-recording-observation")?;
+        }
         diff_map(
             ctx,
             ObjectKind::ClockEpoch,
