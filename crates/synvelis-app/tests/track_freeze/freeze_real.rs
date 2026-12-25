@@ -131,10 +131,9 @@ impl MountedTrack {
     }
 }
 
-fn setup(
-    driver: &mut GpuiDriver,
-    observation: Observed,
-) -> Result<impl FnMut(DriverEvent, &mut dyn WindowDriver) + 'static, UiError> {
+type NativeHandler = Box<dyn FnMut(DriverEvent, &mut dyn WindowDriver)>;
+
+fn setup(driver: &mut GpuiDriver, observation: Observed) -> Result<NativeHandler, UiError> {
     let scratch = Scratch(synvelis_test_support::test_tmp_dir().join(format!(
         "synvelis-real-track-freeze-{}-{}",
         std::process::id(),
@@ -197,9 +196,9 @@ fn setup(
         window,
         attached: false,
     };
-    Ok(move |event: DriverEvent, driver: &mut dyn WindowDriver| {
+    Ok(Box::new(move |event, driver| {
         mounted.handle(event, driver, &observation);
-    })
+    }))
 }
 
 fn wait_observation(
