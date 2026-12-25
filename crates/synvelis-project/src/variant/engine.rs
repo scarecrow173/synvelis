@@ -801,7 +801,7 @@ pub fn add_branch(
 ///
 /// - candidate-side removal of a still-live fork-origin object,
 ///   a branch-lineage MIDI note, or an observable outgoing-branch
-///   minted StripFields object materializes as a `Removed` write
+///   minted `StripFields` object materializes as a `Removed` write
 ///   only for kinds with
 ///   defined cascade semantics ([`entity::removal_supported_kind`]);
 ///   an entity that merely left the scope but still exists in the
@@ -866,42 +866,7 @@ pub(crate) fn plan_adopt_writes(
         if !live_scope.contains(origin) || cand_scope.contains(origin) {
             continue;
         }
-        if scope::scope_value(candidate, origin)?.is_some() {
-            return Err(VariantError::Unsupported {
-                detail: format!(
-                    "scope entity moved out of the declared scope: {}",
-                    origin.stable_id
-                ),
-            });
-        }
-        if !entity::removal_supported_kind(origin.kind) {
-            return Err(VariantError::Unsupported {
-                detail: format!(
-                    "scope entity removal is not supported for {:?}: {}",
-                    origin.kind, origin.stable_id
-                ),
-            });
-        }
-        if entity::unverifiable_removal_kind(origin.kind) {
-            return Err(VariantError::UnverifiableRemoval {
-                detail: format!(
-                    "scope entity removal has no observable effect to authorize: {:?}: {}",
-                    origin.kind, origin.stable_id
-                ),
-            });
-        }
-        // The payload carries the deleted entity's live serialization:
-        // `remove_entity` ignores it, but the apply preflight parses
-        // routing endpoints (`source`/`destination`/`connection`) off
-        // every `RoutingConnection`/`SendConfig` write payload —
-        // a `Null` payload would fail that parse before deletion ran.
-        let payload = scope::scope_value(live, origin)?.unwrap_or(serde_json::Value::Null);
-        writes.push(PlannedWrite {
-            object: origin.clone(),
-            change_id: ChangeId(format!("adopt-{:04}", writes.len())),
-            change_kind: ChangeKind::Removed,
-            payload,
-        });
+        writes.push(plan_scope_departure(live, candidate, origin, writes.len())?);
     }
 
     for cref in &cand_scope {
@@ -955,6 +920,50 @@ pub(crate) fn plan_adopt_writes(
         });
     }
     Ok(writes)
+}
+
+fn plan_scope_departure(
+    live: &Project,
+    candidate: &Project,
+    origin: &SemanticObjectRef,
+    index: usize,
+) -> Result<PlannedWrite, VariantError> {
+    if scope::scope_value(candidate, origin)?.is_some() {
+        return Err(VariantError::Unsupported {
+            detail: format!(
+                "scope entity moved out of the declared scope: {}",
+                origin.stable_id
+            ),
+        });
+    }
+    if !entity::removal_supported_kind(origin.kind) {
+        return Err(VariantError::Unsupported {
+            detail: format!(
+                "scope entity removal is not supported for {:?}: {}",
+                origin.kind, origin.stable_id
+            ),
+        });
+    }
+    if entity::unverifiable_removal_kind(origin.kind) {
+        return Err(VariantError::UnverifiableRemoval {
+            detail: format!(
+                "scope entity removal has no observable effect to authorize: {:?}: {}",
+                origin.kind, origin.stable_id
+            ),
+        });
+    }
+    // The payload carries the deleted entity's live serialization:
+    // `remove_entity` ignores it, but the apply preflight parses
+    // routing endpoints (`source`/`destination`/`connection`) off
+    // every `RoutingConnection`/`SendConfig` write payload —
+    // a `Null` payload would fail that parse before deletion ran.
+    let payload = scope::scope_value(live, origin)?.unwrap_or(serde_json::Value::Null);
+    Ok(PlannedWrite {
+        object: origin.clone(),
+        change_id: ChangeId(format!("adopt-{index:04}")),
+        change_kind: ChangeKind::Removed,
+        payload,
+    })
 }
 
 // Keep all other domain scopes on their existing removal policy.
