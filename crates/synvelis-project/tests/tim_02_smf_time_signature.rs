@@ -184,7 +184,7 @@ fn legacy_schema25_snapshot_cas_and_render_input_digest_are_unchanged() {
     let state = c.save(&mut generated).unwrap();
     let new_bytes = generated.read_snapshot(&state.head).unwrap();
     let mut envelope: SnapshotEnvelope = serde_json::from_slice(&new_bytes).unwrap();
-    assert_eq!(envelope.schema_version, 32);
+    assert_eq!(envelope.schema_version, 33);
     let current_document = serde_json::to_string(&envelope.project.smf_documents[&source]).unwrap();
     assert_eq!(current_document, LEGACY_DOCUMENT);
     // Construct the legacy schema25 envelope independently.
@@ -202,7 +202,7 @@ fn legacy_schema25_snapshot_cas_and_render_input_digest_are_unchanged() {
     // The affected part is the independent, literal old JSON, rather
     // than serializing the new Rust value to define its own oracle.
     let generated_with_legacy_version = std::str::from_utf8(&new_bytes).unwrap().replacen(
-        r#""schema_version":32"#,
+        r#""schema_version":33"#,
         r#""schema_version":25"#,
         1,
     );
@@ -229,7 +229,7 @@ fn legacy_schema25_snapshot_cas_and_render_input_digest_are_unchanged() {
     assert_eq!(store.read_snapshot(&head).unwrap(), raw_old.as_bytes());
     let migrated_bytes = store.read_snapshot(&migrated.head).unwrap();
     let migrated_envelope: SnapshotEnvelope = serde_json::from_slice(&migrated_bytes).unwrap();
-    assert_eq!(migrated_envelope.schema_version, 32);
+    assert_eq!(migrated_envelope.schema_version, 33);
     assert_eq!(
         serde_json::to_string(&migrated_envelope.project.smf_documents[&source]).unwrap(),
         LEGACY_DOCUMENT
