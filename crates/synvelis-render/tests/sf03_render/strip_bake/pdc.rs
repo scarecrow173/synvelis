@@ -322,3 +322,9 @@ mod baked_depth;
 
 #[path = "pdc/smooth_bake.rs"]
 mod smooth_bake;
+
+#[path = "pdc/random_hold.rs"]
+mod random_hold;
+
+#[path = "pdc/raw_lane.rs"]
+mod raw_lane;

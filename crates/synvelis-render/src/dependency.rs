@@ -311,9 +311,9 @@ fn internal_musical_strip_target(target: &synvelis_project::ParameterTarget) -> 
         && target.capability.is_none()
 }
 
-// Smooth capture is qualified only on its exact authored grid. The stored
+// Sample-grid capture is qualified only on its exact authored grid. The stored
 // region remains a musical Step hold, not a continuous-wave approximation.
-fn smooth_capture_grid_matches(project: &Project, target: ParameterTargetId, rate: u32) -> bool {
+fn exact_capture_grid_matches(project: &Project, target: ParameterTargetId, rate: u32) -> bool {
     let Some(baked) = project.baked_automation.get(&target) else {
         return true;
     };
@@ -344,6 +344,21 @@ fn smooth_capture_grid_matches(project: &Project, target: ParameterTargetId, rat
             .all(|(frame, point)| beat(frame) == Some(point.pos))
 }
 
+fn direct_grid_capture_ok(
+    project: &Project,
+    assignment: &synvelis_project::ModulationAssignment,
+    rate: u32,
+) -> bool {
+    assignment.enabled
+        && project
+            .control
+            .targets
+            .get(&assignment.target)
+            .is_some_and(|target| target.kind == ValueKind::Continuous)
+        && sole_enabled_input(project, assignment.target)
+        && exact_capture_grid_matches(project, assignment.target, rate)
+}
+
 fn named_bus_source_ok(
     project: &Project,
     assignment: &synvelis_project::ModulationAssignment,
@@ -365,23 +380,15 @@ fn named_bus_source_ok(
                     SourceKind::Lfo {
                         shape: LfoShape::Sine | LfoShape::Triangle,
                         ..
+                    } => direct_grid_capture_ok(project, assignment, rate),
+                    SourceKind::RandomHoldV1 {
+                        frames_per_second, ..
                     } => {
-                        assignment.enabled
-                            && project
-                                .control
-                                .targets
-                                .get(&assignment.target)
-                                .is_some_and(|target| target.kind == ValueKind::Continuous)
-                            && project
-                                .control
-                                .assignments
-                                .values()
-                                .filter(|other| other.enabled && other.target == assignment.target)
-                                .count()
-                                == 1
-                            && smooth_capture_grid_matches(project, assignment.target, rate)
+                        // This qualification uses the authored absolute frame
+                        // grid, not a rate-converted or beat-clock substitute.
+                        frames_per_second.get() == rate
+                            && direct_grid_capture_ok(project, assignment, rate)
                     }
-                    _ => false,
                 }
         })
 }
@@ -469,10 +476,19 @@ pub(crate) fn certified_named_bus_musical_controls(
 ) -> bool {
     let target_ok = |id| selected_musical_target(project, strip, id);
     let drivers = named_bus_depth_targets(project, strip);
+    let raw_lanes = !project.control.lanes.is_empty();
+    // Raw Reference lanes qualify only in the finite direct selected-bus
+    // path. In particular they must never admit a Generic depth driver.
+    let raw_lanes_ok = !raw_lanes
+        || (drivers.is_empty()
+            && project.control.lanes.values().all(|lane| {
+                target_ok(lane.target)
+                    && project.control.targets[&lane.target].kind == ValueKind::Continuous
+            }));
     project.routing.processors.is_empty()
         && project.comp.take_groups.is_empty()
         && project.monitoring.tracks.is_empty()
-        && project.control.lanes.is_empty()
+        && raw_lanes_ok
         && project
             .routing
             .buses
@@ -505,6 +521,9 @@ pub(crate) fn certified_named_bus_musical_controls(
                     && known_named_depth_source(project, link)
             } else {
                 named_bus_source_ok(project, link, rate)
+                    && (!raw_lanes
+                        || (sole_enabled_input(project, link.target)
+                            && known_named_depth_source(project, link)))
             }
         })
 }
