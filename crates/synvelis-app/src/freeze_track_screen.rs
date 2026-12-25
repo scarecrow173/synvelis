@@ -64,6 +64,7 @@ impl Action {
     }
 }
 
+#[derive(Clone, Copy)]
 pub(crate) struct Command {
     serial: u64,
     action: Action,
@@ -412,6 +413,7 @@ impl Screen {
         );
         self.offer = None;
         Ok(json!({
+            "status": "applied",
             "track_id": track.to_tagged(),
             "revision": revision.0,
             "frozen": command.action == Action::Freeze,
