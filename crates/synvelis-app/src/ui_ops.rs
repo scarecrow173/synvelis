@@ -9450,6 +9450,10 @@ impl SynvelisApp {
     /// [`ErrorBody`] on no active session, wrong phase, or
     /// CloseSession/commit failure.
     pub fn op_recorder_commit(&mut self, _params: &Value) -> Result<Value, ErrorBody> {
+        if self.recorder.is_native() {
+            return self.recorder_native_commit();
+        }
+
         let report = match &self.library_import {
             LibraryImportBinding::LocalBundle(Some(ports)) => {
                 let selected = self.bundle_path.as_deref().ok_or_else(|| {
@@ -9487,10 +9491,17 @@ impl SynvelisApp {
     /// # Errors
     /// [`ErrorBody`] on no active session.
     pub fn op_recorder_discard(&mut self, _params: &Value) -> Result<Value, ErrorBody> {
+        let native = self.recorder.is_native();
+
         let closed = self
             .recorder
             .discard(self.workspace.session_mut())
             .map_err(RecorderError::into_body)?;
+        if native {
+            return Ok(
+                json!({"action":"discard","mode":"native_only","session_closed":closed,"active":false,"raw_retained":true}),
+            );
+        }
         Ok(json!({
             "action": "discard",
             "session_closed": closed,
