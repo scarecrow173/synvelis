@@ -115,6 +115,10 @@ impl ReadbackOwner {
         }
     }
 
+    pub(super) fn retired(&self) -> bool {
+        self.phase == Phase::Retired
+    }
+
     pub(super) fn monitoring(&self) -> bool {
         matches!(
             self.phase,

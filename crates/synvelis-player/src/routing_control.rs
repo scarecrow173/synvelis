@@ -2093,61 +2093,7 @@ impl RoutingControlDispatch {
                         if bound.is_some() && out.is_empty() {
                             node.readback.empty_output(node.transport.clock_epoch());
                         }
-                        for event in &out {
-                            let EventKind::ParamValue(param) = event.kind() else {
-                                continue;
-                            };
-                            report.param_reports += 1;
-                            // Output events carry a raw ID, not the capability
-                            // generation. Never resolve one through a revoked
-                            // or previously removed session row, or attribute
-                            // an ambiguous reused ID to a different target.
-                            let target = {
-                                let mut matches = node
-                                    .session
-                                    .bindings()
-                                    .filter(|b| b.plugin_param == param.param_id);
-                                let first = matches.next();
-                                first
-                                    .filter(|binding| {
-                                        matches.next().is_none()
-                                            && node
-                                                .report_targets
-                                                .contains(&binding.synvelis_target)
-                                    })
-                                    .map(|binding| binding.synvelis_target)
-                            };
-                            let target = target.filter(|target| {
-                                node.dispatch
-                                    .boundary_dispatch_mut()
-                                    .resolve_write(*target)
-                                    .is_ok_and(|binding| binding.param == param.param_id)
-                            });
-                            if let Some(target) = target {
-                                if node.dispatch.record_reported(target, param.value) {
-                                    report.reported += 1;
-                                    // A current ordinary ABI offset must fit the fresh
-                                    // connection's actual negotiated maximum. That
-                                    // does not prove which block produced this report.
-                                    if bound.is_some_and(|max| event.frame_offset() < max)
-                                        && let Some(observation) = node
-                                            .dispatch
-                                            .boundary_dispatch_mut()
-                                            .latest_reported_observation(target)
-                                            .filter(|obs| obs.value == Some(param.value))
-                                    {
-                                        node.readback.accepted(target, observation);
-                                    } else {
-                                        node.readback.clear_target(target);
-                                    }
-                                } else {
-                                    report.no_pending += 1;
-                                    node.readback.clear_target(target);
-                                }
-                            } else {
-                                report.unbound_param += 1;
-                            }
-                        }
+                        Self::consume_output_report_batch(node, &out, bound, &mut report);
                     }
                     Ok(ReportDrain::Unavailable) => {
                         node.readback.retire();
@@ -2178,6 +2124,67 @@ impl RoutingControlDispatch {
         }
         self.surface = Some(surface);
         report
+    }
+
+    fn consume_output_report_batch(
+        node: &mut NodeSurface,
+        out: &[Event],
+        bound: Option<u32>,
+        report: &mut ReportDrainReport,
+    ) {
+        for event in out {
+            let EventKind::ParamValue(param) = event.kind() else {
+                continue;
+            };
+            report.param_reports += 1;
+            // Output events carry a raw ID, not the capability
+            // generation. Never resolve one through a revoked
+            // or previously removed session row, or attribute
+            // an ambiguous reused ID to a different target.
+            let target = {
+                let mut matches = node
+                    .session
+                    .bindings()
+                    .filter(|b| b.plugin_param == param.param_id);
+                let first = matches.next();
+                first
+                    .filter(|binding| {
+                        matches.next().is_none()
+                            && node.report_targets.contains(&binding.synvelis_target)
+                    })
+                    .map(|binding| binding.synvelis_target)
+            };
+            let target = target.filter(|target| {
+                node.dispatch
+                    .boundary_dispatch_mut()
+                    .resolve_write(*target)
+                    .is_ok_and(|binding| binding.param == param.param_id)
+            });
+            if let Some(target) = target {
+                if node.dispatch.record_reported(target, param.value) {
+                    report.reported += 1;
+                    // A current ordinary ABI offset must fit the fresh
+                    // connection's actual negotiated maximum. That
+                    // does not prove which block produced this report.
+                    if bound.is_some_and(|max| event.frame_offset() < max)
+                        && let Some(observation) = node
+                            .dispatch
+                            .boundary_dispatch_mut()
+                            .latest_reported_observation(target)
+                            .filter(|obs| obs.value == Some(param.value))
+                    {
+                        node.readback.accepted(target, observation);
+                    } else {
+                        node.readback.clear_target(target);
+                    }
+                } else {
+                    report.no_pending += 1;
+                    node.readback.clear_target(target);
+                }
+            } else {
+                report.unbound_param += 1;
+            }
+        }
     }
 
     /// Drains plugin→host parameter notices for `endpoints` — the
@@ -2428,6 +2435,9 @@ impl RoutingControlDispatch {
             .nodes
             .get_mut(&processor)
             .ok_or(PluginReadbackBlock::ChangedBinding)?;
+        if node.readback.retired() {
+            return Err(PluginReadbackBlock::RetiredSource);
+        }
         if !node.report_targets.contains(&target)
             || node
                 .session

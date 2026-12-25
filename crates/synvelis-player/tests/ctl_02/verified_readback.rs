@@ -281,9 +281,20 @@ fn actual_rescan_before_confirmation_retires_same_handle_and_new_generation_requ
     };
     assert!(snapshot.generation().get() > 1);
     assert_eq!(f.readback(), Err(PluginReadbackBlock::RetiredSource));
-    f.write(900, 0.8);
-    let report = f.output();
-    assert_eq!(report.reported, 1, "legacy actual report stays observable");
+    // The old semantic binding stays defunct under the existing CTL-02
+    // contract. Readback retirement must not re-admit its delivery.
+    assert!(f.dispatch.binding(f.target).is_none());
+    assert_eq!(
+        f.dispatch.fast_control(
+            f.controller.live(),
+            fast_write(f.target, 900, 0.8, f.controller.live_revision()),
+            active_generation(&f.engine),
+        ),
+        FastControlOutcome::Blocked(FastControlBlockKind::Lowering)
+    );
+    f.engine.run(2, PumpPolicy::Every(1)).unwrap();
+    assert_eq!(f.instances.lock().unwrap()[0].lock().unwrap().len(), 1);
+    assert_eq!(f.output().reported, 0);
     f.notices();
     assert_eq!(f.readback(), Err(PluginReadbackBlock::RetiredSource));
 
