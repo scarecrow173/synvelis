@@ -5,8 +5,11 @@ use crate::host::PluginHostProcessors;
 use crate::import::{ImportRequest, import_local};
 use crate::lowering::plan_playbacks;
 use crate::resolver;
+use ruviform_plugin_core::ProcessStatus;
 use ruviform_plugin_core::{AdapterIdentity, ArtifactSha256, L1ArtifactLaunch, PluginDescriptor};
-use ruviform_plugin_host::{L1ArtifactLauncher, OutOfProcessIsolation};
+use ruviform_plugin_host::{
+    L1ArtifactLauncher, OutOfProcessIsolation, ProcessOutcomeProvenance, ProcessOutcomeSubstitution,
+};
 use ruviform_plugin_vst3::preset::PresetClassId;
 use std::time::Duration;
 use std::{env, fs};
@@ -106,7 +109,9 @@ fn build_project(root: &Path, d: PluginDescriptor) -> (Project, ProjectRevision,
     );
     for channel in 0..2 {
         let mut wav = wav_pcm16(2, RATE, FRAMES);
-        for frame in wav[44..].chunks_exact_mut(4) {
+        let (frames, remainder) = wav[44..].as_chunks_mut::<4>();
+        assert_eq!(remainder, []);
+        for frame in frames {
             let silent = (1 - channel) * 2;
             frame[silent..silent + 2].fill(0);
         }
@@ -221,7 +226,7 @@ fn initial_engine(
     };
     let canonical = |source_id| resolver::canonical_format(project, source_id, media).ok();
     let (plans, skipped) = plan_playbacks(project, &canonical, &engine);
-    assert!(skipped.is_empty());
+    assert_eq!(skipped, []);
     assert_eq!(plans.len(), 2);
     let prefetch = ruviform_media_reader::PrefetchConfig {
         block_frames: BLOCK,
@@ -305,6 +310,58 @@ fn assert_same_pcm(a: &[f32], b: &[f32]) {
     );
 }
 
+fn live_connection(
+    engine: &RoutingEngine,
+    generation: u64,
+    processor: ProcessorId,
+) -> &RetainedConnection {
+    engine.connections[&generation]
+        .iter()
+        .find(|c| c.processor == processor)
+        .unwrap()
+}
+
+// Independently observe the pinned upstream physical-call receipt rather
+// than inferring a retained scheduler cursor from the graph generation.
+fn assert_outcomes(
+    engine: &mut RoutingEngine,
+    generation: u64,
+    processor: ProcessorId,
+    start: u64,
+    blocks: usize,
+    warmup: usize,
+) {
+    let connection = engine
+        .connections
+        .get_mut(&generation)
+        .unwrap()
+        .iter_mut()
+        .find(|c| c.processor == processor)
+        .unwrap();
+    let batch = connection
+        .control
+        .as_mut()
+        .unwrap()
+        .drain_process_outcomes_with_loss();
+    assert_eq!(batch.outcome_overflows_before, 0);
+    assert_eq!(batch.outcome_overflows_after, 0);
+    assert_eq!(batch.outcomes.len(), blocks);
+    for (index, outcome) in batch.outcomes.iter().enumerate() {
+        let frame = start + u64::try_from(index * BLOCK).unwrap();
+        assert_eq!(outcome.start, frame);
+        assert_eq!(usize::try_from(outcome.frames).unwrap(), BLOCK);
+        assert_ne!(outcome.result.status, ProcessStatus::Error);
+        if index < warmup {
+            assert_eq!(
+                outcome.provenance,
+                ProcessOutcomeProvenance::Substituted(ProcessOutcomeSubstitution::LatencyWarmup)
+            );
+        } else {
+            assert_eq!(outcome.provenance, ProcessOutcomeProvenance::Observed);
+        }
+    }
+}
+
 #[test]
 #[ignore = "requires locked real generic L1 VST3 artifact and runner"]
 #[expect(clippy::too_many_lines)] // One independent, continuous real-PCM source/host lifetime.
@@ -371,6 +428,15 @@ fn real_targeted_preset_reuses_only_the_nontarget_and_its_actual_pcm() {
     let old_target_bytes = state(&host, old_target);
     let retained_bytes = state(&host, retained);
     let cursor = engine.cursor;
+    let retained_lease = Rc::as_ptr(&live_connection(&engine, old, non_target).lease);
+    let retained_endpoint = live_connection(&engine, old, non_target)
+        .control
+        .as_ref()
+        .unwrap()
+        .endpoint_detach_token()
+        .unwrap();
+    assert_outcomes(&mut engine, old, target, 0, LOOKAHEAD + 4, LOOKAHEAD);
+    assert_outcomes(&mut engine, old, non_target, 0, LOOKAHEAD + 4, LOOKAHEAD);
     let producer_ptr = engine.producers.as_ptr();
     let handle_ptr = engine.handles.as_ptr();
     let nonces = engine.seek_nonces.clone();
@@ -467,6 +533,18 @@ fn real_targeted_preset_reuses_only_the_nontarget_and_its_actual_pcm() {
     let generation = receipt.published_generation.unwrap();
     assert_ne!(new, old_target);
     assert_eq!(handle(&engine, generation, non_target), retained);
+    assert_eq!(
+        Rc::as_ptr(&live_connection(&engine, generation, non_target).lease),
+        retained_lease
+    );
+    assert_eq!(
+        live_connection(&engine, generation, non_target)
+            .control
+            .as_ref()
+            .unwrap()
+            .endpoint_detach_token(),
+        Some(retained_endpoint)
+    );
     assert_eq!(handle(&engine, generation, target), new);
     assert_eq!(engine.graph.status().snapshot().active_generation, old);
     assert_eq!(
@@ -514,4 +592,13 @@ fn real_targeted_preset_reuses_only_the_nontarget_and_its_actual_pcm() {
     );
     assert_eq!(state(&host, retained), retained_bytes);
     assert_eq!(state(&host, new), bytes);
+    assert_outcomes(
+        &mut engine,
+        generation,
+        non_target,
+        cursor,
+        LOOKAHEAD + 4,
+        0,
+    );
+    assert_outcomes(&mut engine, generation, target, 0, LOOKAHEAD + 4, LOOKAHEAD);
 }
