@@ -1,5 +1,5 @@
-//! Actual App non-RT feedback through real RF MockOutput and existing
-//! real callback/MockInput owners; no physical hardware or GUI claim.
+//! Actual App non-RT feedback through real RF `MockOutput` and existing
+//! real callback/`MockInput` owners; no physical hardware or GUI claim.
 use super::*;
 use ruviform_audio_core::{
     device::DeviceError,
@@ -157,7 +157,6 @@ fn actual_feedback_requires_separate_explicit_output_and_pulls_current_stopped_r
 fn actual_feedback_loopback_never_learns_or_writes_and_old_address_retires_with_input_grants() {
     let mut f = DomainFixture::new(AutomationMode::Off);
     let ma = f.ma;
-    let mb = f.mb;
     feedback_address(&mut f, ma, 75);
     f.tick(0, None, None);
     let mut backend = OutputBackend::new();
@@ -230,11 +229,17 @@ fn actual_feedback_loopback_never_learns_or_writes_and_old_address_retires_with_
     f.tick(256, None, None);
     assert_eq!(port.sent_count(), 1);
 
+    check_retired_output_address(&mut f, &port, echo);
+}
+
+fn check_retired_output_address(f: &mut DomainFixture, port: &OutputPort, echo: MidiEvent) {
+    let ma = f.ma;
+    let mb = f.mb;
     // A new authored collision does not forget the already accepted
     // address. Current output refuses, and the old actual input grant
     // cannot write B's newly authored row from delayed feedback.
-    edit_mapping(&mut f, mb, |spec| {
-        spec.cc = ControllerCcAddress::absolute7(2, 75).unwrap()
+    edit_mapping(f, mb, |spec| {
+        spec.cc = ControllerCcAddress::absolute7(2, 75).unwrap();
     });
     f.tick(257, None, None);
     assert_eq!(
@@ -245,7 +250,7 @@ fn actual_feedback_loopback_never_learns_or_writes_and_old_address_retires_with_
     assert!(port.is_closed() && f.pa.is_open() && f.pb.is_open());
     let before = f.app.workspace().session().project().clone();
     let rev = revision(&f.app);
-    loopback(&f, Some(echo), Some(echo));
+    loopback(f, Some(echo), Some(echo));
     f.tick(258, None, None);
     assert_eq!(
         f.app.controller_last_read(f.a).unwrap().feedback_suppressed,
@@ -258,7 +263,7 @@ fn actual_feedback_loopback_never_learns_or_writes_and_old_address_retires_with_
     assert_eq!(f.app.workspace().session().project(), &before);
     assert_eq!(revision(&f.app), rev);
     assert!(f.app.revoke_controller_input(f.a));
-    loopback(&f, None, Some(echo));
+    loopback(f, None, Some(echo));
     f.tick(259, None, None);
     assert_eq!(
         f.app.controller_last_read(f.b).unwrap().feedback_suppressed,
@@ -280,14 +285,14 @@ fn actual_feedback_loopback_never_learns_or_writes_and_old_address_retires_with_
         .attach_controller_input(f.b, &choices[0], anchor(&f.app, OTHER))
         .unwrap();
     assert!(old.is_closed() && f.pb.is_open());
-    loopback(&f, None, Some(event(75, 0)));
+    loopback(f, None, Some(event(75, 0)));
     f.tick(260, None, None);
     assert_eq!(
         f.app.controller_last_read(f.b).unwrap().feedback_suppressed,
         0
     );
     assert_eq!(f.status(f.b), Some(ControllerDomainStatus::PickupWaiting));
-    loopback(&f, None, Some(event(75, 127)));
+    loopback(f, None, Some(event(75, 127)));
     f.tick(261, None, None);
     assert_eq!(f.reference(f.tb), 1.0_f64.to_bits());
     assert_eq!(
