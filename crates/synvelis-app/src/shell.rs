@@ -1560,13 +1560,8 @@ impl NativeShell {
             );
             return;
         };
-        let dispatch = view_command_dispatch(
-            cmd,
-            view,
-            &window.to_string(),
-            generation,
-            self.clock.get(),
-        );
+        let dispatch =
+            view_command_dispatch(cmd, view, &window.to_string(), generation, self.clock.get());
         for re in self.rt.dispatch_window_intent(window, dispatch) {
             self.observe_result(&re);
             if matches!(&re.event, Event::Result { ok: true, .. }) {
