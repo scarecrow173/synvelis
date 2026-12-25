@@ -182,7 +182,7 @@ fn wav_chunks(wav: &[u8]) -> (u16, u32, &[u8]) {
                 format = Some((
                     u16::from_le_bytes(chunk[2..4].try_into().unwrap()),
                     u32::from_le_bytes(chunk[4..8].try_into().unwrap()),
-                ))
+                ));
             }
             b"data" => data = Some(chunk),
             _ => {}
