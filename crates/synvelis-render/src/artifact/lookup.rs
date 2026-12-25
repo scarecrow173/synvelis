@@ -27,8 +27,8 @@ use synvelis_project::{BranchId, Project, ProjectId, ProjectRevision, VariantSet
 
 use crate::artifact::manifest::{
     AccessClass, ArtifactManifest, ArtifactReproducibility, CodecClass, ManifestError,
-    RenderArtifactId, codec_class_consistent, frame_coverage_consistent, manifest_ports_consistent,
-    verify_manifest,
+    RenderArtifactId, chunk_digests_consistent, codec_class_consistent, frame_coverage_consistent,
+    manifest_ports_consistent, verify_manifest,
 };
 use crate::artifact::store::{ArtifactStore, ReferenceRecord, StoreError};
 use crate::dependency::{RecipeEnvironment, RecipeRequest, resolve_recipe};
@@ -217,6 +217,7 @@ fn receipt_complete(manifest: &ArtifactManifest) -> bool {
         && d.port_digests_verified
         && d.codec == manifest.codec.codec
         && d.container == manifest.codec.container
+        && !r.chunk_digests.is_empty()
 }
 
 /// Access evaluation — `Denied` on revoked, expired, no-read ACL, or
@@ -394,6 +395,13 @@ fn eval_candidate(
     }
     if !receipt_complete(&manifest) {
         return Ok(base(ArtifactEligibility::Unverified, None));
+    }
+    // Even an intact whole-file CAS digest does not authenticate a
+    // corrupted or bypassed ordered chunk verification receipt. The
+    // same independently recomputed sequence is required on remote
+    // registration. An absent sequence was classified Unverified above.
+    if !chunk_digests_consistent(&blob, &manifest.verification.chunk_digests) {
+        return Ok(base(ArtifactEligibility::Corrupt, None));
     }
     // A complete decode receipt is not proof of the declared temporal
     // coverage: legacy or bypassed publications could claim more (or
