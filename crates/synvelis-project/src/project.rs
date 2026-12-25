@@ -411,6 +411,15 @@ pub struct RecordingRegistry {
     /// Stamp-preserving MIDI Takes with no PCM backing source.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub midi_takes: BTreeMap<TakeId, crate::recorded_midi::RecordedMidiTake>,
+    /// Native captures remain explicitly unaligned and unplaced. No row is
+    /// inferred from ordinary aligned takes or nominal rates.
+    #[serde(
+        default,
+        deserialize_with = "crate::native_recording_data::deserialize_recordings",
+        skip_serializing_if = "BTreeMap::is_empty"
+    )]
+    pub native_recordings:
+        BTreeMap<RecordingSessionId, crate::native_recording_data::NativeRecording>,
     /// Applied recording commits by session ID. `#[serde(default)]`
     /// keeps snapshots written before VS-D loadable.
     #[serde(default)]
@@ -815,6 +824,7 @@ impl Project {
             }
         }
         self.validate_recorded_midi()?;
+        self.validate_native_recordings()?;
         self.validate_smf_clip_note_velocities()?;
         let rec = &self.recording;
         for pass in rec.passes.values() {
@@ -1139,64 +1149,71 @@ impl Project {
     /// bootstrap master entities) are constants the generator never
     /// issues — not "issued" IDs — so they do not push the watermark.
     pub(crate) fn max_issuable_id_raw(&self) -> Option<u128> {
-        macro_rules! fold {
-            ($max:expr, $map:expr) => {
-                $max = $map.keys().fold($max, |acc: Option<u128>, id| {
+        let mut max: Option<u128> = None;
+        self.for_each_issuable_raw(|raw| {
+            max = Some(max.map_or(raw, |current| current.max(raw)));
+        });
+        max
+    }
+
+    /// One authoritative enumeration for watermark and explicit reservations.
+    /// The same numeric ID can occur in different typed maps; visitors that
+    /// validate ownership must observe every occurrence.
+    pub(crate) fn for_each_issuable_raw(&self, mut visit: impl FnMut(u128)) {
+        macro_rules! visit_map {
+            ($map:expr) => {
+                for id in $map.keys() {
                     if is_issuable_raw(id.raw()) {
-                        Some(acc.map_or_else(|| id.raw(), |m| m.max(id.raw())))
-                    } else {
-                        acc
+                        visit(id.raw());
                     }
-                });
+                }
             };
         }
-        let mut max: Option<u128> = None;
-        fold!(max, self.tracks);
-        fold!(max, self.lanes);
-        fold!(max, self.clips);
-        fold!(max, self.cues);
-        fold!(max, self.notes);
-        fold!(max, self.assets);
-        fold!(max, self.sources);
-        fold!(max, self.midi_sources);
-        fold!(max, self.smpte_smf_imports);
-        fold!(max, self.smpte_smf_clips);
-        fold!(max, self.clock_epochs);
-        fold!(max, self.applied_imports);
-        fold!(max, self.recording.sessions);
-        fold!(max, self.recording.passes);
-        fold!(max, self.recording.streams);
-        fold!(max, self.recording.segments);
-        fold!(max, self.recording.takes);
-        fold!(max, self.recording.midi_takes);
-        fold!(max, self.comp.take_groups);
-        fold!(max, self.comp.comps);
-        fold!(max, self.comp.regions);
-        fold!(max, self.comp.transitions);
-        fold!(max, self.control.targets);
-        fold!(max, self.control.lanes);
-        fold!(max, self.control.sources);
-        fold!(max, self.control.assignments);
-        fold!(max, self.control.controller_sources);
-        fold!(max, self.control.controller_mappings);
+        visit_map!(self.tracks);
+        visit_map!(self.lanes);
+        visit_map!(self.clips);
+        visit_map!(self.cues);
+        visit_map!(self.notes);
+        visit_map!(self.assets);
+        visit_map!(self.sources);
+        visit_map!(self.midi_sources);
+        visit_map!(self.smpte_smf_imports);
+        visit_map!(self.smpte_smf_clips);
+        visit_map!(self.clock_epochs);
+        visit_map!(self.applied_imports);
+        visit_map!(self.recording.sessions);
+        visit_map!(self.recording.passes);
+        visit_map!(self.recording.streams);
+        visit_map!(self.recording.segments);
+        visit_map!(self.recording.takes);
+        visit_map!(self.recording.midi_takes);
+        visit_map!(self.comp.take_groups);
+        visit_map!(self.comp.comps);
+        visit_map!(self.comp.regions);
+        visit_map!(self.comp.transitions);
+        visit_map!(self.control.targets);
+        visit_map!(self.control.lanes);
+        visit_map!(self.control.sources);
+        visit_map!(self.control.assignments);
+        visit_map!(self.control.controller_sources);
+        visit_map!(self.control.controller_mappings);
         // -- semantic routing model (issue #104) ----------------------
-        fold!(max, self.routing.buses);
-        fold!(max, self.routing.strips);
-        fold!(max, self.routing.processors);
-        fold!(max, self.routing.chains);
-        fold!(max, self.routing.ports);
-        fold!(max, self.routing.connections);
-        fold!(max, self.routing.sends);
+        visit_map!(self.routing.buses);
+        visit_map!(self.routing.strips);
+        visit_map!(self.routing.processors);
+        visit_map!(self.routing.chains);
+        visit_map!(self.routing.ports);
+        visit_map!(self.routing.connections);
+        visit_map!(self.routing.sends);
         // -- creative branch variant sets (synvelis#278, v14) --------
-        fold!(max, self.variant_sets);
+        visit_map!(self.variant_sets);
         for set in self.variant_sets.values() {
             for branch in set.branches.keys() {
                 if is_issuable_raw(branch.raw()) {
-                    max = Some(max.map_or_else(|| branch.raw(), |m| m.max(branch.raw())));
+                    visit(branch.raw());
                 }
             }
         }
-        max
     }
 
     /// Rejects a state whose `id_watermark` is not the issuance

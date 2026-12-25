@@ -5,6 +5,7 @@
 
 use std::{fmt, ops::Range};
 
+use serde::{Deserialize, Serialize};
 use synvelis_project::{ClockEpochId, MusicalTick, SessionFrame, SessionRange};
 
 use crate::{
@@ -15,14 +16,16 @@ use crate::{
 /// The finite first retention policy. Cancellation/failed recording can
 /// leave only the explicitly authorized prefix for later user review.
 /// No automatic adoption, background capture, or implicit retention policy.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
 pub enum HandleRetention {
     /// Keep only the actually captured authorized prefix for explicit review.
     KeepForReview,
 }
 
 /// Explicit per-recording request, measured in session-rate sample frames.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct HandleRequest {
     /// Maximum frames immediately preceding the Punch body; default zero.
     pub pre_frames: u64,
@@ -48,7 +51,8 @@ pub enum CaptureRole {
 
 /// Half-open, clamped session bounds. Requested versus effective handles
 /// are independently observable; missing session extent is not padded.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct HandleWindow {
     /// First authorized session frame (never before explicit Record start).
     pub capture_start: SessionFrame,
@@ -207,6 +211,12 @@ impl PunchHandlePlan {
     #[must_use]
     pub const fn pcm_bytes(&self) -> u64 {
         self.pcm_bytes
+    }
+
+    // Shared with the actual device/writer path; never used by the
+    // ordinary playback/monitor gate or legacy commit.
+    pub(crate) const fn capture_scheduler(&self) -> &GateScheduler {
+        &self.scheduler
     }
 
     /// Construct a one-shot gate. An armed/prepared recording cannot retain
