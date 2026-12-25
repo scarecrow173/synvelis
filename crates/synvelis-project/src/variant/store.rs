@@ -75,7 +75,8 @@ pub fn decode_candidate(
     // V27 may own frozen tracks; advanced mixer policy defaults Off/Follow.
     // V28 may own advanced mixer policy; authored bake results are absent.
     // V29 may own baked automation; controller mappings are absent.
-    let legacy_identity_migration = matches!((*schema_version, current), (23..=29, 30));
+    // V30 may own controller mappings; native recording receipts are absent.
+    let legacy_identity_migration = matches!((*schema_version, current), (23..=30, 31));
     if *schema_version != current && !legacy_identity_migration {
         return Err(VariantError::CandidateUnavailable {
             detail: format!(
