@@ -25,11 +25,11 @@ jobs:
       - name: Checkout exact stacked product candidate
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: 6e5b4c29f2c7003ac38b4e66efc3bb53d3be302a
+          ref: 273ba4fd45507aff249ff4a4a38c2ebc51544da3
           persist-credentials: false
       - name: Check exact revision
         shell: bash
-        run: test "$(git rev-parse HEAD)" = '6e5b4c29f2c7003ac38b4e66efc3bb53d3be302a'
+        run: test "$(git rev-parse HEAD)" = '273ba4fd45507aff249ff4a4a38c2ebc51544da3'
       - name: Set up locked CI tools
         uses: scarecrow173/actions/actions/setup-ci-toolchain@d6d1f54d19dac43678409b2626738dc922953ee1
         with:
@@ -53,20 +53,6 @@ jobs:
       - name: Strict targeted lint
         if: matrix.verify == 'lint'
         run: cargo clippy --locked -p synvelis-app --lib --test cb09_variant_diff --profile ci -- -D warnings
-      - name: Confirm expected actual RED stale selected preparation
+      - name: Selected audition ordinary callback regression
         if: matrix.verify == 'test'
-        shell: bash
-        run: |
-          set -euo pipefail
-          # QA-only expected product RED confirmation.
-          set +e
-          cargo nextest run --locked --no-fail-fast --no-tests=fail --cargo-profile ci -p synvelis-app --test cb09_variant_diff 2>&1 | tee "$RUNNER_TEMP/selection-red.log"
-          status=${PIPESTATUS[0]}
-          set -e
-          test "$status" -ne 0
-          grep -F 'freshness must not advertise a retired selected audition as current' "$RUNNER_TEMP/selection-red.log"
-          grep -F 'left: (true, true)' "$RUNNER_TEMP/selection-red.log"
-          grep -F 'right: (false, false)' "$RUNNER_TEMP/selection-red.log"
-          grep -E 'Summary.*1 failed' "$RUNNER_TEMP/selection-red.log"
-          printf '%s\n' 'Expected actual pre-fix product RED; queue/callback safeguards and fresh selection controls passed before final assertion.' >> "$GITHUB_STEP_SUMMARY"
-
+        run: cargo nextest run --locked --no-fail-fast --no-tests=fail --cargo-profile ci -p synvelis-app --test cb09_variant_diff
