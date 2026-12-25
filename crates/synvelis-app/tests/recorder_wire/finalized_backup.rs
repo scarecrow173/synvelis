@@ -264,7 +264,8 @@ fn assert_authored_copy(mut expected: BTreeMap<PathBuf, Vec<u8>>, target: &Path,
     for (name, bytes) in expected {
         assert!(
             copied.get(&name) == Some(&bytes),
-            "different copied bytes at {name:?}"
+            "different copied bytes at {}",
+            name.display()
         );
     }
 }
