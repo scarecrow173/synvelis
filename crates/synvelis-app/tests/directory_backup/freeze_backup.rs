@@ -287,7 +287,20 @@ fn directory_backup_frozen_current_and_historic_pcm_reopen_exact() {
     assert_eq!(receipt["head"], params["expected_head"]);
     assert_eq!(receipt["switched"], false);
     let copied = files(&dest);
-    assert_eq!(copied, original);
+    // The existing ordinary backup inventory excludes the transient
+    // import-write marker, not any authored source or saved object.
+    assert!(!copied.contains_key("media/.synvelis-import-write.guard"));
+    let expected_names: Vec<_> = original
+        .keys()
+        .filter(|name| name.as_str() != "media/.synvelis-import-write.guard")
+        .collect();
+    assert_eq!(copied.keys().collect::<Vec<_>>(), expected_names);
+    for (name, bytes) in &copied {
+        assert!(
+            original.get(name) == Some(bytes),
+            "copied bytes differ: {name}"
+        );
+    }
     for digest in [raw, historical.artifact_digest, current.artifact_digest] {
         assert_eq!(
             fs::read(cas(&dest, digest)).unwrap(),
