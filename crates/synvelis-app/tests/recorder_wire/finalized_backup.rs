@@ -277,7 +277,29 @@ fn finalized_recording_directory_backup_reopens_actual_canonical_pcm_without_ori
         assert_eq!(with_live(&f, Clone::clone), current);
         assert_eq!(files(&source), source_before);
         assert_eq!(files(&stage), stage_before);
-        assert_eq!(files(&target), source_before);
+        // The permanent writer coordination guard is deliberately not
+        // authored bundle content. Preserve its original bytes, but never
+        // transfer it to the independent backup owner.
+        let guard = Path::new("media/.synvelis-import-write.guard");
+        let mut expected = source_before.clone();
+        let _ = expected.remove(guard);
+        let copied = files(&target);
+        assert!(!copied.contains_key(guard));
+        assert!(
+            receipt["files"]
+                .get("media/.synvelis-import-write.guard")
+                .is_none()
+        );
+        assert_eq!(
+            copied.keys().collect::<Vec<_>>(),
+            expected.keys().collect::<Vec<_>>()
+        );
+        for (name, bytes) in expected {
+            assert!(
+                copied.get(&name) == Some(&bytes),
+                "different copied bytes at {name:?}"
+            );
+        }
         drop(f);
 
         // Own disposable fixture directories only, never delete user data.
