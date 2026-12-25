@@ -118,7 +118,7 @@ impl ReadbackFixture {
         );
         assert!(report.attached && !report.generation_gated && !report.inactive_gated);
         assert_eq!(report.drained, 1);
-        assert!(report.errors.is_empty());
+        assert_eq!(report.errors, [] as [(ProcessorId, HostError); 0]);
     }
 
     fn qualify(&mut self) {
