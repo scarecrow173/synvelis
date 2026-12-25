@@ -1,0 +1,110 @@
+name: dot-qa-syn-daily-fixtures
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
+permissions:
+  contents: read
+jobs:
+  frozen-save-windows:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    env:
+      MISE_ENV: ci
+      CARGO_INCREMENTAL: "0"
+      CARGO_BUILD_JOBS: "2"
+      CARGO_NET_GIT_FETCH_WITH_CLI: "true"
+      GIT_LFS_SKIP_SMUDGE: "1"
+      GIT_TERMINAL_PROMPT: "0"
+      SYNVELIS_TEST_TMP: ${{ runner.temp }}/syn-daily-frozen-save-fixtures
+    steps:
+      - name: Checkout exact product candidate
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: bb49a2029e566da24dbe37af5396e0050a08a222
+          persist-credentials: false
+      - name: Verify exact product SHA
+        shell: bash
+        run: test "$(git rev-parse HEAD)" = 'bb49a2029e566da24dbe37af5396e0050a08a222'
+      - name: Set up locked CI tools
+        uses: scarecrow173/actions/actions/setup-ci-toolchain@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          tools: rust sccache git-lfs node
+          cache_save: "false"
+          mise_version: '2026.12.13'
+      - name: Verify public Ruviform dependency contract
+        uses: scarecrow173/actions/actions/ruviform-dep-access@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          verify_lockfile: 'true'
+      - name: Read-only compiler cache
+        if: vars.CI_SCCACHE_DISABLE != '1'
+        uses: scarecrow173/actions/actions/compiler-cache@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          mode: read-only
+          namespace: synvelis-v1-${{ runner.os }}
+      - name: Verify retained SDK pin
+        shell: bash
+        run: mise run check-ruviform-rev
+      - name: Native Windows parallel frozen-save fixtures five repeat runs
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --locked --profile ci -p synvelis-app --test frozen_project_save -- --list | tee "$RUNNER_TEMP/frozen-list.txt"
+          for case in frozen_save_fixture_roots_are_claimed_concurrently_without_reusing_existing_dir frozen_save_overlapping_jobs_never_rewind_and_keep_live_dirty frozen_save_rejects_retired_owner_and_separates_publish_from_side_effects frozen_save_opaque_processor_is_unsupported_before_preparation_or_head_io; do
+            test "$(grep -Fc "$case: test" "$RUNNER_TEMP/frozen-list.txt")" = 1
+          done
+          for repeat in 1 2 3 4 5; do
+            echo "Native Windows parallel repeat $repeat/5"
+            cargo test --locked --profile ci -p synvelis-app --test frozen_project_save -- --test-threads=4 --nocapture | tee "$RUNNER_TEMP/frozen-result-$repeat.txt"
+            grep -F 'test result: ok. 4 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/frozen-result-$repeat.txt"
+          done
+  dock-ops-gpui-linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      MISE_ENV: ci
+      CARGO_INCREMENTAL: "0"
+      CARGO_NET_GIT_FETCH_WITH_CLI: "true"
+      GIT_LFS_SKIP_SMUDGE: "1"
+      GIT_TERMINAL_PROMPT: "0"
+    steps:
+      - name: Checkout exact product candidate
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: bb49a2029e566da24dbe37af5396e0050a08a222
+          persist-credentials: false
+      - name: Verify exact product SHA
+        shell: bash
+        run: test "$(git rev-parse HEAD)" = 'bb49a2029e566da24dbe37af5396e0050a08a222'
+      - name: Set up locked CI tools
+        uses: scarecrow173/actions/actions/setup-ci-toolchain@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          tools: rust sccache git-lfs node
+          cache_save: "false"
+          mise_version: '2026.12.13'
+      - name: Verify public Ruviform dependency contract
+        uses: scarecrow173/actions/actions/ruviform-dep-access@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          verify_lockfile: 'true'
+      - name: Read-only compiler cache
+        if: vars.CI_SCCACHE_DISABLE != '1'
+        uses: scarecrow173/actions/actions/compiler-cache@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          mode: read-only
+          namespace: synvelis-v1-${{ runner.os }}
+      - name: Install exact Linux GPUI/audio prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends pkg-config libfontconfig-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev libasound2-dev libvulkan1 mesa-vulkan-drivers
+      - name: Strict lint of the GPUI test feature (production CI command)
+        run: mise run lint-app-gpui
+      - name: Nonempty mounted dock test selection and execution
+        shell: bash
+        run: |
+          set -euo pipefail
+          selection=$(cargo test --locked -p synvelis-app --features gpui-test --profile ci --test dock_ops -- --list)
+          printf '%s\n' "$selection" | grep -Fx 'mounted::mounted_dock_saga_moves_the_actual_deck_projection_not_a_fixture: test'
+          printf '%s\n' "$selection" | grep -Fx 'mounted::mounted_detach_button_uses_live_typed_origin_and_same_saga: test'
+          cargo test --locked -p synvelis-app --features gpui-test --profile ci --test dock_ops | tee "$RUNNER_TEMP/dock-ops-result.txt"
+          grep -F 'test mounted::mounted_dock_saga_moves_the_actual_deck_projection_not_a_fixture ... ok' "$RUNNER_TEMP/dock-ops-result.txt"
+          grep -F 'test mounted::mounted_detach_button_uses_live_typed_origin_and_same_saga ... ok' "$RUNNER_TEMP/dock-ops-result.txt"
