@@ -994,6 +994,195 @@ fn aut_03_fractional_single_point_rebase_reports_exact_write_extent() {
     assert_eq!(ws.session().project(), &after);
 }
 
+#[derive(Clone, Copy)]
+enum FractionalClose {
+    WrapThenChange,
+    ChangeLoop,
+    NoLoop,
+}
+
+struct FractionalLoopFixture {
+    ws: Ws,
+    target: ParameterTargetId,
+    lane: AutomationLaneId,
+    sibling: AutomationLaneId,
+    last: BeatPoint,
+    old_end: BeatPoint,
+    successor: BeatPoint,
+    looping: bool,
+    id: RecordingTransactionId,
+    expected_seal: SealReason,
+}
+
+fn fractional_loop_fixture(close: FractionalClose) -> FractionalLoopFixture {
+    let mut ws = fresh_ws();
+    let (_, target) = add_track_target(&mut ws, "loop-edge", 0.4);
+    let lane = add_automation_lane(&mut ws, target);
+    let sibling = add_automation_lane(&mut ws, target);
+    // The exact loop bound lies between the accepted last point and
+    // its default positive compatible-lattice successor.
+    let last = BeatPoint::new(1, 4).unwrap();
+    let old_end = BeatPoint::new(1_073_741_824, 4_294_967_295).unwrap();
+    let successor = BeatPoint::new(1_073_741_824, 4_294_967_292).unwrap();
+    assert!(last < old_end && old_end < successor);
+    assert_eq!(last.checked_successor().unwrap(), successor);
+    apply(
+        &mut ws,
+        ProjectOp::WriteAutomationRegion {
+            lane: sibling,
+            region: AutomationRegion {
+                range: BeatRange::try_new(old_end, bp(1)).unwrap(),
+                interpolation: Interpolation::Step,
+                points: vec![pt(old_end, 0.5)],
+            },
+            policy: ConflictPolicy::Reject,
+        },
+    );
+    let looping = !matches!(close, FractionalClose::NoLoop);
+    if looping {
+        ws.session_mut()
+            .control_with(|c, p| c.set_loop(p, Some((bp(0), old_end))))
+            .unwrap();
+    }
+    let id = open_recording(&mut ws, target, lane, AutomationMode::Touch);
+    ws.session_mut()
+        .control_with(|c, p| c.transport_advance(p, last))
+        .unwrap();
+    ws.session_mut()
+        .control_with(|c, p| c.record_write(p, target, last, 0.75))
+        .unwrap();
+    let expected_seal = match close {
+        FractionalClose::WrapThenChange => {
+            let fx = ws
+                .session_mut()
+                .control_with(|c, p| c.transport_advance(p, old_end))
+                .unwrap();
+            assert!(fx.wrapped && fx.sealed);
+            SealReason::LoopWrap
+        }
+        FractionalClose::ChangeLoop => SealReason::LoopChanged,
+        FractionalClose::NoLoop => {
+            ws.session_mut()
+                .control_with(synvelis_workspace::ControlSession::transport_stop);
+            SealReason::Stopped
+        }
+    };
+    if looping {
+        // The current loop must NOT supply the old pass's authority.
+        ws.session_mut()
+            .control_with(|c, p| c.set_loop(p, Some((bp(0), bp(2)))))
+            .unwrap();
+    }
+    let tx = ws.session().control().recording().unwrap();
+    assert_eq!(tx.sealed, Some(expected_seal));
+    assert_eq!(tx.segments[&lane], [pt(last, 0.75)]);
+    assert_eq!(tx.coverage_end, std::collections::BTreeMap::new());
+    FractionalLoopFixture {
+        ws,
+        target,
+        lane,
+        sibling,
+        last,
+        old_end,
+        successor,
+        looping,
+        id,
+        expected_seal,
+    }
+}
+
+fn exercise_fractional_loop_extent(close: FractionalClose) {
+    let FractionalLoopFixture {
+        mut ws,
+        target,
+        lane,
+        sibling,
+        last,
+        old_end,
+        successor,
+        looping,
+        id,
+        expected_seal,
+    } = fractional_loop_fixture(close);
+    let foreign = apply(
+        &mut ws,
+        ProjectOp::AddTrack {
+            name: "foreign".into(),
+        },
+    );
+    assert!(matches!(
+        ws.session_mut().control_record_commit(),
+        Err(RecordCommitError::Conflict { .. })
+    ));
+    let before = ws.session().project().clone();
+    let report = ws
+        .session()
+        .control()
+        .rebase_preview(&before, foreign)
+        .unwrap();
+    let [row] = &report.lanes[..] else {
+        panic!("one actual recording lane")
+    };
+    assert_eq!(row.recorded_range, Some((last, last)));
+    assert_eq!(report.sealed, Some(expected_seal));
+    ws.session_mut().control_record_approve_rebase(id).unwrap();
+    let receipt = ws.session_mut().control_record_commit().unwrap();
+    assert!(receipt.applied && receipt.was_sealed);
+    assert_eq!(ws.session().revision().0, foreign.0 + 1);
+    let after = ws.session().project().clone();
+    let write = after.control.lanes[&lane]
+        .regions
+        .iter()
+        .find(|r| r.range.start() == last)
+        .unwrap();
+    assert_eq!(write.points, [pt(last, 0.75)]);
+    let raw = |project: &Project, at| {
+        synvelis_project::evaluate_control(project, target, at, None)
+            .unwrap()
+            .reference
+            .to_bits()
+    };
+    assert_eq!(raw(&after, last), 0.75_f64.to_bits());
+    assert!(ws.session_mut().undo().unwrap());
+    assert_eq!(ws.session().project(), &before);
+    assert!(ws.session_mut().redo().unwrap());
+    assert_eq!(ws.session().project(), &after);
+    // Retain all observed dimensions for a pre-fix red diagnostic.
+    if looping {
+        assert_eq!(
+            (
+                row.overlapping_regions,
+                write.range.end(),
+                raw(&after, old_end),
+                after.control.lanes[&sibling] == before.control.lanes[&sibling]
+            ),
+            (0, old_end, raw(&before, old_end), true),
+            "the old next-pass point must never be cut"
+        );
+    } else {
+        assert_eq!((row.overlapping_regions, write.range.end()), (1, successor));
+        assert_ne!(
+            after.control.lanes[&sibling],
+            before.control.lanes[&sibling]
+        );
+    }
+}
+
+#[test]
+fn aut_03_fractional_last_cannot_overwrite_old_wrap_boundary_after_loop_change() {
+    exercise_fractional_loop_extent(FractionalClose::WrapThenChange);
+}
+
+#[test]
+fn aut_03_fractional_last_cannot_overwrite_loop_change_boundary() {
+    exercise_fractional_loop_extent(FractionalClose::ChangeLoop);
+}
+
+#[test]
+fn aut_03_fractional_end_without_loop_keeps_previous_extent() {
+    exercise_fractional_loop_extent(FractionalClose::NoLoop);
+}
+
 /// The true maximum is not a fractional false-overflow: no exclusive
 /// right edge exists, so inspection and commit must reject without
 /// consuming columns, changing the project or advancing the revision.
