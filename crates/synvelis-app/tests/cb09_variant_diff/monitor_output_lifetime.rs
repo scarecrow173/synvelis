@@ -596,6 +596,22 @@ fn selected_preparation_freshness_expires_with_selection_owner() {
     assert_eq!(rejected, [[0.0; FRAMES]; 2]);
     assert!(pending.receipt().is_none());
 
+    // The existing callback contract drains a retired pending packet
+    // on an ordinary callback; it must not return the raw monitor inputs.
+    let master = [[0.25_f32; FRAMES], [-0.125_f32; FRAMES]];
+    let capture = [[0.75_f32; FRAMES], [-0.5_f32; FRAMES]];
+    let mut drained = [[1.0_f32; FRAMES]; 2];
+    let [left, right] = &mut drained;
+    callback
+        .process(
+            &master.each_ref().map(<[f32; FRAMES]>::as_slice),
+            &capture.each_ref().map(<[f32; FRAMES]>::as_slice),
+            &mut [left, right],
+        )
+        .unwrap();
+    assert_eq!(drained, [[0.0; FRAMES]; 2]);
+    assert!(pending.receipt().is_none());
+
     // A new explicit selection can queue and actually copy its
     // matched PCM; it must not make an old preparation fresh again.
     let new_selection = MonitorAuditionBasis::default();
