@@ -40,6 +40,7 @@ mod bundle_form;
 pub mod composition;
 mod control_route;
 pub mod controller_input;
+mod controller_screen;
 pub mod credentials;
 pub mod engine;
 pub mod error;
