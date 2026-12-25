@@ -15,9 +15,9 @@ jobs:
       matrix:
         include:
           - mode: strict
-            source: 0445a8658ffad781f7964deea69e7960f48ee82a
+            source: 1aced29c4ee4a15ba0fe546617487907f34cd889
           - mode: actual
-            source: 0445a8658ffad781f7964deea69e7960f48ee82a
+            source: 1aced29c4ee4a15ba0fe546617487907f34cd889
     env:
       MISE_ENV: ci
       CARGO_INCREMENTAL: '0'

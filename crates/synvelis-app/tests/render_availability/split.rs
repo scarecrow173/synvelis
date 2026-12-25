@@ -166,11 +166,17 @@ fn split_route_published_active_and_last_good_are_not_unattached() {
     let mut fixture = split_fixture(&tmp.0);
     let screen = fixture.app.main_screen_cell();
     assert_pending(&fixture);
+    fixture.app.ui_pump();
+    let pending = projection(&screen);
+    assert!(pending.contains("activation not confirmed"), "{pending}");
 
     callback_pcm(&fixture.control, &mut fixture.callback, 0);
     fixture.app.ui_pump();
+    // Read the original mounted cell before a fresh hand-out can publish
+    // the project again and mask a lost split refresh on the UI-pump path.
+    let active = projection(&screen);
+    assert!(active.contains("active configured revision"), "{active}");
     assert_active(&fixture);
-    assert!(projection(&screen).contains("active configured revision"));
 
     let configured = fail_split(&mut fixture);
     let session = fixture.app.workspace().session();
@@ -195,10 +201,13 @@ fn split_route_published_active_and_last_good_are_not_unattached() {
     assert_eq!(view.status.source_map_revision, Some(fixture.revision));
     let text = projection(&screen);
     assert!(text.contains(&format!("Configured revision {}", configured.0)));
-    assert!(text.contains(&format!(
-        "last-good revision {} active (generation {}); configured build: PluginUnavailable",
-        fixture.revision.0, fixture.generation
-    )));
+    assert!(
+        text.contains(&format!(
+            "last-good revision {} active (generation {}); configured build: PluginUnavailable",
+            fixture.revision.0, fixture.generation
+        )),
+        "{text}"
+    );
     assert!(text.contains("Missing split fixture"));
     assert!(text.contains("Plugin binding unresolved; project remains editable"));
     assert!(text.contains("render-unknown (not evaluated)"));
