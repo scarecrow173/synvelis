@@ -99,6 +99,60 @@ fn lane(f: &Fixture) -> (synvelis_project::TrackId, synvelis_project::LaneId) {
     (track_id, session.project().tracks[&track_id].lane_ids[0])
 }
 
+fn assert_ordinary_save_as_refused(f: &mut Fixture) {
+    // This extension does not widen the ordinary new-ID copy profile.
+    let fork = f.root.0.join("unsupported-fork");
+    let scope = ok(&mut f.rt, "syn.project.save_as.status", json!({}));
+    assert_eq!(scope["candidate_available"], false);
+    let refused = call(&mut f.rt, "syn.project.save_as.begin", json!({
+        "project_id":scope["project_id"], "owner_epoch":scope["owner_epoch"],
+        "expected_revision":scope["revision"],
+        "expected_head":scope["expected_head"], "expected_saved_revision":scope["expected_saved_revision"],
+        "new_project_id":ProjectId::new(999).to_tagged(), "destination":fork,
+    })).unwrap_err();
+    assert_eq!(refused.message, "unsupported-project-profile");
+    assert!(!fork.exists());
+}
+
+fn assert_copied_authored_contents(destination: &Path, original: &BTreeMap<String, Vec<u8>>) {
+    // A native original writer uses the existing cooperation marker.
+    // The Backup inventory has always excluded this empty lock file;
+    // it is not part of a new bundle's authored state.
+    let guard = "media/.synvelis-import-write.guard";
+    assert!(original.get(guard).is_none_or(Vec::is_empty));
+    let copied = files(destination);
+    assert!(!copied.contains_key(guard));
+    assert_eq!(
+        copied.keys().collect::<Vec<_>>(),
+        original
+            .keys()
+            .filter(|name| name.as_str() != guard)
+            .collect::<Vec<_>>()
+    );
+    for (name, bytes) in &copied {
+        assert_eq!(original.get(name), Some(bytes), "{name}");
+    }
+}
+
+fn assert_exported_original(
+    runtime: &mut UiRuntime,
+    root: &Path,
+    index: usize,
+    id: &Value,
+    bytes: &[u8],
+) {
+    let basis = inspect(runtime, id)["basis"].clone();
+    let output = root.join(format!("verified-out-{index}.mid"));
+    let exported = ok(
+        runtime,
+        "syn.project.export_smpte_original",
+        json!({"basis":basis,"path":output}),
+    );
+    assert_eq!(exported["state"], "exported-original");
+    assert_eq!(&exported["import_id"], id);
+    assert_eq!(fs::read(output).unwrap().as_slice(), bytes);
+}
+
 #[test]
 fn directory_backup_smpte_actual_saved_originals_and_absolute_clip_reopen_exact() {
     let mut f = Fixture::new(false);
@@ -144,18 +198,7 @@ fn directory_backup_smpte_actual_saved_originals_and_absolute_clip_reopen_exact(
         )
     };
     let current = files(&f.source);
-    // This extension does not widen the ordinary new-ID copy profile.
-    let fork = f.root.0.join("unsupported-fork");
-    let scope = ok(&mut f.rt, "syn.project.save_as.status", json!({}));
-    assert_eq!(scope["candidate_available"], false);
-    let refused = call(&mut f.rt, "syn.project.save_as.begin", json!({
-        "project_id":scope["project_id"], "owner_epoch":scope["owner_epoch"],
-        "expected_revision":scope["revision"],
-        "expected_head":scope["expected_head"], "expected_saved_revision":scope["expected_saved_revision"],
-        "new_project_id":ProjectId::new(999).to_tagged(), "destination":fork,
-    })).unwrap_err();
-    assert_eq!(refused.message, "unsupported-project-profile");
-    assert!(!fork.exists());
+    assert_ordinary_save_as_refused(&mut f);
 
     let backup = f.root.0.join("backed-up");
     let params = f.params(&backup);
@@ -163,7 +206,7 @@ fn directory_backup_smpte_actual_saved_originals_and_absolute_clip_reopen_exact(
     assert_eq!(receipt["state"], "verified");
     assert_eq!(receipt["switched"], false);
     assert_eq!(receipt["project_id"], params["project_id"]);
-    assert_eq!(files(&backup), current);
+    assert_copied_authored_contents(&backup, &current);
     assert_eq!(files(&f.source), current);
     {
         let service = f.service.borrow();
@@ -203,16 +246,7 @@ fn directory_backup_smpte_actual_saved_originals_and_absolute_clip_reopen_exact(
         .into_iter()
         .enumerate()
     {
-        let basis = inspect(&mut runtime, &id)["basis"].clone();
-        let output = root.0.join(format!("verified-out-{index}.mid"));
-        let exported = ok(
-            &mut runtime,
-            "syn.project.export_smpte_original",
-            json!({"basis":basis,"path":output}),
-        );
-        assert_eq!(exported["state"], "exported-original");
-        assert_eq!(exported["import_id"], id);
-        assert_eq!(fs::read(output).unwrap(), bytes);
+        assert_exported_original(&mut runtime, &root.0, index, &id, &bytes);
     }
     assert_eq!(
         reopened.borrow().app().workspace().session().project(),
