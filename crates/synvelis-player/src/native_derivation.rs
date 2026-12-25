@@ -26,7 +26,7 @@ use crate::{
         derive_native_stages,
     },
     open_blob_verified,
-    proxy::publish_f32,
+    proxy::publish_f32_with_speaker_mask,
 };
 
 /// The explicit finite selection. Backend measurement epochs and paired
@@ -414,10 +414,11 @@ pub fn prepare_native_derivation(
         .map_err(project_error)?;
     // Reuse the actual bounded, decode-readback verified F32 WAV publisher
     // shared with offline rate/stretch. Raw stages are never its destination.
-    let blob = publish_f32(
+    let blob = publish_f32_with_speaker_mask(
         publication.media_root(),
         reference.sample_rate,
         &result.pcm,
+        result.source.reported.format.layout.speaker_mask(),
         cancel,
     )
     .map_err(|e| NativeDerivationError::Media(format!("{e:?}")))?;
