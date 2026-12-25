@@ -40,6 +40,7 @@ struct Observation {
     initial: u64,
     revision: u64,
     binding: Binding,
+    pumped_revision: Option<u64>,
     track_label: String,
     state: String,
     runtime: String,
@@ -76,6 +77,7 @@ struct MountedTrack {
     applied: MainScreenState,
     window: WindowId,
     attached: bool,
+    pumped_revision: Option<u64>,
 }
 
 impl MountedTrack {
@@ -92,6 +94,7 @@ impl MountedTrack {
             initial: self.initial,
             revision: map.project_revision.0,
             binding,
+            pumped_revision: self.pumped_revision,
             track_label: label(screen, "track-freeze.track"),
             state: label(screen, "track-freeze.state"),
             runtime: label(screen, "track-freeze.runtime"),
@@ -100,12 +103,44 @@ impl MountedTrack {
         }
     }
 
+    fn pump_selected_revision(&mut self, revision: u64) {
+        let map = self
+            .actual
+            .source_map()
+            .expect("published selected revision");
+        assert_eq!(map.project_revision.0, revision);
+        self.actual
+            .with_probe_bridge(|bridge| bridge.engine_mut().seek(0));
+        let pcm = self.actual.run(1, PumpPolicy::Every(1)).unwrap().pcm;
+        assert_eq!(pcm.len(), 2);
+        for (channel, plane) in pcm.iter().enumerate() {
+            assert_eq!(plane.len(), 64);
+            for (frame, sample) in plane.iter().enumerate() {
+                let expected = if frame < 16 {
+                    fixture_sample_f32(channel, frame)
+                } else {
+                    0.0
+                };
+                assert_eq!(sample.to_bits(), expected.to_bits(), "{channel}/{frame}");
+            }
+        }
+        self.pumped_revision = Some(revision);
+        println!("REAL App probe PCM 64 frames x2 exact at revision {revision}");
+    }
+
     fn handle(
         &mut self,
         event: DriverEvent,
         driver: &mut dyn WindowDriver,
         observation: &Observed,
+        pump: &AtomicU64,
     ) {
+        if matches!(&event, DriverEvent::Tick) {
+            let requested = pump.swap(0, Ordering::AcqRel);
+            if requested != 0 {
+                self.pump_selected_revision(requested);
+            }
+        }
         let ready = matches!(&event, DriverEvent::Windowed {
             window,
             event: WindowLifecycle::Ready,
@@ -133,7 +168,11 @@ impl MountedTrack {
 
 type NativeHandler = Box<dyn FnMut(DriverEvent, &mut dyn WindowDriver)>;
 
-fn setup(driver: &mut GpuiDriver, observation: Observed) -> Result<NativeHandler, UiError> {
+fn setup(
+    driver: &mut GpuiDriver,
+    observation: Observed,
+    pump: Arc<AtomicU64>,
+) -> Result<NativeHandler, UiError> {
     let scratch = Scratch(synvelis_test_support::test_tmp_dir().join(format!(
         "synvelis-real-track-freeze-{}-{}",
         std::process::id(),
@@ -195,9 +234,10 @@ fn setup(driver: &mut GpuiDriver, observation: Observed) -> Result<NativeHandler
         applied,
         window,
         attached: false,
+        pumped_revision: None,
     };
     Ok(Box::new(move |event, driver| {
-        mounted.handle(event, driver, &observation);
+        mounted.handle(event, driver, &observation, &pump);
     }))
 }
 
@@ -379,7 +419,40 @@ fn preflight(gui: &mut RealOsGuiTest, window: WindowId) -> bool {
     }
 }
 
-fn run_selection(gui: &mut RealOsGuiTest, window: WindowId, observations: &Observed) -> bool {
+fn activate_observed_revision(
+    gui: &mut RealOsGuiTest,
+    observations: &Observed,
+    pump: &AtomicU64,
+    published: &Observation,
+) {
+    assert!(
+        published.runtime.starts_with("Published generation ")
+            && published.runtime.contains("awaiting active observation"),
+        "{published:?}"
+    );
+    assert_ne!(published.pumped_revision, Some(published.revision));
+    assert_eq!(pump.swap(published.revision, Ordering::AcqRel), 0);
+    let active = wait_observation(gui, observations, |state| {
+        state.pumped_revision == Some(published.revision)
+            && state.runtime.starts_with("Active generation ")
+    });
+    assert_eq!(active.revision, published.revision);
+    assert_eq!(active.binding, published.binding);
+    assert_eq!(active.track_label, published.track_label);
+    assert_eq!(active.state, published.state);
+    assert_eq!(active.feedback, published.feedback);
+    println!(
+        "REAL runtime at revision {}: {} -> {}",
+        active.revision, published.runtime, active.runtime
+    );
+}
+
+fn run_selection(
+    gui: &mut RealOsGuiTest,
+    window: WindowId,
+    observations: &Observed,
+    pump: &AtomicU64,
+) -> bool {
     if !preflight(gui, window) {
         return false;
     }
@@ -398,6 +471,7 @@ fn run_selection(gui: &mut RealOsGuiTest, window: WindowId, observations: &Obser
     assert_eq!(selected.revision, initial.initial);
     assert_eq!(selected.binding, Binding::Original);
     assert_eq!(selected.state, "Original");
+    activate_observed_revision(gui, observations, pump, &selected);
     let before = capture_control(gui, window, "track-freeze.apply", "original");
     let _ = gui.drain_intents();
 
@@ -408,11 +482,11 @@ fn run_selection(gui: &mut RealOsGuiTest, window: WindowId, observations: &Obser
     expect_action(gui, "freeze");
     assert_eq!(frozen.revision, initial.initial + 1);
     assert_eq!(frozen.track_label, "Track: Freeze me");
-    assert!(frozen.runtime.contains("Active generation"), "{frozen:?}");
     assert!(frozen.feedback.contains(&format!(
         "Freeze Track committed at revision {}",
         frozen.revision
     )));
+    activate_observed_revision(gui, observations, pump, &frozen);
     let middle = capture_control(gui, window, "track-freeze.release", "frozen");
     assert_ne!(before, middle, "real painted action changed");
 
@@ -427,6 +501,7 @@ fn run_selection(gui: &mut RealOsGuiTest, window: WindowId, observations: &Obser
         "Unfreeze committed at revision {}",
         released.revision
     )));
+    activate_observed_revision(gui, observations, pump, &released);
     let after = capture_control(gui, window, "track-freeze.apply", "released");
     assert_ne!(middle, after, "real painted action restored");
     assert_eq!(
@@ -445,14 +520,16 @@ fn run_selection(gui: &mut RealOsGuiTest, window: WindowId, observations: &Obser
 fn selected_track_freeze_uses_real_windows_pointer_and_pixels() {
     let observation: Observed = Arc::new(Mutex::new(None));
     let observed = Arc::clone(&observation);
+    let pump = Arc::new(AtomicU64::new(0));
+    let requested = Arc::clone(&pump);
     let mut body_ran = false;
     let result = RealOsGuiTest::run_with_app(
         RealWindowOptions::default(),
-        move |driver| setup(driver, observed),
+        move |driver| setup(driver, observed, requested),
         |gui, windows| {
             body_ran = true;
             assert_eq!(windows.len(), 1);
-            run_selection(gui, windows[0], &observation)
+            run_selection(gui, windows[0], &observation, &pump)
         },
     );
     match result {
