@@ -204,7 +204,8 @@ pub(super) fn verify_graph_wav(
             assert_eq!(
                 got.to_bits(),
                 expected.to_bits(),
-                "channel={channel} frame={frame} delivery={path:?}"
+                "channel={channel} frame={frame} delivery={}",
+                path.display()
             );
         }
     }

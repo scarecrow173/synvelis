@@ -1,4 +1,4 @@
-//! CB-E2E-01: actual ordinary AudioClip and TakeUsage branch PCM lifecycle.
+//! CB-E2E-01: actual ordinary `AudioClip` and `TakeUsage` branch PCM lifecycle.
 use super::pcm_fixture::{Scratch, add_clip, add_track, register_audio, verify_graph_wav};
 use super::*;
 use std::fs;
@@ -370,7 +370,7 @@ fn live(app: &SynvelisApp) -> &Project {
 }
 
 /// Two actual-source takes, each on its own registered recording pass.
-/// Fixture capture metadata is authored through normal RecordingOps;
+/// Fixture capture metadata is authored through normal `RecordingOp`s;
 /// no claim is made about a physical ADC or native capture session.
 fn create_takes(app: &mut SynvelisApp, lane: LaneId, source_id: SourceId) -> [TakeId; 2] {
     apply_op(
