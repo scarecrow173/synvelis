@@ -1744,6 +1744,16 @@ impl<B: SessionRoutingBackend + ProbeTracePort> SessionRoutingEngine<B> {
         self.inner.borrow().last_prepare_error.clone()
     }
 
+    /// Geometry of the actually attached non-RT engine; used by Track Freeze.
+    pub(crate) fn freeze_engine_config(&self) -> EngineConfig {
+        self.inner.borrow().config.engine
+    }
+
+    /// One selected track's last preparation result, without cloning other tracks.
+    pub(crate) fn track_frozen_readiness(&self, track: TrackId) -> Option<FrozenReadiness> {
+        self.inner.borrow().frozen_readiness.get(&track).cloned()
+    }
+
     /// The last attempted revision's frozen-source readiness. A failed build
     /// does not turn the retained last-good graph into the requested graph.
     #[must_use]

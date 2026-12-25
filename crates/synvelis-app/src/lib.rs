@@ -45,6 +45,7 @@ pub mod engine;
 pub mod error;
 pub mod external_clock;
 pub mod freeze_track;
+mod freeze_track_screen;
 mod frozen_save;
 pub mod host;
 mod library_connection_editor;
