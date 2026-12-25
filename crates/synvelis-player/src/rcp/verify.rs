@@ -9,9 +9,7 @@
 //! an explicit verdict so the selector can fail closed with a
 //! machine-readable reason instead of guessing plugin state.
 
-use std::collections::BTreeSet;
-
-use ruviform_graph::{Direction, SignalDomain};
+use std::collections::HashMap;
 
 use super::model::{
     AccessState, DeclaredPort, PluginCapabilitySnapshot, PluginDeclaration, StateRestoreSupport,
@@ -126,15 +124,14 @@ pub fn verify_plugin(decl: &PluginDeclaration, caps: &PluginCapabilitySnapshot) 
             found: found.clone(),
         };
     }
-    let layout_ok = match &env.advertised_ports {
-        Some(advertised) => layouts_match(&decl.declared_ports, advertised),
-        None => false,
-    };
-    if !layout_ok {
-        let (missing, extra) = match &env.advertised_ports {
-            Some(advertised) => layout_diff(&decl.declared_ports, advertised),
-            None => (decl.declared_ports.clone(), Vec::new()),
+    let Some(advertised) = &env.advertised_ports else {
+        return PluginVerdict::PortLayoutMismatch {
+            missing: decl.declared_ports.clone(),
+            extra: Vec::new(),
         };
+    };
+    let (missing, extra) = layout_diff(&decl.declared_ports, advertised);
+    if !missing.is_empty() || !extra.is_empty() {
         return PluginVerdict::PortLayoutMismatch { missing, extra };
     }
     if !decl.automation_identity_complete {
@@ -166,58 +163,38 @@ pub fn verify_plugin(decl: &PluginDeclaration, caps: &PluginCapabilitySnapshot) 
     }
 }
 
-/// Ordinal layout key — ruviform port enums deliberately lack `Ord`
-/// (they are contract enums, not sort keys), so comparison runs on
-/// this normalized projection instead.
-#[derive(PartialEq, Eq, PartialOrd, Ord)]
-struct LayoutKey {
-    direction: u8,
-    domain: u8,
-    name: String,
-}
-
-fn port_key(port: &DeclaredPort) -> LayoutKey {
-    LayoutKey {
-        direction: match port.direction {
-            Direction::Input => 0,
-            Direction::Output => 1,
-            _ => 2,
-        },
-        domain: match port.domain {
-            SignalDomain::Audio => 0,
-            SignalDomain::TimedEvent => 1,
-            SignalDomain::Control => 2,
-            _ => 3,
-        },
-        name: port.name.clone(),
+// A declared port includes its complete payload format. Compare multisets
+// rather than sequence order, preserving each missing or extra occurrence
+// in source order for deterministic evidence. The lookup never iterates
+// the hash table, so its seed cannot affect the verdict or receipt.
+fn unmatched_ports(expected: &[DeclaredPort], observed: &[DeclaredPort]) -> Vec<DeclaredPort> {
+    let mut counts = HashMap::with_capacity(observed.len());
+    for port in observed {
+        *counts.entry(port).or_insert(0_usize) += 1;
     }
-}
-
-fn layouts_match(declared: &[DeclaredPort], advertised: &[DeclaredPort]) -> bool {
-    let mut a: Vec<_> = declared.iter().map(port_key).collect();
-    let mut b: Vec<_> = advertised.iter().map(port_key).collect();
-    a.sort();
-    b.sort();
-    a == b
+    expected
+        .iter()
+        .filter_map(|port| {
+            if let Some(count) = counts.get_mut(port)
+                && *count > 0
+            {
+                *count -= 1;
+                None
+            } else {
+                Some(port.clone())
+            }
+        })
+        .collect()
 }
 
 fn layout_diff(
     declared: &[DeclaredPort],
     advertised: &[DeclaredPort],
 ) -> (Vec<DeclaredPort>, Vec<DeclaredPort>) {
-    let advertised_keys: BTreeSet<_> = advertised.iter().map(port_key).collect();
-    let declared_keys: BTreeSet<_> = declared.iter().map(port_key).collect();
-    let missing = declared
-        .iter()
-        .filter(|p| !advertised_keys.contains(&port_key(p)))
-        .cloned()
-        .collect();
-    let extra = advertised
-        .iter()
-        .filter(|p| !declared_keys.contains(&port_key(p)))
-        .cloned()
-        .collect();
-    (missing, extra)
+    (
+        unmatched_ports(declared, advertised),
+        unmatched_ports(advertised, declared),
+    )
 }
 
 /// Verifies every plugin node of a snapshot, returning verdicts
