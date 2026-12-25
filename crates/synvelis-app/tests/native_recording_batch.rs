@@ -374,6 +374,21 @@ fn assert_independent_root_and_selection_refusal(
     assert_eq!(c.live(), before);
 }
 
+fn assert_native_observation_digest(project: &Project, recording: &NativeRecording) {
+    let observations = recording
+        .streams
+        .iter()
+        .map(|stream| &stream.observation)
+        .collect::<Vec<_>>();
+    // Independent SHA implementation from the test crate; the Project
+    // registry uses its existing ContentDigest implementation.
+    let bytes = serde_json::to_vec(&(recording.session_id, &observations)).unwrap();
+    assert_eq!(
+        project.recording.applied_commits[&recording.session_id].content_hash,
+        format!("{:x}", Sha256::digest(bytes))
+    );
+}
+
 fn assert_duplicate_session_rejected(project: &Project, record: &NativeRecording) {
     let json = serde_json::to_string(&project.recording).unwrap();
     let key = serde_json::to_string(&record.session_id).unwrap();
@@ -557,6 +572,7 @@ fn independent_native_batch_commit_undo_redo_save_reload_and_retry() {
         record.streams[1].observation.domain
     );
     assert_legacy_native_boundary(&before, c.live());
+    assert_native_observation_digest(c.live(), &record);
     assert_duplicate_session_rejected(c.live(), &record);
     assert_reload_rejects_native_cross_domain_collision(c.live(), &record);
     assert_native_merge_requires_typed_application(&before, &c, &media);
