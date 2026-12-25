@@ -3642,7 +3642,7 @@ impl SynvelisApp {
         let mixer_delivery = self.mixer_delivery_rows();
         let session = self.workspace.session();
         let render_runtime =
-            crate::render_availability::runtime_from_engine(session, self.routing_engine.as_ref());
+            crate::render_availability::runtime_from_route(session, self.control_route());
         let mut screen = self.main_screen.borrow_mut();
         self.refresh_plugin_catalog_screen(&mut screen);
         screen.transport = transport;
