@@ -1917,7 +1917,11 @@ impl RoutingControlDispatch {
             }
             Err(BindingError::Dispatch(DispatchError::QueueFull)) => {
                 // Node channel full — retain the write for the next
-                // active drain rather than dropping the intent.
+                // active drain only while the consumer queue has space.
+                // Older accepted writes keep their place when it is full.
+                if self.queue.len() >= self.queue_capacity {
+                    return self.block(FastControlBlock::QueueFull);
+                }
                 self.queue.push_front(write);
                 FastControlOutcome::Queued {
                     depth: self.queue.len(),
