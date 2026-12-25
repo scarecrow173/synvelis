@@ -2,6 +2,8 @@
 //! App controller owner, existing Mock MIDI devices and real callback cadence.
 
 use super::*;
+#[path = "controller_screen/learn.rs"]
+mod learn;
 use ruviform_audio_core::midi_output::{MidiOutputInfo, mock::MockBackend as OutputBackend};
 use ruviform_ui::view::{CellValue, ComponentSpec, ViewSpec};
 use serde_json::json;
@@ -34,6 +36,7 @@ fn component<'a>(root: &'a ComponentSpec, wanted: &str) -> Option<&'a ComponentS
         }
         ComponentSpec::Table(table) if table.key.0 == wanted => Some(root),
         ComponentSpec::Label(label) if label.key.0 == wanted => Some(root),
+        ComponentSpec::Button(button) if button.key.0 == wanted => Some(root),
         _ => None,
     }
 }
