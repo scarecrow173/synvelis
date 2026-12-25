@@ -34,7 +34,9 @@ use synvelis_project::plugin_state::{
 };
 use synvelis_project::project::AssetDigest;
 use synvelis_project::render_input::canonical_entity_digest;
-use synvelis_project::routing::{ConnectionKind, PluginRef, ProcessorBinding, StripOwner};
+use synvelis_project::routing::{
+    AudibleRoutes, ConnectionKind, PluginRef, ProcessorBinding, StripOwner,
+};
 use synvelis_project::snapshot::ContentDigest;
 use synvelis_project::{
     AutomationTimeScope, BeatPoint, BusKind, CompCandidateRef, ControlOwner, LfoShape,
@@ -622,6 +624,7 @@ struct Resolver<'a> {
     seen: BTreeSet<(ObjectKind, String)>,
     visited_targets: BTreeSet<ParameterTargetId>,
     named_depth_targets: BTreeSet<ParameterTargetId>,
+    named_audibility: Option<AudibleRoutes>,
 }
 
 impl<'a> Resolver<'a> {
@@ -629,6 +632,7 @@ impl<'a> Resolver<'a> {
         project: &'a Project,
         env: &'a RecipeEnvironment<'a>,
         named_depth_targets: BTreeSet<ParameterTargetId>,
+        named_audibility: Option<AudibleRoutes>,
     ) -> Self {
         Self {
             project,
@@ -642,6 +646,7 @@ impl<'a> Resolver<'a> {
             seen: BTreeSet::new(),
             visited_targets: BTreeSet::new(),
             named_depth_targets,
+            named_audibility,
         }
     }
 
@@ -762,11 +767,34 @@ impl<'a> Resolver<'a> {
                 ConnectionKind::Main | ConnectionKind::Send(_) => DependencyEdgeKind::Audio,
                 ConnectionKind::Sidechain => DependencyEdgeKind::Sidechain,
             };
-            let detail = json!({
+            let mut detail = json!({
                 "connection": conn.id.to_tagged(),
                 "conn_kind": conn.kind,
                 "channel_map": conn.channel_map,
             });
+            if let Some(audible) = &self.named_audibility {
+                let strips = self
+                    .port(conn.source)
+                    .and_then(|source| self.project.routing.strip_of_port(source))
+                    .zip(self.project.routing.strip_of_port(port));
+                let Some((from, to)) = strips else {
+                    self.unknown(
+                        UnknownCause::OpaqueDependency {
+                            locator: conn.id.to_tagged(),
+                        },
+                        format!(
+                            "named bounce connection {} has unknown ownership",
+                            conn.id.to_tagged()
+                        ),
+                    );
+                    continue;
+                };
+                // The actual lowerer gates each connection using this global
+                // policy. Mark both outcomes so the historical alias key can
+                // never match a newly resolved connected named-bounce recipe.
+                detail["route_audible_v1"] = json!(audible.allows_connection(conn.id, from, to));
+                detail.sort_all_objects();
+            }
             let src_ref = self.node(ObjectKind::SemanticPort, conn.source.to_tagged());
             self.edge(&src_ref, &port_ref, kind, detail);
             if let ConnectionKind::Send(send_id) = conn.kind {
@@ -1736,12 +1764,12 @@ fn named_bounce_control_gate(request: &RecipeRequest<'_>) -> Option<RecipeResolu
 /// Project-oracle gates evaluated before traversal: the routing
 /// model's own cycle/owner validation, the project-wide reference
 /// oracle, and boundary port sanity.
-fn input_gates(request: &RecipeRequest<'_>) -> Option<RecipeResolution> {
+fn input_gates(request: &RecipeRequest<'_>) -> Result<AudibleRoutes, RecipeResolution> {
     // The routing model's own oracle — cycle rejection is the
     // existing zero-delay check, never a parallel graph authority.
     if let Err(e) = request.project.routing.validate(request.project) {
         let detail = e.to_string();
-        return Some(RecipeResolution::Unsupported {
+        return Err(RecipeResolution::Unsupported {
             reason: if detail.contains("cycle") {
                 UnsupportedReason::CycleDetected
             } else {
@@ -1752,32 +1780,31 @@ fn input_gates(request: &RecipeRequest<'_>) -> Option<RecipeResolution> {
     // The project-wide reference oracle — dangling refs, invalid
     // temporal contracts, broken ownership all fail closed.
     if let Err(e) = request.project.validate_references() {
-        return Some(RecipeResolution::Unsupported {
+        return Err(RecipeResolution::Unsupported {
             reason: UnsupportedReason::InputRejected {
                 detail: e.to_string(),
             },
         });
     }
-    if let Some(strip) = request
+    let audible = request
         .project
         .routing
-        .audible_routes(&request.project.control)
-        .unsupported_safe_relay()
-    {
-        return Some(RecipeResolution::Unsupported {
+        .audible_routes(&request.project.control);
+    if let Some(strip) = audible.unsupported_safe_relay() {
+        return Err(RecipeResolution::Unsupported {
             reason: UnsupportedReason::InputRejected {
                 detail: format!("unqualified solo-safe mixed track relay {strip}"),
             },
         });
     }
     if let Some(refusal) = named_bounce_control_gate(request) {
-        return Some(refusal);
+        return Err(refusal);
     }
     // Boundary ports must exist and be outputs.
     for port_id in &request.boundary.ports {
         match request.project.routing.ports.get(port_id) {
             None => {
-                return Some(RecipeResolution::Unknown {
+                return Err(RecipeResolution::Unknown {
                     dependencies: vec![UnknownDependency {
                         cause: UnknownCause::MissingEntity {
                             locator: port_id.to_tagged(),
@@ -1787,7 +1814,7 @@ fn input_gates(request: &RecipeRequest<'_>) -> Option<RecipeResolution> {
                 });
             }
             Some(port) if port.direction != PortDirection::Output => {
-                return Some(RecipeResolution::Unknown {
+                return Err(RecipeResolution::Unknown {
                     dependencies: vec![UnknownDependency {
                         cause: UnknownCause::OpaqueDependency {
                             locator: port_id.to_tagged(),
@@ -1799,7 +1826,7 @@ fn input_gates(request: &RecipeRequest<'_>) -> Option<RecipeResolution> {
             _ => {}
         }
     }
-    None
+    Ok(audible)
 }
 
 /// Converts a finished [`Resolver`] run into a [`DependencyClosure`]:
@@ -1863,9 +1890,13 @@ fn build_closure(
 /// [`RecipeResolution`] variant (fail closed).
 #[must_use]
 pub fn resolve_recipe(request: &RecipeRequest<'_>) -> RecipeResolution {
-    if let Some(early) = schema_gates(request).or_else(|| input_gates(request)) {
+    if let Some(early) = schema_gates(request) {
         return early;
     }
+    let audible = match input_gates(request) {
+        Ok(audible) => audible,
+        Err(early) => return early,
+    };
 
     // Input gates already admitted the exact named path. Do not introduce
     // this new qualifier into unrelated, previously resolved recipes.
@@ -1885,7 +1916,14 @@ pub fn resolve_recipe(request: &RecipeRequest<'_>) -> RecipeResolution {
     } else {
         BTreeSet::new()
     };
-    let mut resolver = Resolver::new(request.project, request.environment, named_depth);
+    let named_audibility =
+        (request.renderer.renderer_id == NAMED_BOUNCE_RENDERER).then_some(audible);
+    let mut resolver = Resolver::new(
+        request.project,
+        request.environment,
+        named_depth,
+        named_audibility,
+    );
     resolver.run(&request.boundary);
 
     if !resolver.unknowns.is_empty() {
