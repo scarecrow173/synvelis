@@ -1,6 +1,6 @@
 //! Actual same-ID Saved backup of closed Freeze V1 current/history media.
 use super::*;
-use crate::save_as::{begin, wait_state};
+use crate::save_as::pending_params;
 
 use ruviform_audio_core::SampleFormat;
 use synvelis_player::{
@@ -289,6 +289,10 @@ fn directory_backup_frozen_current_and_historic_pcm_reopen_exact() {
     let copied = files(&dest);
     // The existing ordinary backup inventory excludes the transient
     // import-write marker, not any authored source or saved object.
+    assert_eq!(
+        original["media/.synvelis-import-write.guard"].as_slice(),
+        b""
+    );
     assert!(!copied.contains_key("media/.synvelis-import-write.guard"));
     let expected_names: Vec<_> = original
         .keys()
@@ -312,11 +316,37 @@ fn directory_backup_frozen_current_and_historic_pcm_reopen_exact() {
     // New-ID Save As still cannot carry historical or current Frozen
     // product identities into a newly minted owner.
     let save_as = fixture.root.0.join("freeze-new-id-not-supported");
-    let job = begin(&mut fixture, &save_as);
-    let refused = wait_state(&mut fixture, job, "incomplete");
-    assert_eq!(refused["reason"], "unsupported-project-profile");
-    assert_eq!(refused["destination_created"], false);
-    assert_eq!(refused["switched"], false);
+    let save_as_params = pending_params(&mut fixture, &save_as);
+    let refused = fixture
+        .rt
+        .dispatch_op(
+            "freeze-save-as",
+            "syn.project.save_as.begin",
+            save_as_params,
+        )
+        .into_iter()
+        .find_map(|event| {
+            if let Event::Result {
+                id,
+                ok,
+                data,
+                error,
+            } = event
+                && id == "freeze-save-as"
+            {
+                assert!(!ok);
+                assert_eq!(data, None);
+                return error;
+            }
+            None
+        })
+        .expect("Frozen Save As must be refused before creating a job");
+    assert_eq!(refused.code, "service_error");
+    assert_eq!(refused.message, "unsupported-project-profile");
+    let details = refused.details.unwrap();
+    assert_eq!(details["reason"], "unsupported-project-profile");
+    assert_eq!(details["destination_created"], false);
+    assert_eq!(details["state"], "incomplete");
     assert!(!save_as.exists());
     assert_eq!(files(&fixture.source), original);
     assert_eq!(fixture.service.borrow().app().project_info(), live);
