@@ -349,10 +349,10 @@ fn validate_stream_owners(
                     && stream.lane_id == observed.lane_id
                     && stream.clock_epoch_id == observed.clock_epoch
             })
-            || !project
+            || project
                 .clock_epochs
                 .get(&observed.clock_epoch)
-                .is_some_and(|clock| clock.id == observed.clock_epoch)
+                .is_none_or(|clock| clock.id != observed.clock_epoch)
             || registry
                 .segments
                 .values()
@@ -398,6 +398,36 @@ pub struct RegisterNativeRecording {
     pub observations: Vec<NativeRecordingObservation>,
 }
 
+fn reserve_adoption_ids(
+    session_id: RecordingSessionId,
+    observations: &[NativeRecordingObservation],
+    ids: &mut dyn IdGenerator,
+) -> Result<(), Error> {
+    let reserved_end = observations
+        .iter()
+        .fold(session_id.raw(), |max, obs| {
+            max.max(obs.stream_id.raw()).max(obs.clock_epoch.raw())
+        })
+        .checked_add(1)
+        .ok_or_else(|| invalid("reserved ID overflow"))?;
+    let next = ids.peek().max(reserved_end);
+    let required = u128::try_from(observations.len())
+        .map_err(|_| invalid("stream count overflow"))?
+        .checked_mul(2)
+        .and_then(|n| n.checked_add(1))
+        .ok_or_else(|| invalid("ID space exhausted"))?;
+    if next
+        .checked_add(required)
+        .is_none_or(|end| end >= WELL_KNOWN_BASE)
+    {
+        return Err(invalid("ID space exhausted"));
+    }
+    if next > ids.peek() {
+        ids.reseed(next);
+    }
+    Ok(())
+}
+
 impl Operation for RegisterNativeRecording {
     fn validate(&self, project: &Project) -> Result<(), Error> {
         if self.project_id != project.project_id
@@ -426,29 +456,7 @@ impl Operation for RegisterNativeRecording {
     }
 
     fn apply(&self, project: &mut Project, ids: &mut dyn IdGenerator) -> Result<(), Error> {
-        let reserved_end = self
-            .observations
-            .iter()
-            .fold(self.session_id.raw(), |max, obs| {
-                max.max(obs.stream_id.raw()).max(obs.clock_epoch.raw())
-            })
-            .checked_add(1)
-            .ok_or_else(|| invalid("reserved ID overflow"))?;
-        let next = ids.peek().max(reserved_end);
-        let required = u128::try_from(self.observations.len())
-            .map_err(|_| invalid("stream count overflow"))?
-            .checked_mul(2)
-            .and_then(|n| n.checked_add(1))
-            .ok_or_else(|| invalid("ID space exhausted"))?;
-        if next
-            .checked_add(required)
-            .is_none_or(|end| end >= WELL_KNOWN_BASE)
-        {
-            return Err(invalid("ID space exhausted"));
-        }
-        if next > ids.peek() {
-            ids.reseed(next);
-        }
+        reserve_adoption_ids(self.session_id, &self.observations, ids)?;
         let pass_id = RecordingPassId::new(ids.next());
         let registry = &mut project.recording;
         registry.sessions.insert(
