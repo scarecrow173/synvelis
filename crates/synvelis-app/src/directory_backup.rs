@@ -9,7 +9,7 @@ use std::{
 };
 
 use ruviform_io_file::{
-    Durability, PublishMode, PublishOptions, StagedFile,
+    Durability, FileErrorKind, PublishMode, PublishOptions, StagedFile,
     rooted::{EntryFlow, FollowMode, NodeKind, RelativePath, RootedDir},
 };
 use ruviform_ui::{
@@ -22,9 +22,10 @@ use sha2::{Digest as _, Sha256};
 use synvelis_library::{ImportStage, decode_import_recovery};
 use synvelis_project::{
     AppliedImport, DirectoryBundleStore, Error, ImportId, Project, ProjectId, ProjectRevision,
-    ProjectStore, RecordingRegistry, SavedState,
+    ProjectStore, RecordingRegistry, SavedState, SessionState,
     snapshot::{SnapshotCancel, SnapshotLimits, SnapshotLocator, SnapshotResolver},
     snapshot_revision,
+    store::recording_reservations::{RECORDING_RETIREMENTS_SIDECAR, RecordingRetirementLedger},
 };
 use synvelis_workspace::{LibraryJobState, LibraryJobTerminal};
 
@@ -134,7 +135,13 @@ fn import_key(value: &str) -> Option<ImportId> {
 fn entry_kind(name: &str) -> Option<NodeKind> {
     let parts = name.split('/').collect::<Vec<_>>();
     match parts.as_slice() {
-        ["HEAD" | "main.json" | "library-jobs.json" | "plugin-docks.json"] => Some(NodeKind::File),
+        [
+            "HEAD"
+            | "main.json"
+            | "library-jobs.json"
+            | "plugin-docks.json"
+            | RECORDING_RETIREMENTS_SIDECAR,
+        ] => Some(NodeKind::File),
         ["snapshots" | "media" | "staging"] | ["media", "blobs"] | ["media", "blobs", "sha256"] => {
             Some(NodeKind::Dir)
         }
@@ -243,7 +250,7 @@ struct Roots {
 }
 
 impl Roots {
-    fn add(&mut self, project: &Project) -> Result<()> {
+    fn add(&mut self, project: &Project, ledger: Option<&RecordingRetirementLedger>) -> Result<()> {
         // These profiles have additional domain-specific persisted roots.
         // Do not certify the ordinary media profile until their exact
         // dependency/owner policies are covered by the backup operation.
@@ -252,9 +259,31 @@ impl Roots {
             || !project.frozen_tracks.is_empty()
             || project.picture.is_some()
             || !project.smpte_smf_imports.is_empty()
-            || project.recording != RecordingRegistry::default()
         {
             return Err(Failure::new("unsupported-project-profile"));
+        }
+        if let Some(ledger) = ledger {
+            ledger
+                .validate_project(project)
+                .map_err(|_| Failure::new("invalid-retirement-ledger-project"))?;
+        }
+        if project.recording != RecordingRegistry::default() {
+            let Some(ledger) = ledger else {
+                return Err(Failure::new("unsupported-project-profile"));
+            };
+            // A retired Closed session is metadata, not proof that any
+            // recording, retained stage, raw or derived payload can be
+            // omitted. Every other registry/root stays unsupported.
+            let mut remainder = project.recording.clone();
+            let sessions = std::mem::take(&mut remainder.sessions);
+            if remainder != RecordingRegistry::default()
+                || sessions.is_empty()
+                || sessions.values().any(|session| {
+                    session.state != SessionState::Closed || !ledger.contains_session(session.id)
+                })
+            {
+                return Err(Failure::new("unsupported-project-profile"));
+            }
         }
         for digest in project
             .assets
@@ -445,6 +474,7 @@ struct Plan {
     metadata: BTreeMap<String, FileProof>,
     content: BTreeMap<String, String>,
     lengths: BTreeMap<String, u64>,
+    retirement: Option<RecordingRetirementLedger>,
 }
 
 #[allow(clippy::too_many_lines)] // ordered validation of the single fixed inventory
@@ -462,6 +492,17 @@ fn plan(
         return Err(Failure::new("saved-basis-changed"));
     }
     let mut metadata = BTreeMap::from([("HEAD".to_owned(), FileProof::of(&head))]);
+    let retirement = if entries.contains_key(RECORDING_RETIREMENTS_SIDECAR) {
+        let bytes = read_small(root, RECORDING_RETIREMENTS_SIDECAR, SMALL_LIMIT, cancelled)?;
+        let ledger = RecordingRetirementLedger::from_bytes(&bytes, project_id)
+            .map_err(|_| Failure::new("invalid-retirement-ledger"))?;
+        // This authority may change with an unchanged HEAD. Include it in
+        // the exact source byte proof before validating any saved body.
+        metadata.insert(RECORDING_RETIREMENTS_SIDECAR.into(), FileProof::of(&bytes));
+        Some(ledger)
+    } else {
+        None
+    };
     let mut roots = Roots::default();
     let resolver = SnapshotResolver::new();
     let view = ReadOnlyStore { root, cancelled };
@@ -491,7 +532,7 @@ fn plan(
         {
             return Err(Failure::new("foreign-snapshot"));
         }
-        roots.add(fixed.projection.project())?;
+        roots.add(fixed.projection.project(), retirement.as_ref())?;
         let bytes = view
             .read_snapshot(name)
             .map_err(|_| Failure::new("invalid-snapshot"))?;
@@ -580,7 +621,30 @@ fn plan(
         metadata,
         content,
         lengths,
+        retirement,
     })
+}
+
+fn check_retirement_source(
+    root: &RootedDir,
+    plan: &Plan,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<()> {
+    interrupted(cancelled)?;
+    if let Some(expected) = plan.metadata.get(RECORDING_RETIREMENTS_SIDECAR) {
+        if file_proof(root, RECORDING_RETIREMENTS_SIDECAR, cancelled, None)? != *expected {
+            return Err(Failure::new("retirement-ledger-changed"));
+        }
+    } else {
+        match root.metadata(
+            &relative(RECORDING_RETIREMENTS_SIDECAR)?,
+            FollowMode::NoFollow,
+        ) {
+            Err(error) if error.kind() == FileErrorKind::NotFound => {}
+            _ => return Err(Failure::new("retirement-ledger-changed")),
+        }
+    }
+    Ok(())
 }
 
 fn publish(mut stage: StagedFile) -> Result<()> {
@@ -780,6 +844,7 @@ fn backup(
         {
             return Err(Failure::new("saved-basis-changed"));
         }
+        check_retirement_source(&source, &plan, cancelled)?;
         let head_bytes = read_small(&source, "HEAD", 1024, cancelled)?;
         let head = FileProof::of(&head_bytes);
         check_proof(&plan, "HEAD", &head)?;
@@ -819,13 +884,52 @@ fn backup(
         {
             return Err(Failure::new("reopen-mismatch"));
         }
+        // The existing Controller load is the authority for reopening
+        // retirement metadata and initializing the live allocator. It
+        // cannot be replaced by mere successful byte serialization.
+        let mut reopened_controller = synvelis_project::ProjectController::new(
+            Project::new(project_id, "backup verification"),
+            Box::new(synvelis_project::CounterIdGenerator::new(1)),
+        );
+        reopened_controller
+            .load(&reopened)
+            .map_err(|_| Failure::new("retirement-reopen-failed"))?;
+        let reopened_ledger = RecordingRetirementLedger::read(&reopened, project_id)
+            .map_err(|_| Failure::new("retirement-reopen-failed"))?;
+        if reopened_controller.live_revision() != saved.revision {
+            return Err(Failure::new("retirement-reopen-mismatch"));
+        }
+        let retirement_floor = if let Some(expected) = &plan.retirement {
+            if &reopened_ledger != expected
+                || reopened_controller.peek_raw_id() < expected.allocator_floor()
+                || expected.entries().iter().any(|entry| {
+                    !reopened_controller
+                        .recording_reservation_retired(entry.session_id(), entry.content_hash())
+                })
+            {
+                return Err(Failure::new("retirement-reopen-mismatch"));
+            }
+            Some(expected.allocator_floor().to_string())
+        } else {
+            if !reopened_ledger.entries().is_empty()
+                || target.join(RECORDING_RETIREMENTS_SIDECAR).exists()
+            {
+                return Err(Failure::new("retirement-reopen-mismatch"));
+            }
+            None
+        };
+        check_retirement_source(&source, &plan, cancelled)?;
+        if !lease.still_ours() {
+            return Err(Failure::new("saved-basis-changed"));
+        }
         let bytes = proofs
             .values()
             .try_fold(0u64, |sum, proof| sum.checked_add(proof.bytes))
             .ok_or(Failure::new("size-overflow"))?;
         Ok(json!({
             "state": "verified",
-            "profile": "ordinary-saved-directory/1",
+            "profile": if plan.retirement.is_some() { "retired-closed-directory/1" } else { "ordinary-saved-directory/1" },
+            "retirement_allocator_floor": retirement_floor,
             "project_id": project_id.to_tagged(),
             "saved_revision": saved.revision.0,
             "head": saved.head,
@@ -943,5 +1047,191 @@ mod tests {
         );
         assert!(!source.join("HEAD.lock").exists());
         assert_eq!(app.workspace.session().controller().saved(), Some(&saved));
+    }
+}
+
+#[cfg(test)]
+#[path = "directory_backup/retirement_fixture.rs"]
+pub(crate) mod retirement_fixture;
+
+#[cfg(test)]
+mod retirement_profile {
+    use super::retirement_fixture::{
+        RetiredFixture, SESSION, Temp, assert_retired_replay_refused, selected_closed_project,
+    };
+    use super::*;
+    use std::cell::Cell;
+    use synvelis_project::{Command, CounterIdGenerator, ProjectController, ProjectOp};
+
+    #[test]
+    fn retirement_backup_exact_same_id_reopen_retires_old_ids() {
+        let root = Temp::new();
+        let f = RetiredFixture::new(&root.0, "source", ProjectId::new(1), 1);
+        let destination = root.0.join("backup");
+        let live = f.owner.live().clone();
+        let revision = f.owner.live_revision();
+        let history = f.owner.history_states().cloned().collect::<Vec<_>>();
+        let receipt = backup(&f.source, &destination, f.id, &f.saved, &|| false).unwrap();
+        assert_eq!(receipt["state"], "verified");
+        assert_eq!(receipt["profile"], "retired-closed-directory/1");
+        assert_eq!(receipt["project_id"], f.id.to_tagged());
+        assert_eq!(receipt["retirement_allocator_floor"], f.floor.to_string());
+        assert_eq!(
+            fs::read(destination.join(RECORDING_RETIREMENTS_SIDECAR)).unwrap(),
+            f.ledger_bytes
+        );
+        assert_eq!(fs::read(destination.join("HEAD")).unwrap(), f.head_bytes);
+        let store = DirectoryBundleStore::open_existing(&destination).unwrap();
+        assert_eq!(
+            store.read_snapshot(&f.saved.head).unwrap(),
+            f.snapshot_bytes
+        );
+        let mut reopened = f.reopen(&destination);
+        assert!(reopened.recording_reservation_retired(SESSION, f.retired.content_hash()));
+        assert_retired_replay_refused(&mut reopened, f.retired.reserved_ids()[0], f.floor);
+        let mut app = SynvelisApp::new(ruviform_ui::BackendReport::available(
+            "retired-backup-reopen",
+            "test".into(),
+        ));
+        app.project_open(destination.to_str().unwrap()).unwrap();
+        let actual = app.workspace_mut().session_mut().controller_mut();
+        assert_eq!(actual.live().project_id, f.id);
+        assert_eq!(actual.live_revision(), f.saved.revision);
+        assert!(actual.recording_reservation_retired(SESSION, f.retired.content_hash()));
+        assert_retired_replay_refused(actual, f.retired.reserved_ids()[0], f.floor);
+        assert_eq!(f.owner.live(), &live);
+        assert_eq!(f.owner.live_revision(), revision);
+        assert_eq!(
+            f.owner.history_states().cloned().collect::<Vec<_>>(),
+            history
+        );
+        f.assert_original_bytes();
+    }
+
+    #[test]
+    fn retirement_backup_rejects_mixed_ledger_with_unchanged_head_and_cancel_after_copy() {
+        let root = Temp::new();
+        let f = RetiredFixture::new(&root.0, "source", ProjectId::new(1), 1);
+        let alternate = RetiredFixture::new(&root.0, "alternate", f.id, 2);
+        assert_eq!(alternate.head_bytes, f.head_bytes);
+        assert_eq!(alternate.snapshot_bytes, f.snapshot_bytes);
+        assert_ne!(alternate.ledger_bytes, f.ledger_bytes);
+        let target = root.0.join("mixed");
+        let changed = Cell::new(false);
+        let ledger_path = f.source.join(RECORDING_RETIREMENTS_SIDECAR);
+        // A real, separately persisted valid ledger is introduced only after
+        // the destination copied the old ledger. This controlled external
+        // fixture writer intentionally does not acquire the cooperating lock.
+        let error = backup(&f.source, &target, f.id, &f.saved, &|| {
+            if target.join(RECORDING_RETIREMENTS_SIDECAR).is_file() && !changed.replace(true) {
+                fs::write(&ledger_path, &alternate.ledger_bytes).unwrap();
+            }
+            false
+        })
+        .unwrap_err();
+        assert!(changed.get());
+        assert_eq!(error.reason, "content-changed");
+        assert!(error.destination_created);
+        assert!(!target.join("HEAD").exists());
+        assert_eq!(fs::read(f.source.join("HEAD")).unwrap(), f.head_bytes);
+        assert_eq!(fs::read(&ledger_path).unwrap(), alternate.ledger_bytes);
+        fs::write(&ledger_path, &f.ledger_bytes).unwrap();
+        f.assert_original_bytes();
+
+        let cancelled = root.0.join("cancelled");
+        let error = backup(&f.source, &cancelled, f.id, &f.saved, &|| {
+            cancelled.join(RECORDING_RETIREMENTS_SIDECAR).is_file()
+        })
+        .unwrap_err();
+        assert_eq!(error.reason, "cancelled");
+        assert!(error.destination_created);
+        assert!(!cancelled.join("HEAD").exists());
+        f.assert_original_bytes();
+    }
+
+    #[test]
+    fn retirement_backup_refuses_a_healthy_current_ledger_that_collides_with_saved_history() {
+        let root = Temp::new();
+        let id = ProjectId::new(1);
+        let legitimate = RetiredFixture::new(&root.0, "ledger-owner", id, 0);
+        let source = root.0.join("history");
+        let mut store = DirectoryBundleStore::create(&source).unwrap();
+        let mut owner = selected_closed_project(id);
+        owner
+            .apply(Command {
+                expected_revision: owner.live_revision(),
+                op: ProjectOp::AddTrack {
+                    name: "historical only".into(),
+                },
+            })
+            .unwrap();
+        let track = *owner.live().tracks.keys().next_back().unwrap();
+        assert!(legitimate.retired.reserved_ids().contains(&track.raw()));
+        owner.save(&mut store).unwrap();
+        owner
+            .apply(Command {
+                expected_revision: owner.live_revision(),
+                op: ProjectOp::RemoveTrack { track_id: track },
+            })
+            .unwrap();
+        let saved = owner.save(&mut store).unwrap();
+        let ledger = RecordingRetirementLedger::from_bytes(&legitimate.ledger_bytes, id).unwrap();
+        assert!(ledger.validate_project(owner.live()).is_ok());
+        fs::write(
+            source.join(RECORDING_RETIREMENTS_SIDECAR),
+            &legitimate.ledger_bytes,
+        )
+        .unwrap();
+        let head = fs::read(source.join("HEAD")).unwrap();
+        let target = root.0.join("refused");
+        let error = backup(&source, &target, id, &saved, &|| false).unwrap_err();
+        assert_eq!(error.reason, "invalid-retirement-ledger-project");
+        assert!(!target.exists());
+        assert_eq!(fs::read(source.join("HEAD")).unwrap(), head);
+        assert_eq!(
+            fs::read(source.join(RECORDING_RETIREMENTS_SIDECAR)).unwrap(),
+            legitimate.ledger_bytes
+        );
+    }
+
+    #[test]
+    fn retirement_backup_refuses_foreign_or_missing_claim_and_does_not_synthesize_ledger() {
+        let root = Temp::new();
+        let f = RetiredFixture::new(&root.0, "source", ProjectId::new(1), 1);
+        let foreign = RetiredFixture::new(&root.0, "foreign", ProjectId::new(99), 3);
+        let target = root.0.join("reject");
+        let ledger_path = f.source.join(RECORDING_RETIREMENTS_SIDECAR);
+        fs::write(&ledger_path, &foreign.ledger_bytes).unwrap();
+        let error = backup(&f.source, &target, f.id, &f.saved, &|| false).unwrap_err();
+        assert_eq!(error.reason, "invalid-retirement-ledger");
+        assert!(!target.exists());
+        assert_eq!(fs::read(&ledger_path).unwrap(), foreign.ledger_bytes);
+
+        fs::write(&ledger_path, b"{malformed ledger").unwrap();
+        let error = backup(&f.source, &target, f.id, &f.saved, &|| false).unwrap_err();
+        assert_eq!(error.reason, "invalid-retirement-ledger");
+        assert!(!target.exists());
+        assert_eq!(fs::read(&ledger_path).unwrap(), b"{malformed ledger");
+
+        fs::remove_file(&ledger_path).unwrap();
+        let error = backup(&f.source, &target, f.id, &f.saved, &|| false).unwrap_err();
+        assert_eq!(error.reason, "unsupported-project-profile");
+        assert!(!target.exists());
+        assert!(!ledger_path.exists());
+
+        let ordinary = root.0.join("ordinary");
+        let mut store = DirectoryBundleStore::create(&ordinary).unwrap();
+        let id = f.id;
+        let mut project = ProjectController::new(
+            Project::new(id, "ordinary"),
+            Box::new(CounterIdGenerator::new(1)),
+        );
+        let saved = project.save(&mut store).unwrap();
+        let target = root.0.join("ordinary-copy");
+        let receipt = backup(&ordinary, &target, id, &saved, &|| false).unwrap();
+        assert_eq!(receipt["state"], "verified");
+        assert_eq!(receipt["profile"], "ordinary-saved-directory/1");
+        assert!(!ordinary.join(RECORDING_RETIREMENTS_SIDECAR).exists());
+        assert!(!target.join(RECORDING_RETIREMENTS_SIDECAR).exists());
     }
 }
