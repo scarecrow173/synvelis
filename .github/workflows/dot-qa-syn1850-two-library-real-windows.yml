@@ -1,0 +1,153 @@
+name: Actual two Library Windows and shared job qualification
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, reopened, synchronize]
+permissions:
+  contents: read
+concurrency:
+  group: native-local-library-qualification-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+env:
+  MISE_ENV: ci
+  CARGO_INCREMENTAL: "0"
+  CARGO_BUILD_JOBS: "2"
+  CARGO_NET_GIT_FETCH_WITH_CLI: "true"
+  GIT_LFS_SKIP_SMUDGE: "1"
+  GIT_TERMINAL_PROMPT: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
+jobs:
+  mounted-local-import:
+    if: ${{ github.event.pull_request.draft && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'dot-qa/syn1850-two-library-real-windows' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: c3f9330faf064794121428eed2d73d1e874212fe
+          persist-credentials: false
+      - name: Verify immutable product SHA
+        run: test "$(git rev-parse HEAD)" = c3f9330faf064794121428eed2d73d1e874212fe
+      - uses: scarecrow173/actions/actions/setup-ci-toolchain@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          tools: rust node sccache
+          cache_save: 'false'
+          mise_version: '2026.12.13'
+      - uses: scarecrow173/actions/actions/ruviform-dep-access@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          verify_lockfile: 'true'
+      - uses: scarecrow173/actions/actions/setup-gpui-linux-deps@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          profile: headless
+      - run: sudo apt-get install --yes --no-install-recommends libasound2-dev dbus-x11 xvfb xauth
+      - uses: scarecrow173/actions/actions/compiler-cache@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          namespace: synvelis-v1-Linux
+          mode: read-only
+      - name: Workspace format check
+        run: cargo fmt --all -- --check
+      - name: Compile the exact GPUI test binary (outside per-test timeout)
+        id: compile
+        if: ${{ !cancelled() }}
+        run: cargo test --locked -p synvelis-app --features gpui-test,uitest --test library_native_mount --no-run
+      - name: Actual GPUI mounted local import and prior delivery regressions
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          export XDG_RUNTIME_DIR="$RUNNER_TEMP/syn-runtime"; mkdir -m 700 "$XDG_RUNTIME_DIR"
+          export XDG_SESSION_TYPE=x11 LIBGL_ALWAYS_SOFTWARE=1
+          export VK_ICD_FILENAMES="$(find /usr/share/vulkan/icd.d -name '*lvp*.json' -print -quit)"
+          test -f "$VK_ICD_FILENAMES"
+          failed=0
+          for test in gpui_delivery::import_flow::gpui_local_import_from_widgets_shares_one_job_and_saved_blob_between_windows gpui_delivery::gpui_library_ack_confirms_only_applied_spec_and_rejects_detached_generation gpui_delivery::gpui_library_button_opens_second_mounted_host_and_independent_provider; do
+            if ! dbus-run-session -- xvfb-run -a -s '-screen 0 3000x1800x24' timeout 240 cargo test --locked -p synvelis-app --features gpui-test,uitest --test library_native_mount "$test" -- --exact --nocapture | tee "$RUNNER_TEMP/probe.log" || ! grep -F '1 passed; 0 failed; 0 ignored' "$RUNNER_TEMP/probe.log"; then
+              failed=1
+            fi
+          done
+          test "$failed" -eq 0
+      - name: Strict scoped test target
+        if: ${{ !cancelled() }}
+        run: cargo clippy --locked -p synvelis-app --features gpui-test,uitest --test library_native_mount -- -D warnings
+      - run: git diff --exit-code -- Cargo.lock
+  real-windows-local:
+    if: ${{ github.event.pull_request.draft && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'dot-qa/syn1850-two-library-real-windows' }}
+    runs-on: windows-latest
+    timeout-minutes: 45
+    env:
+      SYNVELIS_TEST_TMP: 'C:/t/svlocal1850'
+    steps:
+      - name: Checkout exact product source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: c3f9330faf064794121428eed2d73d1e874212fe
+          persist-credentials: false
+      - name: Verify exact checkout
+        shell: bash
+        run: test "$(git rev-parse HEAD)" = 'c3f9330faf064794121428eed2d73d1e874212fe'
+      - name: Set up locked CI tools
+        uses: scarecrow173/actions/actions/setup-ci-toolchain@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          tools: rust sccache git-lfs node
+          mise_version: 2026.12.13
+          cache_save: false
+      - name: Verify locked dependency contract
+        uses: scarecrow173/actions/actions/ruviform-dep-access@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          verify_lockfile: 'true'
+      - name: Restore compiler cache only
+        uses: scarecrow173/actions/actions/compiler-cache@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          namespace: synvelis-v1-${{ runner.os }}
+          mode: read-only
+      - name: Batched workspace format check
+        shell: bash
+        run: mise run fmt-check
+      - name: Strict actual Windows test target
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: cargo clippy --locked -p synvelis-app --features real-os-scenario --test library_native_mount --profile ci -- -D warnings
+      - name: Actual Windows single and two Library input and independent saved bundle
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p /c/t/svlocal1850
+          evidence="$(cygpath -u "$RUNNER_TEMP")/local1850"
+          mkdir -p "$evidence"
+          shared=(--locked -p synvelis-app --features real-os-scenario --profile ci --test library_native_mount)
+          cargo test "${shared[@]}" -- --list | tee "$evidence/selection.log"
+          single=real_os_import::real_windows_local_library_widgets_commit_then_save_and_reopen
+          multi=real_os_import::multi_library::real_windows_two_library_widgets_keep_independent_selection_and_one_job
+          grep -Fx "$single: test" "$evidence/selection.log"
+          grep -Fx "$multi: test" "$evidence/selection.log"
+          failed=0
+          run_case() {
+            local case="$1" marker="$2" log="$3"
+            if ! cargo test "${shared[@]}" "$case" -- --exact --ignored --nocapture 2>&1 | tee "$evidence/$log.log"; then
+              failed=1
+              return
+            fi
+            if grep -Fq "$marker PASS:" "$evidence/$log.log"; then
+              echo PASS > "$evidence/$log-verdict.txt"
+            elif grep -Fq "$marker NotRun:" "$evidence/$log.log"; then
+              echo NOTRUN > "$evidence/$log-verdict.txt"
+              echo "::notice::Actual native $log witness NotRun, no acceptance."
+            else
+              echo "Missing explicit native $log verdict" >&2
+              failed=1
+            fi
+          }
+          run_case "$single" ALIB_REAL_LOCAL_WINDOW single
+          run_case "$multi" ALIB_REAL_MULTI_LIBRARY multi
+          test "$failed" -eq 0
+          git diff --exit-code -- Cargo.lock
+      - name: Preserve bounded synthetic native evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: syn1850-two-library-real-windows
+          path: ${{ runner.temp }}/local1850
+          if-no-files-found: warn
