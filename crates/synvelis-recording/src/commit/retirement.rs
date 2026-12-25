@@ -126,7 +126,8 @@ fn require_retained_raw(held: &RootedDir, payload: &CommitPayload) -> Result<(),
         let relative = RelativePath::new(&stream.media).map_err(refused)?;
         let mut file = held
             .open_regular(&relative, FollowMode::NoFollow)
-            .map_err(refused)?;
+            .map_err(refused)?
+            .into_file();
         if file
             .metadata()
             .map_err(io_err("stat retained recording"))?
