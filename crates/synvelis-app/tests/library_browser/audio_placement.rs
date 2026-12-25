@@ -187,7 +187,10 @@ fn explicit_audio_placement_is_atomic_and_reopens_actual_pcm() {
     let project = app.workspace().session().project();
     assert_eq!(project.sources[&source].state, SourceState::Verified);
     assert_eq!(project.tracks[&other], other_before);
-    assert!(project.lanes[&other_lane].clip_ids.is_empty());
+    assert_eq!(
+        project.lanes[&other_lane].clip_ids,
+        [] as [synvelis_project::ClipId; 0]
+    );
     let clip = &project.clips[&project.lanes[&lane].clip_ids[0]];
     assert_eq!(clip.source_id, source);
     assert_eq!(clip.playback.source_region.start().value(), 2);
