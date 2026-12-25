@@ -1,5 +1,5 @@
 //! Genuine app commands and typed monitor PCM, with no physical endpoint.
-//! Keep this test alone: stats_alloc counts allocations across the entire process.
+//! Keep this test alone: `stats_alloc` counts allocations across the entire process.
 
 mod monitor_fixture;
 
