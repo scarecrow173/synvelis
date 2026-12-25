@@ -1,0 +1,103 @@
+name: dot-qa-syn1477-dynamic-parameter-prestart
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
+permissions:
+  contents: read
+jobs:
+  real-preset:
+    if: github.event.pull_request.head.ref == 'dot-qa/syn1477-dynamic-parameter-prestart' && github.event.pull_request.draft
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    env:
+      MISE_ENV: ci
+      CARGO_INCREMENTAL: "0"
+      CARGO_BUILD_JOBS: "2"
+      CARGO_NET_GIT_FETCH_WITH_CLI: "true"
+      GIT_TERMINAL_PROMPT: "0"
+      GIT_LFS_SKIP_SMUDGE: "1"
+      SV1456_RF_REVISION: bf3a19dfcfe65b7fb7d1193ddf252c3831310c42
+      RF_SHA: bf3a19dfcfe65b7fb7d1193ddf252c3831310c42
+    steps:
+      - name: Checkout exact product
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: e52368ae5ddc81f3c65e17f1a3e4f85d45431064
+          persist-credentials: false
+      - name: Verify product SHA
+        shell: bash
+        run: test "$(git rev-parse HEAD)" = e52368ae5ddc81f3c65e17f1a3e4f85d45431064
+      - name: Setup pinned tools
+        uses: scarecrow173/actions/actions/setup-ci-toolchain@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          tools: rust sccache node
+          cache_save: "false"
+          mise_version: '2026.12.13'
+      - name: Verify public Ruviform dependency contract
+        uses: scarecrow173/actions/actions/ruviform-dep-access@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          verify_lockfile: 'true'
+      - name: Read-only compiler cache
+        uses: scarecrow173/actions/actions/compiler-cache@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          mode: read-only
+      - name: Linux prerequisites
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          sudo apt-get -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- update
+          sudo apt-get -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- install --yes --no-install-recommends libasound2-dev
+      - name: Verify RF lock and checkout
+        shell: bash
+        run: |
+          mise run check-ruviform-rev
+          node -e 'const fs=require("node:fs"), s=fs.readFileSync("Cargo.lock","utf8"), r=[...s.matchAll(/git\+https:\/\/github\.com\/scarecrow173\/ruviform\.git#([0-9a-f]{40})/g)].map(m=>m[1]); if(r.length!==45 || !r.every(h=>h===process.env.RF_SHA)) process.exit(1); console.log("RF:",r.length, r[0]);'
+          git clone --no-checkout --filter=blob:none https://github.com/scarecrow173/ruviform.git "$RUNNER_TEMP/rf"
+          git -C "$RUNNER_TEMP/rf" checkout --detach "$RF_SHA"
+          test "$(git -C "$RUNNER_TEMP/rf" rev-parse HEAD)" = "$RF_SHA"
+          test -z "$(git -C "$RUNNER_TEMP/rf" status --porcelain)"
+      - name: Build real VST3 runner and fixture from exact RF
+        shell: bash
+        run: |
+          export CARGO_TARGET_DIR="$RUNNER_TEMP/rf-preset-target"
+          (cd "$RUNNER_TEMP/rf" && cargo build --locked --profile ci -p ruviform-plugin-vst3 --features host --bin ruviform-plugin-vst3-artifact-runner --message-format=json-render-diagnostics) > "$RUNNER_TEMP/runner.jsonl"
+          (cd "$RUNNER_TEMP/rf" && cargo build --locked --profile ci -p ruviform-plugin-test-vst3 --no-default-features --lib --message-format=json-render-diagnostics) > "$RUNNER_TEMP/fixture.jsonl"
+          node <<'NODE'
+          const fs = require("node:fs"), path = require("node:path"), crypto = require("node:crypto");
+          const tmp = process.env.RUNNER_TEMP, win = process.platform === "win32";
+          function select(file, kind, target, basename, key) {
+            const records = fs.readFileSync(path.join(tmp,file),"utf8").split(/\r?\n/u).filter(Boolean).map(JSON.parse);
+            const found = records.filter(x => x.reason==="compiler-artifact" && x.target?.name===target &&
+              (kind==="bin" ? x.target.kind?.includes("bin") : x.target.crate_types?.includes("cdylib")))
+              .flatMap(x => (kind==="bin" ? [x.executable] : x.filenames).filter(y=>typeof y==="string"&&path.basename(y)===basename));
+            if(found.length!==1) throw Error("expected exactly one compiler artifact "+key+", got "+found.length);
+            const real = fs.realpathSync(found[0]), digest=crypto.createHash("sha256").update(fs.readFileSync(real)).digest("hex");
+            fs.appendFileSync(process.env.GITHUB_ENV, key+"="+real+"\n"+key+"_SHA256="+digest+"\n");
+            console.log(key+"="+real+" sha256="+digest);
+          }
+          select("runner.jsonl","bin","ruviform-plugin-vst3-artifact-runner","ruviform-plugin-vst3-artifact-runner"+(win?".exe":""),"SV1456_VST3_RUNNER");
+          select("fixture.jsonl","cdylib","ruviform_plugin_test_vst3",win?"ruviform_plugin_test_vst3.dll":"libruviform_plugin_test_vst3.so","SV1456_VST3_MODULE");
+          NODE
+      - name: Use short Windows test root
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          mkdir -p /c/t/syn1477
+          echo 'SYNVELIS_TEST_TMP=C:/t/syn1477' >> "$GITHUB_ENV"
+      - name: Scoped strict Clippy
+        shell: bash
+        run: |
+          cargo clippy --locked --profile ci -p synvelis-render --test tim04_offline_export_l1 -- -D warnings
+      - name: Actual dedicated attach state and continuous graph PCM
+        if: success() || failure()
+        shell: bash
+        run: |
+          cargo test --locked --profile ci -p synvelis-render --test tim04_offline_export_l1 preset_attach:: -- --ignored --list | tee "$RUNNER_TEMP/preset-list.txt"
+          test "$(grep -c 'preset_attach::.*: test' "$RUNNER_TEMP/preset-list.txt")" = 4
+          cargo test --locked --profile ci -p synvelis-render --test tim04_offline_export_l1 preset_attach:: -- --ignored --nocapture --test-threads=1 | tee "$RUNNER_TEMP/preset-result.txt"
+          grep -F 'test result: ok. 4 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/preset-result.txt"
