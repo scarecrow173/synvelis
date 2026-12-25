@@ -1,5 +1,6 @@
 //! Product shell + actual GPUI `TestAppContext`. No real OS or pixels.
 
+#[path = "gpui_delivery/import_flow.rs"]
 mod import_flow;
 
 use std::cell::{Cell, RefCell};
