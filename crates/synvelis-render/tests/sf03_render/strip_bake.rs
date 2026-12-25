@@ -323,13 +323,112 @@ fn nonzero_latency_strip_control_refuses_wav_publication_instead_of_wrong_coordi
     let outcome = export(&snapshot, &req, OutputHooks::default(), &ExportJob::new());
     assert!(
         matches!(
-            outcome,
+            &outcome,
             ExportOutcome::Failed {
                 stage: ExportStage::Preflight,
-                ..
-            }
+                error: synvelis_render::ExportError::Preflight(
+                    PreflightError::RoutingLowering {
+                        fault: RoutingFault::UnsupportedFormatOrTimeMap,
+                        detail,
+                    }
+                ),
+            } if detail.contains("compensated control coordinates")
         ),
         "{outcome:?}"
+    );
+    assert!(!path.exists());
+    fs::remove_dir_all(root).unwrap();
+}
+
+struct NonzeroLatencyProbe;
+
+impl GraphProcessor for NonzeroLatencyProbe {
+    fn latency(&self) -> u32 {
+        8
+    }
+
+    fn process(&mut self, _io: &mut NodeIo<'_>, _ctx: &RtContext) {
+        panic!("a graph requiring unknown compensated control time must not run");
+    }
+
+    fn offline_support(&self) -> OfflineRenderSupport {
+        OfflineRenderSupport::Verified
+    }
+}
+
+#[test]
+fn hosted_nonzero_latency_refuses_both_ordinary_product_modes_before_processing() {
+    let root = scratch("strip-host-latency");
+    let mut c = controller();
+    let source = import_stereo(&mut c, &root, 512);
+    let lane = lane(&mut c);
+    add_clip(&mut c, lane, source, 0, 512);
+    let track = c.live().lanes[&lane].track_id;
+    let strip = c.live().routing.strip_of_track(track).unwrap().id;
+    apply(
+        &mut c,
+        ProjectOp::InsertProcessor {
+            strip_id: strip,
+            index: 0,
+            name: "nonzero latency probe".into(),
+            binding: synvelis_project::ProcessorBinding::Unresolved {
+                descriptor: "test.latency".into(),
+            },
+            sidechain_input: false,
+        },
+    );
+    let processor = *c.live().routing.processors.keys().next().unwrap();
+    let fader = ParameterTargetId::new(MASTER_FADER_RAW);
+    apply(
+        &mut c,
+        ProjectOp::SetParameterBase {
+            target: fader,
+            value: 0.5,
+        },
+    );
+    assign_step(&mut c, fader, 0.25);
+    let mut engine = RoutingEngine::new(
+        engine_config(2),
+        RuntimeInstanceId(1),
+        RuntimeClockEpochRef(1),
+    );
+    let mut host = synvelis_player::StaticProcessorHost::new();
+    host.insert(processor, Box::new(NonzeroLatencyProbe));
+    engine.set_processor_host(Box::new(host));
+    let revision = c.live_revision();
+    let deps = routing_deps(c.live(), &root.join("media"), &|_| Some(canonical_format()));
+    assert_eq!(
+        engine
+            .prepare(&realtime_request(revision), c.live(), revision, deps)
+            .err()
+            .unwrap(),
+        RoutingFault::UnsupportedFormatOrTimeMap,
+    );
+    assert_eq!(engine.rt_status().active_generation, 0);
+    let mut host = synvelis_player::StaticProcessorHost::new();
+    host.insert(processor, Box::new(NonzeroLatencyProbe));
+    let path = root.join("host-latency.wav");
+    let result = export_with_host(
+        &RenderSnapshot::freeze(&c, root.join("media")),
+        &export_request(path.clone(), 2),
+        OutputHooks::default(),
+        &ExportJob::new(),
+        &mut host,
+    );
+    assert!(
+        matches!(
+            &result,
+            ExportOutcome::Failed {
+                stage: ExportStage::Preflight,
+                error: synvelis_render::ExportError::Preflight(
+                    PreflightError::RoutingLowering {
+                        fault: RoutingFault::UnsupportedFormatOrTimeMap,
+                        detail,
+                    }
+                ),
+            } if detail.contains("compensated control coordinates")
+        ),
+        "{result:?}"
     );
     assert!(!path.exists());
     fs::remove_dir_all(root).unwrap();
