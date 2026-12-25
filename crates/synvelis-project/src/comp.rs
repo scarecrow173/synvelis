@@ -177,6 +177,23 @@ pub struct CompRegistry {
 // Shared helpers
 // ---------------------------------------------------------------------
 
+// A retained Punch Source is the one recording media type with explicit
+// pre/Body/post coverage and a verified native rate in v32. The generic
+// ExistingSource path remains unchanged for other legacy sources.
+fn retained_punch_extent(project: &Project, source: SourceId) -> Option<(u32, u64)> {
+    project
+        .recording
+        .punch_handle_recordings
+        .values()
+        .find_map(|recording| {
+            recording
+                .streams
+                .iter()
+                .find(|stream| stream.source_id == source)
+                .map(|stream| (recording.capture.sample_rate, stream.origin.source_frames))
+        })
+}
+
 /// Where a candidate reads: `play_from` is the frame the region start
 /// maps to, `handle` is the union of readable source intervals.
 /// `None` for `Silence`.
@@ -202,6 +219,14 @@ fn candidate_handle(
                 .takes
                 .get(take_id)
                 .ok_or_else(|| Error::NotFound(format!("take {take_id}")))?;
+            if retained_punch_extent(project, take.source_id)
+                .is_some_and(|(rate, _)| rate != group.source_rate)
+            {
+                return Err(Error::Validation(
+                    "Punch Take group rate differs from retained source".into(),
+                ));
+            }
+            // The ordinary Take stays bounded to its Body segments.
             Ok(Some((*source_offset, take_coverage(project, take)?)))
         }
         CompCandidateRef::ExistingSource {
@@ -219,6 +244,13 @@ fn candidate_handle(
                 return Err(Error::Validation(format!(
                     "play_from outside existing-source handle {source_id}"
                 )));
+            }
+            if retained_punch_extent(project, *source_id).is_some_and(|(rate, frames)| {
+                rate != group.source_rate || handle.end().value().cast_unsigned() > frames
+            }) {
+                return Err(Error::Validation(
+                    "explicit Punch Comp handle or rate exceeds actual retained source".into(),
+                ));
             }
             Ok(Some((*play_from, vec![*handle])))
         }

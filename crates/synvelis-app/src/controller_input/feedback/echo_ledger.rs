@@ -131,6 +131,7 @@ mod tests {
             baseline: c.baseline_identity(),
             runtime: RuntimeInstanceId(5),
             geometry: 2,
+            max_callback_frames: 256,
             device_epoch: RuntimeClockEpochRef(1),
             now: EngineFrame::new(ClockEpochId::new(1), 100),
             frame_base: TimeBase::sample_rate(48_000).unwrap(),

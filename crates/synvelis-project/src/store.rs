@@ -110,7 +110,7 @@ pub mod raw_asset_roots;
 /// v30 adds project-local logical MIDI controller sources and authored mappings (#1496).
 /// v31 adds explicit unplaced `NativeOnly` recording observations (#1538).
 /// v32 adds explicit retained Punch Handle provenance and Body-only adoption (#1521).
-pub const SCHEMA_VERSION: u32 = 32;
+pub const SCHEMA_VERSION: u32 = 33;
 
 /// Versioned snapshot wrapper. Unknown fields are rejected on load so a
 /// newer format fails loudly instead of being silently degraded.

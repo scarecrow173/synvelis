@@ -5,6 +5,8 @@ use super::*;
 
 #[path = "playback/feedback.rs"]
 mod feedback;
+#[path = "playback/future.rs"]
+mod future;
 use ruviform_audio_core::midi_input::mock::MockPort;
 use synvelis_app::controller_input::{
     ControllerDomainBlock, ControllerDomainStatus, ControllerPortChoice,

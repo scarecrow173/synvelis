@@ -17,6 +17,7 @@
 //! is a later slice — callers inject `Device`s via
 //! [`RecorderOwner::set_devices`].
 
+mod native_derived_owner;
 mod native_owner;
 mod punch_owner;
 use native_owner::NativeActive;
@@ -173,6 +174,7 @@ pub fn recording_info(session: &ProjectSession, recorder: &RecorderOwner) -> Val
         // Persisted native receipts remain inspectable after the live
         // recorder owner is gone. No unplaced Source becomes a Take/Clip.
         "native_recordings": reg.native_recordings.values().collect::<Vec<_>>(),
+        "native_derivations": reg.native_derivations.values().collect::<Vec<_>>(),
         "punch_handle_recordings": reg.punch_handle_recordings.values().collect::<Vec<_>>(),
         "counts": {
             "sessions": reg.sessions.len(),

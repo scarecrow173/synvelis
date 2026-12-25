@@ -113,6 +113,10 @@ pub struct ControllerReadObservation {
     pub unsupported: u64,
     /// Qualified feedback-reserved events withheld before Learn and normal delivery.
     pub feedback_suppressed: usize,
+    /// Qualified normal candidates waiting for one next actual device reservation.
+    pub future_held: usize,
+    /// Candidates retired by a changed intent, watermark or explicit Learn boundary.
+    pub future_retired: usize,
 }
 
 /// The current Learn phase. The candidate itself is obtainable only through
@@ -220,6 +224,7 @@ struct QualifiedRead {
     slot: ControllerSourceId,
     grant: ControllerGrantId,
     revision: ProjectRevision,
+    generation: u64,
     clock: ControllerClockWitness,
     read: ControllerRead,
 }
@@ -402,12 +407,13 @@ impl ControllerInputApp {
                     .reservations(session, &clock, generation, &self.slots, now_ms);
             match self
                 .owner
-                .pump_with_reservations(grant, &clock, revision, now_ms, &reserved)
+                .pump_with_reservations(grant, &clock, revision, generation, now_ms, &reserved)
             {
                 Ok(read) => reads.push(QualifiedRead {
                     slot,
                     grant,
                     revision,
+                    generation,
                     clock,
                     read,
                 }),
@@ -462,6 +468,8 @@ impl ControllerInputApp {
             pressure_notifications: batch.read.pressure_notifications,
             unsupported: batch.read.unsupported,
             feedback_suppressed: batch.read.feedback_suppressed,
+            future_held: batch.read.future_held,
+            future_retired: batch.read.future_retired,
         };
         let read_owner = ReadOwner {
             source: batch.slot,
@@ -472,10 +480,25 @@ impl ControllerInputApp {
         for sample in batch.read.samples {
             // No deferred host queue: each actual sample is checked again
             // synchronously against the current clock/grant/Project.
-            let Some(current) = self.witness(session.controller().baseline_identity()) else {
+            let Some((current, generation)) =
+                self.witness_with_generation(session.controller().baseline_identity())
+            else {
                 self.retire_untrusted_clock(session);
                 return;
             };
+            if generation != batch.generation {
+                // The physical grant is still independent of the graph.
+                // Do not rebind an earlier candidate to a new active
+                // graph (or revoke another current domain gesture).
+                self.last_domain.insert(
+                    batch.slot,
+                    (
+                        session.revision(),
+                        SampleOutcome::Blocked(PlaybackBlock::StaleAuthority),
+                    ),
+                );
+                continue;
+            }
             let access = LiveAccess {
                 slots: &self.slots,
                 owner: &self.owner,

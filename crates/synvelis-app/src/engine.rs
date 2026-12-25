@@ -1835,6 +1835,7 @@ impl<B: SessionRoutingBackend + ProbeTracePort> SessionRoutingEngine<B> {
                 baseline,
                 runtime: inner.config.runtime_instance,
                 geometry: inner.config.engine_config_generation,
+                max_callback_frames: u32::try_from(inner.config.engine.block_frames).ok()?,
                 device_epoch,
                 now: EngineFrame::new(
                     ruviform_media_core::ClockEpochId::new(device_epoch.0),
