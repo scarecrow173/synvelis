@@ -3,20 +3,20 @@
 use std::fs;
 use std::sync::Mutex;
 
+use ruviform_ui::WindowId;
 use ruviform_ui::dock::ViewInstanceId;
 use ruviform_ui::view::{CellValue, ComponentKey, ComponentSpec, TableSpec, ViewSpec};
-use ruviform_ui::WindowId;
 use ruviform_ui_gpui::os_input::PreflightScope;
 use ruviform_ui_gpui::{CaptureRect, RealOsGuiTest};
 use ruviform_ui_test::golden::RgbaImage;
 use ruviform_ui_test::{SemanticGuiTest, TargetQuery, settle_until};
 use synvelis_workspace::LibraryJobWire;
 
-use crate::local_widget_fixture::Fixture;
 use super::{
     Applied, Completion, Startup, browse_select, capture, click, committed, component, focus,
     label, pin_selected, run_case, save_actual, wait_applied,
 };
+use crate::local_widget_fixture::Fixture;
 
 fn open_second(
     gui: &mut RealOsGuiTest,
@@ -94,15 +94,17 @@ fn one_committed_row(spec: &ViewSpec, job: &LibraryJobWire) -> bool {
     let row = &table.rows[0];
     text_at(row, 0).as_deref() == Some(job.job_key.as_str())
         && text_at(row, 3).as_deref() == Some("done")
-        && text_at(row, 6)
-            .is_some_and(|terminal| terminal.starts_with("committed-live "))
+        && text_at(row, 6).is_some_and(|terminal| terminal.starts_with("committed-live "))
 }
 
 fn identical_job_rows(observation: &Mutex<Applied>, first: WindowId, second: WindowId) {
     let view = observation.lock().unwrap();
     let first = job_table(&view.libraries[&first].spec).unwrap();
     let second = job_table(&view.libraries[&second].spec).unwrap();
-    assert_eq!(first.rows, second.rows, "same actual mounted current job rows");
+    assert_eq!(
+        first.rows, second.rows,
+        "same actual mounted current job rows"
+    );
 }
 
 fn table_rect(
@@ -117,12 +119,17 @@ fn table_rect(
         .unwrap();
     let painted = gui.painted_component(&target, &key).unwrap();
     if !painted.visible {
-        return Err(format!("native jobs table not painted in {window}: {painted:?}"));
+        return Err(format!(
+            "native jobs table not painted in {window}: {painted:?}"
+        ));
     }
     let bounds = painted
         .bounds
         .ok_or_else(|| format!("native jobs table lacks actual bounds in {window}"))?;
-    eprintln!("ALIB-real multi jobs {window} actual bounds {:?}", bounds.capture_physical);
+    eprintln!(
+        "ALIB-real multi jobs {window} actual bounds {:?}",
+        bounds.capture_physical
+    );
     Ok(bounds.capture_physical)
 }
 
@@ -132,15 +139,23 @@ fn changed_table_pixels(
     rect: CaptureRect,
     window: WindowId,
 ) -> Result<usize, String> {
-    assert_eq!((before.width(), before.height()), (after.width(), after.height()));
+    assert_eq!(
+        (before.width(), before.height()),
+        (after.width(), after.height())
+    );
     let right = rect.x + rect.width;
     let bottom = rect.y + rect.height;
-    if rect.x < 0.0 || rect.y < 0.0 || rect.width <= 0.0 || rect.height <= 0.0
-        || right > f64::from(after.width()) || bottom > f64::from(after.height())
+    if rect.x < 0.0
+        || rect.y < 0.0
+        || rect.width <= 0.0
+        || rect.height <= 0.0
+        || right > f64::from(after.width())
+        || bottom > f64::from(after.height())
     {
         return Err(format!(
             "native jobs region in {window} clipped by actual client {}x{}: {rect:?}",
-            after.width(), after.height(),
+            after.width(),
+            after.height(),
         ));
     }
     let mut observed = 0;
@@ -162,9 +177,14 @@ fn changed_table_pixels(
         }
     }
     if observed == 0 {
-        return Err(format!("native jobs region in {window} has no actual observed pixels"));
+        return Err(format!(
+            "native jobs region in {window} has no actual observed pixels"
+        ));
     }
-    assert!(changed > 0, "actual visible jobs-table pixels did not change in {window}");
+    assert!(
+        changed > 0,
+        "actual visible jobs-table pixels did not change in {window}"
+    );
     eprintln!("ALIB-real multi jobs {window}: {changed}/{observed} actual RGB pixels changed");
     Ok(changed)
 }
@@ -181,7 +201,10 @@ fn visual_job_delta(
     changed_table_pixels(before, &after, rect, window)
 }
 
-fn visual_summary(first: Result<usize, String>, second: Result<usize, String>) -> (usize, Option<String>) {
+fn visual_summary(
+    first: Result<usize, String>,
+    second: Result<usize, String>,
+) -> (usize, Option<String>) {
     let mut details = Vec::new();
     let mut changed = 0;
     for result in [first, second] {
@@ -203,11 +226,20 @@ fn actual_multi_flow(
 ) -> Result<Completion, String> {
     let preflight = gui.os_input_preflight(PreflightScope::Pointer);
     if !preflight.effective {
-        return Err(format!("real OS pointer preflight ineffective: {preflight:?}"));
+        return Err(format!(
+            "real OS pointer preflight ineffective: {preflight:?}"
+        ));
     }
     wait_applied(gui, startup.library, observation, |_| true);
     let initial_head = fs::read(fixture.project.join("HEAD")).unwrap();
-    browse_select(gui, startup.library, startup.view, observation, "selected.wav", 2)?;
+    browse_select(
+        gui,
+        startup.library,
+        startup.view,
+        observation,
+        "selected.wav",
+        2,
+    )?;
     pin_selected(gui, startup.library, startup.view, observation)?;
     let (second, second_view) = open_second(gui, startup, observation)?;
     browse_select(gui, second, second_view, observation, "other.wav", 2)?;
@@ -216,7 +248,13 @@ fn actual_multi_flow(
     let second_before = capture(gui, second, second_view)?;
     focus(gui, startup.library)?;
     let first_before = capture(gui, startup.library, startup.view)?;
-    click(gui, startup.library, startup.view, "library.import.submit", (0.5, 0.5))?;
+    click(
+        gui,
+        startup.library,
+        startup.view,
+        "library.import.submit",
+        (0.5, 0.5),
+    )?;
     let job = committed(gui, startup);
     wait_applied(gui, startup.library, observation, |spec| {
         first_selected_and_pinned(spec)
