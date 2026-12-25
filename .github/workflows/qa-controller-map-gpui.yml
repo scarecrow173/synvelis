@@ -58,8 +58,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git diff --name-only cdc43c888fb221f576749e7fe15b4a198d83465a HEAD)" = ".github/workflows/qa-controller-map-gpui.yml"
-          echo "Product source: cdc43c888fb221f576749e7fe15b4a198d83465a"
+          test "$(git diff --name-only a66956fc31cc2450bf07cbf0b5fb87d7f72c9b90 HEAD)" = ".github/workflows/qa-controller-map-gpui.yml"
+          echo "Product source: a66956fc31cc2450bf07cbf0b5fb87d7f72c9b90"
           export CARGO_NET_OFFLINE=true
           cargo clippy --locked -p synvelis-app --features gpui-test --test controller_learn --profile ci -- -D warnings
           selected='playback::controller_screen::controller_map_real_app_projection_mounts_in_gpui_simulated_window'

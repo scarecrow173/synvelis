@@ -212,11 +212,17 @@ fn controller_map_and_inspector_use_same_authored_rows_and_directional_current_o
         .unwrap();
     let removed = spec(&f.app);
     assert_eq!(rows(&removed, "controller.map.mappings").len(), 1);
-    assert!(rows(&removed, "controller.inspector.mappings").is_empty());
+    assert_eq!(
+        rows(&removed, "controller.inspector.mappings"),
+        Vec::<Vec<String>>::new()
+    );
     assert!(f.app.workspace_mut().session_mut().undo().unwrap());
     assert_map_identity(&spec(&f.app), &f);
     assert!(f.app.workspace_mut().session_mut().redo().unwrap());
-    assert!(rows(&spec(&f.app), "controller.inspector.mappings").is_empty());
+    assert_eq!(
+        rows(&spec(&f.app), "controller.inspector.mappings"),
+        Vec::<Vec<String>>::new()
+    );
 }
 
 #[cfg(feature = "gpui-test")]
