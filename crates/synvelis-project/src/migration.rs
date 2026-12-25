@@ -139,6 +139,10 @@ const STEPS: &[MigrationStep] = &[
         from: 30,
         migrate: migrate_v30_native_recording,
     },
+    MigrationStep {
+        from: 31,
+        migrate: migrate_v31_punch_handles,
+    },
 ];
 
 /// Runs the ordered ladder from `version` to [`SCHEMA_VERSION`].
@@ -186,6 +190,11 @@ pub(crate) fn migrate_to_current(version: u32, mut project: Project) -> Result<P
     if version < 31 && !project.recording.native_recordings.is_empty() {
         return Err(Error::Validation(
             "native recording observations require schema v31".into(),
+        ));
+    }
+    if version < 32 && !project.recording.punch_handle_recordings.is_empty() {
+        return Err(Error::Validation(
+            "explicit retained Punch handles require schema v32".into(),
         ));
     }
     let mut version = version;
@@ -761,5 +770,11 @@ fn migrate_v29_controller_mapping(project: Project) -> Result<Project, Error> {
 /// v30 → v31: an old project contains no explicitly unaligned native capture receipts.
 #[allow(clippy::unnecessary_wraps)] // uniform migration registry signature
 fn migrate_v30_native_recording(project: Project) -> Result<Project, Error> {
+    Ok(project)
+}
+
+/// v31 → v32: no explicitly retained Punch handles are inferred from old recordings.
+#[allow(clippy::unnecessary_wraps)] // uniform migration registry signature
+fn migrate_v31_punch_handles(project: Project) -> Result<Project, Error> {
     Ok(project)
 }

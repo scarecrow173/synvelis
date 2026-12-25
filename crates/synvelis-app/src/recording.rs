@@ -18,7 +18,9 @@
 //! [`RecorderOwner::set_devices`].
 
 mod native_owner;
+mod punch_owner;
 use native_owner::NativeActive;
+use punch_owner::PunchActive;
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -171,6 +173,7 @@ pub fn recording_info(session: &ProjectSession, recorder: &RecorderOwner) -> Val
         // Persisted native receipts remain inspectable after the live
         // recorder owner is gone. No unplaced Source becomes a Take/Clip.
         "native_recordings": reg.native_recordings.values().collect::<Vec<_>>(),
+        "punch_handle_recordings": reg.punch_handle_recordings.values().collect::<Vec<_>>(),
         "counts": {
             "sessions": reg.sessions.len(),
             "passes": reg.passes.len(),
@@ -437,9 +440,39 @@ impl BundleRecordingPublication {
         selected: &Path,
         media_root: &Path,
     ) -> Result<Self, RecorderError> {
+        Self::prepare_using(area, selected, media_root, publish_recorded)
+    }
+
+    fn prepare_punch(
+        area: &StagingArea,
+        selected: &Path,
+        media_root: &Path,
+    ) -> Result<Self, RecorderError> {
+        Self::prepare_using(
+            area,
+            selected,
+            media_root,
+            synvelis_player::publish::publish_punch_recorded,
+        )
+    }
+
+    fn prepare_using(
+        area: &StagingArea,
+        selected: &Path,
+        media_root: &Path,
+        publish: impl FnOnce(
+            &StagingArea,
+            &Path,
+        ) -> Result<
+            (
+                CanonicalPublication,
+                synvelis_player::publish::PublishReport,
+            ),
+            synvelis_player::publish::PublishError,
+        >,
+    ) -> Result<Self, RecorderError> {
         let mut authority = RecordingBundleAuthority::open(selected, media_root)?;
-        let (publication, report) =
-            publish_recorded(area, media_root).map_err(recording_bundle_io)?;
+        let (publication, report) = publish(area, media_root).map_err(recording_bundle_io)?;
         let requires_sha = report.published.iter().chain(&report.reused).any(|stream| {
             matches!(
                 AssetDigest::parse(&stream.digest).kind(),
@@ -897,22 +930,7 @@ fn rig_session(
         input,
         layered_track,
     } = inputs;
-    apply_recording(session, RecordingOp::OpenSession { session_id })?;
-    let mut stream_ids = Vec::with_capacity(plan.targets.len());
-    for target in &plan.targets {
-        apply_recording(
-            session,
-            RecordingOp::RegisterStream {
-                session_id,
-                lane_id: target.lane_id,
-                clock_epoch_id: clock_epoch,
-            },
-        )?;
-        stream_ids.push(
-            newest_key(&session.project().recording.streams)
-                .ok_or_else(|| RecorderError::Project("no stream after register".to_owned()))?,
-        );
-    }
+    let stream_ids = register_open_streams(session, plan, clock_epoch, session_id)?;
     let streams_cfg = staging_configs(plan, specs, &stream_ids)?;
     let config = StagingSessionConfig {
         session_id,
@@ -929,6 +947,31 @@ fn rig_session(
         adapter.stream().start().map_err(RecorderError::Device)?;
     }
     Ok((area, writers))
+}
+
+fn register_open_streams(
+    session: &mut ProjectSession,
+    plan: &PreparedRecordingPlan,
+    clock_epoch: ClockEpochId,
+    session_id: RecordingSessionId,
+) -> Result<Vec<CaptureStreamId>, RecorderError> {
+    apply_recording(session, RecordingOp::OpenSession { session_id })?;
+    let mut stream_ids = Vec::with_capacity(plan.targets.len());
+    for target in &plan.targets {
+        apply_recording(
+            session,
+            RecordingOp::RegisterStream {
+                session_id,
+                lane_id: target.lane_id,
+                clock_epoch_id: clock_epoch,
+            },
+        )?;
+        stream_ids.push(
+            newest_key(&session.project().recording.streams)
+                .ok_or_else(|| RecorderError::Project("no stream after register".to_owned()))?,
+        );
+    }
+    Ok(stream_ids)
 }
 
 fn selected_layer_track(
@@ -960,6 +1003,43 @@ fn selected_layer_track(
     Ok(Some(lane.track_id))
 }
 
+fn prepare_aligned(
+    project: &Project,
+    params: &RecorderStartParams,
+) -> Result<(PreparedRecordingPlan, Vec<InputStreamSpec>, ClockEpochId), RecorderError> {
+    let clock_epoch = params
+        .clock_epoch
+        .or_else(|| project.clock_epochs.keys().next().copied())
+        .ok_or_else(|| {
+            RecorderError::Plan(
+                "project has no clock epoch — register one before starting a recorder session"
+                    .to_owned(),
+            )
+        })?;
+    let gate = recorder_gate(project, params)?;
+    let request = RecordingRequest {
+        targets: params.targets.clone(),
+        clock_epoch,
+        tempo_map: TempoMapRef {
+            revision: project.tempo_map.revision,
+        },
+        transport_start: params.transport_start,
+        stop: params.stop,
+        gate,
+        budget: DEFAULT_BUDGET,
+        max_block_frames: params.max_block_frames.unwrap_or(DEFAULT_MAX_BLOCK_FRAMES),
+    };
+    let plan = preflight(project, request, params.sample_rate)
+        .map_err(|e| RecorderError::Plan(e.to_string()))?;
+    let specs = params
+        .streams
+        .iter()
+        .map(|s| input_stream_spec(s, &plan, clock_epoch))
+        .collect::<Result<Vec<_>, _>>()?;
+
+    Ok((plan, specs, clock_epoch))
+}
+
 /// recorder session owner — `SynvelisApp` が保持し、
 /// `project.new`/`open` で session 部分のみ reset される
 /// （注入 device は host resource であり project state ではないため
@@ -971,6 +1051,7 @@ pub struct RecorderOwner {
     /// 稼働中の recorder session。
     active: Option<ActiveRecording>,
     native: Option<NativeActive>,
+    punch: Option<PunchActive>,
 }
 
 impl RecorderOwner {
@@ -991,11 +1072,15 @@ impl RecorderOwner {
     /// 未 commit media を失わないため veto する）。
     #[must_use]
     pub fn active(&self) -> bool {
-        self.active.is_some() || self.native.is_some()
+        self.active.is_some() || self.native.is_some() || self.punch.is_some()
     }
 
     pub(crate) fn is_native(&self) -> bool {
         self.native.is_some()
+    }
+
+    pub(crate) fn is_punch_handles(&self) -> bool {
+        self.punch.is_some()
     }
 
     /// 位相文字列 — `"idle"` / `"recording"` / `"stopped"`。
@@ -1003,6 +1088,9 @@ impl RecorderOwner {
     pub fn status(&self) -> &'static str {
         if let Some(native) = &self.native {
             return native.phase();
+        }
+        if let Some(punch) = &self.punch {
+            return punch.phase();
         }
         match self.active.as_ref().map(|a| a.phase) {
             None => "idle",
@@ -1016,6 +1104,9 @@ impl RecorderOwner {
     pub fn status_json(&self) -> Value {
         if let Some(native) = &self.native {
             return native.status_json(self.devices.len());
+        }
+        if let Some(punch) = &self.punch {
+            return punch.status_json(self.devices.len());
         }
         let (state, session_id, name, sample_rate, staging_root, fault_bits) =
             match self.active.as_ref() {
@@ -1098,35 +1189,7 @@ impl RecorderOwner {
         validate_stream_params(&params, self.devices.len())?;
         let project = session.project();
         let layered_track = selected_layer_track(project, &params, layered)?;
-        let clock_epoch = params
-            .clock_epoch
-            .or_else(|| project.clock_epochs.keys().next().copied())
-            .ok_or_else(|| {
-                RecorderError::Plan(
-                    "project has no clock epoch — register one before starting a recorder session"
-                        .to_owned(),
-                )
-            })?;
-        let gate = recorder_gate(project, &params)?;
-        let request = RecordingRequest {
-            targets: params.targets.clone(),
-            clock_epoch,
-            tempo_map: TempoMapRef {
-                revision: project.tempo_map.revision,
-            },
-            transport_start: params.transport_start,
-            stop: params.stop,
-            gate,
-            budget: DEFAULT_BUDGET,
-            max_block_frames: params.max_block_frames.unwrap_or(DEFAULT_MAX_BLOCK_FRAMES),
-        };
-        let plan = preflight(project, request, params.sample_rate)
-            .map_err(|e| RecorderError::Plan(e.to_string()))?;
-        let specs = params
-            .streams
-            .iter()
-            .map(|s| input_stream_spec(s, &plan, clock_epoch))
-            .collect::<Result<Vec<_>, _>>()?;
+        let (plan, specs, clock_epoch) = prepare_aligned(project, &params)?;
 
         // --- device open（project mutation より先） ---
         let (mut input, mut writer_ends) =
@@ -1195,6 +1258,9 @@ impl RecorderOwner {
         if let Some(native) = &mut self.native {
             return native.pump();
         }
+        if let Some(punch) = &mut self.punch {
+            return punch.pump();
+        }
 
         let active = self.active.as_mut().ok_or(RecorderError::NoSession)?;
         if active.phase != RecorderPhase::Recording {
@@ -1218,6 +1284,9 @@ impl RecorderOwner {
     pub fn stop(&mut self) -> Result<RecorderStopOutcome, RecorderError> {
         if let Some(native) = &mut self.native {
             return native.stop();
+        }
+        if let Some(punch) = &mut self.punch {
+            return punch.stop();
         }
 
         let active = self.active.as_mut().ok_or(RecorderError::NoSession)?;
@@ -1425,6 +1494,12 @@ impl RecorderOwner {
     /// # Errors
     /// session 無しの場合。
     pub fn discard(&mut self, session: &mut ProjectSession) -> Result<bool, RecorderError> {
+        if let Some(punch) = &mut self.punch {
+            punch.cancel()?;
+            close_recording_for_commit(session, punch.session_id())?;
+            self.punch = None;
+            return Ok(true);
+        }
         if let Some(native) = &mut self.native {
             if native.phase() == "recording" {
                 native.stop()?;
@@ -1470,6 +1545,7 @@ impl RecorderOwner {
     pub fn reset(&mut self) {
         // NativeCaptureBatch::drop revokes every selected worker first.
         drop(self.native.take());
+        drop(self.punch.take());
 
         if let Some(active) = self.active.take()
             && active.phase == RecorderPhase::Recording
