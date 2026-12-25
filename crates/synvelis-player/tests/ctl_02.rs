@@ -13,6 +13,9 @@
 //!
 //! Headless only: real OS/plugin/GUI paths are `NotRun`.
 
+#[path = "ctl_02/verified_readback.rs"]
+mod verified_readback;
+
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -367,6 +370,9 @@ struct RecPlugin {
     delivered: Arc<Mutex<Vec<Delivered>>>,
     pending_reports: Vec<Event>,
     fail_scan: Option<Arc<AtomicBool>>,
+    report_scale: f64,
+    announce_report: Option<Arc<AtomicBool>>,
+    malformed_report: Option<Arc<AtomicBool>>,
 }
 
 impl PluginProcessor for RecPlugin {
@@ -400,10 +406,37 @@ impl PluginProcessor for RecPlugin {
                     value: pe.value.get(),
                 });
                 if self.fail_scan.is_some() {
-                    self.pending_reports
-                        .push(Event::new(ev.frame_offset(), EventKind::ParamValue(pe)));
+                    let offset = if self
+                        .malformed_report
+                        .as_ref()
+                        .is_some_and(|flag| flag.swap(false, Ordering::Relaxed))
+                    {
+                        u32::MAX
+                    } else {
+                        ev.frame_offset()
+                    };
+                    self.pending_reports.push(Event::new(
+                        offset,
+                        EventKind::ParamValue(ParamEvent {
+                            param_id: pe.param_id,
+                            value: ParamValue::new(pe.value.get() * self.report_scale).unwrap(),
+                        }),
+                    ));
                 }
             }
+        }
+        if self
+            .announce_report
+            .as_ref()
+            .is_some_and(|flag| flag.swap(false, Ordering::Relaxed))
+        {
+            self.pending_reports.push(Event::new(
+                0,
+                EventKind::ParamValue(ParamEvent {
+                    param_id: ParamId(7),
+                    value: ParamValue::new(0.9).unwrap(),
+                }),
+            ));
         }
         ProcessResult::CONTINUE
     }
@@ -449,6 +482,9 @@ type InstanceLogs = Arc<Mutex<Vec<Arc<Mutex<Vec<Delivered>>>>>>;
 struct RecFactory {
     instances: InstanceLogs,
     fail_scan: Option<Arc<AtomicBool>>,
+    report_scale: f64,
+    announce_report: Option<Arc<AtomicBool>>,
+    malformed_report: Option<Arc<AtomicBool>>,
 }
 
 impl PluginFactory for RecFactory {
@@ -462,6 +498,9 @@ impl PluginFactory for RecFactory {
             delivered,
             pending_reports: Vec::new(),
             fail_scan: self.fail_scan.clone(),
+            report_scale: self.report_scale,
+            announce_report: self.announce_report.clone(),
+            malformed_report: self.malformed_report.clone(),
         })
     }
     fn create_sendable(&self) -> Option<Box<dyn ErasedPlugin + Send>> {
@@ -471,6 +510,9 @@ impl PluginFactory for RecFactory {
             delivered,
             pending_reports: Vec::new(),
             fail_scan: self.fail_scan.clone(),
+            report_scale: self.report_scale,
+            announce_report: self.announce_report.clone(),
+            malformed_report: self.malformed_report.clone(),
         }))
     }
 }
@@ -480,11 +522,23 @@ fn rec_host() -> (PluginHostProcessors, InstanceLogs) {
 }
 
 fn rec_host_with_scan(fail_scan: Option<Arc<AtomicBool>>) -> (PluginHostProcessors, InstanceLogs) {
+    rec_host_with_report_fixture(fail_scan, 1.0, None, None)
+}
+
+fn rec_host_with_report_fixture(
+    fail_scan: Option<Arc<AtomicBool>>,
+    report_scale: f64,
+    announce_report: Option<Arc<AtomicBool>>,
+    malformed_report: Option<Arc<AtomicBool>>,
+) -> (PluginHostProcessors, InstanceLogs) {
     let instances = Arc::new(Mutex::new(Vec::new()));
     let mut host = PluginHost::new();
     host.register_factory(Box::new(RecFactory {
         instances: Arc::clone(&instances),
         fail_scan,
+        report_scale,
+        announce_report,
+        malformed_report,
     }));
     (PluginHostProcessors::new(host), instances)
 }
