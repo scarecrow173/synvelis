@@ -523,6 +523,8 @@ pub struct MainScreenState {
     pub arrangement_rows: Vec<ArrangementRow>,
     /// Local Creative Branch tools, mounted on the same Arrangement host.
     pub native_smf_branches: Option<Rc<ComponentSpec>>,
+    /// Selected track Freeze authoring state and actual playback readiness.
+    pub track_freeze_panel: Option<Rc<ComponentSpec>>,
     /// Optional typed cut review currently bound to the Arrangement mount.
     pub picture_cut_review: Option<Rc<ComponentSpec>>,
     /// Mounted `RandomHoldV1` sources and portable recipe controls.
@@ -531,6 +533,10 @@ pub struct MainScreenState {
     pub transport: TransportScreenState,
     /// Inspector breakdown display.
     pub inspector: InspectorScreenState,
+    /// Authored Controller Map and current App observations; read-only.
+    pub controller_map: Option<Rc<ComponentSpec>>,
+    /// Same-revision mappings to the currently inspected parameter.
+    pub controller_inspector: Option<Rc<ComponentSpec>>,
     /// Inspector relation neighborhood display (synvelis#102
     /// UI-C5-01).
     pub relations: RelationScreenState,
@@ -2050,10 +2056,9 @@ fn arrangement_panel(state: &MainScreenState) -> ComponentSpec {
             .as_deref()
             .cloned()
             .into_iter()
-            .chain([
-                arrangement_table(&state.arrangement_rows),
-                waveform_panel(&state.viz.waveform),
-            ])
+            .chain([arrangement_table(&state.arrangement_rows)])
+            .chain(state.track_freeze_panel.as_deref().cloned())
+            .chain([waveform_panel(&state.viz.waveform)])
             .chain(state.picture_cut_review.as_deref().cloned())
             .collect(),
     )
@@ -2129,7 +2134,10 @@ fn main_tabs(state: &MainScreenState, seek_range: f64) -> Vec<TabSpec> {
                     inspector_table(&state.inspector),
                     relation_label(&state.relations),
                     relation_table(&state.relations),
-                ],
+                ]
+                .into_iter()
+                .chain(state.controller_inspector.as_deref().cloned())
+                .collect(),
             )),
         },
         TabSpec {
@@ -2150,6 +2158,7 @@ fn main_tabs(state: &MainScreenState, seek_range: f64) -> Vec<TabSpec> {
         crate::plugin_catalog::screen::tab(state.plugin_catalog_panel.as_deref()),
         crate::random_hold_screen::tab(&state.random_hold_entries),
         picture_tab(),
+        crate::controller_screen::tab(state.controller_map.as_deref()),
     ]
 }
 

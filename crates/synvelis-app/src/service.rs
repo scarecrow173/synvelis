@@ -63,6 +63,10 @@ pub const OPS: &[OpInfo] = &[
         summary: "consume one bound native Arrangement review action",
     },
     OpInfo {
+        name: crate::freeze_track_screen::OP,
+        summary: "consume one selected Arrangement Track Freeze action",
+    },
+    OpInfo {
         name: BUNDLE_ACTION_OP,
         summary: "apply one native Project-tab name/new/open action",
     },
@@ -915,6 +919,10 @@ impl Service for AppService {
         } else if op == crate::picture_cut_surface::OP {
             self.app
                 .call_picture_cut(params, ctx.origin)
+                .map(CallOutcome::Result)
+        } else if op == crate::freeze_track_screen::OP {
+            self.app
+                .call_track_freeze_screen(params, ctx.origin)
                 .map(CallOutcome::Result)
         } else if op == crate::random_hold_screen::OP {
             self.app
