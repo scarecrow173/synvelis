@@ -1,0 +1,94 @@
+name: dot-qa-syn1723-retirement-backup
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened]
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.event.pull_request.head.ref == 'dot-qa/syn1723-retirement-backup' && github.event.pull_request.draft
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            profile: ordinary-baseline
+            sha: d6296a3106cef65d1f4fd8e9cab9b2a4cba3e964
+          - os: ubuntu-latest
+            profile: extended
+            sha: 2aaa922b1451e8ee32c325c2d98a40ea0abceaab
+          - os: windows-latest
+            profile: extended
+            sha: 2aaa922b1451e8ee32c325c2d98a40ea0abceaab
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    env:
+      MISE_ENV: ci
+      CARGO_INCREMENTAL: "0"
+      CARGO_BUILD_JOBS: "2"
+      CARGO_NET_GIT_FETCH_WITH_CLI: "true"
+      GIT_LFS_SKIP_SMUDGE: "1"
+      GIT_TERMINAL_PROMPT: "0"
+    steps:
+      - name: Checkout exact baseline or product candidate
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ matrix.sha }}
+          persist-credentials: false
+      - name: Verify exact checkout SHA
+        shell: bash
+        run: test "$(git rev-parse HEAD)" = '${{ matrix.sha }}'
+      - name: Set up locked CI tools
+        uses: scarecrow173/actions/actions/setup-ci-toolchain@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          tools: rust sccache git-lfs node
+          mise_version: 2026.12.13
+          cache_save: false
+      - name: Verify locked dependency contract
+        uses: scarecrow173/actions/actions/ruviform-dep-access@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          verify_lockfile: 'true'
+      - name: Install ALSA Linux build dependency
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y libasound2-dev
+      - name: Restore compiler cache only
+        uses: scarecrow173/actions/actions/compiler-cache@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          namespace: synvelis-v1-${{ runner.os }}
+          mode: read-only
+      - name: Strict extended Linux scope
+        if: matrix.profile == 'extended' && runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo fmt --all -- --check
+          cargo clippy --locked -p synvelis-project -p synvelis-app --lib --tests --profile ci -- -D warnings
+      - name: Ordinary actual ledger refusal
+        if: matrix.profile == 'ordinary-baseline'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --locked --profile ci -p synvelis-app --lib ordinary_backup_refuses_an_actual_retirement_ledger_without_claiming_complete -- --nocapture 2>&1 | tee ordinary-backup.log
+          grep -F 'ordinary_backup_refuses_an_actual_retirement_ledger_without_claiming_complete ... ok' ordinary-backup.log
+          git diff --exit-code -- Cargo.lock
+      - name: Extended actual retirement and ordinary backup matrix
+        if: matrix.profile == 'extended'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --locked --profile ci -p synvelis-app --lib retirement_backup_ -- --nocapture 2>&1 | tee retirement-backup.log
+          grep -F 'retirement_backup_exact_same_id_reopen_retires_old_ids ... ok' retirement-backup.log
+          grep -F 'retirement_backup_rejects_mixed_ledger_with_unchanged_head_and_cancel_after_copy ... ok' retirement-backup.log
+          grep -F 'retirement_backup_refuses_a_healthy_current_ledger_that_collides_with_saved_history ... ok' retirement-backup.log
+          grep -F 'retirement_backup_refuses_foreign_or_missing_claim_and_does_not_synthesize_ledger ... ok' retirement-backup.log
+          cargo test --locked --profile ci -p synvelis-app --test directory_backup -- --nocapture 2>&1 | tee ordinary-backup.log
+          grep -F 'directory_backup_keeps_saved_identity_history_raw_and_live_selection ... ok' ordinary-backup.log
+          grep -F 'directory_backup_never_publishes_head_for_missing_or_corrupt_cas ... ok' ordinary-backup.log
+          cargo test --locked --profile ci -p synvelis-app --lib directory_backup_cancel_after_reservation_leaves_no_head_or_source_changes -- --nocapture 2>&1 | tee cancel-backup.log
+          grep -F 'directory_backup_cancel_after_reservation_leaves_no_head_or_source_changes ... ok' cancel-backup.log
+          git diff --exit-code -- Cargo.lock
