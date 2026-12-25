@@ -7,7 +7,7 @@ use std::{cell::OnceCell, ops::Range, path::Path};
 use ruviform_audio_core::AudioFormat;
 
 use synvelis_player::{
-    MonitorRtControlError, MonitorRtNodeConfig, MonitorRtSchedule,
+    MonitorRtControlError, MonitorRtNodeConfig, MonitorRtSchedule, MonitorRtSegment,
     monitor_rt::{
         cue::{CueError, CuePlan},
         output::{
@@ -18,13 +18,13 @@ use synvelis_player::{
     },
 };
 use synvelis_project::{
-    ClockEpochId, MusicalTick, TempoMapData,
+    ClockEpochId, MusicalTick, SessionFrame, TempoMapData, TrackId,
     variant::{
         ComparisonFreshness, ComparisonOrchestrator, DirectoryBranchContentStore,
         match_audition::{MatchKey, MatchUnavailable},
     },
 };
-use synvelis_recording::GateSpec;
+use synvelis_recording::{BoundedVec, GateSpec, MonitorProbe, TransportPhase};
 
 use super::{
     MonitorSessionState,
@@ -50,6 +50,11 @@ pub enum MonitorOutputBindingError {
     ClockMismatch,
     /// Ordinary monitor routing rejected the submitted packet.
     Route(MonitorRtControlError),
+    /// A selected track has no current declared/observed monitor context.
+    UnknownTrack,
+    /// The selected timeline tile is outside the admitted non-loop session
+    /// interval or cannot be covered by its prepared gate.
+    TrackTileUnavailable,
     /// The existing cue planner rejected the request.
     Cue(CueError),
     /// The separate PCM graph could not be prepared.
@@ -583,6 +588,101 @@ impl SynvelisApp {
     /// endpoint and any callbacks already in flight.
     pub fn detach_monitor_output(&mut self) {
         self.monitoring.output = None;
+    }
+
+    /// Resolve and queue a selected track's actual monitor route, rather
+    /// than requiring a driver to reconstruct the session mixing policy.
+    /// The current no-loop content frame unambiguously maps to the frozen
+    /// recording session; repeating and pre-session ranges remain on the
+    /// existing explicit driver tile path.
+    /// # Errors
+    /// Missing track/sink/session, clock mismatch, unsupported/out-of-range
+    /// timeline tile, or route scheduling refusal. No partial tile is queued.
+    pub fn queue_track_monitor_output(
+        &mut self,
+        track: TrackId,
+        clock: ClockEpochId,
+        timeline_frame: i64,
+        sequence: u64,
+        frames: u32,
+    ) -> Result<MonitorOutputSubmission, MonitorOutputBindingError> {
+        let route = self.track_monitor_tile(track, timeline_frame, sequence, frames)?;
+        self.queue_monitor_output(clock, timeline_frame, route)
+    }
+
+    fn track_monitor_tile(
+        &self,
+        track: TrackId,
+        timeline_frame: i64,
+        sequence: u64,
+        frames: u32,
+    ) -> Result<MonitorRtSchedule, MonitorOutputBindingError> {
+        let refused = MonitorOutputBindingError::TrackTileUnavailable;
+        let output = self
+            .monitoring
+            .output
+            .as_ref()
+            .ok_or(MonitorOutputBindingError::Unavailable)?;
+        let session = self
+            .monitoring
+            .session
+            .as_ref()
+            .ok_or(MonitorOutputBindingError::NoSession)?;
+        let project = self.workspace.session().project();
+        if !project.tracks.contains_key(&track) {
+            return Err(MonitorOutputBindingError::UnknownTrack);
+        }
+        let ctx = self
+            .monitoring
+            .contexts(project)
+            .into_iter()
+            .find(|(id, _)| *id == track)
+            .map(|(_, ctx)| ctx)
+            .ok_or(MonitorOutputBindingError::UnknownTrack)?;
+        let start = timeline_frame
+            .checked_sub(session.plan.transport_start_frame)
+            .and_then(|frame| SessionFrame::new(frame).ok())
+            .ok_or(refused)?;
+        let refused = MonitorOutputBindingError::TrackTileUnavailable;
+        let end = start.checked_add(i64::from(frames)).map_err(|_| refused)?;
+        if frames == 0
+            || frames > session.plan.max_block_frames
+            || usize::try_from(frames).unwrap_or(usize::MAX) > output.max_block_frames
+            || end > session.plan.session_end
+        {
+            return Err(MonitorOutputBindingError::TrackTileUnavailable);
+        }
+        let mut probe = MonitorProbe::new_nonloop_at(&session.plan, ctx, start)
+            .ok_or(MonitorOutputBindingError::TrackTileUnavailable)?;
+        probe.set_mix_mode(self.monitoring.mix(track));
+        let phase = if session.playing && !session.paused {
+            TransportPhase::Playing
+        } else {
+            TransportPhase::Stopped
+        };
+        let mut observed = BoundedVec::with_capacity(64);
+        probe.feed(frames, phase, &mut observed);
+        if probe.faulted() || probe.cursor() != end {
+            return Err(MonitorOutputBindingError::TrackTileUnavailable);
+        }
+        let segments = observed
+            .as_slice()
+            .iter()
+            .map(|seg| {
+                let offset = |frame: SessionFrame| {
+                    u32::try_from(frame.value() - start.value())
+                        .map_err(|_| MonitorOutputBindingError::TrackTileUnavailable)
+                };
+                Ok(MonitorRtSegment::new(
+                    offset(seg.session.start())?,
+                    offset(seg.session.end())?,
+                    seg.route,
+                ))
+            })
+            .collect::<Result<Vec<_>, MonitorOutputBindingError>>()?;
+        MonitorRtSchedule::tile(sequence, frames, &segments, output.max_block_frames).map_err(
+            |error| MonitorOutputBindingError::Route(MonitorRtControlError::InvalidSchedule(error)),
+        )
     }
 
     /// Queue one verified monitor-route tile on the non-RT owner. Supply

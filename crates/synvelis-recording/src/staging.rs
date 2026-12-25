@@ -119,6 +119,10 @@ pub struct NativeStageClock {
     pub max_frames: u64,
     /// Full opened input channel count.
     pub input_channels: u32,
+    /// Actual opened layout speaker mask, not inferred from channel count.
+    /// Older native stages did not persist this evidence.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input_speaker_mask: Option<u32>,
     /// Exact ordered selection of input channels stored in this native source.
     pub channel_map: Vec<u32>,
 }

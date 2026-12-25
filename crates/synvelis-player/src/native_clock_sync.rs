@@ -566,6 +566,8 @@ fn verify_stage(
         || receipt.finalized.sample_rate != identity.reported.format.sample_rate.get()
         || channels != identity.reported.format.layout.channels()
         || receipt.clock.input_channels != channels
+        || receipt.clock.input_speaker_mask
+            != Some(identity.reported.format.layout.speaker_mask().bits())
         || !receipt.clock.channel_map.iter().copied().eq(0..channels)
         || receipt.first_input_frame != Some(identity.frames.start)
         || receipt.end_input_frame != Some(identity.frames.end)
