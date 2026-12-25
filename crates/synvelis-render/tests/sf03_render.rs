@@ -804,3 +804,6 @@ fn sf03_advanced_solo_and_pre_exception_share_one_runtime_and_offline_route() {
 
 #[path = "sf03_render/strip_bake.rs"]
 mod strip_bake;
+
+#[path = "sf03_render/solo_relay.rs"]
+mod solo_relay;
