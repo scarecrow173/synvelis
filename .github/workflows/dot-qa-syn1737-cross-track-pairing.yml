@@ -1,0 +1,56 @@
+name: dot-qa-syn1737-cross-track-pairing
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened]
+permissions:
+  contents: read
+concurrency:
+  group: syn1737-pairing-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  qualify:
+    if: github.event.pull_request.head.ref == 'dot-qa/syn1737-cross-track-pairing' && github.event.pull_request.draft && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      MISE_ENV: ci
+      CARGO_INCREMENTAL: "0"
+      CARGO_BUILD_JOBS: "2"
+      PRODUCT_SHA: add43ce204e00311392da20dedd6eea68c0f7707
+      EXPECT_RED: "0"
+    steps:
+      - name: Checkout exact baseline or product
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ env.PRODUCT_SHA }}
+          persist-credentials: false
+      - shell: bash
+        run: test "$(git rev-parse HEAD)" = "$PRODUCT_SHA"
+      - name: Setup pinned tools
+        uses: scarecrow173/actions/actions/setup-ci-toolchain@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          tools: rust sccache node cargo-nextest
+          cache_save: "false"
+          mise_version: '2026.12.13'
+      - uses: scarecrow173/actions/actions/ruviform-dep-access@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          verify_lockfile: 'true'
+      - uses: scarecrow173/actions/actions/compiler-cache@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          mode: read-only
+          namespace: synvelis-v1-${{ runner.os }}
+      - name: Linux prerequisites
+        run: |
+          sudo apt-get -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- update
+          sudo apt-get -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- install --yes --no-install-recommends libasound2-dev
+      - name: Actual cross-track note projection and typed refusal
+        run: |
+          set -euo pipefail
+          cargo test --locked --profile ci -p synvelis-project --test tim_02_smf_roundtrip cross_track_pairing:: -- --test-threads=1 --nocapture |& tee "$RUNNER_TEMP/pairing.log"
+          grep -F 'test result: ok. 3 passed; 0 failed' "$RUNNER_TEMP/pairing.log"
+      - name: Strict and existing SMF native and roundtrip regressions
+        run: |
+          cargo fmt --all -- --check
+          cargo clippy --locked --profile ci -p synvelis-project --test tim_02_smf_roundtrip --test tim_02_smf --test tim_02_smf_raw_bytes --test tim_02_ppqn_smf --test tim_02_smf_native_preview -- -D warnings
+          cargo nextest run --locked --no-fail-fast --no-tests=fail --cargo-profile ci -p synvelis-project --test tim_02_smf_roundtrip --test tim_02_smf --test tim_02_smf_raw_bytes --test tim_02_ppqn_smf --test tim_02_smf_native_preview
