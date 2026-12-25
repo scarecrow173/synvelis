@@ -1767,6 +1767,22 @@ impl ParamDispatch {
         self.ledger.record_reported(to_target_id(target), value)
     }
 
+    /// Latest Reported ledger value for comparison with an independently
+    /// qualified actual host readback. The ledger alone is not authority.
+    pub(crate) fn latest_reported_observation(
+        &self,
+        target: ParameterTargetId,
+    ) -> Option<ParamValueObservation> {
+        if !in_range(target) {
+            return None;
+        }
+        self.ledger
+            .query(to_target_id(target))
+            .filter(|observation| {
+                observation.stage == DispatchStage::Reported && observation.value.is_some()
+            })
+    }
+
     /// Declares that no plugin→host reporting channel exists: every
     /// still-pending ledger entry moves to
     /// [`DispatchStage::Unavailable`] — the honest terminal stage.
