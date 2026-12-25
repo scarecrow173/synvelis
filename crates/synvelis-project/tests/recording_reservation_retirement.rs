@@ -73,7 +73,7 @@ fn entry(ids: Vec<u128>) -> RetiredRecordingReservation {
 }
 
 /// Model/replay of an old externally reserved identity, using the real
-/// production AddTrack operation against its stale allocator position.
+/// production `AddTrack` operation against its stale allocator position.
 /// The selected owner must reject its candidate, not merely advance
 /// the ordinary allocator while allowing the old operation to root it.
 struct ReplayOldIdentity(u128);
