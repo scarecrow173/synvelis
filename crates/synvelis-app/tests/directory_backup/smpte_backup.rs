@@ -1,6 +1,7 @@
 //! Actual App native SMF original import / inspection / export.
 //! Synthetic descriptors and nonzero EOTs, no musical work or device use.
 use super::*;
+mod native_save_as;
 
 fn ok(rt: &mut UiRuntime, op: &str, params: Value) -> Value {
     call(rt, op, params).unwrap()
@@ -99,21 +100,6 @@ fn lane(f: &Fixture) -> (synvelis_project::TrackId, synvelis_project::LaneId) {
     (track_id, session.project().tracks[&track_id].lane_ids[0])
 }
 
-fn assert_ordinary_save_as_refused(f: &mut Fixture) {
-    // This extension does not widen the ordinary new-ID copy profile.
-    let fork = f.root.0.join("unsupported-fork");
-    let scope = ok(&mut f.rt, "syn.project.save_as.status", json!({}));
-    assert_eq!(scope["candidate_available"], false);
-    let refused = call(&mut f.rt, "syn.project.save_as.begin", json!({
-        "project_id":scope["project_id"], "owner_epoch":scope["owner_epoch"],
-        "expected_revision":scope["revision"],
-        "expected_head":scope["expected_head"], "expected_saved_revision":scope["expected_saved_revision"],
-        "new_project_id":ProjectId::new(999).to_tagged(), "destination":fork,
-    })).unwrap_err();
-    assert_eq!(refused.message, "unsupported-project-profile");
-    assert!(!fork.exists());
-}
-
 fn assert_copied_authored_contents(destination: &Path, original: &BTreeMap<String, Vec<u8>>) {
     // A native original writer uses the existing cooperation marker.
     // The Backup inventory has always excluded this empty lock file;
@@ -198,8 +184,6 @@ fn directory_backup_smpte_actual_saved_originals_and_absolute_clip_reopen_exact(
         )
     };
     let current = files(&f.source);
-    assert_ordinary_save_as_refused(&mut f);
-
     let backup = f.root.0.join("backed-up");
     let params = f.params(&backup);
     let receipt = f.backup(params.clone()).unwrap();
