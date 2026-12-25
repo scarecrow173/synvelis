@@ -81,7 +81,7 @@ use crate::processor::{ClipPlayer, ClipSync, PlaybackStats};
 use crate::resolver::PreparedClip;
 use crate::routing_lower::{
     GainProcessor, LiveInputBinding, SemanticInput, SemanticLowered, SemanticNodeRole,
-    StripProcessor, engine_format, lower_semantic_with_inputs,
+    StripControlGraph, StripProcessor, engine_format, lower_semantic_with_inputs,
 };
 
 /// Failure from the prospective publication path. External commit refusal
@@ -445,6 +445,7 @@ pub struct RoutingEngine {
     rt: Option<RtRuntime>,
     ctx: Option<RtContext>,
     clock: Arc<AtomicU64>,
+    strip_control_faults: Arc<AtomicU64>,
     /// Successful callback frames since engine construction — shared
     /// with a split [`RoutingRt`] so control can observe activation
     /// without owning the callback.
@@ -536,6 +537,7 @@ pub struct RoutingRt {
     rt: RtRuntime,
     ctx: RtContext,
     clock: Arc<AtomicU64>,
+    strip_control_faults: Arc<AtomicU64>,
     processed_frames: Arc<AtomicU64>,
     cursor: u64,
 }
@@ -561,6 +563,13 @@ impl RoutingRt {
             self.cursor = self.cursor.saturating_add(frames as u64);
         }
         Ok(())
+    }
+
+    /// Count of blocks whose dynamic strip control was unrepresentable.
+    /// The affected post-fader block is silenced, never fake success.
+    #[must_use]
+    pub fn strip_control_faults(&self) -> u64 {
+        self.strip_control_faults.load(Ordering::Relaxed)
     }
 
     /// Reads one boundary output after a callback — see
@@ -637,6 +646,7 @@ impl RoutingEngine {
             rt: Some(rt),
             ctx: Some(RtContext::mint()),
             clock: Arc::new(AtomicU64::new(0)),
+            strip_control_faults: Arc::new(AtomicU64::new(0)),
             processed_frames,
             cursor: 0,
             state: DriverState::Stopped,
@@ -965,6 +975,85 @@ impl RoutingEngine {
         Ok(())
     }
 
+    fn prepare_strip_controls(
+        &mut self,
+        request: &RoutingCompileRequest,
+        key: &RoutingBuildKey,
+        lowered: &SemanticLowered,
+        project: &Project,
+    ) -> Result<Option<StripControlGraph>, RoutingFault> {
+        StripControlGraph::prepare(
+            project,
+            self.engine,
+            lowered.node_roles.values().filter_map(|role| match role {
+                SemanticNodeRole::StripFader { strip, .. } => Some(*strip),
+                _ => None,
+            }),
+            Arc::clone(&self.strip_control_faults),
+        )
+        .map_err(|_| self.fail(request, key, RoutingFault::UnsupportedFormatOrTimeMap))
+    }
+
+    fn check_strip_control_clock(
+        &mut self,
+        request: &RoutingCompileRequest,
+        key: &RoutingBuildKey,
+        lowered: &SemanticLowered,
+        pending: &BTreeMap<NodeId, Box<dyn GraphProcessor>>,
+        strip_controls: Option<&StripControlGraph>,
+    ) -> Result<(), RoutingFault> {
+        // A latency-bearing graph needs a node-local compensated control
+        // coordinate. The initial project-frame stage is admitted only
+        // where the existing graph and audio clocks agree.
+        if strip_controls.is_some()
+            && (pending.values().any(|processor| processor.latency() != 0)
+                || lowered
+                    .spec
+                    .connections()
+                    .iter()
+                    .any(|edge| edge.delay() != ruviform_graph::EdgeDelay::Zero))
+        {
+            return Err(self.fail(request, key, RoutingFault::UnsupportedFormatOrTimeMap));
+        }
+        Ok(())
+    }
+
+    fn stage_nonfinite_boundary(
+        &mut self,
+        request: &RoutingCompileRequest,
+        key: &RoutingBuildKey,
+        lowered: &SemanticLowered,
+        port_format: AudioFormat,
+        pending: &mut BTreeMap<NodeId, Box<dyn GraphProcessor>>,
+    ) -> Result<Option<TerminalNonFiniteBoundary>, RoutingFault> {
+        let mut nonfinite_boundary = None;
+        if let Some(binding) = lowered.nonfinite_output {
+            let channels = usize::try_from(port_format.layout.channels())
+                .map_err(|_| self.fail(request, key, RoutingFault::InvalidRouting))?;
+            let prepared = match self.nonfinite_root.as_ref() {
+                Some(root) => root.prepare_processor_branch(
+                    self.nonfinite_config,
+                    channels,
+                    self.engine.block_frames,
+                ),
+                None => TerminalNonFiniteBoundary::prepare_processor(
+                    self.nonfinite_config,
+                    channels,
+                    self.engine.block_frames,
+                ),
+            };
+            let (boundary, processor) =
+                prepared.map_err(|_| self.fail(request, key, RoutingFault::InvalidRouting))?;
+            if self.nonfinite_root.is_none() {
+                self.nonfinite_root = Some(boundary);
+            } else {
+                nonfinite_boundary = Some(boundary);
+            }
+            pending.insert(binding.node_id, Box::new(processor));
+        }
+        Ok(nonfinite_boundary)
+    }
+
     /// Stages clip players, role-driven stages and host-connected
     /// chain processors for the compile factory. Each
     /// [`SemanticNodeRole::ChainProcessor`] goes through
@@ -987,11 +1076,20 @@ impl RoutingEngine {
         let port_format = engine_format(&self.engine);
         let max_frames = u32::try_from(self.engine.block_frames)
             .map_err(|_| self.fail(request, key, RoutingFault::InvalidRouting))?;
+        let strip_controls = self.prepare_strip_controls(request, key, lowered, project)?;
         for (node, role) in &lowered.node_roles {
             match role {
                 SemanticNodeRole::Playback(_) => {}
-                SemanticNodeRole::StripFader { gains, .. } => {
-                    pending.insert(*node, Box::new(StripProcessor::new(*gains)));
+                SemanticNodeRole::StripFader { strip, gains } => {
+                    pending.insert(
+                        *node,
+                        Box::new(StripProcessor::live(
+                            *gains,
+                            strip_controls.as_ref(),
+                            *strip,
+                            Arc::clone(&self.clock),
+                        )),
+                    );
                 }
                 SemanticNodeRole::SendGain { gain, .. } => {
                     pending.insert(*node, Box::new(GainProcessor::new(*gain)));
@@ -1044,31 +1142,9 @@ impl RoutingEngine {
                 }
             }
         }
-        let mut nonfinite_boundary = None;
-        if let Some(binding) = lowered.nonfinite_output {
-            let channels = usize::try_from(port_format.layout.channels())
-                .map_err(|_| self.fail(request, key, RoutingFault::InvalidRouting))?;
-            let prepared = match self.nonfinite_root.as_ref() {
-                Some(root) => root.prepare_processor_branch(
-                    self.nonfinite_config,
-                    channels,
-                    self.engine.block_frames,
-                ),
-                None => TerminalNonFiniteBoundary::prepare_processor(
-                    self.nonfinite_config,
-                    channels,
-                    self.engine.block_frames,
-                ),
-            };
-            let (boundary, processor) =
-                prepared.map_err(|_| self.fail(request, key, RoutingFault::InvalidRouting))?;
-            if self.nonfinite_root.is_none() {
-                self.nonfinite_root = Some(boundary);
-            } else {
-                nonfinite_boundary = Some(boundary);
-            }
-            pending.insert(binding.node_id, Box::new(processor));
-        }
+        self.check_strip_control_clock(request, key, lowered, &pending, strip_controls.as_ref())?;
+        let nonfinite_boundary =
+            self.stage_nonfinite_boundary(request, key, lowered, port_format, &mut pending)?;
         Ok(StagedBuild {
             pending,
             connections,
@@ -1746,6 +1822,12 @@ impl RoutingEngine {
     #[must_use]
     pub fn receipt(&self) -> Option<&RoutingActivationReceipt> {
         self.ledger.receipt.as_ref()
+    }
+
+    /// Count of post-fader blocks silenced on dynamic control failure.
+    #[must_use]
+    pub fn strip_control_faults(&self) -> u64 {
+        self.strip_control_faults.load(Ordering::Relaxed)
     }
 
     /// Point-in-time RT status counters (stale events/commands,
@@ -2481,6 +2563,7 @@ impl RoutingEngine {
             rt,
             ctx,
             clock: Arc::clone(&self.clock),
+            strip_control_faults: Arc::clone(&self.strip_control_faults),
             processed_frames: Arc::clone(&self.processed_frames),
             cursor: self.cursor,
         };
@@ -2557,6 +2640,12 @@ impl RoutingControl {
     #[must_use]
     pub fn receipt(&self) -> Option<&RoutingActivationReceipt> {
         self.engine.receipt()
+    }
+
+    /// Count of post-fader blocks silenced on dynamic control failure.
+    #[must_use]
+    pub fn strip_control_faults(&self) -> u64 {
+        self.engine.strip_control_faults()
     }
 
     /// Shared RT status counters.

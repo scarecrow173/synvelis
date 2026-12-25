@@ -25,7 +25,13 @@
 //! compile factory must supply an instance or the build fails closed
 //! (`PluginUnavailable`) — no silent bypass, no fake silence.
 
-use std::collections::BTreeMap;
+use std::{
+    collections::BTreeMap,
+    sync::{Arc, atomic::AtomicU64},
+};
+
+mod strip_control;
+pub use strip_control::StripControlGraph;
 
 use ruviform_audio::typed::{GraphProcessor, NodeIo, OfflineRenderSupport};
 use ruviform_audio_core::{AudioFormat, ChannelLayout, SampleFormat, SampleRate};
@@ -308,13 +314,48 @@ struct ConnectionEnds {
 /// to the legacy clip→master path.
 pub struct StripProcessor {
     gains: [f32; 2],
+    dynamic: Option<strip_control::DynamicStrip>,
 }
 
 impl StripProcessor {
     /// `gains` are `[left, right]` linear gains.
     #[must_use]
     pub const fn new(gains: [f32; 2]) -> Self {
-        Self { gains }
+        Self {
+            gains,
+            dynamic: None,
+        }
+    }
+
+    /// Ordinary live strip, using the same block-head project clock as clip playback.
+    #[must_use]
+    pub fn live(
+        gains: [f32; 2],
+        controls: Option<&StripControlGraph>,
+        strip: StripId,
+        clock: Arc<AtomicU64>,
+    ) -> Self {
+        Self {
+            gains,
+            dynamic: controls
+                .and_then(|graph| graph.stage(strip, strip_control::StripClock::Live(clock))),
+        }
+    }
+
+    /// Sequential offline strip, beginning at the same absolute preroll
+    /// origin as all ClipRenderers.
+    #[must_use]
+    pub fn offline(
+        gains: [f32; 2],
+        controls: Option<&StripControlGraph>,
+        strip: StripId,
+        start: u64,
+    ) -> Self {
+        Self {
+            gains,
+            dynamic: controls
+                .and_then(|graph| graph.stage(strip, strip_control::StripClock::Sequential(start))),
+        }
     }
 }
 
@@ -328,6 +369,8 @@ impl GraphProcessor for StripProcessor {
         if frames == 0 {
             return;
         }
+        let has_dynamic = self.dynamic.is_some();
+        let dynamic = self.dynamic.as_mut().and_then(|stage| stage.fill(frames));
         let input = io.input(0);
         let mut post = io.output(0);
         let mut pre = io.output(1);
@@ -350,8 +393,16 @@ impl GraphProcessor for StripProcessor {
             if let Some(dst) = post.as_mut().and_then(|v| v.channel_mut(c)) {
                 match input.as_ref().and_then(|i| i.channel(c)) {
                     Some(src) => {
-                        for (d, s) in dst[..n].iter_mut().zip(&src[..n]) {
-                            *d = s * gain;
+                        if let Some(values) = dynamic {
+                            for ((d, s), value) in dst[..n].iter_mut().zip(&src[..n]).zip(values) {
+                                *d = s * value[c.min(1)];
+                            }
+                        } else if has_dynamic {
+                            dst[..n].fill(0.0);
+                        } else {
+                            for (d, s) in dst[..n].iter_mut().zip(&src[..n]) {
+                                *d = s * gain;
+                            }
                         }
                         dst[n..frames].fill(0.0);
                     }
@@ -725,14 +776,7 @@ impl<'a> Lower<'a> {
     }
 
     fn output_gains(&self, strip: StripId) -> [f32; 2] {
-        if self
-            .routing
-            .buses
-            .get(&self.routing.master)
-            .is_some_and(|bus| bus.strip == strip)
-            && self.routing.has_advanced_solo_policy()
-            && self.routing.strip_muted(&self.project.control, strip)
-        {
+        if post_output_muted(self.project, strip) {
             [0.0; 2]
         } else {
             strip_gains(self.project, strip, self.engine_channels)
@@ -1436,6 +1480,15 @@ impl<'a> Lower<'a> {
     }
 }
 
+fn unsupported_baked_target(project: &Project) -> Option<synvelis_project::ParameterTargetId> {
+    project.baked_automation.keys().copied().find(|target| {
+        project.control.targets.get(target).is_none_or(|t| {
+            !matches!(t.owner, ControlOwner::Strip(_))
+                || !matches!(t.role, ParameterRole::Fader | ParameterRole::Pan)
+        })
+    })
+}
+
 /// `NodeContent` → the semantic-side [`PlaybackContentRef`] record.
 fn playback_content_ref(content: NodeContent) -> PlaybackContentRef {
     match content {
@@ -1593,7 +1646,7 @@ fn lower_semantic_inner(
     device_nonfinite_output: bool,
     tap_strips: &[StripId],
 ) -> Result<(SemanticLowered, Vec<PortId>), SemanticLowerError> {
-    if let Some((&target, _)) = project.baked_automation.first_key_value() {
+    if let Some(target) = unsupported_baked_target(project) {
         return Err(SemanticLowerError::BakedAutomationUnavailable { target });
     }
     if let Some(format) = output.format {
@@ -1691,6 +1744,17 @@ fn target_plain(target: &synvelis_project::ParameterTarget) -> f64 {
         .capability
         .map_or((0.0, 1.0), |c| (c.min_value, c.max_value));
     target.mapping.denormalize(target.base, min, max)
+}
+
+// Same output gate for static and time-varying strips.
+fn post_output_muted(project: &Project, strip: StripId) -> bool {
+    project
+        .routing
+        .buses
+        .get(&project.routing.master)
+        .is_some_and(|bus| bus.strip == strip)
+        && project.routing.has_advanced_solo_policy()
+        && project.routing.strip_muted(&project.control, strip)
 }
 
 /// Strip fader/pan gains — the plain domain is treated as a linear
