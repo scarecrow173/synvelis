@@ -96,8 +96,9 @@ export function tim04TestArgs(lane) {
   if (!Object.hasOwn(lanes, lane)) throw new Error("use real, l1 or offline");
   const [pkg, test] = lanes[lane];
   // The legacy offline lane has no separate generic-runner or cross-source
-  // module receipts; it must not select the explicitly staged tail tests.
-  const scope = lane === "offline" ? ["--skip", "tail_gate::"] : [];
+  // module receipts. Both independently qualified opt-in suites require
+  // their own actual fixture environment, and are not counted as passed here.
+  const scope = lane === "offline" ? ["--skip", "tail_gate::", "--skip", "preset_attach::"] : [];
   return ["test", "--locked", "-p", pkg, "--test", test, "--", "--ignored", "--test-threads=1", "--nocapture", ...scope];
 }
 

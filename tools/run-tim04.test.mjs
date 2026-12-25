@@ -40,7 +40,8 @@ test("reject absent, ambiguous, wrong-crate, stale and foreign builds", () => {
 test("legacy offline lane excludes opt-in generic runner cases", () => {
   const args = tim04TestArgs("offline");
   assert.deepEqual(args.slice(2, 6), ["-p", "synvelis-render", "--test", "tim04_offline_export_l1"]);
-  assert.deepEqual(args.slice(-2), ["--skip", "tail_gate::"]);
+  assert.deepEqual(args.slice(-4), ["--skip", "tail_gate::", "--skip", "preset_attach::"]);
+  assert.equal(args.filter(arg => arg === "--skip").length, 2);
   assert(!tim04TestArgs("l1").includes("--skip"));
   assert(!tim04TestArgs("real").includes("--skip"));
 });
