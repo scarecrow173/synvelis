@@ -133,6 +133,10 @@ fn expected_reference(frame: usize, edited: bool) -> (f64, f64) {
     let [low, high] = if use_edit { [0.125, 0.5] } else { [0.25, 0.75] };
     let fader = if frame < 128 {
         low + (high - low) * f64::from(u32::try_from(frame - 96).unwrap()) / 32.0
+    } else if use_edit {
+        // Replace preserves the old right boundary at frame 192. The
+        // new Linear point at 128 interpolates to that resume anchor.
+        high + (0.75 - high) * f64::from(u32::try_from(frame - 128).unwrap()) / 64.0
     } else {
         high
     };

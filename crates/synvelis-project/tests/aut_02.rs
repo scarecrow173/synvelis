@@ -852,7 +852,8 @@ fn aut_02_fractional_resume_sentinel_clips_to_nearby_explicit_next_region() {
     let end = frac(1, 125);
     // With denominator residue 124 modulo 125, this point lies strictly
     // within 1/u32::MAX beats after the cut endpoint.
-    let den = u32::MAX - ((u32::MAX % 125 + 1) % 125);
+    let den = 4_294_967_249_u32;
+    assert_eq!(den % 125, 124);
     let next = frac(i64::from(den / 125) + 1, den);
     assert!(next > end);
     write(

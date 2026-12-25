@@ -85,6 +85,10 @@ fn expected_lanes(pan_source: Option<PanSource>, edited: bool) -> Vec<u8> {
             let [low, high] = if use_edit { [0.125, 0.5] } else { [0.25, 0.75] };
             let fader_ref = if frame < 7 {
                 low + (high - low) * f64::from(u32::try_from(frame - 3).unwrap()) / 4.0
+            } else if use_edit {
+                // The prior value at the exclusive Replace end is a
+                // real resume anchor for the last new Linear segment.
+                high + (0.75 - high) * f64::from(u32::try_from(frame - 7).unwrap()) / 2.0
             } else {
                 high
             };

@@ -1,6 +1,6 @@
 //! Non-RT derived audio. Publication produces a verified, immutable SHA-256
 //! blob, not permission to edit a Project or replace a running plan.
-use ruviform_audio_core::{ChannelLayout, SampleFormat, SampleRate};
+use ruviform_audio_core::{ChannelLayout, SampleFormat, SampleRate, SpeakerMask};
 use ruviform_io_wav::{WavOutputSpec, open_muxer};
 use ruviform_media_io::{Muxer, Packet, PacketFlags};
 use std::fs::{self, File, OpenOptions};
@@ -197,16 +197,13 @@ impl Drop for Temp {
 fn write_proxy(
     file: File,
     rate: u32,
+    layout: ChannelLayout,
     planes: &[Vec<f32>],
     cancelled: &dyn Fn() -> bool,
 ) -> Result<File, ProxyError> {
     let stream = WavOutputSpec {
         sample_rate: SampleRate::new(rate).map_err(media)?,
-        layout: if planes.len() == 1 {
-            ChannelLayout::Mono
-        } else {
-            ChannelLayout::Stereo
-        },
+        layout,
         sample_format: SampleFormat::F32,
     }
     .stream_info();
@@ -245,12 +242,16 @@ fn write_proxy(
 fn verify_pcm(
     file: File,
     rate: u32,
+    expected_mask: Option<SpeakerMask>,
     planes: &[Vec<f32>],
     cancelled: &dyn Fn() -> bool,
 ) -> Result<(), ProxyError> {
     let mut reader = playback_reader(file, SourceId::new(0), None).map_err(media)?;
     let format = reader.metadata().canonical;
-    if format.sample_rate.get() != rate || format.layout.channels() as usize != planes.len() {
+    if format.sample_rate.get() != rate
+        || format.layout.channels() as usize != planes.len()
+        || expected_mask.is_some_and(|mask| format.layout.speaker_mask() != mask)
+    {
         return Err(ProxyError::Invalid);
     }
     let mut scratch = vec![vec![0.; BLOCK]; planes.len()];
@@ -290,6 +291,29 @@ pub(crate) fn publish_f32(
     planes: &[Vec<f32>],
     cancelled: &dyn Fn() -> bool,
 ) -> Result<ProxyBlob, ProxyError> {
+    publish_f32_mode(media_root, rate, planes, None, cancelled)
+}
+
+/// Native derivation retains the actually observed speaker mapping. Use
+/// the RF extensible WAV declaration (even for one/two channels) so an
+/// unmasked Mono WAV cannot be decoded as a different physical speaker.
+pub(crate) fn publish_f32_with_speaker_mask(
+    media_root: &Path,
+    rate: u32,
+    planes: &[Vec<f32>],
+    speaker_mask: SpeakerMask,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<ProxyBlob, ProxyError> {
+    publish_f32_mode(media_root, rate, planes, Some(speaker_mask), cancelled)
+}
+
+fn publish_f32_mode(
+    media_root: &Path,
+    rate: u32,
+    planes: &[Vec<f32>],
+    speaker_mask: Option<SpeakerMask>,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<ProxyBlob, ProxyError> {
     static SEQ: AtomicU64 = AtomicU64::new(0);
     check(cancelled)?;
     if !(1..=2).contains(&planes.len())
@@ -303,6 +327,17 @@ pub(crate) fn publish_f32(
     if planes[0].len() > MAX_SAMPLES / planes.len() {
         return Err(ProxyError::Budget);
     }
+    let layout = if let Some(mask) = speaker_mask {
+        let layout = ChannelLayout::custom(mask).map_err(media)?;
+        if usize::try_from(layout.channels()).ok() != Some(planes.len()) {
+            return Err(ProxyError::Invalid);
+        }
+        layout
+    } else if planes.len() == 1 {
+        ChannelLayout::Mono
+    } else {
+        ChannelLayout::Stereo
+    };
     let root = media_root.join("blobs/sha256");
     fs::create_dir_all(&root).map_err(io)?;
     let path = root.join(format!(
@@ -317,10 +352,10 @@ pub(crate) fn publish_f32(
         .open(&path)
         .map_err(io)?;
     let staged = Temp(path);
-    let mut file = write_proxy(file, rate, planes, cancelled)?;
+    let mut file = write_proxy(file, rate, layout, planes, cancelled)?;
     let len = file.metadata().map_err(io)?.len();
     let hex = sha256_stream(&mut file).map_err(io)?;
-    verify_pcm(file, rate, planes, cancelled)?;
+    verify_pcm(file, rate, speaker_mask, planes, cancelled)?;
     let digest = format!("sha256:{hex}");
     let dest = root.join(hex);
     let reused = dest.try_exists().map_err(io)?;
