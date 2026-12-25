@@ -26,10 +26,10 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: 28b1c00edba9af91fdb63ac23a9849755d7eb9f0
+          ref: 202e8b6412679449270aceafe3305732583503b2
           persist-credentials: false
       - name: Verify immutable product SHA
-        run: test "$(git rev-parse HEAD)" = 28b1c00edba9af91fdb63ac23a9849755d7eb9f0
+        run: test "$(git rev-parse HEAD)" = 202e8b6412679449270aceafe3305732583503b2
       - uses: scarecrow173/actions/actions/setup-ci-toolchain@d6d1f54d19dac43678409b2626738dc922953ee1
         with:
           tools: rust node sccache
@@ -48,8 +48,12 @@ jobs:
           mode: read-only
       - name: Workspace format check
         run: cargo fmt --all -- --check
-      - name: Actual GPUI mounted local import and prior delivery regressions
+      - name: Compile the exact GPUI test binary (outside per-test timeout)
+        id: compile
         if: ${{ !cancelled() }}
+        run: cargo test --locked -p synvelis-app --features gpui-test,uitest --test library_native_mount --no-run
+      - name: Actual GPUI mounted local import and prior delivery regressions
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
         shell: bash
         run: |
           set -euo pipefail
