@@ -12,6 +12,8 @@ use synvelis_project::{
 
 use super::*;
 
+mod controller_mapping;
+
 fn assign_step(
     c: &mut ProjectController,
     target: ParameterTargetId,
