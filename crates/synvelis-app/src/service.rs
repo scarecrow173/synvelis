@@ -79,6 +79,22 @@ pub const OPS: &[OpInfo] = &[
         summary: "asynchronously back up one fixed Saved directory without switching project",
     },
     OpInfo {
+        name: "syn.project.save_as.begin",
+        summary: "prepare a verified fixed-Live-directory fork with an explicit new Project identity",
+    },
+    OpInfo {
+        name: "syn.project.save_as.status",
+        summary: "read the copy or adoption status without switching projects",
+    },
+    OpInfo {
+        name: "syn.project.save_as.adopt",
+        summary: "revalidate a verified independent copy and explicitly adopt it if the source still owns the request",
+    },
+    OpInfo {
+        name: "syn.project.save_as.cancel",
+        summary: "cancel the pending copy or adoption without overwriting or deleting a destination",
+    },
+    OpInfo {
         name: "syn.project.save.begin",
         summary: "accept one explicitly pinned local asynchronous Project save",
     },
@@ -691,6 +707,10 @@ impl AppService {
             BUNDLE_ACTION_OP => self.bundle_form.apply(&mut self.app, params),
             "syn.project.save" => self.app.project_save().map_err(AppError::into_body),
             "syn.project.backup.scope" => self.app.directory_backup_scope(),
+            "syn.project.save_as.begin" => self.app.begin_directory_save_as(params),
+            "syn.project.save_as.status" => self.app.directory_save_as_status(params),
+            "syn.project.save_as.adopt" => self.app.adopt_directory_save_as(params),
+            "syn.project.save_as.cancel" => self.app.cancel_directory_save_as(params),
             "syn.project.save.begin" => self.app.begin_frozen_save(params),
             "syn.project.save.status" => self.app.frozen_save_status(params),
             "syn.project.save.cancel" => self.app.cancel_frozen_save(params),

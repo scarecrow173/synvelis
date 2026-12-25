@@ -32,6 +32,9 @@ use synvelis_workspace::{LibraryJobState, LibraryJobTerminal};
 use super::{PLUGIN_DOCKS_FORMAT, PluginDocksSidecar, SynvelisApp};
 use crate::library_jobs::LibraryJobsSidecar;
 
+#[path = "directory_backup/save_as.rs"]
+pub(crate) mod save_as;
+
 const MAX_ENTRIES: usize = 100_000;
 const SMALL_LIMIT: u64 = 16 * 1024 * 1024;
 
@@ -482,6 +485,7 @@ fn plan(
     root: &RootedDir,
     project_id: ProjectId,
     saved: &SavedState,
+    extra_live: Option<&Project>,
     cancelled: &dyn Fn() -> bool,
 ) -> Result<Plan> {
     let entries = inventory(root, true, cancelled)?;
@@ -544,6 +548,12 @@ fn plan(
             actual_head = Some(proof.clone());
         }
         metadata.insert(format!("snapshots/{name}"), proof);
+    }
+    if let Some(live) = extra_live {
+        if live.project_id != project_id {
+            return Err(Failure::new("foreign-live-capture"));
+        }
+        roots.add(live, retirement.as_ref())?;
     }
     let actual_head = actual_head.ok_or(Failure::new("missing-saved-snapshot"))?;
     if entries.contains_key("main.json") {
@@ -824,7 +834,7 @@ fn backup_from_root(
         .try_acquire_raw_asset_maintenance_lease()
         .map_err(|_| Failure::new("source-busy"))?
         .ok_or(Failure::new("source-busy"))?;
-    let plan = plan(&source, project_id, saved, cancelled)?;
+    let plan = plan(&source, project_id, saved, None, cancelled)?;
     if !lease.still_ours() || !same_directory(&source, source_path)? {
         return Err(Failure::new("source-changed"));
     }
