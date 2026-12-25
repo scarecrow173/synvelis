@@ -17,8 +17,8 @@ jobs:
       MISE_ENV: ci
       CARGO_INCREMENTAL: "0"
       CARGO_BUILD_JOBS: "2"
-      PRODUCT_SHA: dfd39f07aa43d28704cb9a681271711b5c4e6526
-      EXPECT_RED: "1"
+      PRODUCT_SHA: 36b5320a4869ad666332bf040c69e979a9d4ce27
+      EXPECT_RED: "0"
     steps:
       - name: Checkout exact baseline or product
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
