@@ -215,6 +215,11 @@ impl Fixture {
         self.pa.push(self.event.take().unwrap());
         let _ = self.control.pump_prefetch();
         self.callback.process(BLOCK).unwrap();
+        // Settling the simulated GPUI queue does not run the production
+        // periodic App pump. Deliver the same shell Tick as the native loop.
+        self.product
+            .borrow_mut()
+            .event(DriverEvent::Tick, self.gui.observer_mut().driver_mut());
         self.settle();
     }
 }
@@ -229,7 +234,11 @@ fn composite_dock_gpui_learn_preserves_logical_main_target_and_uses_actual_app_r
     f.choose("controller.learn.sources", &f.a.to_tagged());
     f.choose("controller.learn.targets", &f.tb.to_tagged());
     f.press("controller.learn.begin");
+    assert!(label(&f.spec(), "controller.learn.status").contains(&f.tb.to_tagged()));
+    assert!(component(&f.spec().root, "controller.learn.review").is_none());
+    assert_eq!(f.map_revision(), rev);
     f.input();
+    assert!(label(&f.spec(), "controller.learn.review").contains("MIDI1 Ch 3 CC 74"));
     assert!(label(&f.spec(), "controller.learn.conflict").contains(&f.ma.to_tagged()));
     assert_eq!(f.map_rows(), before);
     assert_eq!(f.map_revision(), rev);
