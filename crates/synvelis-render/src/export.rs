@@ -837,7 +837,8 @@ fn dispatch(
         &snapshot.project,
         EngineConfig {
             block_frames: usize::try_from(request.max_block.max(1)).unwrap_or(usize::MAX),
-            ..engine
+            // Strip geometry is the semantic graph, not the selected WAV sink.
+            ..lower_engine
         },
         lowered.node_roles.values().filter_map(|role| match role {
             SemanticNodeRole::StripFader { strip, .. } => Some(*strip),

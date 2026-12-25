@@ -98,8 +98,20 @@ fn wav_pcm(
     end: u64,
     block: u32,
 ) -> Vec<Vec<f32>> {
+    wav_pcm_channels(c, root, name, start, end, block, 2)
+}
+
+fn wav_pcm_channels(
+    c: &ProjectController,
+    root: &Path,
+    name: &str,
+    start: u64,
+    end: u64,
+    block: u32,
+    channels: u16,
+) -> Vec<Vec<f32>> {
     let snapshot = RenderSnapshot::freeze(c, root.join("media"));
-    let mut req = export_request(root.join(name), 2);
+    let mut req = export_request(root.join(name), channels);
     req.range_start = start;
     req.range_end = end;
     req.preroll = start.min(17);
@@ -198,6 +210,10 @@ fn strip_bake_live_wav_before_after_and_seek_use_same_project_frame_grid() {
     let offline = wav_pcm(&c, &root, "before.wav", 73, 201, 32);
     assert_pcm(&offline, 73, 128);
     assert_eq!(live, offline);
+    // Explicit mono sink maps graph channel 0; stereo Pan law upstream
+    // still applies. The already independent stereo oracle proves the value.
+    let mono = wav_pcm_channels(&c, &root, "before-mono.wav", 73, 201, 32, 1);
+    assert_eq!(mono, vec![offline[0].clone()]);
     bake(&mut c, fader, fader_source);
     bake(&mut c, pan, pan_source);
     assert_eq!(c.live().control, original.control);
@@ -212,6 +228,8 @@ fn strip_bake_live_wav_before_after_and_seek_use_same_project_frame_grid() {
     assert_pcm(&rebaked_wav, 73, 128);
     assert_eq!(rebaked_live, live);
     assert_eq!(rebaked_wav, offline);
+    let rebaked_mono = wav_pcm_channels(&c, &root, "after-mono.wav", 73, 201, 64, 1);
+    assert_eq!(rebaked_mono, mono);
     assert!(c.undo().unwrap());
     assert!(c.undo().unwrap());
     assert_eq!(c.live(), &original);
@@ -317,11 +335,10 @@ fn nonzero_latency_strip_control_refuses_wav_publication_instead_of_wrong_coordi
     assign_step(&mut c, fader, 0.25);
     let path = root.join("uncertified.wav");
     let mut req = export_request(path.clone(), 2);
+    // OnePole declares a real processing latency. Delay is an audible
+    // effect and intentionally declares zero PDC latency.
     req.inserts
-        .push(synvelis_render::spec::Insert::Delay { frames: 8 });
-    // Satisfy the independent existing insert-tail preflight so the
-    // named uncompensated-control guard is the actual refusal.
-    req.tail = Some(TailPolicy::Known(8));
+        .push(synvelis_render::spec::Insert::OnePole { a: 0.0, latency: 8 });
     let snapshot = RenderSnapshot::freeze(&c, root.join("media"));
     let outcome = export(&snapshot, &req, OutputHooks::default(), &ExportJob::new());
     assert!(
@@ -340,6 +357,62 @@ fn nonzero_latency_strip_control_refuses_wav_publication_instead_of_wrong_coordi
         "{outcome:?}"
     );
     assert!(!path.exists());
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn authored_delay_effect_is_not_mistaken_for_pdc_and_keeps_its_audible_tail() {
+    let root = scratch("strip-delay-effect");
+    let mut c = controller();
+    let source = import_stereo(&mut c, &root, 512);
+    let lane = lane(&mut c);
+    add_clip(&mut c, lane, source, 0, 512);
+    let fader = ParameterTargetId::new(MASTER_FADER_RAW);
+    apply(
+        &mut c,
+        ProjectOp::SetParameterBase {
+            target: fader,
+            value: 0.5,
+        },
+    );
+    assign_step(&mut c, fader, 0.25);
+    let mut req = export_request(root.join("effect.wav"), 2);
+    req.inserts
+        .push(synvelis_render::spec::Insert::Delay { frames: 8 });
+    req.tail = Some(TailPolicy::Known(8));
+    let snapshot = RenderSnapshot::freeze(&c, root.join("media"));
+    let pcm = Arc::new(Mutex::new(None));
+    let capture = Arc::clone(&pcm);
+    let hooks = OutputHooks {
+        expect_pcm: Some(Box::new(move |planes: &[Vec<f32>]| {
+            *capture.lock().unwrap() = Some(planes.to_vec());
+            true
+        })),
+        ..OutputHooks::default()
+    };
+    let receipt = completed(export(&snapshot, &req, hooks, &ExportJob::new()));
+    assert_eq!(receipt.capability.total_latency, 0);
+    assert_eq!(receipt.render.frames_emitted, 520);
+    let found = pcm.lock().unwrap().take().unwrap();
+    assert_eq!(found.len(), 2);
+    for (channel, plane) in found.iter().enumerate() {
+        assert_eq!(plane.len(), 520);
+        for (output_frame, sample) in plane.iter().enumerate() {
+            if let Some(frame) = output_frame.checked_sub(8) {
+                let gain = if (frame * 512 / 24_000) % 2 == 1 {
+                    0.75_f32
+                } else {
+                    0.5_f32
+                };
+                assert_eq!(
+                    sample.to_bits(),
+                    (fixture_sample_f32(channel, frame) * gain).to_bits()
+                );
+            } else {
+                assert_eq!(sample.abs().to_bits(), 0);
+            }
+        }
+    }
     fs::remove_dir_all(root).unwrap();
 }
 
