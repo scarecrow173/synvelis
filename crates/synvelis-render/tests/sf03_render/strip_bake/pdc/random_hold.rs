@@ -1,4 +1,4 @@
-//! Actual RandomHoldV1 direct strip capture on its absolute authored grid.
+//! Actual `RandomHoldV1` direct strip capture on its absolute authored grid.
 use super::*;
 use ruviform_media_core::{MediaTime, TimeBase};
 use synvelis_project::{
