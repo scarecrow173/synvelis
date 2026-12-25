@@ -322,8 +322,14 @@ fn mounted_learn_keeps_fixed_target_through_focus_and_explicit_replace_create_ca
     assert!(component(&closed.root, "controller.learn.confirm").is_none());
     assert!(component(&closed.root, "controller.learn.begin").is_none());
     assert!(component(&closed.root, "controller.learn.replace").is_none());
-    assert!(rows(&closed, "controller.learn.sources").is_empty());
-    assert!(rows(&closed, "controller.learn.targets").is_empty());
+    assert_eq!(
+        rows(&closed, "controller.learn.sources"),
+        [] as [Vec<String>; 0]
+    );
+    assert_eq!(
+        rows(&closed, "controller.learn.targets"),
+        [] as [Vec<String>; 0]
+    );
     assert_eq!(f.map_rows(), created);
     assert_eq!(f.map_revision(), rev);
 }
