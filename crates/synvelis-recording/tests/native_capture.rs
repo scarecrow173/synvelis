@@ -100,7 +100,7 @@ fn input(
                 pcm: PcmScenario::new(vec![PcmSegment {
                     frame_start: 0,
                     frame_len: 16_384,
-                    fixture: fixture.clone(),
+                    fixture,
                 }])
                 .unwrap(),
                 stream,
