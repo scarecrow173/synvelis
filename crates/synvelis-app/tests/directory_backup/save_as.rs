@@ -270,3 +270,25 @@ fn save_as_never_overwrites_existing_directory_and_cancel_keeps_copy_unswitched(
     assert_eq!(f.service.borrow().app().project_info(), original);
     assert_eq!(files(&f.source), original_files);
 }
+
+#[test]
+fn save_as_old_late_opaque_source_root_baseline_switches_unknown_profile() {
+    let mut f = Fixture::new(false);
+    let target = f.root.0.join("old-unqualified-opaque-source");
+    let job = begin(&mut f, &target);
+    wait_state(&mut f, job, "verified-copy");
+    let old_head = fs::read(f.source.join("HEAD")).unwrap();
+    let root = f.source.join("plugin-state");
+    let _ = synvelis_project::plugin_state::DirectoryPluginStateStore::create(&root).unwrap();
+    assert_eq!(fs::read(f.source.join("HEAD")).unwrap(), old_head);
+    call(&mut f, "syn.project.save_as.adopt", json!({"job":job})).unwrap();
+    let result = wait_state(&mut f, job, "switched");
+    assert_eq!(result["switched"], true);
+    assert_eq!(
+        f.service.borrow().app().project_info()["project_id"],
+        ProjectId::new(0x1717).to_tagged()
+    );
+    assert!(root.is_dir());
+    assert_eq!(fs::read(f.source.join("HEAD")).unwrap(), old_head);
+    panic!("SAVE_AS_OLD_ADOPTED_AFTER_UNQUALIFIED_OPAQUE_ROOT");
+}
