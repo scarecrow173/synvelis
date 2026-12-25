@@ -703,6 +703,18 @@ impl ArtifactStore for InMemoryArtifactStore {
                     detail: format!("manifest verification failed: {e}"),
                 }
             })?;
+        // The manifest is the source of truth for lookup and GC's
+        // blob reference removal. Bind its media identity and physical
+        // size to the independently sealed CAS payload before any
+        // mutation, not merely to a valid manifest hash.
+        if manifest.content_digest != commit.blob_digest
+            || manifest.byte_len != slot.bytes.len() as u64
+        {
+            return Err(StoreError::Integrity {
+                detail: "manifest media identity or length disagrees with sealed staging"
+                    .to_owned(),
+            });
+        }
         if manifest.recipe_key != commit.recipe_key {
             return Err(StoreError::Integrity {
                 detail: "index recipe key disagrees with manifest".to_owned(),
