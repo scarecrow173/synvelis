@@ -93,13 +93,51 @@ fn assert_hard_left_b(pcm: &[Vec<f32>]) {
     }
 }
 
+fn edit_pan_and_fader(
+    c: &mut ProjectController,
+    adapter: &StripFieldsAdapter,
+    store: &mut DirectoryBranchContentStore,
+    set: VariantSetId,
+    branch: BranchId,
+    strip: StripId,
+) {
+    let fader = strip_fader_target(c, strip);
+    edit(
+        c,
+        adapter,
+        store,
+        set,
+        branch,
+        ProjectOp::SetParameterBase {
+            target: fader,
+            value: 0.5,
+        },
+    );
+    edit(
+        c,
+        adapter,
+        store,
+        set,
+        branch,
+        ProjectOp::AddParameterTarget {
+            name: "Pan".into(),
+            owner: ControlOwner::Strip(strip),
+            role: ParameterRole::Pan,
+            time_scope: AutomationTimeScope::ProjectMusical,
+            kind: ValueKind::Continuous,
+            mapping: ParamMapping::Linear,
+            capability: None,
+            base: 0.0,
+        },
+    );
+}
+
 #[test]
 fn strip_pan_fader_revisit_restores_original_pcm_in_captured_render_and_adopt() {
     let root = scratch("cb-strip-pan-revisit");
     let mut c = controller();
     let (strip, _) = two_clip_send_fixture(&mut c, &root);
     let media = root.join("media");
-    let fader = strip_fader_target(&c, strip);
     let before = render(&mut c, &media, 1, 4);
     assert_two_clip_golden(&before.pcm, 1.5, 1.5, "baseline");
 
@@ -118,33 +156,13 @@ fn strip_pan_fader_revisit_restores_original_pcm_in_captured_render_and_adopt() 
         &SnapshotCancel::new(),
     )
     .unwrap();
-    edit(
+    edit_pan_and_fader(
         &mut c,
         &adapter,
         &mut store,
         fork.variant_set,
         fork.candidate,
-        ProjectOp::SetParameterBase {
-            target: fader,
-            value: 0.5,
-        },
-    );
-    edit(
-        &mut c,
-        &adapter,
-        &mut store,
-        fork.variant_set,
-        fork.candidate,
-        ProjectOp::AddParameterTarget {
-            name: "Pan".into(),
-            owner: ControlOwner::Strip(strip),
-            role: ParameterRole::Pan,
-            time_scope: AutomationTimeScope::ProjectMusical,
-            kind: ValueKind::Continuous,
-            mapping: ParamMapping::Linear,
-            capability: None,
-            base: 0.0,
-        },
+        strip,
     );
     assert_eq!(
         render(&mut c, &media, 2, 4).pcm,
