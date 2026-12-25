@@ -113,14 +113,14 @@ fn add_post_control_pair(
 fn original_stage(
     session: &ProjectSession,
     media: &std::path::Path,
-    path: PathBuf,
+    path: &std::path::Path,
     track: TrackId,
     source: synvelis_project::SourceId,
 ) -> FrozenTrack {
     let cancel = CancellationToken::new();
     let intent =
         FreezeIntent::prepare(session.controller(), media, track, ENGINE, &cancel).unwrap();
-    let mut stage = intent.stage_wav(&path, &cancel).unwrap();
+    let mut stage = intent.stage_wav(path, &cancel).unwrap();
     stage
         .detach_for(session.controller(), 1024 * 1024, &cancel)
         .unwrap()
@@ -219,7 +219,7 @@ fn baked_post_fader_pan_freeze_retains_raw_pcm_and_live_post_automation() {
     let reference = original_stage(
         session,
         &media,
-        root.0.join("stage-before.wav"),
+        &root.0.join("stage-before.wav"),
         track,
         source,
     );
@@ -247,7 +247,7 @@ fn baked_post_fader_pan_freeze_retains_raw_pcm_and_live_post_automation() {
     let staged = original_stage(
         session,
         &media,
-        root.0.join("stage-baked.wav"),
+        &root.0.join("stage-baked.wav"),
         track,
         source,
     );
