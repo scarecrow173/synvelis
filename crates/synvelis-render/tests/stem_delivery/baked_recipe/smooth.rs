@@ -62,7 +62,10 @@ fn smooth_pcm(edited: bool) -> Vec<u8> {
         .collect()
 }
 
-fn save_and_reopen(c: &mut ProjectController, root: &std::path::Path) -> ProjectController {
+pub(super) fn save_and_reopen(
+    c: &mut ProjectController,
+    root: &std::path::Path,
+) -> ProjectController {
     let bundle = root.join("smooth-saved");
     let mut store = synvelis_project::DirectoryBundleStore::create(&bundle).unwrap();
     c.save(&mut store).unwrap();
