@@ -6,6 +6,8 @@ mod availability;
 #[cfg(feature = "gpui-test")]
 #[path = "learn/composite_gpui.rs"]
 mod composite_gpui;
+#[path = "learn/persistence.rs"]
+mod persistence;
 #[cfg(all(windows, feature = "real-os-scenario"))]
 #[path = "learn/real_window.rs"]
 mod real_window;
