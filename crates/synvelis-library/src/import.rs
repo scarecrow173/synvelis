@@ -393,6 +393,7 @@ struct RecordingPublicationBinding {
     session_id: RecordingSessionId,
     session_dir: PathBuf,
     session_scope: RootedDir,
+    sha_namespace: Option<RootedDir>,
     streams: BTreeMap<u16, (String, String)>,
 }
 
@@ -471,6 +472,19 @@ impl CanonicalPublication {
             .ok_or_else(|| ImportError::Corrupt {
                 detail: "recording publication media root no longer matches its lease".into(),
             })?;
+        let mut streams = streams.into_iter().peekable();
+        let sha_path = self.media_root().join("blobs").join("sha256");
+        // A skipped/legacy stream set may have no canonical namespace at
+        // all. Retain a witness only for actual SHA-256 publication.
+        let sha_namespace = if streams.peek().is_some() {
+            Some(
+                RootedDir::open(&sha_path).map_err(|e| ImportError::Corrupt {
+                    detail: format!("identify recording SHA-256 namespace: {e}"),
+                })?,
+            )
+        } else {
+            None
+        };
         let store = LocalBlobDir::new(self.media_root().join("blobs"));
         let mut verified = BTreeMap::new();
         for (index, sha256, raw, len) in streams {
@@ -486,6 +500,9 @@ impl CanonicalPublication {
         }
         if !same_directory(observed_root, self.media_root())
             || !same_directory(&session_scope, &session_dir)
+            || sha_namespace
+                .as_ref()
+                .is_some_and(|scope| !same_directory(scope, &sha_path))
         {
             return Err(ImportError::Corrupt {
                 detail: "recording publication directory changed during binding".into(),
@@ -495,6 +512,7 @@ impl CanonicalPublication {
             session_id,
             session_dir,
             session_scope,
+            sha_namespace,
             streams: verified,
         });
         Ok(())
@@ -519,6 +537,9 @@ impl CanonicalPublication {
                 && self.covers_media_root(self.media_root())
                 && fs::canonicalize(session_dir).is_ok_and(|path| {
                     path == binding.session_dir && same_directory(&binding.session_scope, &path)
+                })
+                && binding.sha_namespace.as_ref().is_none_or(|scope| {
+                    same_directory(scope, &self.media_root().join("blobs").join("sha256"))
                 })
                 && streams.into_iter().all(|(index, digest, raw)| {
                     binding
