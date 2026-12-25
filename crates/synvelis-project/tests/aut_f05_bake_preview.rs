@@ -1314,3 +1314,6 @@ fn v19_macro_migration_preserves_old_project_and_source_bytes() {
 
 #[path = "aut_f05_bake_preview/bake_apply.rs"]
 mod bake_apply;
+
+#[path = "aut_f05_bake_preview/dynamic_depth_capture.rs"]
+mod dynamic_depth_capture;

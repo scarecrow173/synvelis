@@ -14,12 +14,12 @@ use ruviform_dsp::{HoldCoordinate, HoldStream, UniformHoldV1};
 use ruviform_media_core::{MediaTime, TimeBase};
 
 use super::{
-    AutomationTimeScope, BeatPoint, ControlOwner, ControlPosition, LfoShape, SourceKind, ValueKind,
-    eval_inner,
+    AutomationTimeScope, BeatPoint, ControlOwner, ControlPosition, LfoShape, ParameterRole,
+    SourceKind, ValueKind, eval_inner,
 };
 use crate::{
-    Error, ModulationAssignmentId, ParameterTargetId, Project, ProjectController, ProjectId,
-    ProjectRevision, SessionFrame, SessionRange,
+    Error, ModulationAssignment, ModulationAssignmentId, ParameterTargetId, Project,
+    ProjectController, ProjectId, ProjectRevision, SessionFrame, SessionRange,
 };
 
 /// Maximum frames (and therefore samples) in a single preview.
@@ -36,8 +36,10 @@ pub const MAX_BAKE_PREVIEW_POINTS: usize = 65_536;
 /// The named assignment must be the only enabled assignment on the target; its current
 /// Reference (base or automation) is read as-is, with no live gesture override.
 /// Authored previews may also use a project-owned depth driver with no
-/// automation and only direct project Macro inputs. Its ordinary resolved,
-/// normalized/quantized value scales the assignment.
+/// automation and only direct project Macro inputs. Internal musical strip
+/// Fader/Pan can additionally capture a qualified one-level Project Generic
+/// dynamic driver. Its actual resolved normalized value scales the assignment;
+/// this does not enable depth-driven random audition or nested/foreign scopes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BakePreviewIntent {
     /// The project to read.
@@ -288,6 +290,12 @@ impl BakePreviewIntent {
         let count = self.point_count()?;
         check_cancelled(cancelled)?;
         let source = self.source(project, law.is_some())?;
+        let dynamic_depth = project
+            .control
+            .assignments
+            .get(&self.assignment)
+            .and_then(|assignment| assignment.depth_source)
+            .filter(|&id| !fixed_project_depth(project, id));
         let base = TimeBase::new(1, self.sample_rate)
             .map_err(|_| Error::Validation("bake preview requires a nonzero sample rate".into()))?;
         let tempo = project.tempo_map.compile()?;
@@ -316,10 +324,11 @@ impl BakePreviewIntent {
                     ),
                 )
             });
+            let position = ControlPosition::at(beat, time);
             let evaluation = eval_inner(
                 project,
                 self.target,
-                ControlPosition::at(beat, time),
+                position,
                 None,
                 audition,
                 &mut visiting,
@@ -335,6 +344,13 @@ impl BakePreviewIntent {
                 )
             {
                 return Err(BakePreviewError::StepPrecision { frame });
+            }
+            // A correct target-source discontinuity does not certify the
+            // depth driver's raw sample. Verify its actual contributions on
+            // their own exact grid; a previously baked value has no invented
+            // contribution from the original, shadowed source.
+            if let Some(driver) = dynamic_depth {
+                certify_dynamic_depth_grid(project, driver, position, frame, &mut visiting)?;
             }
             if !evaluation.reference.is_finite() || !evaluation.raw_total.is_finite() {
                 return Err(
@@ -391,9 +407,11 @@ impl BakePreviewIntent {
             .next()
             .ok_or(BakePreviewError::UnsupportedAssignment)?;
         if assignment.id != self.assignment
-            || assignment
-                .depth_source
-                .is_some_and(|id| audition || !fixed_project_depth(project, id))
+            || assignment.depth_source.is_some_and(|id| {
+                audition
+                    || (!fixed_project_depth(project, id)
+                        && !qualified_musical_strip_depth(project, self.target, assignment, id))
+            })
             || active.next().is_some()
         {
             return Err(BakePreviewError::UnsupportedAssignment);
@@ -452,6 +470,129 @@ fn fixed_project_depth(project: &Project, id: ParameterTargetId) -> bool {
                 .values()
                 .any(|lane| lane.target == id && !lane.regions.is_empty())
     })
+}
+
+fn is_internal_musical_strip(project: &Project, id: ParameterTargetId) -> bool {
+    project.control.targets.get(&id).is_some_and(|target| {
+        matches!(target.owner, ControlOwner::Strip(strip) if project.routing.strips.contains_key(&strip))
+            && matches!(target.role, ParameterRole::Fader | ParameterRole::Pan)
+            && target.time_scope == AutomationTimeScope::ProjectMusical
+            && target.kind == ValueKind::Continuous
+            && target.capability.is_none()
+    })
+}
+
+fn known_musical_depth_source(project: &Project, assignment: &ModulationAssignment) -> bool {
+    project
+        .control
+        .sources
+        .get(&assignment.source)
+        .is_some_and(|source| {
+            source.owner == ControlOwner::Project
+                && matches!(
+                    source.kind,
+                    SourceKind::Macro { .. }
+                        | SourceKind::StepSeq { .. }
+                        | SourceKind::Lfo {
+                            shape: LfoShape::Square,
+                            ..
+                        }
+                )
+                && source.kind.validate().is_ok()
+        })
+}
+
+// The new capture authority is narrower than the existing internal runtime:
+// one direct, exact depth contribution (or its retained baked result), no
+// nested drivers/active raw driver lanes. This keeps the structured preview
+// and prepared RT arithmetic in the same summation/order domain. It never
+// changes the earlier fixed-project-depth or audition admission.
+fn qualified_musical_strip_depth(
+    project: &Project,
+    receiver: ParameterTargetId,
+    assignment: &ModulationAssignment,
+    driver_id: ParameterTargetId,
+) -> bool {
+    if !is_internal_musical_strip(project, receiver)
+        || !known_musical_depth_source(project, assignment)
+    {
+        return false;
+    }
+    let control = &project.control;
+    let Some(driver) = control.targets.get(&driver_id) else {
+        return false;
+    };
+    if driver.owner != ControlOwner::Project
+        || driver.role != ParameterRole::Generic
+        || driver.time_scope != AutomationTimeScope::ProjectMusical
+        || driver.kind != ValueKind::Continuous
+        || driver.capability.is_some()
+        || control
+            .lanes
+            .values()
+            .any(|lane| lane.target == driver_id && !lane.regions.is_empty())
+    {
+        return false;
+    }
+    let direct_input = |link: &ModulationAssignment| {
+        link.target == driver_id
+            && link.depth_source.is_none()
+            && known_musical_depth_source(project, link)
+    };
+    let mut active = control
+        .assignments
+        .values()
+        .filter(|link| link.enabled && link.target == driver_id);
+    if active.next().is_some_and(|link| !direct_input(link)) || active.next().is_some() {
+        return false;
+    }
+    if let Some(region) = project.baked_automation.get(&driver_id)
+        && !control
+            .assignments
+            .get(&region.assignment())
+            .is_some_and(direct_input)
+    {
+        return false;
+    }
+    control
+        .assignments
+        .values()
+        .filter(|link| link.enabled && link.depth_source == Some(driver_id))
+        .all(|link| {
+            is_internal_musical_strip(project, link.target)
+                && known_musical_depth_source(project, link)
+        })
+}
+
+fn certify_dynamic_depth_grid(
+    project: &Project,
+    driver: ParameterTargetId,
+    position: ControlPosition,
+    frame: SessionFrame,
+    visiting: &mut BTreeSet<ParameterTargetId>,
+) -> Result<(), BakePreviewError> {
+    let evaluated = eval_inner(project, driver, position, None, None, visiting)?;
+    for contribution in &evaluated.contributions {
+        let source = project
+            .control
+            .sources
+            .get(&contribution.source)
+            .ok_or_else(|| Error::NotFound(format!("depth source {}", contribution.source)))?;
+        if !exact_stepped_sample_matches(
+            &source.kind,
+            BeatPoint::from_beat(evaluated.position),
+            Some(contribution.raw),
+        ) {
+            return Err(BakePreviewError::StepPrecision { frame });
+        }
+    }
+    if !evaluated.reference.is_finite()
+        || !evaluated.raw_total.is_finite()
+        || !evaluated.host_normalized.is_finite()
+    {
+        return Err(Error::Validation("bake depth encountered a nonfinite value".into()).into());
+    }
+    Ok(())
 }
 
 fn check_cancelled(cancelled: &mut impl FnMut() -> bool) -> Result<(), BakePreviewError> {

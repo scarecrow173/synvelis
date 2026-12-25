@@ -280,3 +280,6 @@ fn baked_depth_two_different_feedforward_paths_keep_node_local_pcm() {
     assert_eq!(after_wav, before_wav);
     fs::remove_dir_all(root).unwrap();
 }
+
+#[path = "baked_depth/capture.rs"]
+mod capture;
