@@ -758,7 +758,10 @@ pub fn build_payload(
     session_id: RecordingSessionId,
     draw: &mut dyn FnMut() -> u128,
 ) -> Result<(CommitPayload, Vec<RecoverableStream>), CommitError> {
-    require_ordinary_stage(area, "NativeOnly capture cannot enter aligned recording commit")?;
+    require_ordinary_stage(
+        area,
+        "NativeOnly capture cannot enter aligned recording commit",
+    )?;
     let fins = load_finalized(area);
     let cans = load_canonical(area);
     // session スコープの capture fault marker（RT/engine 側 fault の
