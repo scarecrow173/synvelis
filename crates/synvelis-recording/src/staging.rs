@@ -24,7 +24,9 @@ use ruviform_io_file::{
     PublishMode, PublishOptions, StagedFile,
 };
 use serde::{Deserialize, Serialize};
-use synvelis_project::{CaptureStreamId, ClockEpochId, LaneId, ProjectId, RecordingSessionId};
+use synvelis_project::{
+    CaptureStreamId, ClockEpochId, LaneId, ProjectId, RecordingSessionId, TrackId,
+};
 
 use crate::faultinj::PublishFaults;
 
@@ -150,6 +152,11 @@ pub struct StagingManifest {
     /// aligned stage/commit must not interpret the raw handles as clip spans.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub punch_handles: Option<crate::punch_capture::HandleStageManifest>,
+    /// Explicit single-stream, non-loop layered recording. The original
+    /// capture lane remains authoritative; a new playback lane is reserved
+    /// only at atomic commit on this exact owning track.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layered_track: Option<TrackId>,
 }
 
 /// `streams/stream-0000` 形式のファイル stem。
@@ -494,7 +501,26 @@ impl StagingArea {
     /// dir 作成・manifest 書込み・stream file 作成の失敗。
     /// manifest が既に存在する場合 `AlreadyExists`。
     pub fn create(root: &Path, cfg: &StagingSessionConfig) -> Result<Self, StagingError> {
-        Self::create_with_capture_mode(root, cfg, None, None)
+        Self::create_with_capture_mode(root, cfg, None, None, None)
+    }
+
+    /// Stage explicit single-stream Sound-on-Sound layer capture. The
+    /// requested track is frozen and verified against the actual capture
+    /// lane at commit. NativeOnly and aligned ordinary capture are separate.
+    ///
+    /// # Errors
+    /// I/O/manifest failures or selection of multiple capture streams.
+    pub fn create_layered(
+        root: &Path,
+        cfg: &StagingSessionConfig,
+        track: TrackId,
+    ) -> Result<Self, StagingError> {
+        if cfg.streams.len() != 1 {
+            return Err(StagingError::ManifestInvalid(
+                "layered recording requires one capture stream".into(),
+            ));
+        }
+        Self::create_with_capture_mode(root, cfg, None, None, Some(track))
     }
 
     pub(crate) fn create_native(
@@ -502,7 +528,7 @@ impl StagingArea {
         cfg: &StagingSessionConfig,
         clock: NativeStageClock,
     ) -> Result<Self, StagingError> {
-        Self::create_with_capture_mode(root, cfg, Some(clock), None)
+        Self::create_with_capture_mode(root, cfg, Some(clock), None, None)
     }
 
     pub(crate) fn create_punch_handles(
@@ -510,7 +536,7 @@ impl StagingArea {
         cfg: &StagingSessionConfig,
         handles: crate::punch_capture::HandleStageManifest,
     ) -> Result<Self, StagingError> {
-        Self::create_with_capture_mode(root, cfg, None, Some(handles))
+        Self::create_with_capture_mode(root, cfg, None, Some(handles), None)
     }
 
     fn create_with_capture_mode(
@@ -518,6 +544,7 @@ impl StagingArea {
         cfg: &StagingSessionConfig,
         native_clock: Option<NativeStageClock>,
         punch_handles: Option<crate::punch_capture::HandleStageManifest>,
+        layered_track: Option<TrackId>,
     ) -> Result<Self, StagingError> {
         let session_dir = root.join(cfg.session_id.to_tagged());
         let manifest_path = session_dir.join("manifest.json");
@@ -567,6 +594,7 @@ impl StagingArea {
             capabilities,
             native_clock,
             punch_handles,
+            layered_track,
         };
         let bytes = serde_json::to_vec_pretty(&manifest)
             .map_err(|e| StagingError::ManifestInvalid(e.to_string()))?;
@@ -612,6 +640,15 @@ impl StagingArea {
         if manifest.punch_handles.is_some() && manifest.native_clock.is_some() {
             return Err(StagingError::ManifestInvalid(
                 "punch handles and NativeOnly are distinct capture modes".into(),
+            ));
+        }
+        if manifest.layered_track.is_some()
+            && (manifest.native_clock.is_some()
+                || manifest.punch_handles.is_some()
+                || manifest.streams.len() != 1)
+        {
+            return Err(StagingError::ManifestInvalid(
+                "layered recording requires one aligned stream without capture handles".into(),
             ));
         }
         if manifest.session_id != session_id.to_tagged() {

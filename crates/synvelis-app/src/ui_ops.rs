@@ -9380,6 +9380,32 @@ impl SynvelisApp {
     /// [`ErrorBody`] on invalid parameters, preflight/bind/staging/
     /// writer/device failures, or an already-active session.
     pub fn op_recorder_start(&mut self, params: &Value) -> Result<Value, ErrorBody> {
+        self.recorder_start_aligned(params, false)
+    }
+
+    /// Explicit Sound-on-Sound playback layer selection. Capture monitoring
+    /// remains independent. One canonical mono/stereo non-loop capture
+    /// creates a distinct playback lane only at commit.
+    /// # Errors
+    /// Unselected local bundle, invalid selection or recorder failure.
+    pub fn op_recorder_layer_start(&mut self, params: &Value) -> Result<Value, ErrorBody> {
+        if !matches!(
+            &self.library_import,
+            crate::app::LibraryImportBinding::LocalBundle(Some(_))
+        ) {
+            return Err(RecorderError::Spec(
+                "layered recording requires an explicitly selected local bundle".into(),
+            )
+            .into_body());
+        }
+        self.recorder_start_aligned(params, true)
+    }
+
+    fn recorder_start_aligned(
+        &mut self,
+        params: &Value,
+        layered: bool,
+    ) -> Result<Value, ErrorBody> {
         let request = RecorderStartParams {
             name: params
                 .get("name")
@@ -9395,16 +9421,23 @@ impl SynvelisApp {
             targets: recorder_targets_param(params)?,
             streams: recorder_streams_param(params)?,
         };
-        let outcome = self
-            .recorder
-            .start(self.workspace.session_mut(), request)
-            .map_err(RecorderError::into_body)?;
-        Ok(json!({
+        let outcome = if layered {
+            self.recorder
+                .start_layered(self.workspace.session_mut(), request)
+        } else {
+            self.recorder.start(self.workspace.session_mut(), request)
+        }
+        .map_err(RecorderError::into_body)?;
+        let mut status = json!({
             "action": "start",
             "session_id": outcome.session_id.to_tagged(),
             "active": true,
             "phase": "recording",
-        }))
+        });
+        if layered {
+            status["mode"] = json!("layered");
+        }
+        Ok(status)
     }
 
     /// `syn.recorder.pump` — device callback が積んだ work queue を

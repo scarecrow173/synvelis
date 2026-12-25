@@ -23,10 +23,10 @@ use synvelis_project::project::{AssetDigest, DigestKind};
 use synvelis_project::{
     AppliedRecordingCommit, Asset, AssetId, CaptureSegment, CaptureSegmentId, CaptureStreamId,
     Clip, ClipExtent, ClipId, ClipPlacement, ClipPlayback, ClockEpochId, Command, Error,
-    IdGenerator, LaneId, MusicalDuration, MusicalTick, PlaybackMapping, Project, ProjectController,
-    ProjectRevision, RecordingPass, RecordingPassId, RecordingSessionId, SessionFrame,
-    SessionRange, SessionState, Source, SourceFrame, SourceId, SourceRange, SourceState, Take,
-    TakeId, TakeState, TimeAnchor,
+    IdGenerator, Lane, LaneId, MusicalDuration, MusicalTick, PlaybackMapping, Project,
+    ProjectController, ProjectRevision, RecordingPass, RecordingPassId, RecordingSessionId,
+    SessionFrame, SessionRange, SessionState, Source, SourceFrame, SourceId, SourceRange,
+    SourceState, Take, TakeId, TakeState, TimeAnchor, TrackId, is_issuable_raw,
 };
 
 use crate::{
@@ -159,6 +159,18 @@ impl DigestScheme {
     }
 }
 
+/// Explicitly selected new playback layer on the original capture track.
+/// Its ID is reserved and hashed with the recording commit, not generated
+/// during apply/retry. Take/Stream continue to refer to the capture lane.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LayerPlacement {
+    /// Capture lane's owning track, frozen at explicit Record selection.
+    pub track_id: TrackId,
+    /// New distinct playback lane on that track.
+    pub lane_id: LaneId,
+}
+
 /// payload 内の stream（1 `FinalizedSourceRef` → 1 asset+source）。
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -169,6 +181,10 @@ pub struct StreamEntry {
     pub capture_stream_id: String,
     /// `LaneId` tagged。
     pub lane_id: String,
+    /// Explicit layered placement; absent for every existing ordinary
+    /// recording and omitted to retain legacy payload hashes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layer: Option<LayerPlacement>,
     /// `ClockEpochId` tagged（project の stream entity から確定）。
     pub clock_epoch_id: String,
     /// 新規 `AssetId` tagged（commit 前に確保）。
@@ -624,6 +640,9 @@ fn fingerprint(payload: &CommitPayload) -> Vec<String> {
             s.channels,
             s.verified_sha256.as_deref().unwrap_or("-")
         ));
+        if let Some(layer) = &s.layer {
+            lines.push(format!("layer:{}", layer.track_id.to_tagged()));
+        }
         for g in &s.segments {
             lines.push(format!(
                 "seg:{}:{}:{}:{}:{}:{}:{}:{}:{}",
@@ -738,7 +757,12 @@ fn count_new_ids(payload: &CommitPayload) -> usize {
         + payload
             .streams
             .iter()
-            .map(|s| 2 + s.segments.len() + s.takes.len() + s.clips.len())
+            .map(|s| {
+                2 + s.segments.len()
+                    + s.takes.len()
+                    + s.clips.len()
+                    + usize::from(s.layer.is_some())
+            })
             .sum::<usize>()
 }
 
@@ -881,6 +905,13 @@ pub fn build_payload(
         });
     }
 
+    if area.manifest.layered_track.is_some()
+        && (area.manifest.streams.len() != 1 || pass_indexes.len() > 1)
+    {
+        return Err(CommitError::Manifest(
+            "layered recording requires one stream with one non-loop pass".into(),
+        ));
+    }
     // pass index → reserved pass id（全 stream 共有・index 昇順に採番）。
     let pass_ids: BTreeMap<u32, String> = pass_indexes
         .iter()
@@ -926,6 +957,36 @@ pub fn build_payload(
             .get(&lane_id)
             .ok_or_else(|| CommitError::Manifest(format!("lane {} missing", r.lane_id)))?;
 
+        let layer = area
+            .manifest
+            .layered_track
+            .map(|track_id| {
+                let track = project.tracks.get(&track_id).ok_or_else(|| {
+                    CommitError::Manifest("selected layer track is absent".into())
+                })?;
+                if lane.track_id != track_id || !track.lane_ids.contains(&lane_id) {
+                    return Err(CommitError::Manifest(
+                        "selected layer track no longer owns the capture lane".into(),
+                    ));
+                }
+                if project.frozen_tracks.contains_key(&track_id) {
+                    return Err(CommitError::Manifest(
+                        "layered playback requires an unfrozen selected track".into(),
+                    ));
+                }
+                if raw_digest.is_none() || AssetDigest::parse(&digest).kind() != DigestKind::Sha256
+                {
+                    return Err(CommitError::Manifest(
+                        "layered playback requires verified canonical SHA-256 media".into(),
+                    ));
+                }
+                Ok(LayerPlacement {
+                    track_id,
+                    lane_id: LaneId::new(draw()),
+                })
+            })
+            .transpose()?;
+
         let mut seg_entries = Vec::new();
         for g in &segments {
             seg_entries.push(SegmentEntry {
@@ -962,7 +1023,7 @@ pub fn build_payload(
         // 初回空 lane のみ、最低 pass の take から segment 単位で clip。
         // 同一 lane では先頭 stream のみ（同一 mutation 内の重複生成防止）。
         let mut clips = Vec::new();
-        if lane.clip_ids.is_empty()
+        if (layer.is_some() || lane.clip_ids.is_empty())
             && lanes_with_clips.insert(r.lane_id.clone())
             && let Some(first_take) = takes.iter().min_by_key(|t| t.pass_index)
         {
@@ -985,6 +1046,7 @@ pub fn build_payload(
             stream_index,
             capture_stream_id: r.capture_stream_id.clone(),
             lane_id: r.lane_id.clone(),
+            layer,
             clock_epoch_id: stream.clock_epoch_id.to_tagged(),
             asset_id: AssetId::new(draw()).to_tagged(),
             source_id: SourceId::new(draw()).to_tagged(),
@@ -1074,6 +1136,13 @@ fn prepare_manifest_checked(
         if payload_hash(&existing.payload)? != existing.identity.content_hash {
             return Err(CommitError::Manifest(
                 "commit manifest content hash mismatch".into(),
+            ));
+        }
+        if existing.payload.streams.iter().any(|stream| {
+            stream.layer.as_ref().map(|layer| layer.track_id) != area.manifest.layered_track
+        }) {
+            return Err(CommitError::Manifest(
+                "stored recording layer mode does not match the explicit stage".into(),
             ));
         }
         // registry（applied_commits）は commit 判定の authority。
@@ -1918,11 +1987,57 @@ pub fn validate_commit(project: &Project, manifest: &RecordingCommitManifest) ->
         // 自動 clip は初回空 lane のみ。manifest 作成後に lane が非空化
         // した場合は暗黙置換せず commit を拒否する（driver が manifest
         // 再構築を報告する）。
-        if !s.clips.is_empty() && !lane.clip_ids.is_empty() {
+        if let Some(layer) = &s.layer {
+            validate_layer(project, &manifest.payload, s, lane, layer)?;
+            claim(layer.lane_id.raw(), "layer lane")?;
+        } else if !s.clips.is_empty() && !lane.clip_ids.is_empty() {
             return Err(Error::Validation(format!(
                 "lane {lane_id} already has clips; refusing implicit comp replacement"
             )));
         }
+    }
+    Ok(())
+}
+
+fn validate_layer(
+    project: &Project,
+    payload: &CommitPayload,
+    stream: &StreamEntry,
+    capture_lane: &Lane,
+    layer: &LayerPlacement,
+) -> Result<(), Error> {
+    let track = project
+        .tracks
+        .get(&layer.track_id)
+        .ok_or_else(|| Error::NotFound(format!("layer track {}", layer.track_id)))?;
+    if capture_lane.track_id != layer.track_id || !track.lane_ids.contains(&capture_lane.id) {
+        return Err(Error::WrongOwner(format!("layer track {}", layer.track_id)));
+    }
+    if project.frozen_tracks.contains_key(&layer.track_id) {
+        return Err(Error::Validation(
+            "layered playback requires an unfrozen selected track".into(),
+        ));
+    }
+    if !is_issuable_raw(layer.lane_id.raw()) || project.contains_issued_raw_id(layer.lane_id.raw())
+    {
+        return Err(Error::Validation("layer lane ID already used".into()));
+    }
+    let clip_segments = stream
+        .clips
+        .iter()
+        .map(|c| &c.segment_id)
+        .collect::<BTreeSet<_>>();
+    if payload.streams.len() != 1
+        || payload.passes.len() != 1
+        || stream.takes.len() != 1
+        || stream.clips.len() != stream.segments.len()
+        || clip_segments.len() != stream.segments.len()
+        || !stream_adopts_canonical_sha256(stream)
+    {
+        return Err(Error::Validation(
+            "layered recording requires exactly one canonical clip per segment in one stream/pass"
+                .into(),
+        ));
     }
     Ok(())
 }
@@ -1975,6 +2090,25 @@ pub fn apply_commit(
             AssetId::from_tagged(&s.asset_id).map_err(|e| Error::Validation(format!("{e}")))?;
         let source_id =
             SourceId::from_tagged(&s.source_id).map_err(|e| Error::Validation(format!("{e}")))?;
+        let playback_lane = if let Some(layer) = &s.layer {
+            note(layer.lane_id.raw());
+            project.lanes.insert(
+                layer.lane_id,
+                Lane {
+                    id: layer.lane_id,
+                    track_id: layer.track_id,
+                    clip_ids: Vec::new(),
+                },
+            );
+            let track = project
+                .tracks
+                .get_mut(&layer.track_id)
+                .ok_or_else(|| Error::NotFound(format!("layer track {}", layer.track_id)))?;
+            track.lane_ids.push(layer.lane_id);
+            layer.lane_id
+        } else {
+            lane_id
+        };
         note(asset_id.raw());
         note(source_id.raw());
         source_ids.push(source_id);
@@ -2069,7 +2203,7 @@ pub fn apply_commit(
                 clip_id,
                 Clip {
                     id: clip_id,
-                    lane_id,
+                    lane_id: playback_lane,
                     source_id,
                     placement: ClipPlacement {
                         anchor: TimeAnchor::Musical(MusicalTick::new(c.tick_in)),
@@ -2084,7 +2218,7 @@ pub fn apply_commit(
                     muted: false,
                 },
             );
-            if let Some(lane) = project.lanes.get_mut(&lane_id) {
+            if let Some(lane) = project.lanes.get_mut(&playback_lane) {
                 lane.clip_ids.push(clip_id);
             }
         }
