@@ -19,12 +19,12 @@ fn write_reference(
             lane,
             region: AutomationRegion {
                 range: Range::try_new(
-                    BeatPoint::new(64, 24_000).unwrap(),
+                    BeatPoint::new(96, 24_000).unwrap(),
                     BeatPoint::new(192, 24_000).unwrap(),
                 )
                 .unwrap(),
                 interpolation,
-                points: [64, 128]
+                points: [96, 128]
                     .into_iter()
                     .zip(values)
                     .map(|(frame, value)| AutomationPoint {
@@ -123,13 +123,15 @@ fn raw_fixture(root: &Path) -> RawFixture {
 }
 
 fn expected_reference(frame: usize, edited: bool) -> (f64, f64) {
-    if !(64..192).contains(&frame) {
+    // Raw lanes chase the latest point beyond the authoring region.
+    // Only before the first point does the reference fall back to base.
+    if frame < 96 {
         return (0.5, 0.5);
     }
     let use_edit = edited && !(80..155).contains(&frame);
     let [low, high] = if use_edit { [0.125, 0.5] } else { [0.25, 0.75] };
     let fader = if frame < 128 {
-        low + (high - low) * f64::from(u32::try_from(frame - 64).unwrap()) / 64.0
+        low + (high - low) * f64::from(u32::try_from(frame - 96).unwrap()) / 32.0
     } else {
         high
     };
