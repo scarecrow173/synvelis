@@ -1741,3 +1741,6 @@ fn safe_relay_with_separate_explicit_supplier_authority_is_not_globally_isolated
 
 #[path = "sf03_l1/strip_control_pcm.rs"]
 mod strip_control_pcm;
+
+#[path = "sf03_l1/prefetch_recovery.rs"]
+mod prefetch_recovery;
