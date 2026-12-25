@@ -216,17 +216,26 @@ fn explicit_stopped_reservation_retirement_preserves_all_bytes_and_refuses_reapp
 }
 
 #[test]
+#[allow(clippy::too_many_lines)] // One real stopped owner and its consistent refusal/restore lifecycle.
 fn retirement_rejects_running_stale_unknown_and_applied_or_indeterminate_reservations() {
     let dir = tmp_dir("retirement-wire-refusal");
     let bundle = dir.join("project");
     let mut f = bundle_fixture();
     let (device, id, area) = start_capture(&mut f, &dir);
     err(&mut f.rt, "syn.recorder.reservation", json!({}));
-    err(
+    let running_revision = owner_revision(&f);
+    let phased = err(
         &mut f.rt,
         "syn.recorder.cancel_reservation",
-        json!({"confirm":true}),
+        json!({
+            "confirm":true,
+            "session_id":id.to_tagged(),
+            "content_hash":"0000000000000000",
+            "manifest_digest":"sha256:unobserved",
+            "expected_revision":running_revision.0,
+        }),
     );
+    assert!(format!("{phased:?}").contains("owned stopped recorder"));
     stop_capture(&mut f, &device, id);
     let manifest = reserve(&f, &area);
     let observed = ok(&mut f.rt, "syn.recorder.reservation", json!({}));
@@ -268,6 +277,18 @@ fn retirement_rejects_running_stale_unknown_and_applied_or_indeterminate_reserva
         assert!(!bundle.join(RECORDING_RETIREMENTS_SIDECAR).exists());
         std::fs::remove_dir(&bundle).unwrap();
         std::fs::rename(&original_bundle, &bundle).unwrap();
+
+        let original_stage = dir.join("original-stage");
+        std::fs::rename(&area.session_dir, &original_stage).unwrap();
+        std::fs::create_dir(&area.session_dir).unwrap();
+        err(
+            &mut f.rt,
+            "syn.recorder.cancel_reservation",
+            original.clone(),
+        );
+        assert!(!ledger.exists());
+        std::fs::remove_dir(&area.session_dir).unwrap();
+        std::fs::rename(&original_stage, &area.session_dir).unwrap();
     }
     std::fs::create_dir(bundle.join("branch-content")).unwrap();
     err(
@@ -284,6 +305,26 @@ fn retirement_rejects_running_stale_unknown_and_applied_or_indeterminate_reserva
     );
     assert_eq!(std::fs::read(&path).unwrap(), b"{broken");
     std::fs::write(&path, &manifest_bytes).unwrap();
+    let mut damaged = raw.clone();
+    damaged[0] ^= 1;
+    std::fs::write(area.media_path(0), &damaged).unwrap();
+    let wrong_raw = err(
+        &mut f.rt,
+        "syn.recorder.cancel_reservation",
+        original.clone(),
+    );
+    assert!(format!("{wrong_raw:?}").contains("retained recording SHA-256"));
+    assert_eq!(std::fs::read(area.media_path(0)).unwrap(), damaged);
+    std::fs::write(area.media_path(0), &raw).unwrap();
+    let marker = synvelis_recording::commit_marker_path(&area);
+    std::fs::write(&marker, b"{unknown").unwrap();
+    err(
+        &mut f.rt,
+        "syn.recorder.cancel_reservation",
+        original.clone(),
+    );
+    assert_eq!(std::fs::read(&marker).unwrap(), b"{unknown");
+    std::fs::remove_file(&marker).unwrap();
     assert!(!ledger.exists());
     assert_eq!(with_live(&f, Clone::clone), before);
     assert_eq!(owner_revision(&f), revision);
@@ -308,11 +349,9 @@ fn retirement_rejects_running_stale_unknown_and_applied_or_indeterminate_reserva
         );
     }
     let applied = with_live(&f, Clone::clone);
-    err(
-        &mut f.rt,
-        "syn.recorder.cancel_reservation",
-        original.clone(),
-    );
+    let mut retry = original;
+    retry["expected_revision"] = json!(owner_revision(&f).0);
+    err(&mut f.rt, "syn.recorder.cancel_reservation", retry.clone());
     err(&mut f.rt, "syn.recorder.reservation", json!({}));
     std::fs::remove_file(synvelis_recording::commit_marker_path(&area)).unwrap();
     let receipt = synvelis_recording::commit_receipt(&applied, &area, None).unwrap();
@@ -321,8 +360,6 @@ fn retirement_rejects_running_stale_unknown_and_applied_or_indeterminate_reserva
         synvelis_recording::ReceiptStage::PublishIndeterminate
     );
     err(&mut f.rt, "syn.recorder.reservation", json!({}));
-    let mut retry = original;
-    retry["expected_revision"] = json!(owner_revision(&f).0);
     err(&mut f.rt, "syn.recorder.cancel_reservation", retry);
     assert!(!ledger.exists());
     assert_eq!(with_live(&f, Clone::clone), applied);
