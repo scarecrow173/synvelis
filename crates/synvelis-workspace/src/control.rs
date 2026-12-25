@@ -3495,7 +3495,7 @@ impl ControlSession {
 /// The exclusive end of the write extent, shared by the actual
 /// prepare and non-mutating rebase preview. A held writer's captured
 /// coverage may extend beyond the final explicit point (#133). A
-/// ProjectMusical recording can never write at its fixed pass end,
+/// `ProjectMusical` recording can never write at its fixed pass end,
 /// including the small positive successor of a released Touch point.
 fn recorded_write_end(
     tx: &RecordingTransaction,
