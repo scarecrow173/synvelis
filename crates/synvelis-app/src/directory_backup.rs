@@ -32,6 +32,10 @@ use synvelis_workspace::{LibraryJobState, LibraryJobTerminal};
 use super::{PLUGIN_DOCKS_FORMAT, PluginDocksSidecar, SynvelisApp};
 use crate::library_jobs::LibraryJobsSidecar;
 
+#[path = "directory_backup/branch_profile.rs"]
+mod branch_profile;
+#[path = "directory_backup/freeze_profile.rs"]
+mod freeze_profile;
 #[path = "directory_backup/picture_profile.rs"]
 mod picture_profile;
 #[cfg(test)]
@@ -157,10 +161,11 @@ fn entry_kind(name: &str) -> Option<NodeKind> {
             | "plugin-docks.json"
             | RECORDING_RETIREMENTS_SIDECAR,
         ] => Some(NodeKind::File),
-        ["snapshots" | "media" | "staging"] | ["media", "blobs"] | ["media", "blobs", "sha256"] => {
-            Some(NodeKind::Dir)
-        }
+        ["snapshots" | "media" | "staging" | "branch-content"]
+        | ["media", "blobs"]
+        | ["media", "blobs", "sha256"] => Some(NodeKind::Dir),
         ["snapshots", snapshot] if snapshot_revision(snapshot).is_some() => Some(NodeKind::File),
+        ["branch-content", hex] if lower_hex(hex, 64) => Some(NodeKind::File),
         ["media", "blobs", "sha256", hex] if lower_hex(hex, 64) => Some(NodeKind::File),
         ["staging", job] if import_key(job).is_some() => Some(NodeKind::Dir),
         ["staging", job, "source.bin" | "import-manifest.json"] if import_key(job).is_some() => {
@@ -281,8 +286,8 @@ impl Roots {
         // Do not certify the ordinary media profile until their exact
         // dependency/owner policies are covered by the backup operation.
         if (profile != SavedProfile::Opaque && !project.routing.processors.is_empty())
-            || !project.variant_sets.is_empty()
-            || !project.frozen_tracks.is_empty()
+            || (profile != SavedProfile::Branch && !project.variant_sets.is_empty())
+            || (profile != SavedProfile::Freeze && !project.frozen_tracks.is_empty())
             || (profile != SavedProfile::Picture && project.picture.is_some())
         {
             return Err(Failure::new("unsupported-project-profile"));
@@ -530,7 +535,9 @@ enum SavedProfile {
     RetiredClosed,
     Opaque,
     Picture,
+    Freeze,
     Recording,
+    Branch,
 }
 
 impl SavedProfile {
@@ -551,7 +558,9 @@ impl SavedProfile {
             Self::RetiredClosed => "retired-closed-directory/1",
             Self::Opaque => "opaque-saved-directory/1",
             Self::Picture => "picture-saved-directory/1",
+            Self::Freeze => "freeze-saved-directory/1",
             Self::Recording => "finalized-recording-directory/1",
+            Self::Branch => "branch-saved-directory/1",
         }
     }
 }
@@ -614,7 +623,9 @@ fn plan(
         SavedProfile::Ordinary
     };
     let mut pictures = picture_profile::PictureProof::default();
+    let mut freezes = freeze_profile::FreezeProof::default();
     let mut recordings = recording_profile::Verifier::default();
+    let mut branches = branch_profile::BranchProof::default();
     let mut roots = Roots::default();
     let resolver = SnapshotResolver::new();
     let view = ReadOnlyStore { root, cancelled };
@@ -651,6 +662,13 @@ fn plan(
             profile.include(SavedProfile::Picture)?;
             pictures.verify(root, fixed.projection.project(), cancelled)?;
         }
+        if !fixed.projection.project().frozen_tracks.is_empty() {
+            if extra_live.is_some() {
+                return Err(Failure::new("unsupported-project-profile"));
+            }
+            profile.include(SavedProfile::Freeze)?;
+            freezes.verify(root, fixed.projection.project(), cancelled)?;
+        }
         if fixed.projection.project().recording != RecordingRegistry::default()
             && retirement.is_none()
         {
@@ -659,6 +677,19 @@ fn plan(
             }
             profile.include(SavedProfile::Recording)?;
             recordings.verify_snapshot(root, fixed.projection.project(), cancelled)?;
+        }
+        if !fixed.projection.project().variant_sets.is_empty() {
+            if extra_live.is_some() {
+                return Err(Failure::new("unsupported-branch-profile"));
+            }
+            profile.include(SavedProfile::Branch)?;
+            branches.verify_snapshot(
+                root,
+                &entries,
+                fixed.projection.project(),
+                &mut roots,
+                cancelled,
+            )?;
         }
         roots.add_for_profile(fixed.projection.project(), retirement.as_ref(), profile)?;
         verify_smpte_originals(root, fixed.projection.project(), cancelled)?;
@@ -683,6 +714,12 @@ fn plan(
         }
         roots.add(live, retirement.as_ref())?;
         verify_smpte_originals(root, live, cancelled)?;
+    }
+    // An orphan-only root is not a verified Saved branch profile.
+    if (profile == SavedProfile::Branch && !branches.has_payload)
+        || (profile != SavedProfile::Branch && entries.contains_key("branch-content"))
+    {
+        return Err(Failure::new("unsupported-branch-profile"));
     }
     let actual_head = actual_head.ok_or(Failure::new("missing-saved-snapshot"))?;
     if entries.contains_key("main.json") {
@@ -717,6 +754,11 @@ fn plan(
         &mut lengths,
     )?;
     for path in entries.keys() {
+        if let Some(hex) = path.strip_prefix("branch-content/") {
+            // Content-addressed orphans are not Saved references, but all
+            // included bytes must still match their immutable object name.
+            content.insert(path.clone(), format!("sha256:{hex}"));
+        }
         if let Some(hex) = path.strip_prefix("media/blobs/sha256/") {
             content.insert(path.clone(), format!("sha256:{hex}"));
         }
