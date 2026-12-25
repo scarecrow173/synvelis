@@ -1,6 +1,9 @@
 //! Native recording batch through the real worker, journal, publisher, and
 //! Project transaction; RF scripted inputs are not physical device evidence.
 
+#[path = "native_recording_batch/measured_derivation.rs"]
+mod measured_derivation;
+
 use ruviform_audio_core::{
     AudioFormat, ChannelLayout, SampleFormat, SampleRate,
     device::{
@@ -309,7 +312,7 @@ fn assert_legacy_native_boundary(before: &Project, adopted: &Project) {
     use synvelis_project::{
         InMemoryStore, ProjectRevision, ProjectStore, SCHEMA_VERSION, SnapshotEnvelope,
     };
-    assert_eq!(SCHEMA_VERSION, 32);
+    assert_eq!(SCHEMA_VERSION, 33);
     let snapshot = |project: &Project| {
         let mut store = InMemoryStore::new();
         let envelope = SnapshotEnvelope {

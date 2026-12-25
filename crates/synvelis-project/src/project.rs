@@ -428,6 +428,14 @@ pub struct RecordingRegistry {
     )]
     pub punch_handle_recordings:
         BTreeMap<RecordingSessionId, crate::punch_handle_data::PunchHandleRecording>,
+    /// Independently measured, separately published Native clock derivatives.
+    #[serde(
+        default,
+        deserialize_with = "crate::native_derivation_data::deserialize_derivations",
+        skip_serializing_if = "BTreeMap::is_empty"
+    )]
+    pub native_derivations:
+        BTreeMap<SourceId, crate::native_derivation_data::NativeDerivedRecording>,
     /// Applied recording commits by session ID. `#[serde(default)]`
     /// keeps snapshots written before VS-D loadable.
     #[serde(default)]
@@ -834,6 +842,7 @@ impl Project {
         self.validate_recorded_midi()?;
         self.validate_native_recordings()?;
         self.validate_punch_handle_recordings()?;
+        self.validate_native_derivations()?;
         self.validate_smf_clip_note_velocities()?;
         let rec = &self.recording;
         for pass in rec.passes.values() {
@@ -1190,6 +1199,15 @@ impl Project {
         visit_map!(self.tracks);
         visit_map!(self.lanes);
         visit_map!(self.clips);
+        // An explicitly deleted initial derivative Clip keeps its recorded
+        // identity reserved while the measured provenance remains.
+        for row in self.recording.native_derivations.values() {
+            if !self.clips.contains_key(&row.initial_clip_id)
+                && is_issuable_raw(row.initial_clip_id.raw())
+            {
+                visit(row.initial_clip_id.raw());
+            }
+        }
         visit_map!(self.cues);
         visit_map!(self.notes);
         visit_map!(self.assets);

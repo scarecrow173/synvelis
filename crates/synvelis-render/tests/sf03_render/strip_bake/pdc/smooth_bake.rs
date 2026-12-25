@@ -67,7 +67,12 @@ fn check_smooth(pcm: &[Vec<f32>], edited: bool) {
     }
 }
 
-fn pdc_smooth(c: &ProjectController, root: &Path, name: &str, block: u32) -> Vec<Vec<f32>> {
+pub(super) fn pdc_capture_wav(
+    c: &ProjectController,
+    root: &Path,
+    name: &str,
+    block: u32,
+) -> Vec<Vec<f32>> {
     let mut req = export_request(root.join(name), 2);
     req.range_start = 73;
     req.range_end = 201;
@@ -120,7 +125,7 @@ fn smooth_direct_fader_pan_bake_preserves_exact_live_wav_and_compensated_frame_g
     let before = c.live().clone();
     let live_before = rt_pcm(&c, &root, 64, 73, 2);
     let wav_before = wav_pcm(&c, &root, "smooth-original.wav", 73, 201, 32);
-    let pdc_before = pdc_smooth(&c, &root, "smooth-pdc-original.wav", 32);
+    let pdc_before = pdc_capture_wav(&c, &root, "smooth-pdc-original.wav", 32);
     check_smooth(&live_before, false);
     check_smooth(&wav_before, false);
     check_smooth(&pdc_before, false);
@@ -133,7 +138,7 @@ fn smooth_direct_fader_pan_bake_preserves_exact_live_wav_and_compensated_frame_g
     let baked = c.live().clone();
     let live = rt_pcm(&c, &root, 128, 73, 1);
     let wav = wav_pcm(&c, &root, "smooth-baked.wav", 73, 201, 64);
-    let pdc = pdc_smooth(&c, &root, "smooth-pdc-baked.wav", 64);
+    let pdc = pdc_capture_wav(&c, &root, "smooth-pdc-baked.wav", 64);
     check_smooth(&live, false);
     check_smooth(&wav, false);
     check_smooth(&pdc, false);
