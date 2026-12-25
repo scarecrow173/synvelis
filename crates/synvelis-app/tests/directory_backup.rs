@@ -1,4 +1,4 @@
-//! Actual non-GUI AppService Directory backup with saved/live separation,
+//! Actual non-GUI `AppService` Directory backup with saved/live separation,
 //! ordinary import artifacts, and independently reopened local directory.
 
 mod common;
