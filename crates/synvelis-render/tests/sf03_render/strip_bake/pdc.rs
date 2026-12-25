@@ -319,3 +319,6 @@ fn explicit_rebuild_with_changed_processing_latency_binds_the_new_generation() {
 
 #[path = "pdc/baked_depth.rs"]
 mod baked_depth;
+
+#[path = "pdc/smooth_bake.rs"]
+mod smooth_bake;
