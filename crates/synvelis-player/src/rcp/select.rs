@@ -100,8 +100,9 @@ pub enum SelectionVerdict {
     /// unresolved nodes outside the required scope. Only reachable
     /// when the intent opted in.
     NonEquivalent,
-    /// Fail-closed: required outputs cannot be supplied or a
-    /// required-live region contains unexecutable nodes.
+    /// Fail-closed: capability evidence belongs to a different generation,
+    /// required outputs cannot be supplied, or a required-live region
+    /// contains unexecutable nodes.
     Blocked,
 }
 
@@ -172,11 +173,14 @@ pub struct ReconciliationReceipt {
     pub project_revision: ProjectRevision,
     /// Graph structure digest pinned.
     pub structure_digest: u64,
-    /// Capability generation pinned.
+    /// Actual capability input generation; the build key holds the
+    /// generation required by the graph snapshot. These must match
+    /// before any selection is qualified or driven.
     pub capability_generation: u64,
     /// Render index generation pinned.
     pub render_index_generation: u64,
-    /// Plugin verdicts per plugin node.
+    /// Plugin verdicts per plugin node, empty when capability pins disagree
+    /// and no verification is performed.
     pub plugin_verdicts: BTreeMap<RcpNodeId, PluginVerdict>,
     /// Every candidate evaluated, in deterministic order.
     pub candidate_attempts: Vec<CutsetAttempt>,
@@ -200,6 +204,14 @@ impl ExecutionSelector {
         capabilities: &super::model::PluginCapabilitySnapshot,
         renders: &RenderCandidateIndex,
     ) -> ExecutionSelection {
+        if capabilities.generation != snapshot.capability_generation {
+            return blocked_capability_evidence(
+                snapshot,
+                intent,
+                capabilities.generation,
+                renders.generation,
+            );
+        }
         let verdicts = verify_snapshot(&snapshot.nodes, capabilities);
         let unexecutable: BTreeSet<RcpNodeId> = verdicts
             .iter()
@@ -238,23 +250,7 @@ impl ExecutionSelector {
         let live_regions =
             compute_live_regions(snapshot, &covered, &skipped, &final_unresolved, &degraded);
 
-        let build_key = RoutingBuildKey {
-            project_id: snapshot.project_id,
-            project_revision: snapshot.project_revision,
-            routing_fingerprint: RoutingFingerprint(snapshot.structure_digest),
-            capability_generation: snapshot.capability_generation,
-            engine_config_generation: snapshot.engine_config_generation,
-            source_format_generation: snapshot.source_format_generation,
-            lowering_policy_version: LOWERING_POLICY_VERSION,
-            build_mode: match intent {
-                ExecutionIntent::OfflineRender { .. } | ExecutionIntent::Export => {
-                    BuildMode::Offline
-                }
-                _ => BuildMode::Realtime,
-            },
-            device_clock_epoch: snapshot.clock_epoch,
-            runtime_instance: snapshot.runtime_instance,
-        };
+        let build_key = selection_build_key(snapshot, intent);
 
         let selection_digest = compute_selection_digest(
             snapshot,
@@ -269,7 +265,7 @@ impl ExecutionSelector {
             snapshot_id: snapshot.snapshot_id,
             project_revision: snapshot.project_revision,
             structure_digest: snapshot.structure_digest,
-            capability_generation: snapshot.capability_generation,
+            capability_generation: capabilities.generation,
             render_index_generation: renders.generation,
             plugin_verdicts: verdicts,
             candidate_attempts: attempts,
@@ -288,6 +284,61 @@ impl ExecutionSelector {
             non_equivalent,
             receipt,
         }
+    }
+}
+
+// Derive the expected graph pins independently of the facts supplied by
+// the environment. For an incoherent evidence receipt, the two generation
+// fields deliberately disagree and the normal Workspace drive refuses it.
+fn selection_build_key(
+    snapshot: &ResolvedGraphSnapshot,
+    intent: &ExecutionIntent,
+) -> RoutingBuildKey {
+    RoutingBuildKey {
+        project_id: snapshot.project_id,
+        project_revision: snapshot.project_revision,
+        routing_fingerprint: RoutingFingerprint(snapshot.structure_digest),
+        capability_generation: snapshot.capability_generation,
+        engine_config_generation: snapshot.engine_config_generation,
+        source_format_generation: snapshot.source_format_generation,
+        lowering_policy_version: LOWERING_POLICY_VERSION,
+        build_mode: match intent {
+            ExecutionIntent::OfflineRender { .. } | ExecutionIntent::Export => BuildMode::Offline,
+            _ => BuildMode::Realtime,
+        },
+        device_clock_epoch: snapshot.clock_epoch,
+        runtime_instance: snapshot.runtime_instance,
+    }
+}
+
+fn blocked_capability_evidence(
+    snapshot: &ResolvedGraphSnapshot,
+    intent: &ExecutionIntent,
+    actual_generation: u64,
+    render_index_generation: u64,
+) -> ExecutionSelection {
+    let verdict = SelectionVerdict::Blocked;
+    let selection_digest = compute_selection_digest(snapshot, &[], &[], &[], &[], &verdict);
+    ExecutionSelection {
+        intent: intent.clone(),
+        live_regions: Vec::new(),
+        substitutions: Vec::new(),
+        skipped: Vec::new(),
+        unresolved: Vec::new(),
+        degraded: Vec::new(),
+        verdict,
+        non_equivalent: false,
+        receipt: ReconciliationReceipt {
+            snapshot_id: snapshot.snapshot_id,
+            project_revision: snapshot.project_revision,
+            structure_digest: snapshot.structure_digest,
+            capability_generation: actual_generation,
+            render_index_generation,
+            plugin_verdicts: BTreeMap::new(),
+            candidate_attempts: Vec::new(),
+            build_key: selection_build_key(snapshot, intent),
+            selection_digest,
+        },
     }
 }
 
