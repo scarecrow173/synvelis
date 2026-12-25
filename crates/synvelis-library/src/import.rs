@@ -1615,7 +1615,9 @@ fn verify_existing_blob(
     cx: &ProviderContext,
 ) -> Result<(), ImportError> {
     let object = blobs.open(identity)?;
-    let mut reader = object.reader;
+    // One extra byte is sufficient to detect a longer wrong occupant.
+    // Do not hash an arbitrary oversized file before rejecting it.
+    let mut reader = object.reader.take(expected_len.saturating_add(1));
     let (digest, bytes) = stream_digest(&mut reader, &cx.cancel, cx.limits.deadline, u64::MAX)?;
     if digest != *expected || bytes != expected_len {
         return Err(ImportError::IntegrityMismatch {
@@ -1964,15 +1966,54 @@ fn commit_op(manifest: &ImportManifest) -> Result<CommitVerifiedImport, ImportEr
     })
 }
 
+/// Reconcile the actual canonical blob before a generic byte-only
+/// import can commit or issue a reused applied-import receipt.
+/// An existing wrong blob is never overwritten. Only a genuinely
+/// missing destination can use the normal qualified staged publisher.
+fn ensure_generic_receipt_blob(
+    store: &ImportStore,
+    blobs: &dyn ProjectBlobStore,
+    publisher: &dyn BlobPublisher,
+    stage_dir: &Path,
+    manifest: &mut ImportManifest,
+    cx: &ProviderContext,
+) -> Result<(), ImportError> {
+    let digest = manifest
+        .content_digest
+        .clone()
+        .ok_or_else(|| ImportError::JobState {
+            detail: "receipt without measured digest".into(),
+        })?;
+    let identity = store.blob_identity(&digest);
+    match blobs.stat(&identity) {
+        Ok(_) => {
+            verify_existing_blob(blobs, &identity, &digest, manifest.byte_len, cx)?;
+            if manifest.materialized.is_none() {
+                manifest.materialized = Some(BlobMaterialization::Reused);
+                manifest.durability = Some("preexisting-verified".into());
+                manifest.directory_sync = Some(DirectorySync::NotRequested);
+            }
+        }
+        Err(e) if e.kind() == ProviderErrorKind::NotFound => {
+            publish_blob(store, blobs, publisher, stage_dir, manifest, cx)?;
+            verify_existing_blob(blobs, &identity, &digest, manifest.byte_len, cx)?;
+        }
+        Err(e) => return Err(ImportError::Provider(e)),
+    }
+    Ok(())
+}
+
 /// The registry-replay check shared by the entry fast path and the
 /// post-staging path. Returns `Some(outcome)` when the import is
-/// already applied — reconciling the manifest to `Committed`.
+/// already applied — reconciling the manifest to `Committed` only
+/// after the caller's byte qualification.
 fn applied_replay(
     project: &Project,
     live_revision: ProjectRevision,
     manifest: &mut ImportManifest,
     stage_dir: &Path,
     store: &ImportStore,
+    qualify_blob: impl FnOnce(&mut ImportManifest) -> Result<(), ImportError>,
 ) -> Result<Option<ImportOutcome>, ImportError> {
     let Some(content_digest) = manifest.content_digest.clone() else {
         return Ok(None);
@@ -1985,6 +2026,7 @@ fn applied_replay(
             import_id: manifest.import_id,
         });
     }
+    qualify_blob(manifest)?;
     // The registry is authoritative for the committed identities —
     // sync the manifest (a manifest-less replay reserves fresh IDs
     // that must not leak into the receipt). The clip is only reported
@@ -2209,7 +2251,18 @@ fn prepare_import_stage(
         Err(e) => return Err(io_import("stat manifest", e)),
     };
 
-    // Registry fast-path: digest already measured → replay cheaply.
+    // The decoded placement path independently verifies the actual blob
+    // before adoption. Generic byte imports have no later verification
+    // boundary, so they must qualify the blob before issuing a receipt.
+    let qualify_replay_blob = |manifest: &mut ImportManifest| {
+        if audio {
+            Ok(())
+        } else {
+            ensure_generic_receipt_blob(store, blobs, publisher, &stage_dir, manifest, cx)
+        }
+    };
+
+    // Registry fast-path: reconcile the previously applied import.
     if audio {
         validate_audio_replay(controller.live(), &manifest)?;
     }
@@ -2219,6 +2272,7 @@ fn prepare_import_stage(
         &mut manifest,
         &stage_dir,
         store,
+        qualify_replay_blob,
     )? {
         return Ok((manifest, Some(outcome)));
     }
@@ -2239,6 +2293,7 @@ fn prepare_import_stage(
         &mut manifest,
         &stage_dir,
         store,
+        qualify_replay_blob,
     )? {
         return Ok((manifest, Some(outcome)));
     }
@@ -2252,10 +2307,9 @@ fn prepare_import_stage(
     if manifest.stage < ImportStage::Published {
         publish_blob(store, blobs, publisher, &stage_dir, &mut manifest, cx)?;
     }
-    // The blob may have been lost between publish and commit (or the
-    // manifest resumed past a GC'd blob): re-stat before committing
-    // so the project never references a missing verified blob.
-    {
+    if audio {
+        // Explicit audio preparation retains its existing missing-blob
+        // reconciliation; decode and commit reverify independently.
         let digest = manifest
             .content_digest
             .clone()
@@ -2270,6 +2324,10 @@ fn prepare_import_stage(
             }
             Err(e) => return Err(ImportError::Provider(e)),
         }
+    } else {
+        // A generic commit requires actual byte evidence, not just a
+        // successful stat of a resumed or newly-published object.
+        ensure_generic_receipt_blob(store, blobs, publisher, &stage_dir, &mut manifest, cx)?;
     }
 
     Ok((manifest, None))
@@ -2428,6 +2486,7 @@ impl PreparedImportBytes {
                 &mut manifest,
                 &stage_dir,
                 store,
+                |_| Ok(()), // Canonical bytes were just reverified above.
             )?
             .ok_or_else(|| ImportError::JobState {
                 detail: "applied audio placement retired before replay".into(),
