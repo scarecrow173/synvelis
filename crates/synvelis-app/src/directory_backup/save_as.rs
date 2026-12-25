@@ -157,11 +157,13 @@ impl PreparedFork {
         // retirement claim, or ledger. Even an actual valid ledger
         // appearing with an unchanged HEAD retires this adoption.
         require_no_retirement(&self.source)?;
+        require_no_opaque_state(&self.source)?;
         Ok(())
     }
 
     fn verify_destination(&mut self, cancelled: &dyn Fn() -> bool) -> Result<()> {
         interrupted(cancelled)?;
+        require_no_opaque_state(&self.destination)?;
         if !same_directory(&self.destination, &self.destination_path)?
             || inventory(&self.destination, false, cancelled)? != self.entries
         {
@@ -228,7 +230,8 @@ impl PreparedFork {
         {
             return Err(Failure::new("destination-changed"));
         }
-        require_no_retirement(&self.destination)
+        require_no_retirement(&self.destination)?;
+        require_no_opaque_state(&self.destination)
     }
 
     fn verify_switch_basis(&self) -> Result<()> {
@@ -242,6 +245,8 @@ impl PreparedFork {
             return Err(Failure::new("source-basis-changed"));
         }
         require_no_retirement(&self.source)?;
+        require_no_opaque_state(&self.source)?;
+        require_no_opaque_state(&self.destination)?;
         if !same_directory(&self.destination, &self.destination_path)?
             || inventory(&self.destination, false, &|| false)? != self.entries
             || self.stamps.len() != self.proofs.len()
@@ -263,18 +268,30 @@ impl PreparedFork {
                 return Err(Failure::new("destination-content-changed"));
             }
         }
-        require_no_retirement(&self.destination)
+        require_no_retirement(&self.destination)?;
+        require_no_opaque_state(&self.destination)
+    }
+}
+
+fn require_absent_root(root: &RootedDir, name: &str, reason: &'static str) -> Result<()> {
+    match root.metadata(&relative(name)?, FollowMode::NoFollow) {
+        Err(error) if error.kind() == FileErrorKind::NotFound => Ok(()),
+        _ => Err(Failure::new(reason)),
     }
 }
 
 fn require_no_retirement(root: &RootedDir) -> Result<()> {
-    match root.metadata(
-        &relative(RECORDING_RETIREMENTS_SIDECAR)?,
-        FollowMode::NoFollow,
-    ) {
-        Err(error) if error.kind() == FileErrorKind::NotFound => Ok(()),
-        _ => Err(Failure::new("unsupported-retirement-profile")),
-    }
+    require_absent_root(
+        root,
+        RECORDING_RETIREMENTS_SIDECAR,
+        "unsupported-retirement-profile",
+    )
+}
+
+fn require_no_opaque_state(root: &RootedDir) -> Result<()> {
+    // A new-identity fork never adopts a prior plugin-state owner;
+    // an appearing root may be authoritative even with unchanged Saved HEAD.
+    require_absent_root(root, "plugin-state", "unsupported-opaque-profile")
 }
 
 #[allow(clippy::too_many_arguments, clippy::too_many_lines)] // one fixed fork publication transaction
@@ -297,6 +314,7 @@ fn prepare_fork(
         return Err(Failure::new("source-changed"));
     }
     require_no_retirement(&source)?;
+    require_no_opaque_state(&source)?;
     let destination_path = destination(&source, target_path)?;
     let frozen = live
         .prepare()
@@ -390,6 +408,8 @@ fn prepare_fork(
             return Err(Failure::new("source-basis-changed"));
         }
         require_no_retirement(&source)?;
+        require_no_opaque_state(&source)?;
+        require_no_opaque_state(&dest)?;
         interrupted(cancelled)?;
         // The new store's own immutable save publishes the new HEAD only
         // after all required media copied and independently read back.
