@@ -8,9 +8,7 @@ use std::time::Instant;
 use ruviform_ui::BackendReport;
 use sha2::{Digest as _, Sha256};
 use synvelis_app::{main_view_id, main_view_targets, mount_main_view};
-use synvelis_workspace::{
-    LibraryJobKind, LibraryJobState, LibraryJobTerminal, LibraryJobWire,
-};
+use synvelis_workspace::{LibraryJobKind, LibraryJobState, LibraryJobTerminal, LibraryJobWire};
 
 use crate::local_widget_fixture::{Fixture, SELECTED, assert_saved, imported_project};
 
