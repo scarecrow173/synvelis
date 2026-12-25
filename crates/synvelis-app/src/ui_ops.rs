@@ -3080,6 +3080,7 @@ impl SynvelisApp {
         // owner は現在の control generation から handle を毎回引き直し、
         // RT callback / engine run loop からは呼ばない。
         self.pump_live_midi_inputs();
+        self.pump_controller_inputs();
         let _ = self.drain_control_observations();
         self.drain_probe();
         self.pump_plugin_dock_sessions();
