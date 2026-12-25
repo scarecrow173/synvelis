@@ -139,7 +139,8 @@ fn expect(frames: u64) -> PublishExpectation {
     }
 }
 
-/// Minimal `Resolved` resolution — lookup only reads `key`.
+/// Minimal `Resolved` authority for lookup: the pinned key and the
+/// physical sample rate match the fixture's PCM unless explicitly varied.
 fn resolved(key: RecipeKey) -> RecipeResolution {
     RecipeResolution::Resolved {
         recipe: Box::new(RenderRecipeV1 {
