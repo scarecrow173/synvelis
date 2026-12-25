@@ -1462,6 +1462,7 @@ fn current_reference(
 }
 
 #[test]
+#[allow(clippy::too_many_lines)] // one shared node transaction, observe and check without resetting state
 fn current_only_scheduled_merge_is_one_plan_no_play_and_keeps_other_target_and_midi() {
     use ruviform_media_core::{MidiChannel, MidiEvent, MidiGroup, MidiKind, MidiValue, NoteKey};
     use synvelis_player::{
@@ -1645,6 +1646,7 @@ fn current_only_scheduled_merge_is_one_plan_no_play_and_keeps_other_target_and_m
 }
 
 #[test]
+#[allow(clippy::too_many_lines)] // one shared node transaction, observe and check without resetting state
 fn current_only_refuses_stale_foreign_binding_window_and_legacy_queue_without_staging() {
     use synvelis_player::routing_control::{CurrentControlError, CurrentControlRequest};
     let root = scratch("current-only-refusal");
