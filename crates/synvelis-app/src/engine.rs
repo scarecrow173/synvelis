@@ -1514,6 +1514,8 @@ impl SessionRoutingEngine<ProbeTraceBridge> {
     /// # Errors
     /// [`ProcessError`] from the runtime.
     pub fn run(&self, blocks: usize, policy: PumpPolicy) -> Result<PlayReport, ProcessError> {
+        const TARGETED_WINDOW_ERROR: &str =
+            "retained target: actual physical control window not verified";
         let mut inner = self.inner.borrow_mut();
         // Reborrow as `&mut Inner` so `dispatch`/`bridge`/
         // `pending_observe_cycles` split into disjoint field borrows:
@@ -1583,8 +1585,6 @@ impl SessionRoutingEngine<ProbeTraceBridge> {
             }
         }
         inner.pending_observe_cycles.append(&mut observed);
-        const TARGETED_WINDOW_ERROR: &str =
-            "retained target: actual physical control window not verified";
         if dispatch
             .as_ref()
             .is_some_and(|d| d.targeted_control_unverified())
