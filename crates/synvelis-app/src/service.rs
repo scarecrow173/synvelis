@@ -395,6 +395,10 @@ pub const OPS: &[OpInfo] = &[
         summary: "consume one mounted sample-and-hold control action",
     },
     OpInfo {
+        name: crate::controller_screen::learn::OP,
+        summary: "consume one mounted Controller Map Learn action",
+    },
+    OpInfo {
         name: "syn.control.random_hold",
         summary: "list|inspect|create|apply a portable random-hold-v1 recipe (decimal seed/hold_frames strings); edits require observed project owner and revision",
     },
@@ -891,6 +895,10 @@ impl Service for AppService {
         } else if op == crate::random_hold_screen::OP {
             self.app
                 .call_random_hold_screen(params, ctx.origin)
+                .map(CallOutcome::Result)
+        } else if op == crate::controller_screen::learn::OP {
+            self.app
+                .call_controller_learn_screen(params, ctx.origin)
                 .map(CallOutcome::Result)
         } else {
             self.dispatch(op, params).map(CallOutcome::Result)
