@@ -945,3 +945,37 @@ mod tests {
         assert_eq!(app.workspace.session().controller().saved(), Some(&saved));
     }
 }
+
+#[cfg(test)]
+#[path = "directory_backup/retirement_fixture.rs"]
+pub(crate) mod retirement_fixture;
+
+#[cfg(test)]
+mod retirement_baseline {
+    use super::retirement_fixture::{RetiredFixture, SESSION, Temp, assert_retired_replay_refused};
+    use super::*;
+
+    #[test]
+    fn ordinary_backup_refuses_an_actual_retirement_ledger_without_claiming_complete() {
+        let root = Temp::new();
+        let f = RetiredFixture::new(&root.0, "source", ProjectId::new(1), 1);
+        let destination = root.0.join("backup");
+        let before = f.owner.live().clone();
+        let history = f.owner.history_states().cloned().collect::<Vec<_>>();
+        // Positive control: the actual original store is valid and already
+        // enforces a real retired ID. This is not malformed metadata refusal.
+        let mut reopened = f.reopen(&f.source);
+        assert!(reopened.recording_reservation_retired(SESSION, f.retired.content_hash()));
+        assert_retired_replay_refused(&mut reopened, f.retired.reserved_ids()[0], f.floor);
+        let error = backup(&f.source, &destination, f.id, &f.saved, &|| false).unwrap_err();
+        assert_eq!(error.reason, "unsupported-entry-or-limit");
+        assert!(!error.destination_created);
+        assert!(!destination.exists());
+        assert_eq!(f.owner.live(), &before);
+        assert_eq!(
+            f.owner.history_states().cloned().collect::<Vec<_>>(),
+            history
+        );
+        f.assert_original_bytes();
+    }
+}
