@@ -358,6 +358,15 @@ impl ProjectController {
                 .is_some_and(|ledger| ledger.contains_session(session))
     }
 
+    /// Whether this owner has any committed or indeterminate recording
+    /// retirement metadata. This read-only admission witness does not
+    /// claim unresolved metadata is durable, nor transfer its authority.
+    #[must_use]
+    pub fn has_recording_retirement_authority(&self) -> bool {
+        !self.recording_retirements.entries().is_empty()
+            || self.pending_recording_retirements.is_some()
+    }
+
     pub(crate) fn recording_retirements(&self) -> &RecordingRetirementLedger {
         &self.recording_retirements
     }
