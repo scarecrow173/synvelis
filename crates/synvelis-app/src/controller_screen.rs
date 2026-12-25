@@ -5,6 +5,8 @@
 //! mappings that share it. No device enumeration, open, write or gesture is
 //! performed by this screen.
 
+pub(crate) mod learn;
+
 use ruviform_ui::view::{
     A11ySpec, CellValue, ComponentKey, ComponentSpec, ComponentVisualState, LabelSpec, TabSpec,
     TableSpec,
@@ -209,6 +211,7 @@ impl SynvelisApp {
                     "Controller mappings",
                     mapping_rows,
                 ),
+                self.controller_learn_screen.borrow().projection(self),
             ],
         )
     }
