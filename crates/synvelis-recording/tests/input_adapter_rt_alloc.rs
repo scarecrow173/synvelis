@@ -123,4 +123,46 @@ fn rt_callback_is_alloc_and_drop_free() {
         w.pump();
     }
     assert!(!fault.is_faulted(), "fault bits: {:x}", fault.bits());
+    assert_native_callback_noalloc();
+}
+
+fn assert_native_callback_noalloc() {
+    use synvelis_project::{CaptureStreamId, LaneId, ProjectId, RecordingSessionId};
+    use synvelis_recording::native::{NativeCapture, NativeCaptureSpec, NativeCaptureStatus};
+
+    let root = tmp_dir("native-rt");
+    let device = FakeInputDevice::new(2, ClockDomainId::new(80));
+    let request = NativeCaptureSpec {
+        project_id: ProjectId::new(100),
+        session_id: RecordingSessionId::new(101),
+        stream_id: CaptureStreamId::new(102),
+        lane_id: LaneId::new(103),
+        clock_epoch: ClockEpochId::new(104),
+        stream_index: 0,
+        config: input_config(2),
+        channel_map: ChannelMap::stereo(0, 1),
+        max_frames: 4096,
+        budget: budget(),
+        max_block_frames: 1024,
+        callback_queue: 4,
+    };
+    let mut capture = NativeCapture::open(&root, &device, &request).expect("native open");
+    capture.start().expect("explicit start");
+    let shared = device.stream(0);
+    for _ in 0..4 {
+        shared.lock().unwrap().deliver(256);
+        capture.pump();
+    }
+    let mut guard = shared.lock().unwrap();
+    let region = Region::new(ALLOC);
+    guard.deliver(256);
+    let stats = region.change();
+    drop(guard);
+    assert_eq!(stats.allocations, 0, "native callback alloc: {stats:?}");
+    assert_eq!(stats.deallocations, 0, "native callback dealloc: {stats:?}");
+    capture.pump();
+    let receipt = capture.stop().expect("native stop");
+    assert_eq!(receipt.status, NativeCaptureStatus::Complete);
+    assert_eq!(receipt.finalized.source_frames, 1280);
+    std::fs::remove_dir_all(root).unwrap();
 }
