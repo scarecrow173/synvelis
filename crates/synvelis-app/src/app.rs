@@ -82,6 +82,8 @@ use crate::screens::{
 };
 use crate::ui_ops::UiOpsState;
 
+#[path = "directory_backup.rs"]
+mod directory_backup;
 #[path = "random_hold_recipe.rs"]
 mod random_hold_recipe;
 #[path = "smpte_import.rs"]

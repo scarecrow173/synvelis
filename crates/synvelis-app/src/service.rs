@@ -7,10 +7,9 @@
 //! project/session source of truth.
 //!
 //! Op names live under `syn.*` — `sys.*` is reserved to the runtime.
-//! Every op returns [`CallOutcome::Result`] except the job-shaped
-//! `syn.library.action` variants (ALIB-05: `preview.fetch`,
-//! `import.submit`, `import.retry`) which return [`CallOutcome::Job`]
-//! so ruviform owns the worker thread and `job` lifecycle events.
+//! Job-shaped service operations return [`CallOutcome::Job`] so Ruviform
+//! owns the worker thread and `job` lifecycle events; synchronous operations
+//! return [`CallOutcome::Result`].
 
 use serde_json::{Value, json};
 
@@ -70,6 +69,10 @@ pub const OPS: &[OpInfo] = &[
     OpInfo {
         name: "syn.project.save",
         summary: "save the live project to the open bundle",
+    },
+    OpInfo {
+        name: "syn.project.backup.directory",
+        summary: "asynchronously back up one fixed Saved directory without switching project",
     },
     OpInfo {
         name: "syn.project.save.begin",
@@ -818,7 +821,9 @@ impl Service for AppService {
         // `CallOutcome::Job` so the runtime owns the worker thread and
         // emits `job` lifecycle events; the app-owned ledger keeps the
         // typed terminal either way.
-        let result = if op == "syn.library.action" {
+        let result = if op == "syn.project.backup.directory" {
+            self.app.directory_backup_call(params)
+        } else if op == "syn.library.action" {
             self.app.library_action_call(params)
         } else if op == "syn.plugin.catalog.scan" {
             self.app.plugin_catalog_scan_call(params)

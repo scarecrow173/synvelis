@@ -1434,8 +1434,29 @@ pub fn read_import_recovery(
             }
         }
     })?;
+    decode_import_recovery_at(&bytes, import_id, &path)
+}
+
+/// Strictly validates already-captured recovery manifest bytes using the
+/// same codec and field checks as the ordinary local recovery read.
+///
+/// # Errors
+/// Returns the same typed manifest format, identity, and integrity errors
+/// as the filesystem reader; does not read files or change project state.
+pub fn decode_import_recovery(
+    bytes: &[u8],
+    import_id: ImportId,
+) -> Result<ImportRecovery, ImportRecoveryError> {
+    decode_import_recovery_at(bytes, import_id, Path::new(MANIFEST_NAME))
+}
+
+fn decode_import_recovery_at(
+    bytes: &[u8],
+    import_id: ImportId,
+    path: &Path,
+) -> Result<ImportRecovery, ImportRecoveryError> {
     let value: serde_json::Value =
-        serde_json::from_slice(&bytes).map_err(|e| ImportRecoveryError::Corrupt {
+        serde_json::from_slice(bytes).map_err(|e| ImportRecoveryError::Corrupt {
             import_id,
             detail: format!("manifest {}: {e}", path.display()),
         })?;
@@ -1451,7 +1472,7 @@ pub fn read_import_recovery(
         });
     }
     let manifest: ImportManifest =
-        serde_json::from_value(value).map_err(|e| recovery_decode_error(import_id, &path, &e))?;
+        serde_json::from_value(value).map_err(|e| recovery_decode_error(import_id, path, &e))?;
     if manifest.import_id != import_id {
         return Err(ImportRecoveryError::ForeignImportId {
             requested: import_id,
