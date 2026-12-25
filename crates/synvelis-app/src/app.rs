@@ -1158,9 +1158,9 @@ impl SynvelisApp {
             self.signal_flow_with_evidence(&crate::screens::main_view_id(), evidence.as_ref()),
         );
         let active_generation = self
-            .routing_engine
-            .as_ref()
-            .map_or(0, |engine| engine.rt_status().active_generation);
+            .control_route()
+            .and_then(AppControlRoute::active_generation)
+            .unwrap_or(0);
         let session = self.workspace.session();
         let runtime = evidence.as_ref().map_or(
             crate::render_availability::Runtime::Unverified,
@@ -1716,15 +1716,26 @@ impl SynvelisApp {
         signal_flow_graph(self.workspace.session(), &options, evidence)
     }
 
-    /// Engine-side evidence snapshot for one Signal Flow query —
-    /// `None` when no [`SessionRoutingEngine`] is attached (the
-    /// projection then reports `engine_attached = false` honestly).
+    /// Engine-side evidence snapshot for one Signal Flow query from
+    /// the currently attached legacy or split control owner.
+    /// No owner means `engine_attached = false` in the projection.
     pub(crate) fn signal_flow_runtime_evidence(&self) -> Option<SignalFlowRuntimeEvidence> {
-        let engine = self.routing_engine.as_ref()?;
+        let (receipt, source_map, probes) = match self.control_route()? {
+            AppControlRoute::Legacy(engine) => (
+                engine.receipt(),
+                engine.source_map(),
+                engine.probe_bindings(),
+            ),
+            AppControlRoute::Split(control) => (
+                control.receipt(),
+                control.source_map(),
+                control.probe_bindings(),
+            ),
+        };
         Some(SignalFlowRuntimeEvidence {
-            receipt: engine.receipt(),
-            source_map: engine.source_map(),
-            probes: engine.probe_bindings(),
+            receipt,
+            source_map,
+            probes,
         })
     }
 
