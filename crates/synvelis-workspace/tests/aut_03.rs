@@ -1183,6 +1183,101 @@ fn aut_03_fractional_end_without_loop_keeps_previous_extent() {
     exercise_fractional_loop_extent(FractionalClose::NoLoop);
 }
 
+fn prepared_with_loop_end(
+    loop_end: BeatPoint,
+) -> (
+    Ws,
+    ParameterTargetId,
+    AutomationLaneId,
+    PreparedRecordingCommit,
+) {
+    let mut ws = fresh_ws();
+    let (_, target) = add_track_target(&mut ws, "identity", 0.4);
+    let lane = add_automation_lane(&mut ws, target);
+    ws.session_mut()
+        .control_with(|c, p| c.set_loop(p, Some((bp(0), loop_end))))
+        .unwrap();
+    open_recording(&mut ws, target, lane, AutomationMode::Touch);
+    let last = BeatPoint::new(1, 4).unwrap();
+    ws.session_mut()
+        .control_with(|c, p| c.record_write(p, target, last, 0.75))
+        .unwrap();
+    ws.session_mut()
+        .control_with(|c, p| c.set_loop(p, Some((bp(0), bp(3)))))
+        .unwrap();
+    let rev = ws.session().revision();
+    let prepared = ws
+        .session_mut()
+        .control_with(|c, p| c.prepare_record_commit(p, rev))
+        .unwrap();
+    (ws, target, lane, prepared)
+}
+
+#[test]
+fn aut_03_fixed_loop_boundary_is_prepared_authority_and_retires_on_finish() {
+    let old_end = BeatPoint::new(1_073_741_824, 4_294_967_295).unwrap();
+    let (mut ws, target, lane, small) = prepared_with_loop_end(old_end);
+    let (other, _, _, large) = prepared_with_loop_end(bp(2));
+    // All public transaction data is identical; only the fixed loop
+    // end/actual prepared exclusive authority differs between sessions.
+    assert_eq!(
+        ws.session().control().recording(),
+        other.session().control().recording()
+    );
+    assert_eq!(
+        (small.id, small.expected_revision),
+        (large.id, large.expected_revision)
+    );
+    assert_ne!(small.fingerprint, large.fingerprint);
+    let before = ws.session().project().clone();
+    let rev = ws.session().revision();
+    assert!(matches!(
+        ws.session_mut().control_record_finish(&large),
+        Err(RecordCommitError::IntegrityConflict { .. })
+    ));
+    assert_eq!(ws.session().project(), &before);
+    assert_eq!(ws.session().revision(), rev);
+    // A second current-loop edit does not invalidate the old fixed
+    // authority or let the previously calculated extent grow.
+    ws.session_mut()
+        .control_with(|c, p| c.set_loop(p, None))
+        .unwrap();
+    let again = ws
+        .session_mut()
+        .control_with(|c, p| c.prepare_record_commit(p, rev))
+        .unwrap();
+    assert_eq!(again.fingerprint, small.fingerprint);
+    let receipt = ws.session_mut().control_record_finish(&small).unwrap();
+    assert!(receipt.applied);
+    assert!(matches!(
+        ws.session_mut().control_record_finish(&small),
+        Err(RecordCommitError::AlreadyApplied { .. })
+    ));
+    let last = BeatPoint::new(1, 4).unwrap();
+    let extent = |project: &Project| {
+        project.control.lanes[&lane]
+            .regions
+            .iter()
+            .find(|r| r.range.start() == last)
+            .unwrap()
+            .range
+            .end()
+    };
+    assert_eq!(extent(ws.session().project()), old_end);
+    // The next transaction is not in a loop. It must not inherit
+    // the old cap through a retained receipt or previous record ID.
+    let next = open_recording(&mut ws, target, lane, AutomationMode::Touch);
+    assert_ne!(next, small.id);
+    ws.session_mut()
+        .control_with(|c, p| c.record_write(p, target, last, 0.875))
+        .unwrap();
+    assert!(ws.session_mut().control_record_commit().unwrap().applied);
+    assert_eq!(
+        extent(ws.session().project()),
+        last.checked_successor().unwrap()
+    );
+}
+
 /// The true maximum is not a fractional false-overflow: no exclusive
 /// right edge exists, so inspection and commit must reject without
 /// consuming columns, changing the project or advancing the revision.
