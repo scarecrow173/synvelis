@@ -2670,4 +2670,193 @@ mod punch_handle_wire {
             raw(200, 550)
         );
     }
+
+    fn retained_comp_group(
+        f: &Fixture,
+        lane: synvelis_project::LaneId,
+        take: synvelis_project::TakeId,
+        rate: u32,
+    ) -> (synvelis_project::TakeGroupId, synvelis_project::CompId) {
+        use synvelis_project::{CompOp, MusicalRange, ProjectRange};
+        apply_synvelis(
+            f,
+            SynvelisOp::Comp(CompOp::RegisterTakeGroup {
+                lane_id: lane,
+                target_range: ProjectRange::Musical(
+                    MusicalRange::try_new(MusicalTick::new(8), MusicalTick::new(36)).unwrap(),
+                ),
+                take_ids: vec![take],
+                source_rate: rate,
+            }),
+        );
+        let group = with_live(f, |p| *p.comp.take_groups.keys().next_back().unwrap());
+        apply_synvelis(
+            f,
+            SynvelisOp::Comp(CompOp::CreateComp {
+                take_group_id: group,
+            }),
+        );
+        (
+            group,
+            with_live(f, |p| *p.comp.comps.keys().next_back().unwrap()),
+        )
+    }
+
+    fn reject_comp_candidate(f: &Fixture, op: synvelis_project::CompOp) {
+        let before = with_live(f, Clone::clone);
+        {
+            let mut svc = f.svc.borrow_mut();
+            let session = svc.app_mut().workspace_mut().session_mut();
+            let revision = session.revision();
+            assert!(session.apply(SynvelisOp::Comp(op), revision).is_err());
+            assert_eq!(session.revision(), revision);
+        }
+        assert_eq!(with_live(f, Clone::clone), before);
+    }
+
+    #[test]
+    #[allow(clippy::too_many_lines)] // Actual recorded receipt, Comp activation and one Undo/Save/reopen.
+    fn explicit_punch_existing_source_comp_respects_actual_handles_and_rate() {
+        use synvelis_project::{
+            CompCandidateRef, CompOp, MusicalRange, PlaybackMapping, ProjectRange,
+        };
+        let dir = tmp_dir("explicit-punch-comp");
+        let bundle = dir.join("project");
+        let media = bundle.join("media");
+        let staging = dir.join("captures");
+        let mut f = bundle_fixture();
+        project_new(&mut f, &dir);
+        let lane = seed(&f);
+        let (session, device) = start(&mut f, lane, &staging);
+        feed(&mut f, &device, &[197, 303, 500]);
+        ok(&mut f.rt, "syn.recorder.stop", json!({}));
+        let raw_area = expect_raw(&staging, session, 200, 700);
+        ok(&mut f.rt, "syn.recorder.commit", json!({}));
+        let clip = assert_source(&f, session, &media, 700);
+        let original = with_live(&f, Clone::clone);
+        let source = original.clips[&clip].source_id;
+        let take = *original.recording.takes.keys().next().unwrap();
+        assert_player_pcm(&f, &media, 300..700);
+        let mr = |a, b| {
+            ProjectRange::Musical(
+                MusicalRange::try_new(MusicalTick::new(a), MusicalTick::new(b)).unwrap(),
+            )
+        };
+        let handle =
+            |end| SourceRange::try_new(SourceFrame::ZERO, SourceFrame::new(end).unwrap()).unwrap();
+        let candidate = |end| CompCandidateRef::ExistingSource {
+            source_id: source,
+            handle: handle(end),
+            play_from: SourceFrame::ZERO,
+        };
+        let region = |comp_id, range, source| CompOp::AddCompRegion {
+            comp_id,
+            project_range: range,
+            candidate: source,
+            mapping: PlaybackMapping::Natural,
+        };
+        let (wrong_group, wrong_comp) = retained_comp_group(&f, lane, take, 44100);
+        reject_comp_candidate(&f, region(wrong_comp, mr(8, 36), candidate(700)));
+        reject_comp_candidate(
+            &f,
+            region(
+                wrong_comp,
+                mr(12, 28),
+                CompCandidateRef::Take {
+                    take_id: take,
+                    source_offset: SourceFrame::new(100).unwrap(),
+                },
+            ),
+        );
+        apply_synvelis(
+            &f,
+            SynvelisOp::Comp(CompOp::RemoveComp {
+                comp_id: wrong_comp,
+            }),
+        );
+        apply_synvelis(
+            &f,
+            SynvelisOp::Comp(CompOp::UnregisterTakeGroup {
+                take_group_id: wrong_group,
+            }),
+        );
+        let (group, body_comp) = retained_comp_group(&f, lane, take, 48000);
+        // The ordinary Take retains Body-only coverage; it cannot claim
+        // earlier or later captured handles by enlarging its region.
+        reject_comp_candidate(
+            &f,
+            region(
+                body_comp,
+                mr(8, 36),
+                CompCandidateRef::Take {
+                    take_id: take,
+                    source_offset: SourceFrame::ZERO,
+                },
+            ),
+        );
+        apply_synvelis(
+            &f,
+            SynvelisOp::Comp(region(
+                body_comp,
+                mr(12, 28),
+                CompCandidateRef::Take {
+                    take_id: take,
+                    source_offset: SourceFrame::new(100).unwrap(),
+                },
+            )),
+        );
+        apply_synvelis(
+            &f,
+            SynvelisOp::Comp(CompOp::SetActiveComp {
+                take_group_id: group,
+                comp_id: Some(body_comp),
+            }),
+        );
+        assert_player_pcm(&f, &media, 300..700);
+        apply_synvelis(
+            &f,
+            SynvelisOp::Comp(CompOp::CreateComp {
+                take_group_id: group,
+            }),
+        );
+        let full = with_live(&f, |p| *p.comp.comps.keys().next_back().unwrap());
+        // The invalid overclaim is refused even when the requested region
+        // only plays a shorter subset and would not immediately read the tail.
+        reject_comp_candidate(&f, region(full, mr(8, 12), candidate(701)));
+        apply_synvelis(
+            &f,
+            SynvelisOp::Comp(region(full, mr(8, 36), candidate(700))),
+        );
+        let before_activation = with_live(&f, Clone::clone);
+        apply_synvelis(
+            &f,
+            SynvelisOp::Comp(CompOp::SetActiveComp {
+                take_group_id: group,
+                comp_id: Some(full),
+            }),
+        );
+        assert_player_pcm(&f, &media, 200..900);
+        with_live(&f, |p| {
+            assert_eq!(p.clips, original.clips);
+            assert_eq!(p.sources, original.sources);
+            assert_eq!(p.recording, original.recording);
+        });
+        ok(&mut f.rt, "syn.project.undo", json!({}));
+        assert_eq!(with_live(&f, Clone::clone), before_activation);
+        assert_player_pcm(&f, &media, 300..700);
+        ok(&mut f.rt, "syn.project.redo", json!({}));
+        assert_player_pcm(&f, &media, 200..900);
+        ok(&mut f.rt, "syn.project.save", json!({}));
+        ok(
+            &mut f.rt,
+            "syn.project.open",
+            json!({"path":bundle.to_string_lossy()}),
+        );
+        assert_eq!(assert_source(&f, session, &media, 700), clip);
+        assert_player_pcm(&f, &media, 200..900);
+        assert_eq!(
+            std::fs::read(raw_area.media_path(0)).unwrap(),
+            raw(200, 700)
+        );
+    }
 }
