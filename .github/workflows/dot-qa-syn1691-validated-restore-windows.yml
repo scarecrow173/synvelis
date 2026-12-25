@@ -1,0 +1,55 @@
+name: dot-qa-syn1691-validated-restore-windows
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened]
+permissions:
+  contents: read
+jobs:
+  windows-real-restore:
+    if: github.event.pull_request.head.ref == 'dot-qa/syn1691-validated-restore-windows' && github.event.pull_request.draft
+    runs-on: windows-latest
+    timeout-minutes: 40
+    env:
+      MISE_ENV: ci
+      CARGO_INCREMENTAL: "0"
+      CARGO_BUILD_JOBS: "2"
+      CARGO_NET_GIT_FETCH_WITH_CLI: "true"
+      GIT_LFS_SKIP_SMUDGE: "1"
+      GIT_TERMINAL_PROMPT: "0"
+    steps:
+      - name: Checkout exact product candidate
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: c3c11a5eb90b26d67e8d71adb9a6ee1dce6dda04
+          persist-credentials: false
+      - name: Verify exact checkout SHA
+        shell: bash
+        run: test "$(git rev-parse HEAD)" = 'c3c11a5eb90b26d67e8d71adb9a6ee1dce6dda04'
+      - name: Set up locked CI tools
+        uses: scarecrow173/actions/actions/setup-ci-toolchain@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          tools: rust sccache git-lfs node
+          mise_version: 2026.12.13
+          cache_save: false
+      - name: Verify locked dependency contract
+        uses: scarecrow173/actions/actions/ruviform-dep-access@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          verify_lockfile: 'true'
+      - name: Restore compiler cache only
+        uses: scarecrow173/actions/actions/compiler-cache@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          namespace: synvelis-v1-${{ runner.os }}
+          mode: read-only
+      - name: Native actual restore/recovery filesystem matrix
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --locked --profile ci -p synvelis-project --test vcs06_restore_matrix -- --nocapture 2>&1 | tee validated-restore-windows.log
+          grep -F 'validated_restore_refuses_wrong_asset_before_rename ... ok' validated-restore-windows.log
+          grep -F 'validated_restore_refuses_wrong_asset_after_rename ... ok' validated-restore-windows.log
+          grep -F 'validated_restore_refuses_changed_fixed_fork_content ... ok' validated-restore-windows.log
+          grep -F 'validated_restore_missing_plugin_tree_never_creates_directories ... ok' validated-restore-windows.log
+          grep -F 'published_restore_replays_recorded_receipt_after_later_project_save ... ok' validated-restore-windows.log
+          grep -F 'locked_staging_manifest_fails_typed_and_resume_recovers ... ok' validated-restore-windows.log
+          git diff --exit-code -- Cargo.lock
