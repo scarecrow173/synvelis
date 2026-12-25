@@ -11,6 +11,7 @@ use synvelis_project::{
     SourceFrame, SourceRange, TimeAnchor,
 };
 
+#[path = "targeted/bound.rs"]
 mod bound;
 
 type Pair = [(ProcessorId, PluginInstanceId); 2];
