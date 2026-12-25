@@ -168,7 +168,11 @@ fn verify_playable(
     let (mut reader, fmt, _, actual_digest) = open_verified(project, source, media).unwrap();
     assert_eq!(actual_digest, digest);
     assert_eq!(fmt.sample_rate.get(), 48_000);
-    assert_eq!(fmt.layout, ChannelLayout::Mono);
+    assert_eq!(fmt.layout.channels(), 1);
+    assert_eq!(
+        fmt.layout.speaker_mask(),
+        ChannelLayout::Mono.speaker_mask()
+    );
     let mut pcm = [0.0; 512];
     let out = reader.read_planar(&mut [&mut pcm], 512).unwrap();
     assert_eq!(out.frames, expected.len() / 4);
@@ -276,10 +280,29 @@ fn verify_derived_publication(
     );
     let (channels, rate, samples) = wav_chunks(&blob);
     assert_eq!((channels, rate, samples), (1, 48_000, expected_pcm));
+    // Independent RIFF fmt oracle: ordinary unmasked WAVEFORMATEX mono
+    // decodes as FrontLeft at this SDK pin. The new derivative must carry
+    // the actual captured FrontCenter mask in WAVEFORMATEXTENSIBLE.
+    let mut at = 12;
+    loop {
+        let length =
+            usize::try_from(u32::from_le_bytes(blob[at + 4..at + 8].try_into().unwrap())).unwrap();
+        if &blob[at..at + 4] == b"fmt " {
+            let fmt = &blob[at + 8..at + 8 + length];
+            assert_eq!(u16::from_le_bytes(fmt[0..2].try_into().unwrap()), 0xfffe);
+            assert_eq!(
+                u32::from_le_bytes(fmt[20..24].try_into().unwrap()),
+                ChannelLayout::Mono.speaker_mask().bits()
+            );
+            break;
+        }
+        at += 8 + length + (length % 2);
+    }
     receipt
 }
 
 #[test]
+#[allow(clippy::too_many_lines)] // Complete actual publication, adoption, one Undo and fresh reload.
 fn measured_native_derivative_keeps_raw_sources_uses_exact_receipt_and_commits_once() {
     let root = synvelis_test_support::test_tmp_dir().join("measured-native-derivative");
     fs::create_dir_all(&root).unwrap();
