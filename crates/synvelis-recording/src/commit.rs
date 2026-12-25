@@ -746,6 +746,11 @@ pub fn build_payload(
     session_id: RecordingSessionId,
     draw: &mut dyn FnMut() -> u128,
 ) -> Result<(CommitPayload, Vec<RecoverableStream>), CommitError> {
+    if area.manifest.native_clock.is_some() {
+        return Err(CommitError::Manifest(
+            "NativeOnly capture cannot enter aligned recording commit".into(),
+        ));
+    }
     let fins = load_finalized(area);
     let cans = load_canonical(area);
     // session スコープの capture fault marker（RT/engine 側 fault の
@@ -1039,6 +1044,11 @@ fn prepare_manifest_checked(
     area: &StagingArea,
     check_media: impl Fn(&CommitPayload) -> Result<(), CommitError>,
 ) -> Result<PreparedCommit, CommitError> {
+    if area.manifest.native_clock.is_some() {
+        return Err(CommitError::Manifest(
+            "NativeOnly capture cannot reserve an aligned commit".into(),
+        ));
+    }
     let session_id = RecordingSessionId::from_tagged(&area.manifest.session_id)
         .map_err(|_| CommitError::Manifest("bad session_id tag".into()))?;
 

@@ -24,7 +24,10 @@
 
 #![allow(clippy::module_name_repetitions)]
 
-use std::sync::{Arc, OnceLock};
+use std::sync::{
+    Arc, OnceLock,
+    atomic::{AtomicBool, Ordering},
+};
 
 use ruviform_audio_core::device::{
     DEVICE_CLOCK_TIMEBASE, Device, DeviceError, InputCallbackInfo, InputDataCallback,
@@ -380,6 +383,27 @@ impl InputAdapter {
         spec: &InputStreamSpec,
         fault: FaultLatch,
     ) -> Result<OpenedInput, InputBindError> {
+        Self::open_with_native_gate(device, spec, fault, None)
+    }
+
+    // NativeOnly is explicitly armed by the control owner and requires an
+    // actual device frame position. It never uses timestamp-derived positions
+    // as if they were observed native counters.
+    pub(crate) fn open_native(
+        device: &dyn Device,
+        spec: &InputStreamSpec,
+        fault: FaultLatch,
+        enabled: Arc<AtomicBool>,
+    ) -> Result<OpenedInput, InputBindError> {
+        Self::open_with_native_gate(device, spec, fault, Some(enabled))
+    }
+
+    fn open_with_native_gate(
+        device: &dyn Device,
+        spec: &InputStreamSpec,
+        fault: FaultLatch,
+        native_enabled: Option<Arc<AtomicBool>>,
+    ) -> Result<OpenedInput, InputBindError> {
         let expected_channels = validate_spec(spec)?;
 
         // --- tap 記録（全 tap。Arm/Monitor 独立状態の観測用）---
@@ -409,12 +433,11 @@ impl InputAdapter {
         let max_frames = usize::try_from(spec.max_block_frames).unwrap_or(usize::MAX);
         let exp_channels = expected_channels;
         let frame_base = spec.config.format.sample_rate.time_base();
-        // stamp 経路の累積配置状態（callback 内でのみ更新）。
-        let mut stamp_state = StampState::default();
+        let mut position_policy = CapturePositionPolicy::new(native_enabled, spec);
 
         let data_callback: InputDataCallback = Box::new(
             move |view: AudioBufferView<'_, f32>, info: InputCallbackInfo| {
-                if fault_for_cb.is_faulted() {
+                if fault_for_cb.is_faulted() || !position_policy.accepting() {
                     return;
                 }
                 // clock domain: stream open 時の値と per-callback 値を
@@ -432,12 +455,9 @@ impl InputAdapter {
                 // （値の捏造はしない）。
                 let frames = view.frames();
                 let frames_u64 = u64::try_from(frames).unwrap_or(u64::MAX);
-                let first_frame = match resolve_first_frame(
-                    &info,
-                    cell_for_stamp.get().copied(),
-                    frames_u64,
-                    &mut stamp_state,
-                ) {
+                let position =
+                    position_policy.resolve(&info, cell_for_stamp.get().copied(), frames_u64);
+                let first_frame = match position {
                     Ok(frame) => frame,
                     Err(bit) => {
                         fault_for_cb.set(bit);
@@ -452,10 +472,11 @@ impl InputAdapter {
                     fault_for_cb.set(FAULT_CONTRACT);
                     return;
                 };
+                let capture_frames = position_policy.retain_frames(frames_u32);
                 let block = InputBlock {
                     clock_epoch,
                     first_input_frame: first_frame,
-                    frames: frames_u32,
+                    frames: capture_frames,
                 };
                 for tap in &mut taps_cb {
                     feed_tap(tap, &view, block, &fault_for_cb);
@@ -598,6 +619,65 @@ impl InputAdapter {
                 })
                 .collect(),
             fault: Some(fault),
+        }
+    }
+}
+
+// A native stream has an explicitly authorized local bound and requires
+// exact device positions. Aligned recording retains the existing timestamp
+// placement policy and has no callback-side capture limit.
+enum CapturePositionPolicy {
+    Aligned(StampState),
+    Native {
+        enabled: Arc<AtomicBool>,
+        remaining: u64,
+    },
+}
+
+impl CapturePositionPolicy {
+    fn new(enabled: Option<Arc<AtomicBool>>, spec: &InputStreamSpec) -> Self {
+        if let Some(enabled) = enabled {
+            Self::Native {
+                enabled,
+                remaining: spec
+                    .taps
+                    .first()
+                    .map_or(0, |tap| tap.session_end.value().cast_unsigned()),
+            }
+        } else {
+            Self::Aligned(StampState::default())
+        }
+    }
+
+    fn accepting(&self) -> bool {
+        match self {
+            Self::Aligned(_) => true,
+            Self::Native { enabled, remaining } => {
+                *remaining > 0 && enabled.load(Ordering::Acquire)
+            }
+        }
+    }
+
+    fn resolve(
+        &mut self,
+        info: &InputCallbackInfo,
+        placement: Option<StampPlacement>,
+        frames: u64,
+    ) -> Result<u64, u32> {
+        match self {
+            Self::Aligned(state) => resolve_first_frame(info, placement, frames, state),
+            Self::Native { .. } => info.frame_position.ok_or(FAULT_INPUT_DISCONTINUITY),
+        }
+    }
+
+    fn retain_frames(&mut self, frames: u32) -> u32 {
+        match self {
+            Self::Aligned(_) => frames,
+            Self::Native { remaining, .. } => {
+                let retained = u32::try_from((*remaining).min(u64::from(frames))).unwrap_or(frames);
+                *remaining = remaining.saturating_sub(u64::from(retained));
+                retained
+            }
         }
     }
 }
@@ -978,8 +1058,9 @@ fn feed_tap(
         return;
     };
     let out_ch = tap.out_channels;
-    let need = view.frames().saturating_mul(out_ch);
-    if need > pcm.len() {
+    let frames = usize::try_from(block.frames).unwrap_or(usize::MAX);
+    let need = frames.saturating_mul(out_ch);
+    if frames > view.frames() || need > pcm.len() {
         // enqueue 前検証で排除済みのはずの不変条件違反。
         tap.spare = Some(pcm);
         fault.set(FAULT_CONTRACT);
@@ -999,7 +1080,7 @@ fn feed_tap(
             fault.set(FAULT_CONTRACT);
             return;
         };
-        for f in 0..view.frames() {
+        for f in 0..frames {
             pcm[f * out_ch + j] = samples[f];
         }
     }
