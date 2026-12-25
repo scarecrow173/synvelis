@@ -19,9 +19,9 @@ use synvelis_project::{
 
 const BLOCK: usize = 256;
 const LOOKAHEAD: usize = 2;
-const SAME: &[u8; 7] = b"RFDP\x02\x01\x00";
-const CHANGED: &[u8; 7] = b"RFDP\x02\x02\x00";
-const UNAVAILABLE: &[u8; 7] = b"RFDP\x02\x02\x01";
+const SAME: [u8; 7] = *b"RFDP\x02\x01\x00";
+const CHANGED: [u8; 7] = *b"RFDP\x02\x02\x00";
+const UNAVAILABLE: [u8; 7] = *b"RFDP\x02\x02\x01";
 
 fn dynamic_descriptor() -> PluginDescriptor {
     PluginDescriptor {
@@ -31,9 +31,9 @@ fn dynamic_descriptor() -> PluginDescriptor {
     }
 }
 
-fn single_blob(payload: &[u8; 7]) -> Vec<u8> {
+fn single_blob(payload: [u8; 7]) -> Vec<u8> {
     let mut blob = 7_u32.to_le_bytes().to_vec();
-    blob.extend_from_slice(payload);
+    blob.extend_from_slice(&payload);
     blob.extend_from_slice(&0_u32.to_le_bytes());
     blob
 }
