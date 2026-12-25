@@ -22,7 +22,7 @@ use sha2::{Digest as _, Sha256};
 use synvelis_library::{ImportStage, decode_import_recovery};
 use synvelis_project::{
     AppliedImport, DirectoryBundleStore, Error, ImportId, Project, ProjectId, ProjectRevision,
-    ProjectStore, SavedState,
+    ProjectStore, RecordingRegistry, SavedState,
     snapshot::{SnapshotCancel, SnapshotLimits, SnapshotLocator, SnapshotResolver},
     snapshot_revision,
 };
@@ -197,7 +197,7 @@ fn inventory(root: &RootedDir, source: bool, cancelled: &dyn Fn() -> bool) -> Re
     Ok(entries)
 }
 
-/// The existing SnapshotResolver validates exact historical bytes (including
+/// The existing `SnapshotResolver` validates exact historical bytes (including
 /// migration), over a bounded, no-follow read-only view instead of a mutable
 /// controller or path-level, unbounded snapshot read.
 struct ReadOnlyStore<'a> {
@@ -252,7 +252,7 @@ impl Roots {
             || !project.frozen_tracks.is_empty()
             || project.picture.is_some()
             || !project.smpte_smf_imports.is_empty()
-            || !project.recording.sessions.is_empty()
+            || project.recording != RecordingRegistry::default()
         {
             return Err(Failure::new("unsupported-project-profile"));
         }
@@ -602,6 +602,22 @@ fn publish(mut stage: StagedFile) -> Result<()> {
     Ok(())
 }
 
+fn ensure_destination_parent(dest: &RootedDir, target: &Path, name: &str) -> Result<()> {
+    if !same_directory(dest, target)? {
+        return Err(Failure::new("destination-changed"));
+    }
+    if let Some((parent, _)) = name.rsplit_once('/')
+        && dest
+            .metadata(&relative(parent)?, FollowMode::NoFollow)
+            .map_err(|_| Failure::new("destination-changed"))?
+            .kind
+            != NodeKind::Dir
+    {
+        return Err(Failure::new("destination-changed"));
+    }
+    Ok(())
+}
+
 fn copy_file(
     source: &RootedDir,
     dest: &RootedDir,
@@ -609,21 +625,9 @@ fn copy_file(
     name: &str,
     cancelled: &dyn Fn() -> bool,
 ) -> Result<FileProof> {
-    if !same_directory(dest, target)? {
-        return Err(Failure::new("destination-changed"));
-    }
-    if let Some((parent, _)) = name.rsplit_once('/') {
-        if dest
-            .metadata(&relative(parent)?, FollowMode::NoFollow)
-            .map_err(|_| Failure::new("destination-changed"))?
-            .kind
-            != NodeKind::Dir
-        {
-            return Err(Failure::new("destination-changed"));
-        }
-    }
+    ensure_destination_parent(dest, target, name)?;
     let mut stage =
-        StagedFile::create(&target.join(name)).map_err(|_| Failure::new("stage-failed"))?;
+        StagedFile::create(target.join(name)).map_err(|_| Failure::new("stage-failed"))?;
     let proof = file_proof(source, name, cancelled, Some(&mut stage))?;
     interrupted(cancelled)?;
     publish(stage)?;
@@ -740,19 +744,7 @@ fn backup(
         for (name, kind) in &plan.entries {
             interrupted(cancelled)?;
             if *kind == NodeKind::Dir {
-                if !same_directory(&dest, &target)? {
-                    return Err(Failure::new("destination-changed"));
-                }
-                if let Some((parent, _)) = name.rsplit_once('/') {
-                    if dest
-                        .metadata(&relative(parent)?, FollowMode::NoFollow)
-                        .map_err(|_| Failure::new("destination-changed"))?
-                        .kind
-                        != NodeKind::Dir
-                    {
-                        return Err(Failure::new("destination-changed"));
-                    }
-                }
+                ensure_destination_parent(&dest, &target, name)?;
                 fs::create_dir(target.join(name))
                     .map_err(|_| Failure::new("destination-directory-failed"))?;
             } else if name != "HEAD" {
@@ -793,7 +785,7 @@ fn backup(
         check_proof(&plan, "HEAD", &head)?;
         interrupted(cancelled)?;
         let mut stage =
-            StagedFile::create(&target.join("HEAD")).map_err(|_| Failure::new("stage-failed"))?;
+            StagedFile::create(target.join("HEAD")).map_err(|_| Failure::new("stage-failed"))?;
         stage
             .write_all(&head_bytes)
             .map_err(|_| Failure::new("write-failed"))?;
