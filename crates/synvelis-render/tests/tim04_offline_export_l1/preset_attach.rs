@@ -3,6 +3,7 @@
 //! evidence from the product.
 
 use super::*;
+#[path = "preset_attach/dynamic_parameters.rs"]
 mod dynamic_parameters;
 use ruviform_plugin_core::{AdapterIdentity, ArtifactSha256, L1ArtifactLaunch};
 use ruviform_plugin_host::L1ArtifactLauncher;
