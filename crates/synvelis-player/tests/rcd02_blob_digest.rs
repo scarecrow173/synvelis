@@ -254,8 +254,8 @@ fn ordinary_reuse_of_existing_valid_canonical_does_not_reencode_missing_raw() {
     drop(first_capability);
     fs::remove_file(area.media_path(0)).unwrap();
     let (_republished, report) = publish_recorded(&area, &media).unwrap();
-    assert!(report.published.is_empty());
-    assert_eq!(report.reused, [original.clone()]);
+    assert_eq!(report.published.as_slice(), []);
+    assert_eq!(report.reused.as_slice(), std::slice::from_ref(&original));
     assert_eq!(fs::read(&original.blob).unwrap(), bytes);
     open_blob_verified(&media, &original.digest).unwrap();
 }
