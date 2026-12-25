@@ -161,13 +161,13 @@ impl RoutingModel {
         // explicit pre-send exception. Reverse closure from unmuted
         // strips cannot invent any Main/Post/Sidechain bypass at a muted
         // source, because those outgoing edges were removed first.
-        let relay = reach_reverse(&edge_graph(&edges), &live);
+        let relay = reach_reverse(&edge_graph(edges.iter()), &live);
         edges.retain(|edge| relay.contains(&edge.to));
         if soloed.is_empty() {
             return advanced_result(&edges, relay);
         }
 
-        let graph = edge_graph(&edges);
+        let graph = edge_graph(edges.iter());
         let outputs = self
             .buses
             .get(&self.master)
@@ -179,16 +179,29 @@ impl RoutingModel {
         let explicit: BTreeSet<_> = soloed.intersection(&to_master).copied().collect();
         let upstream = reach_reverse(&graph, &explicit);
         let downstream = reach_forward(&graph, &explicit);
+        // A sidechain carries a key, not the receiving strip's dry audio.
+        // Safe must not traverse a key edge forward and thereby seed an
+        // otherwise unselected receiver. Selected targets can still
+        // receive their key dependencies through the separate reverse rule.
+        let audio_graph = edge_graph(
+            edges
+                .iter()
+                .filter(|edge| edge.kind != ConnectionKind::Sidechain),
+        );
+        let audio_to_master = reach_reverse(&audio_graph, &outputs);
         let safe: BTreeSet<_> = self
             .strips
             .values()
             .filter(|strip| {
-                strip.solo_safe && live.contains(&strip.id) && to_master.contains(&strip.id)
+                strip.solo_safe && live.contains(&strip.id) && audio_to_master.contains(&strip.id)
             })
             .map(|strip| strip.id)
             .collect();
-        let safe_downstream = reach_forward(&graph, &safe);
-        let safe_path: BTreeSet<_> = safe_downstream.intersection(&to_master).copied().collect();
+        let safe_downstream = reach_forward(&audio_graph, &safe);
+        let safe_path: BTreeSet<_> = safe_downstream
+            .intersection(&audio_to_master)
+            .copied()
+            .collect();
         let keys: BTreeSet<_> = edges
             .iter()
             .filter(|edge| edge.kind == ConnectionKind::Sidechain && safe_path.contains(&edge.to))
@@ -200,7 +213,9 @@ impl RoutingModel {
             edge.from != edge.to
                 && (upstream.contains(&edge.to)
                     || (downstream.contains(&edge.from) && to_master.contains(&edge.to))
-                    || (safe_path.contains(&edge.from) && to_master.contains(&edge.to))
+                    || (edge.kind != ConnectionKind::Sidechain
+                        && safe_path.contains(&edge.from)
+                        && audio_to_master.contains(&edge.to))
                     || (edge.kind == ConnectionKind::Sidechain && safe_path.contains(&edge.to))
                     || key_inputs.contains(&edge.to))
         });
@@ -244,7 +259,9 @@ struct AudibleEdge {
     kind: ConnectionKind,
 }
 
-fn edge_graph(edges: &[AudibleEdge]) -> BTreeMap<StripId, BTreeSet<StripId>> {
+fn edge_graph<'a>(
+    edges: impl Iterator<Item = &'a AudibleEdge>,
+) -> BTreeMap<StripId, BTreeSet<StripId>> {
     let mut graph: BTreeMap<StripId, BTreeSet<StripId>> = BTreeMap::new();
     for edge in edges {
         if edge.from != edge.to {

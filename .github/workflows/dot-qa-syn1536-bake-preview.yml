@@ -21,11 +21,11 @@ jobs:
       - name: Checkout exact stacked product candidate
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: 2df2e7fa06b65dde10b5b162b589751ace885727
+          ref: 6a309a2115cf777639a1bb1cdf9b387422a821ae
           persist-credentials: false
       - name: Check exact revision
         shell: bash
-        run: test "$(git rev-parse HEAD)" = '2df2e7fa06b65dde10b5b162b589751ace885727'
+        run: test "$(git rev-parse HEAD)" = '6a309a2115cf777639a1bb1cdf9b387422a821ae'
       - name: Set up locked CI tools
         uses: scarecrow173/actions/actions/setup-ci-toolchain@d6d1f54d19dac43678409b2626738dc922953ee1
         with:
@@ -42,10 +42,12 @@ jobs:
         with:
           mode: read-only
           namespace: synvelis-v1-${{ runner.os }}
-      - name: Install ALSA native build prerequisites
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends pkg-config libasound2-dev
+      - name: Set up selected Linux GPUI prerequisites
+        uses: scarecrow173/actions/actions/setup-gpui-linux-deps@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          profile: build
+      - name: Install ALSA development dependency
+        run: sudo apt-get -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- install --yes --no-install-recommends libasound2-dev
       - name: Strict targeted lint
         run: cargo clippy --locked -p synvelis-project -p synvelis-workspace -p synvelis-player -p synvelis-render -p synvelis-app -p synvelis-gateway --all-targets --features synvelis-app/native --profile ci -- -D warnings
       - name: Execute nonempty domain, audio refusal and real bundle selections
