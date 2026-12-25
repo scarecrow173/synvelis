@@ -1,0 +1,374 @@
+//! Actual same-ID Saved backup of closed Freeze V1 current/history media.
+use super::*;
+use crate::save_as::{begin, wait_state};
+
+use ruviform_audio_core::SampleFormat;
+use synvelis_player::{
+    EngineConfig,
+    fixture::{fixture_sample_f32, wav_pcm16},
+    freeze_wav::prepare_frozen_playback,
+};
+use synvelis_project::{
+    ClipExtent, ClipPlacement, ClipPlayback, ContentDigest, CounterIdGenerator, MediaDuration,
+    MediaTimeValue, PlaybackMapping, ProjectController, SourceFrame, SourceRange, SourceState,
+    TimeAnchor, TrackId,
+    snapshot::{SnapshotCancel, SnapshotLocator, SnapshotResolver},
+    track_freeze::FrozenTrack,
+};
+use synvelis_render::{
+    ExportJob, ExportOutcome, ExportRequest, OfflineRenderSupport, OutputHooks, RenderSnapshot,
+    TailPolicy, export,
+};
+
+const ENGINE: EngineConfig = EngineConfig {
+    sample_rate: 48_000,
+    channels: 2,
+    block_frames: 64,
+};
+
+fn op(app: &mut SynvelisApp, operation: ProjectOp) {
+    let session = app.workspace_mut().session_mut();
+    session.apply(operation, session.revision()).unwrap();
+}
+
+fn cas(root: &Path, digest: ContentDigest) -> PathBuf {
+    let text = digest.to_string();
+    root.join("media/blobs/sha256")
+        .join(text.strip_prefix("sha256:").unwrap())
+}
+
+fn region(offset: i64) -> ClipPlayback {
+    ClipPlayback {
+        mapping: PlaybackMapping::Natural,
+        source_region: SourceRange::try_new(
+            SourceFrame::new(offset).unwrap(),
+            SourceFrame::new(offset + 16).unwrap(),
+        )
+        .unwrap(),
+    }
+}
+
+struct FrozenSaves {
+    fixture: Fixture,
+    track: TrackId,
+    raw: ContentDigest,
+    historical: FrozenTrack,
+    historical_head: String,
+    current: FrozenTrack,
+}
+
+#[allow(clippy::too_many_lines)] // One authored current/historical Freeze setup.
+fn frozen_saves() -> FrozenSaves {
+    let fixture = Fixture::new(false);
+    let bytes = wav_pcm16(2, 48_000, 64);
+    let raw = ContentDigest::sha256(&bytes);
+    let original = cas(&fixture.source, raw);
+    fs::create_dir_all(original.parent().unwrap()).unwrap();
+    fs::write(&original, &bytes).unwrap();
+    let (track, historical, historical_head, current) = {
+        let mut service = fixture.service.borrow_mut();
+        let app = service.app_mut();
+        op(
+            app,
+            ProjectOp::RegisterAsset {
+                digest: raw.to_string(),
+            },
+        );
+        let asset_id = *app
+            .workspace()
+            .session()
+            .project()
+            .assets
+            .keys()
+            .next_back()
+            .unwrap();
+        op(
+            app,
+            ProjectOp::RegisterSource {
+                asset_id,
+                content_digest: raw.to_string(),
+            },
+        );
+        let source_id = *app
+            .workspace()
+            .session()
+            .project()
+            .sources
+            .keys()
+            .next_back()
+            .unwrap();
+        op(
+            app,
+            ProjectOp::SetSourceState {
+                source_id,
+                state: SourceState::Verified,
+            },
+        );
+        op(
+            app,
+            ProjectOp::AddTrack {
+                name: "closed natural cut".into(),
+            },
+        );
+        let track = *app
+            .workspace()
+            .session()
+            .project()
+            .tracks
+            .keys()
+            .next_back()
+            .unwrap();
+        if app
+            .workspace()
+            .session()
+            .project()
+            .routing
+            .strip_of_track(track)
+            .is_none()
+        {
+            op(app, ProjectOp::AddTrackStrip { track_id: track });
+        }
+        op(app, ProjectOp::AddLane { track_id: track });
+        let lane_id = *app.workspace().session().project().tracks[&track]
+            .lane_ids
+            .last()
+            .unwrap();
+        op(
+            app,
+            ProjectOp::AddClip {
+                lane_id,
+                source_id,
+                placement: ClipPlacement {
+                    anchor: TimeAnchor::Absolute(MediaTimeValue::new(0, 1, 48_000).unwrap()),
+                    extent: ClipExtent::Absolute(MediaDuration::new(16, 1, 48_000).unwrap()),
+                },
+                playback: region(0),
+            },
+        );
+        let clip = *app
+            .workspace()
+            .session()
+            .project()
+            .clips
+            .keys()
+            .next_back()
+            .unwrap();
+        let job = ExportJob::new();
+        app.freeze_track(track, ENGINE, &job).unwrap();
+        app.project_save().unwrap();
+        let historical = app.workspace().session().project().frozen_tracks[&track].clone();
+        let historical_head = DirectoryBundleStore::open_existing(&fixture.source)
+            .unwrap()
+            .head()
+            .unwrap()
+            .unwrap();
+
+        app.unfreeze_track(track, &job).unwrap();
+        op(
+            app,
+            ProjectOp::SetClipPlayback {
+                clip_id: clip,
+                playback: region(16),
+            },
+        );
+        app.freeze_track(track, ENGINE, &job).unwrap();
+        app.project_save().unwrap();
+        let current = app.workspace().session().project().frozen_tracks[&track].clone();
+        assert_ne!(historical.artifact_digest, current.artifact_digest);
+        // Unfreeze deliberately retains ordinary derived media roots;
+        // the old Frozen binding/facts now exist only in saved history.
+        assert_ne!(historical.artifact_source, current.artifact_source);
+        assert_eq!(
+            app.workspace().session().project().sources[&historical.artifact_source].content_digest,
+            historical.artifact_digest.to_string()
+        );
+        (track, historical, historical_head, current)
+    };
+    assert_eq!(fs::read(original).unwrap(), bytes);
+    FrozenSaves {
+        fixture,
+        track,
+        raw,
+        historical,
+        historical_head,
+        current,
+    }
+}
+
+// Actual existing frozen playback reader and ordinary reopened export,
+// with sample values independent of the producer, from the fixture PCM16.
+fn assert_pcm(
+    controller: &ProjectController,
+    root: &Path,
+    track: TrackId,
+    offset: usize,
+    dest: PathBuf,
+) {
+    let project = controller.live();
+    let binding = &project.frozen_tracks[&track];
+    let media = root.join("media");
+    let job = ExportJob::new();
+    let ready = prepare_frozen_playback(project, binding, &media, &job.cancel).unwrap();
+    assert_eq!(
+        ready.missing_originals(),
+        &[] as &[synvelis_project::SourceId]
+    );
+    let mut reader = ready.into_reader().unwrap();
+    let mut pcm = [[0.0_f32; 16]; 2];
+    let [left, right] = &mut pcm;
+    assert_eq!(
+        reader.read_planar(&mut [left, right], 16).unwrap().frames,
+        16
+    );
+    for (channel, plane) in pcm.iter().enumerate() {
+        for (frame, sample) in plane.iter().enumerate() {
+            assert_eq!(
+                sample.to_bits(),
+                fixture_sample_f32(channel, frame + offset).to_bits()
+            );
+        }
+    }
+    let snapshot = RenderSnapshot::freeze(controller, &media);
+    let request = ExportRequest {
+        engine: ENGINE,
+        range_start: 0,
+        range_end: 16,
+        tail: Some(TailPolicy::None),
+        preroll: 0,
+        destination: dest,
+        replace_existing: true,
+        wire_format: SampleFormat::F32,
+        inserts: Vec::new(),
+        max_block: 64,
+        clip_support: OfflineRenderSupport::Verified,
+        plugin_state: None,
+    };
+    let hooks = OutputHooks {
+        expect_pcm: Some(Box::new(move |planes: &[Vec<f32>]| {
+            planes.len() == 2
+                && planes.iter().enumerate().all(|(channel, plane)| {
+                    plane.len() == 16
+                        && plane.iter().enumerate().all(|(frame, sample)| {
+                            sample.to_bits()
+                                == fixture_sample_f32(channel, frame + offset).to_bits()
+                        })
+                })
+        })),
+        ..OutputHooks::default()
+    };
+    let receipt = match export(&snapshot, &request, hooks, &job) {
+        ExportOutcome::Completed { receipt } => receipt,
+        error => panic!("copied Frozen export must complete: {error:?}"),
+    };
+    assert!(receipt.verified.reopened && receipt.verified.pcm_checked);
+    assert_eq!(receipt.frozen_sources.len(), 1);
+    assert_eq!(receipt.source_map.playback_bindings.len(), 1);
+}
+
+#[test]
+#[allow(clippy::too_many_lines)] // Actual saved current/historical Freeze backup lifecycle.
+fn directory_backup_frozen_current_and_historic_pcm_reopen_exact() {
+    let FrozenSaves {
+        mut fixture,
+        track,
+        raw,
+        historical,
+        historical_head,
+        current,
+    } = frozen_saves();
+    let dest = fixture.root.0.join("frozen-backup");
+    let original = files(&fixture.source);
+    let live = fixture.service.borrow().app().project_info();
+    let params = fixture.params(&dest);
+    let receipt = fixture.backup(params.clone()).unwrap();
+    assert_eq!(receipt["state"], "verified");
+    assert_eq!(receipt["profile"], "freeze-saved-directory/1");
+    assert_eq!(receipt["project_id"], params["project_id"]);
+    assert_eq!(receipt["head"], params["expected_head"]);
+    assert_eq!(receipt["switched"], false);
+    let copied = files(&dest);
+    assert_eq!(copied, original);
+    for digest in [raw, historical.artifact_digest, current.artifact_digest] {
+        assert_eq!(
+            fs::read(cas(&dest, digest)).unwrap(),
+            fs::read(cas(&fixture.source, digest)).unwrap()
+        );
+    }
+    assert_eq!(files(&fixture.source), original);
+    assert_eq!(fixture.service.borrow().app().project_info(), live);
+    // New-ID Save As still cannot carry historical or current Frozen
+    // product identities into a newly minted owner.
+    let save_as = fixture.root.0.join("freeze-new-id-not-supported");
+    let job = begin(&mut fixture, &save_as);
+    let refused = wait_state(&mut fixture, job, "incomplete");
+    assert_eq!(refused["reason"], "unsupported-project-profile");
+    assert_eq!(refused["destination_created"], false);
+    assert_eq!(refused["switched"], false);
+    assert!(!save_as.exists());
+    assert_eq!(files(&fixture.source), original);
+    assert_eq!(fixture.service.borrow().app().project_info(), live);
+
+    let Fixture {
+        rt,
+        service,
+        root,
+        source,
+    } = fixture;
+    drop(rt);
+    drop(service);
+    fs::rename(&source, root.0.join("source-offline")).unwrap();
+    let mut reopened = make_app();
+    let info = reopened.project_open(dest.to_str().unwrap()).unwrap();
+    assert_eq!(info["project_id"], params["project_id"]);
+    let controller = reopened.workspace().session().controller();
+    assert_eq!(controller.live().frozen_tracks[&track], current);
+    assert_pcm(controller, &dest, track, 16, root.0.join("current.wav"));
+
+    let store = DirectoryBundleStore::open_existing(&dest).unwrap();
+    let saved = SnapshotResolver::new()
+        .resolve_recovery(
+            &store,
+            &SnapshotLocator::Recovery {
+                project_id: controller.live().project_id,
+                checkpoint: historical_head,
+            },
+            &SnapshotCancel::new(),
+            None,
+        )
+        .unwrap();
+    let historic = ProjectController::new_at_revision(
+        saved.projection.project().clone(),
+        saved.projection.source_revision().unwrap(),
+        Box::new(CounterIdGenerator::new(1)),
+    );
+    assert_eq!(historic.live().frozen_tracks[&track], historical);
+    assert_pcm(&historic, &dest, track, 0, root.0.join("historical.wav"));
+    assert_eq!(files(&dest), copied);
+}
+
+#[test]
+fn directory_backup_frozen_requires_original_and_historical_derived_file() {
+    let FrozenSaves {
+        mut fixture,
+        raw,
+        historical,
+        ..
+    } = frozen_saves();
+    for (name, digest) in [
+        ("missing-original", raw),
+        ("missing-history-derived", historical.artifact_digest),
+    ] {
+        let blob = cas(&fixture.source, digest);
+        let bytes = fs::read(&blob).unwrap();
+        fs::remove_file(&blob).unwrap();
+        let before = files(&fixture.source);
+        let dest = fixture.root.0.join(name);
+        let params = fixture.params(&dest);
+        let error = fixture.backup(params).unwrap_err();
+        assert_eq!(error.message, "missing-or-nonregular-file");
+        assert_eq!(error.details.unwrap()["destination_created"], false);
+        assert!(!dest.exists());
+        assert_eq!(files(&fixture.source), before);
+        fs::write(blob, bytes).unwrap();
+    }
+}

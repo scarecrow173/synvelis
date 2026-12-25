@@ -32,6 +32,8 @@ use synvelis_workspace::{LibraryJobState, LibraryJobTerminal};
 use super::{PLUGIN_DOCKS_FORMAT, PluginDocksSidecar, SynvelisApp};
 use crate::library_jobs::LibraryJobsSidecar;
 
+#[path = "directory_backup/freeze_profile.rs"]
+mod freeze_profile;
 #[path = "directory_backup/picture_profile.rs"]
 mod picture_profile;
 #[cfg(test)]
@@ -280,7 +282,7 @@ impl Roots {
         // dependency/owner policies are covered by the backup operation.
         if (profile != SavedProfile::Opaque && !project.routing.processors.is_empty())
             || !project.variant_sets.is_empty()
-            || !project.frozen_tracks.is_empty()
+            || (profile != SavedProfile::Freeze && !project.frozen_tracks.is_empty())
             || (profile != SavedProfile::Picture && project.picture.is_some())
         {
             return Err(Failure::new("unsupported-project-profile"));
@@ -528,6 +530,7 @@ enum SavedProfile {
     RetiredClosed,
     Opaque,
     Picture,
+    Freeze,
 }
 
 impl SavedProfile {
@@ -548,6 +551,7 @@ impl SavedProfile {
             Self::RetiredClosed => "retired-closed-directory/1",
             Self::Opaque => "opaque-saved-directory/1",
             Self::Picture => "picture-saved-directory/1",
+            Self::Freeze => "freeze-saved-directory/1",
         }
     }
 }
@@ -610,6 +614,7 @@ fn plan(
         SavedProfile::Ordinary
     };
     let mut pictures = picture_profile::PictureProof::default();
+    let mut freezes = freeze_profile::FreezeProof::default();
     let mut roots = Roots::default();
     let resolver = SnapshotResolver::new();
     let view = ReadOnlyStore { root, cancelled };
@@ -645,6 +650,13 @@ fn plan(
             }
             profile.include(SavedProfile::Picture)?;
             pictures.verify(root, fixed.projection.project(), cancelled)?;
+        }
+        if !fixed.projection.project().frozen_tracks.is_empty() {
+            if extra_live.is_some() {
+                return Err(Failure::new("unsupported-project-profile"));
+            }
+            profile.include(SavedProfile::Freeze)?;
+            freezes.verify(root, fixed.projection.project(), cancelled)?;
         }
         roots.add_for_profile(fixed.projection.project(), retirement.as_ref(), profile)?;
         verify_smpte_originals(root, fixed.projection.project(), cancelled)?;
