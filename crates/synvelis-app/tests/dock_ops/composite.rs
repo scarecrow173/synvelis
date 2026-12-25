@@ -2,7 +2,9 @@
 //! two registered logical views in one actual GPUI host, not a fake move.
 use ruviform_ui::{
     BackendReport, DriverEvent, WindowDriver, WindowId, WindowLifecycle, WindowSpec,
-    behavior::CommandPhase, view::ComponentKey,
+    behavior::{CommandPhase, ControlInput, InputSource},
+    ipc::Event,
+    view::{ComponentKey, ComponentSnapshot},
 };
 use ruviform_ui_gpui::{GpuiGuiTest, ViewMountPin};
 use std::{cell::RefCell, rc::Rc, time::Duration};
@@ -144,6 +146,19 @@ impl Fixture {
         key
     }
 
+    fn snapshot(&self, suffix: &str) -> (ComponentKey, ComponentSnapshot) {
+        let row = self
+            .gui
+            .observer()
+            .observe(self.window)
+            .unwrap()
+            .components
+            .into_iter()
+            .find(|c| c.key.0.ends_with(suffix))
+            .unwrap_or_else(|| panic!("no mounted component: {suffix}"));
+        (row.key, row.snapshot)
+    }
+
     fn status(&self) -> String {
         self.state
             .borrow()
@@ -248,4 +263,74 @@ fn mounted_two_tab_scopes_preserve_state_and_reject_old_origin() {
     // The nested Transport selection persists across outer Dock tabs.
     assert!(f.visible(":transport.play").is_some());
     assert!(f.visible(":transport2.play").is_none());
+}
+
+#[test]
+fn mounted_dock_projections_reach_both_bindings_and_retire_old_scope() {
+    let mut f = Fixture::new();
+    let (main, main_state) = f.snapshot("seek.position");
+    let (secondary, secondary_state) = f.snapshot("seek2.position");
+    assert_ne!(main, secondary);
+    // Both logical target subscriptions reach actual mounted bindings.
+    // Transport truth is shared but the binding/projection history is not.
+    let m = main_state.observed.expect("main observed projection");
+    let s = secondary_state
+        .observed
+        .expect("secondary observed projection");
+    assert_eq!(m.value, s.value);
+
+    let prior = f.gui.observer().intents().len();
+    f.gui
+        .observer()
+        .try_dispatch_input(
+            f.window,
+            &secondary,
+            ControlInput::Begin {
+                gesture_id: "dock-scope-oracle".into(),
+                source: InputSource::from(InputSource::POINTER),
+                origin_view: None,
+                target: None,
+                at: None,
+                modifiers: None,
+                seq: None,
+            },
+        )
+        .unwrap();
+    f.settle();
+    let old = f
+        .gui
+        .observer()
+        .intents()
+        .into_iter()
+        .skip(prior)
+        .find(|i| i.params["intent"]["kind"] == "begin")
+        .expect("actual mounted seek Begin");
+    let old_binding = old.params["intent"]["control_id"].as_str().unwrap();
+    assert_eq!(old.params["intent"]["target"], "transport/position");
+    // Model selection cancels a hidden view's outstanding gesture and
+    // retiring the scope must reject even a newer-looking stale projection.
+    f.select(0);
+    f.select(1);
+    let (_, before) = f.snapshot("seek2.position");
+    assert!(before.observed.is_some());
+    let newer = Event::Notify {
+        seq: u64::MAX - 1,
+        data: serde_json::json!({
+            "control_id":old_binding, "target":"transport/position",
+            "revision":u64::MAX, "value":999.0
+        }),
+    };
+    let obsolete = Event::result_ok(&old.id, serde_json::json!({"status":"applied"}));
+    f.gui
+        .observer_mut()
+        .driver_mut()
+        .post_event(f.window, &newer);
+    f.gui
+        .observer_mut()
+        .driver_mut()
+        .post_event(f.window, &obsolete);
+    f.settle();
+    let (_, after) = f.snapshot("seek2.position");
+    assert_eq!(after.observed, before.observed);
+    assert_eq!(after.phase, before.phase);
 }
