@@ -254,6 +254,15 @@ struct Roots {
 
 impl Roots {
     fn add(&mut self, project: &Project, ledger: Option<&RecordingRetirementLedger>) -> Result<()> {
+        self.add_for_profile(project, ledger, false)
+    }
+
+    fn add_for_profile(
+        &mut self,
+        project: &Project,
+        ledger: Option<&RecordingRetirementLedger>,
+        saved_native_originals: bool,
+    ) -> Result<()> {
         // These profiles have additional domain-specific persisted roots.
         // Do not certify the ordinary media profile until their exact
         // dependency/owner policies are covered by the backup operation.
@@ -261,7 +270,7 @@ impl Roots {
             || !project.variant_sets.is_empty()
             || !project.frozen_tracks.is_empty()
             || project.picture.is_some()
-            || !project.smpte_smf_imports.is_empty()
+            || (!saved_native_originals && !project.smpte_smf_imports.is_empty())
         {
             return Err(Failure::new("unsupported-project-profile"));
         }
@@ -315,6 +324,36 @@ impl Roots {
         }
         Ok(())
     }
+}
+
+/// Saved same-ID native references must describe the original bytes,
+/// not just a structurally valid Asset row. The existing native importer
+/// stores each whole original in the ordinary media CAS; use its own
+/// bounded parser and metadata verifier before reserving a destination.
+fn verify_smpte_originals(
+    root: &RootedDir,
+    project: &Project,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<()> {
+    for source in project.smpte_smf_imports.values() {
+        interrupted(cancelled)?;
+        let digest = source.original_digest().to_string();
+        let hex = digest
+            .strip_prefix("sha256:")
+            .filter(|value| lower_hex(value, 64))
+            .ok_or(Failure::new("invalid-smpte-original"))?;
+        let name = format!("media/blobs/sha256/{hex}");
+        let bytes = read_small(
+            root,
+            &name,
+            synvelis_project::smf::native_import::MAX_NATIVE_SMF_IMPORT_BYTES as u64,
+            cancelled,
+        )?;
+        source
+            .verify_original(&bytes)
+            .map_err(|_| Failure::new("invalid-smpte-original"))?;
+    }
+    Ok(())
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
@@ -536,7 +575,18 @@ fn plan(
         {
             return Err(Failure::new("foreign-snapshot"));
         }
-        roots.add(fixed.projection.project(), retirement.as_ref())?;
+        // A same-ID Saved copy may preserve fully verified native originals.
+        // New-ID Save As remains the separate ordinary profile, including
+        // its historical roots; do not broaden that admission implicitly.
+        let saved_native_originals = extra_live.is_none();
+        roots.add_for_profile(
+            fixed.projection.project(),
+            retirement.as_ref(),
+            saved_native_originals,
+        )?;
+        if saved_native_originals {
+            verify_smpte_originals(root, fixed.projection.project(), cancelled)?;
+        }
         let bytes = view
             .read_snapshot(name)
             .map_err(|_| Failure::new("invalid-snapshot"))?;
