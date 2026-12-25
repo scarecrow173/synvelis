@@ -295,6 +295,281 @@ fn interrupted_staging_resumes_to_published() {
     let _ = std::fs::remove_dir_all(&parent);
 }
 
+// Model the durable journal states on either side of the rename after
+// real materialization. This is a filesystem recovery-state fixture,
+// not a claim that we killed a process at the rename instruction.
+struct ValidatedCopy {
+    root: PathBuf,
+    dest: PathBuf,
+    staging: PathBuf,
+    req: RestoreRequest,
+    renamed: bool,
+}
+
+impl ValidatedCopy {
+    fn new(tag: &str, renamed: bool) -> Self {
+        let (source, _) = media_project();
+        let root = tmp_dir(tag);
+        let dest = root.join("copy");
+        let req = request(snap_live(&source), dest.clone(), "validated-case");
+        let blobs = media_blobs();
+        let original = restore_as_copy(&req, &media_ports(&blobs), &SnapshotCancel::new()).unwrap();
+        assert_eq!(original.outcome, RestoreOutcome::Published);
+        mark_validated_journal(&dest);
+        let staging = staging_dir(&root, "copy", "validated-case");
+        if !renamed {
+            std::fs::rename(&dest, &staging).unwrap();
+        }
+        Self {
+            root,
+            dest,
+            staging,
+            req,
+            renamed,
+        }
+    }
+
+    fn active(&self) -> &Path {
+        if self.renamed {
+            &self.dest
+        } else {
+            &self.staging
+        }
+    }
+
+    fn retry(&self) -> Result<synvelis_project::restore::RestoreReceipt, RestoreError> {
+        let blobs = media_blobs();
+        restore_as_copy(&self.req, &media_ports(&blobs), &SnapshotCancel::new())
+    }
+
+    fn assert_refused_without_change(&self) {
+        let before = restore_tree_bytes(&self.root);
+        let result = self.retry();
+        assert!(
+            matches!(&result, Err(RestoreError::Validation { .. })),
+            "unacknowledged validated copy must be reverified, got {result:?}"
+        );
+        assert_eq!(restore_tree_bytes(&self.root), before);
+        assert_eq!(self.dest.exists(), self.renamed);
+        assert_eq!(self.staging.exists(), !self.renamed);
+        assert!(!self.active().join("restore-receipt.json").exists());
+    }
+
+    fn assert_finalizes_once(&self) {
+        let receipt = self.retry().unwrap();
+        assert_eq!(receipt.outcome, RestoreOutcome::Published);
+        assert_eq!(receipt.assets.copied, 2);
+        assert_eq!(receipt.new_project_id, self.req.new_project_id);
+        assert!(!self.staging.exists());
+        let head = std::fs::read_to_string(self.dest.join("HEAD")).unwrap();
+        assert_eq!(head.trim(), receipt.snapshot_name);
+        let envelope: synvelis_project::store::SnapshotEnvelope = serde_json::from_slice(
+            &std::fs::read(self.dest.join("snapshots").join(head.trim())).unwrap(),
+        )
+        .unwrap();
+        let mut expected = self.req.snapshot.projection.project().clone();
+        expected.project_id = self.req.new_project_id;
+        assert_eq!(envelope.project, expected);
+        assert_eq!(envelope.revision, receipt.project_revision);
+        for payload in [PAYLOAD_A, PAYLOAD_B] {
+            assert_eq!(
+                std::fs::read(restore_asset_path(&self.dest, payload)).unwrap(),
+                payload
+            );
+        }
+        let before = restore_tree_bytes(&self.root);
+        assert_eq!(self.retry().unwrap().outcome, RestoreOutcome::Replayed);
+        assert_eq!(restore_tree_bytes(&self.root), before);
+    }
+}
+
+fn mark_validated_journal(dest: &Path) {
+    let path = dest.join("restore.json");
+    let mut journal: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    assert_eq!(journal["stage"], "published");
+    journal["stage"] = serde_json::Value::String("validated".into());
+    journal["receipt"] = serde_json::Value::Null;
+    std::fs::write(&path, serde_json::to_vec(&journal).unwrap()).unwrap();
+    std::fs::remove_file(dest.join("restore-receipt.json")).unwrap();
+}
+
+impl Drop for ValidatedCopy {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.root);
+    }
+}
+
+fn restore_asset_path(root: &Path, bytes: &[u8]) -> PathBuf {
+    let digest = ContentDigest::sha256(bytes).to_string();
+    root.join("blobs")
+        .join("sha256")
+        .join(digest.trim_start_matches("sha256:"))
+}
+
+fn restore_tree_bytes(root: &Path) -> std::collections::BTreeMap<PathBuf, Option<Vec<u8>>> {
+    let mut result = std::collections::BTreeMap::new();
+    let mut dirs = vec![root.to_path_buf()];
+    while let Some(dir) = dirs.pop() {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            let key = path.strip_prefix(root).unwrap().to_path_buf();
+            if path.is_dir() {
+                result.insert(key, None);
+                dirs.push(path);
+            } else {
+                result.insert(key, Some(std::fs::read(path).unwrap()));
+            }
+        }
+    }
+    result
+}
+
+fn validated_asset_corruption(renamed: bool) {
+    let copy = ValidatedCopy::new("validated-asset", renamed);
+    let path = restore_asset_path(copy.active(), PAYLOAD_A);
+    let mut wrong = PAYLOAD_A.to_vec();
+    wrong[0] ^= 0xff;
+    std::fs::write(&path, &wrong).unwrap();
+    copy.assert_refused_without_change();
+    std::fs::remove_file(&path).unwrap();
+    copy.assert_refused_without_change();
+    // The already-validated copy is not rematerialized implicitly:
+    // resume is possible only once its original exact bytes are present.
+    std::fs::write(&path, PAYLOAD_A).unwrap();
+    copy.assert_finalizes_once();
+}
+
+#[test]
+fn validated_restore_refuses_wrong_asset_before_rename() {
+    validated_asset_corruption(false);
+}
+
+#[test]
+fn validated_restore_refuses_wrong_asset_after_rename() {
+    validated_asset_corruption(true);
+}
+
+#[test]
+fn validated_restore_refuses_changed_fixed_fork_content() {
+    for renamed in [false, true] {
+        let copy = ValidatedCopy::new("validated-fork-content", renamed);
+        let head = std::fs::read_to_string(copy.active().join("HEAD")).unwrap();
+        let path = copy.active().join("snapshots").join(head.trim());
+        let original = std::fs::read(&path).unwrap();
+        let mut envelope: synvelis_project::store::SnapshotEnvelope =
+            serde_json::from_slice(&original).unwrap();
+        envelope.project.name = "different same-ID project".into();
+        // A well-formed, internally valid Project is not necessarily
+        // the exact fork owned by this fixed restore request.
+        envelope.project.validate_references().unwrap();
+        std::fs::write(&path, serde_json::to_vec(&envelope).unwrap()).unwrap();
+        copy.assert_refused_without_change();
+        std::fs::write(&path, original).unwrap();
+        copy.assert_finalizes_once();
+    }
+}
+
+#[test]
+fn validated_restore_missing_plugin_tree_never_creates_directories() {
+    for renamed in [false, true] {
+        let (source_project, processor) = plugin_project();
+        let root = tmp_dir("validated-plugin-tree");
+        let state_root = root.join("source-state");
+        let mut source_store = DirectoryPluginStateStore::create(&state_root).unwrap();
+        let payload = b"fixture-opaque-plugin-state";
+        let (manifest_name, manifest_bytes, digest) = write_plugin_state_generation(
+            &mut source_store,
+            &source_project,
+            processor,
+            source_project.live_revision().0,
+            None,
+            payload,
+        );
+        let source = StoreBackedPluginState {
+            root: state_root,
+            manifest_name,
+            manifest_bytes,
+        };
+        let dest = root.join("copy");
+        let req = request(
+            snap_live(&source_project),
+            dest.clone(),
+            "validated-plugin-case",
+        );
+        let blobs = MapBlobs {
+            map: std::collections::BTreeMap::new(),
+        };
+        let ports = RestorePorts {
+            blobs: &blobs,
+            plugin_state: Some(&source),
+            storage: None,
+            branch_content: None,
+        };
+        let original = restore_as_copy(&req, &ports, &SnapshotCancel::new()).unwrap();
+        assert_eq!(original.outcome, RestoreOutcome::Published);
+        mark_validated_journal(&dest);
+        let staging = staging_dir(&root, "copy", "validated-plugin-case");
+        if !renamed {
+            std::fs::rename(&dest, &staging).unwrap();
+        }
+        let pending = if renamed { &dest } else { &staging };
+        let plugin_dir = pending.join("plugin-state");
+        let held = root.join("held-plugin-state");
+        std::fs::rename(&plugin_dir, &held).unwrap();
+        let before = restore_tree_bytes(&root);
+        let result = restore_as_copy(&req, &ports, &SnapshotCancel::new());
+        assert!(
+            matches!(
+                &result,
+                Err(RestoreError::Validation { .. } | RestoreError::Io { .. })
+            ),
+            "missing plugin-state must refuse the pending publication, got {result:?}"
+        );
+        assert!(!plugin_dir.exists());
+        assert!(!pending.join("restore-receipt.json").exists());
+        assert_eq!(restore_tree_bytes(&root), before);
+        std::fs::rename(&held, &plugin_dir).unwrap();
+        let receipt = restore_as_copy(&req, &ports, &SnapshotCancel::new()).unwrap();
+        assert_eq!(receipt.outcome, RestoreOutcome::Published);
+        assert!(receipt.plugin_state.is_some());
+        let restored = DirectoryPluginStateStore::create(dest.join("plugin-state")).unwrap();
+        assert_eq!(restored.read_blob(&digest).unwrap(), payload);
+        assert!(!staging.exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}
+
+#[test]
+fn published_restore_replays_recorded_receipt_after_later_project_save() {
+    let copy = ValidatedCopy::new("published-later-save", true);
+    let receipt = copy.retry().unwrap();
+    assert_eq!(receipt.outcome, RestoreOutcome::Published);
+    let mut bundle =
+        synvelis_project::store::DirectoryBundleStore::open_existing(&copy.dest).unwrap();
+    let mut user = controller();
+    user.load(&bundle).unwrap();
+    assert_eq!(user.live().project_id, receipt.new_project_id);
+    apply_op(
+        &mut user,
+        ProjectOp::SetProjectName {
+            name: "legitimate subsequent edit".into(),
+        },
+    );
+    user.save(&mut bundle).unwrap();
+    let later = std::fs::read_to_string(copy.dest.join("HEAD")).unwrap();
+    assert_ne!(later.trim(), receipt.snapshot_name);
+    let before = restore_tree_bytes(&copy.root);
+    let replay = copy.retry().unwrap();
+    assert_eq!(replay.outcome, RestoreOutcome::Replayed);
+    assert_eq!(replay.project_revision, receipt.project_revision);
+    assert_eq!(
+        replay.source_snapshot_digest,
+        receipt.source_snapshot_digest
+    );
+    assert_eq!(restore_tree_bytes(&copy.root), before);
+}
+
 #[test]
 fn tampered_staging_fails_resume_and_keeps_destination_absent() {
     let (c, _digests) = media_project();

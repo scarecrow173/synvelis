@@ -86,11 +86,17 @@ pub fn sweep(store: &mut dyn ArtifactStore, policy: &GcPolicy) -> Result<GcRepor
             })
             .max()
             .unwrap_or(record.published_tick);
-        let eligible_at = base.saturating_add(policy.grace_ticks);
+        // A saturated deadline is not elapsed time: when base+grace
+        // exceeds the logical clock's representable domain, reaching
+        // the last tick must not shorten the grace period. A future
+        // base likewise has no defensible elapsed time.
+        let grace_elapsed = now
+            .checked_sub(base)
+            .is_some_and(|elapsed| elapsed >= policy.grace_ticks);
         if record.quarantined {
             // Quarantined records sweep on the same grace rule from
             // their quarantine/publish tick.
-            if now >= eligible_at {
+            if grace_elapsed {
                 let outcome = store.delete_artifact(&id)?;
                 report.quarantined_collected.push(id);
                 if let Some(digest) = outcome.blob_freed {
@@ -101,7 +107,7 @@ pub fn sweep(store: &mut dyn ArtifactStore, policy: &GcPolicy) -> Result<GcRepor
             }
             continue;
         }
-        if now >= eligible_at {
+        if grace_elapsed {
             let outcome = store.delete_artifact(&id)?;
             report.collected.push(id);
             if let Some(digest) = outcome.blob_freed {

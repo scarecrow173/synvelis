@@ -1572,3 +1572,58 @@ fn rcp_producer_fails_closed_on_bad_evidence() {
     .expect("unknown coverage must fail closed");
     assert!(matches!(err, SelectionBuildError::UnknownCoverage { .. }));
 }
+
+#[test]
+fn rcp_ex03_semantic_port_format_evidence_cannot_claim_exact_with_same_label() {
+    let (controller, _strip) = build_project(&[("acme.eq", false)]);
+    let revision = controller.live_revision();
+    let project = controller.live().clone();
+    let evidence = evidence_for(&project);
+    let processor = all_processors(&project)[0];
+    let mut environments = environments_for(&project, &BTreeSet::new());
+    let ports = environments
+        .get_mut("acme.eq")
+        .unwrap()
+        .advertised_ports
+        .as_mut()
+        .unwrap();
+    let port = ports.iter_mut().find(|port| port.name == "out").unwrap();
+    let mut mono = audio();
+    mono.layout = ruviform_audio_core::ChannelLayout::Mono;
+    port.format = PortFormat::Audio(mono);
+    let actual_port = port.clone();
+
+    let resolution = resolve(
+        &project,
+        revision,
+        &evidence,
+        &environments,
+        &[],
+        RENDER_INDEX_GENERATION,
+        1,
+    );
+    let selection = select(&resolution, &ExecutionIntent::MainPlayback);
+    let node = node_of_processor(&resolution, processor);
+    let expected_port = resolution.snapshot.nodes[&node]
+        .plugin
+        .as_ref()
+        .unwrap()
+        .declared_ports
+        .iter()
+        .find(|port| port.name == "out")
+        .unwrap()
+        .clone();
+    assert_ne!(actual_port.format, expected_port.format);
+    assert_eq!(
+        selection.receipt.plugin_verdicts[&node],
+        PluginVerdict::PortLayoutMismatch {
+            missing: vec![expected_port],
+            extra: vec![actual_port],
+        },
+        "semantic declaration and advertised geometry must both be verified"
+    );
+    assert_eq!(selection.verdict, SelectionVerdict::Blocked);
+    assert!(selection.substitutions.is_empty());
+    assert_eq!(controller.live_revision(), revision);
+    assert_eq!(controller.live(), &project);
+}
