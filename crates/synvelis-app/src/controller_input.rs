@@ -6,6 +6,8 @@
 
 mod app;
 mod playback;
+#[cfg(test)]
+mod future_input;
 pub(crate) use app::ControllerInputApp;
 pub use app::{
     ControllerAppError, ControllerLearnApplied, ControllerLearnChoice, ControllerLearnProgress,
