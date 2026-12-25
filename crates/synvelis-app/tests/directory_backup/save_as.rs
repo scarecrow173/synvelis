@@ -309,3 +309,44 @@ fn save_as_refuses_late_opaque_state_roots_even_when_saved_head_and_owner_are_un
         assert!(opaque.is_dir());
     }
 }
+
+#[test]
+fn save_as_refuses_late_branch_content_roots_even_when_saved_head_and_owner_are_unchanged() {
+    use synvelis_project::variant::{BranchContentStore, DirectoryBranchContentStore};
+    for (source_root, with_object) in [(true, false), (false, false), (true, true), (false, true)] {
+        let mut f = Fixture::new(false);
+        let destination = f.root.0.join("branch-content-appears");
+        let original = f.service.borrow().app().project_info();
+        let old_head = fs::read(f.source.join("HEAD")).unwrap();
+        let job = begin(&mut f, &destination);
+        assert_eq!(wait_state(&mut f, job, "verified-copy")["switched"], false);
+        let base = if source_root { &f.source } else { &destination };
+        let branch_root = base.join("branch-content");
+        let payload =
+            serde_json::to_vec(f.service.borrow().app().workspace().session().project()).unwrap();
+        let digest = synvelis_project::ContentDigest::sha256(&payload);
+        let mut store = DirectoryBranchContentStore::for_bundle(base);
+        if with_object {
+            store.put(&digest, &payload).unwrap();
+            assert_eq!(store.get(&digest).unwrap(), Some(payload.clone()));
+        } else {
+            fs::create_dir(&branch_root).unwrap();
+        }
+        let source_after_injection = files(&f.source);
+        let destination_after_injection = files(&destination);
+        assert_eq!(fs::read(f.source.join("HEAD")).unwrap(), old_head);
+        let started = call(&mut f, "syn.project.save_as.adopt", json!({"job":job})).unwrap();
+        assert_eq!(started["state"], "adopting");
+        let refused = wait_state(&mut f, job, "not-switched");
+        assert_eq!(refused["reason"], "unsupported-branch-profile");
+        assert_eq!(refused["switched"], false);
+        assert_eq!(f.service.borrow().app().project_info(), original);
+        assert_eq!(files(&f.source), source_after_injection);
+        assert_eq!(files(&destination), destination_after_injection);
+        if with_object {
+            assert_eq!(store.get(&digest).unwrap(), Some(payload));
+        }
+        assert!(destination.join("HEAD").is_file());
+        assert!(branch_root.is_dir());
+    }
+}
