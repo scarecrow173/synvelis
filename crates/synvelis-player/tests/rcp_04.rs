@@ -1972,3 +1972,6 @@ fn ex01_checkpoint_ranking_prefers_coverage_then_smallest_region_then_lowest_id(
 
 #[path = "rcp_04/port_layout.rs"]
 mod port_layout;
+
+#[path = "rcp_04/capability_generation.rs"]
+mod capability_generation;

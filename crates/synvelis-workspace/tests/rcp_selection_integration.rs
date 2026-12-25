@@ -1627,3 +1627,6 @@ fn rcp_ex03_semantic_port_format_evidence_cannot_claim_exact_with_same_label() {
     assert_eq!(controller.live_revision(), revision);
     assert_eq!(controller.live(), &project);
 }
+
+#[path = "rcp_selection_integration/capability_generation.rs"]
+mod capability_generation;
