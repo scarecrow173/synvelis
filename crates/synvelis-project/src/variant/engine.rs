@@ -35,7 +35,7 @@ use super::{
         AddBranchReceipt, AdoptIntent, AdoptOutcome, AdoptReceipt, AdoptRecord, Branch,
         BranchContentRef, BranchLineage, BranchRevision, DiscardReceipt, EditReceipt, ForkReceipt,
         ProjectCommitEvidence, RuntimePublish, RuntimePublishEvidence, RuntimePublishRequest,
-        RuntimePublishState, VariantScope, VariantSet, VariantSetRevision,
+        RuntimePublishState, StripField, VariantScope, VariantSet, VariantSetRevision,
     },
 };
 use crate::{
@@ -831,6 +831,7 @@ pub(crate) fn plan_adopt_writes(
 ) -> Result<Vec<PlannedWrite>, VariantError> {
     let cand_scope = scope::scope_objects(candidate, scope)?;
     let live_scope = scope::scope_objects(live, scope)?;
+    validate_strip_processor_order(live, candidate, scope)?;
     let origin_ids: BTreeSet<String> = set
         .origin_objects
         .iter()
@@ -920,6 +921,64 @@ pub(crate) fn plan_adopt_writes(
         });
     }
     Ok(writes)
+}
+
+// Existing entity writes preserve relative order of live processors when
+// inserting new ones. They do not authorize or observe a reorder of
+// processors already present. Refuse that gap in the shared planner,
+// including for an immutable branch render pin acquired with a fresh CAS.
+fn validate_strip_processor_order(
+    live: &Project,
+    candidate: &Project,
+    scope: &VariantScope,
+) -> Result<(), VariantError> {
+    let VariantScope::StripFields { strip, fields } = scope else {
+        return Ok(());
+    };
+    if !fields.owns(StripField::Inserts) {
+        return Ok(());
+    }
+    let live_strip = live
+        .routing
+        .strips
+        .get(strip)
+        .ok_or_else(|| Error::NotFound(format!("strip {strip}")))?;
+    let candidate_strip = candidate
+        .routing
+        .strips
+        .get(strip)
+        .ok_or_else(|| Error::NotFound(format!("strip {strip}")))?;
+    if live_strip.chain != candidate_strip.chain {
+        return Err(VariantError::Unsupported {
+            detail: format!("strip {strip} captured insert-chain identity differs"),
+        });
+    }
+    let live_order = &live
+        .routing
+        .chains
+        .get(&live_strip.chain)
+        .ok_or_else(|| Error::NotFound(format!("chain {}", live_strip.chain)))?
+        .processors;
+    let candidate_order = &candidate
+        .routing
+        .chains
+        .get(&candidate_strip.chain)
+        .ok_or_else(|| Error::NotFound(format!("chain {}", candidate_strip.chain)))?
+        .processors;
+    let live_ids: BTreeSet<_> = live_order.iter().copied().collect();
+    let candidate_ids: BTreeSet<_> = candidate_order.iter().copied().collect();
+    if !live_order
+        .iter()
+        .filter(|id| candidate_ids.contains(*id))
+        .eq(candidate_order.iter().filter(|id| live_ids.contains(*id)))
+    {
+        return Err(VariantError::Unsupported {
+            detail: format!(
+                "strip {strip} captured relative processor order is outside observable adoption"
+            ),
+        });
+    }
+    Ok(())
 }
 
 fn plan_scope_departure(
