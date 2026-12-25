@@ -1668,12 +1668,10 @@ fn sentinel_eps_end(pos: BeatPoint) -> Result<BeatPoint, Error> {
     let num = i128::from(pos.num());
     let den = i128::from(pos.den());
     let den_factor = i128::from(u32::MAX) / den;
-    let num_factor = if num > 0 {
-        (i128::from(i64::MAX) - 1) / num
-    } else if num < 0 {
-        (1 - i128::from(i64::MIN)) / -num
-    } else {
-        den_factor
+    let num_factor = match num.cmp(&0) {
+        std::cmp::Ordering::Greater => (i128::from(i64::MAX) - 1) / num,
+        std::cmp::Ordering::Less => (1 - i128::from(i64::MIN)) / -num,
+        std::cmp::Ordering::Equal => den_factor,
     };
     let factor = den_factor.min(num_factor);
     if factor > 0 {
