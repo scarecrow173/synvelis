@@ -2,7 +2,10 @@
 //! ownership. Verified media belongs to the existing local CAS.
 use std::collections::BTreeSet;
 
-use synvelis_player::picture::{MAX_INDEXED_AVI_BYTES, verify_saved_cfr_avi_reference};
+use synvelis_player::{
+    matroska_picture::verify_saved_cfr_matroska_reference,
+    picture::{MAX_INDEXED_AVI_BYTES, verify_saved_cfr_avi_reference},
+};
 use synvelis_project::{ContentDigest, Project, picture::PictureItem};
 
 use super::{Failure, Result, RootedDir, interrupted, read_small};
@@ -54,9 +57,17 @@ impl PictureProof {
                 MAX_INDEXED_AVI_BYTES as u64,
                 cancelled,
             )?;
-            let verified = verify_saved_cfr_avi_reference(reference, bytes, MAX_STEPS, cancelled);
+            let verified = if bytes.starts_with(&[0x1a, 0x45, 0xdf, 0xa3]) {
+                verify_saved_cfr_matroska_reference(reference, bytes, MAX_STEPS, cancelled).is_ok()
+            } else if bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"AVI ") {
+                verify_saved_cfr_avi_reference(reference, bytes, MAX_STEPS, cancelled).is_ok()
+            } else {
+                false
+            };
             interrupted(cancelled)?;
-            verified.map_err(|_| Failure::new("unqualified-picture-original"))?;
+            if !verified {
+                return Err(Failure::new("unqualified-picture-original"));
+            }
             self.0.insert(id);
         }
         Ok(())

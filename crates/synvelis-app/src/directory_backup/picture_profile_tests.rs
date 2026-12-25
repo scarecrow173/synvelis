@@ -330,3 +330,6 @@ fn picture_backup_cancel_and_new_identity_stay_unqualified() {
     assert_eq!(fs::read(blob(&f.source, f.old.1)).unwrap(), f.old_bytes);
     assert_eq!(fs::read(blob(&f.source, f.new.1)).unwrap(), f.new_bytes);
 }
+
+#[path = "picture_profile_tests/matroska_backup.rs"]
+mod matroska_backup;
