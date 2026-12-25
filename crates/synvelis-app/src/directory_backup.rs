@@ -1,5 +1,5 @@
-//! Fixed-saved, same-identity Directory backup.  Worker-only I/O; no live
-//! controller, import, render, or plugin authority is transferred to a copy.
+//! Fixed-saved, same-identity Directory backup. Pin the selected root on
+//! admission; copying and verifying never transfer live controller authority.
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -773,7 +773,17 @@ fn destination(source: &RootedDir, requested: &Path) -> Result<PathBuf> {
     Ok(target)
 }
 
-#[allow(clippy::too_many_lines)] // one ordered publication transaction; HEAD is deliberately last
+fn open_backup_source(source_path: &Path) -> Result<RootedDir> {
+    if !source_path
+        .symlink_metadata()
+        .is_ok_and(|metadata| metadata.file_type().is_dir())
+    {
+        return Err(Failure::new("invalid-source"));
+    }
+    rooted(source_path)
+}
+
+#[cfg(test)]
 fn backup(
     source_path: &Path,
     target_path: &Path,
@@ -782,13 +792,29 @@ fn backup(
     cancelled: &dyn Fn() -> bool,
 ) -> Result<Value> {
     interrupted(cancelled)?;
-    if !source_path
-        .symlink_metadata()
-        .is_ok_and(|metadata| metadata.file_type().is_dir())
-    {
-        return Err(Failure::new("invalid-source"));
+    backup_from_root(
+        open_backup_source(source_path)?,
+        source_path,
+        target_path,
+        project_id,
+        saved,
+        cancelled,
+    )
+}
+
+#[allow(clippy::too_many_lines)] // one ordered publication transaction; HEAD is deliberately last
+fn backup_from_root(
+    source: RootedDir,
+    source_path: &Path,
+    target_path: &Path,
+    project_id: ProjectId,
+    saved: &SavedState,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<Value> {
+    interrupted(cancelled)?;
+    if !same_directory(&source, source_path)? {
+        return Err(Failure::new("source-changed"));
     }
-    let source = rooted(source_path)?;
     let target = destination(&source, target_path)?;
     let store = DirectoryBundleStore::open_existing(source.canonical_root())
         .map_err(|_| Failure::new("source-unavailable"))?;
@@ -799,6 +825,9 @@ fn backup(
         .map_err(|_| Failure::new("source-busy"))?
         .ok_or(Failure::new("source-busy"))?;
     let plan = plan(&source, project_id, saved, cancelled)?;
+    if !lease.still_ours() || !same_directory(&source, source_path)? {
+        return Err(Failure::new("source-changed"));
+    }
     interrupted(cancelled)?;
     fs::create_dir(&target).map_err(|_| Failure::new("destination-reservation-failed"))?;
 
@@ -948,12 +977,32 @@ fn backup(
 }
 
 impl SynvelisApp {
-    /// Capture the selected Saved basis on the service thread; all copying
-    /// and verification run on the existing asynchronous job boundary.
+    /// Read the selected bundle's fixed Saved admission basis. The existing
+    /// application owner epoch changes on New, Open and Reload, even if the
+    /// saved identity and revision are numerically identical.
+    pub(crate) fn directory_backup_scope(&self) -> std::result::Result<Value, ErrorBody> {
+        let owner = self.frozen_save_status(&json!({}))?;
+        let controller = self.workspace.session().controller();
+        let saved = controller.saved();
+        Ok(json!({
+            "owner_epoch": owner["owner_epoch"],
+            "project_id": controller.live().project_id.to_tagged(),
+            "expected_head": saved.map(|state| &state.head),
+            "expected_saved_revision": saved.map(|state| state.revision.0),
+            "available": self.store.is_some() && saved.is_some(),
+        }))
+    }
+
+    /// Capture the selected Saved basis and root on the service thread;
+    /// copying and verification run on the asynchronous job boundary.
     pub(crate) fn directory_backup_call(
         &self,
         params: &Value,
     ) -> std::result::Result<CallOutcome, ErrorBody> {
+        let scope = self.directory_backup_scope()?;
+        if params.get("owner_epoch").and_then(Value::as_u64) != scope["owner_epoch"].as_u64() {
+            return Err(Failure::new("source-owner-changed").wire());
+        }
         self.ensure_project_import_idle()
             .map_err(super::AppError::into_body)?;
         let controller = self.workspace.session().controller();
@@ -984,11 +1033,14 @@ impl SynvelisApp {
             .ok_or_else(|| {
                 ErrorBody::new(codes::INVALID_PARAMS, "absolute destination required")
             })?;
+        let admitted_root = open_backup_source(&source).map_err(Failure::wire)?;
         Ok(CallOutcome::Job(JobSpec::new(
             "Directory backup",
             move |ctx: &JobContext| {
-                backup(&source, &target, project_id, &saved, &|| ctx.is_cancelled())
-                    .map_err(Failure::wire)
+                backup_from_root(admitted_root, &source, &target, project_id, &saved, &|| {
+                    ctx.is_cancelled()
+                })
+                .map_err(Failure::wire)
             },
         )))
     }
@@ -1008,6 +1060,50 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn directory_backup_pinned_root_refuses_path_replacement_before_copy() {
+        let parent = fs::canonicalize(synvelis_test_support::test_tmp_dir()).unwrap();
+        let root = Temp(loop {
+            let nonce = SEQ.fetch_add(1, Ordering::Relaxed);
+            let path = parent.join(format!("syn1745-owner-{}-{nonce}", std::process::id()));
+            match fs::create_dir(&path) {
+                Ok(()) => break path,
+                Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
+                Err(error) => panic!("claim root: {error}"),
+            }
+        });
+        let path = root.0.join("source");
+        let old_path = root.0.join("old-source");
+        let dest = root.0.join("destination");
+        let mut app = SynvelisApp::new(ruviform_ui::BackendReport::available(
+            "backup-owner",
+            "test".into(),
+        ));
+        app.project_new(path.to_str().unwrap(), Some("old"))
+            .unwrap();
+        let controller = app.workspace.session().controller();
+        let saved = controller.saved().unwrap().clone();
+        let id = controller.live().project_id;
+        let admitted = open_backup_source(&path).unwrap();
+        fs::rename(&path, &old_path).unwrap();
+        let mut other = SynvelisApp::new(ruviform_ui::BackendReport::available(
+            "backup-owner-other",
+            "test".into(),
+        ));
+        other
+            .project_new(path.to_str().unwrap(), Some("new"))
+            .unwrap();
+        let current = other.workspace.session().controller();
+        assert_eq!(current.live().project_id, id);
+        assert_eq!(current.saved().unwrap().head, saved.head);
+        assert_eq!(current.saved().unwrap().revision, saved.revision);
+        let error = backup_from_root(admitted, &path, &dest, id, &saved, &|| false).unwrap_err();
+        assert_eq!(error.reason, "source-changed");
+        assert!(!error.destination_created);
+        assert!(!dest.exists());
     }
 
     #[test]

@@ -183,16 +183,26 @@ impl Fixture {
         }
     }
 
-    fn params(&self, target: &Path) -> Value {
-        let service = self.service.borrow();
-        let controller = service.app().workspace().session().controller();
-        let saved = controller.saved().unwrap();
-        json!({
-            "project_id":controller.live().project_id.to_tagged(),
-            "expected_head":saved.head,
-            "expected_saved_revision":saved.revision.0,
-            "destination":target,
-        })
+    fn params(&mut self, target: &Path) -> Value {
+        let events = self
+            .rt
+            .dispatch_op("backup-scope", "syn.project.backup.scope", json!({}));
+        for event in events {
+            if let Event::Result {
+                id,
+                ok: true,
+                data: Some(mut scope),
+                ..
+            } = event
+                && id == "backup-scope"
+            {
+                assert_eq!(scope["available"], true);
+                assert!(scope["owner_epoch"].is_u64());
+                scope["destination"] = json!(target);
+                return scope;
+            }
+        }
+        panic!("backup scope not returned");
     }
 
     fn backup(&mut self, params: Value) -> Result<Value, ErrorBody> {
@@ -511,4 +521,99 @@ fn directory_backup_does_not_follow_alias_or_source_symlink() {
     assert!(f.backup(params).is_err());
     assert!(!dest.exists());
     assert_eq!(fs::read(outside).unwrap(), b"outside");
+}
+
+fn select_other_bundle(f: &Fixture, path: &Path) {
+    let mut service = f.service.borrow_mut();
+    let app = service.app_mut();
+    app.project_new(path.to_str().unwrap(), Some("other-base"))
+        .unwrap();
+    rename(app, "other saved");
+    app.project_save().unwrap();
+    rename(app, "other unsaved");
+}
+
+fn same_saved_numbers(a: &Value, b: &Value) {
+    for key in ["project_id", "expected_saved_revision", "expected_head"] {
+        assert_eq!(a[key], b[key], "{key}");
+    }
+}
+
+#[test]
+fn directory_backup_requires_current_owner_before_destination_creation() {
+    let mut f = Fixture::new(false);
+    let stale_destination = f.root.0.join("stale");
+    let old = f.params(&stale_destination);
+    let source_before = files(&f.source);
+    let other = f.root.0.join("other");
+    select_other_bundle(&f, &other);
+    let dest = f.root.0.join("fresh");
+    let current = f.params(&dest);
+    same_saved_numbers(&old, &current);
+    assert_ne!(old["owner_epoch"], current["owner_epoch"]);
+    let (live, history): (_, Vec<_>) = {
+        let service = f.service.borrow();
+        (
+            service.app().project_info(),
+            service
+                .app()
+                .workspace()
+                .session()
+                .controller()
+                .history_states()
+                .cloned()
+                .collect(),
+        )
+    };
+    let other_before = files(&other);
+    let missing_destination = f.root.0.join("missing-owner");
+    let mut missing = f.params(&missing_destination);
+    missing.as_object_mut().unwrap().remove("owner_epoch");
+    for (params, target) in [(old, stale_destination), (missing, missing_destination)] {
+        let error = f.backup(params).unwrap_err();
+        assert_eq!(error.message, "source-owner-changed");
+        assert_eq!(error.details.unwrap()["destination_created"], false);
+        assert!(!target.exists());
+    }
+    let receipt = f.backup(current).unwrap();
+    assert_eq!(receipt["state"], "verified");
+    let mut reopened = make_app();
+    assert_eq!(
+        reopened.project_open(dest.to_str().unwrap()).unwrap()["name"],
+        "other saved"
+    );
+    assert_eq!(files(&f.source), source_before);
+    assert_eq!(files(&other), other_before);
+    let service = f.service.borrow();
+    assert_eq!(service.app().project_info(), live);
+    assert_eq!(
+        service
+            .app()
+            .workspace()
+            .session()
+            .controller()
+            .history_states()
+            .cloned()
+            .collect::<Vec<_>>(),
+        history
+    );
+}
+
+#[test]
+fn directory_backup_reloaded_same_bundle_retires_previous_owner() {
+    let mut f = Fixture::new(false);
+    let dest = f.root.0.join("stale-after-reload");
+    let old = f.params(&dest);
+    f.service.borrow_mut().app_mut().project_reload().unwrap();
+    let fresh_dest = f.root.0.join("current-after-reload");
+    let current = f.params(&fresh_dest);
+    same_saved_numbers(&old, &current);
+    assert_ne!(old["owner_epoch"], current["owner_epoch"]);
+    let original = files(&f.source);
+    let err = f.backup(old).unwrap_err();
+    assert_eq!(err.message, "source-owner-changed");
+    assert_eq!(err.details.unwrap()["destination_created"], false);
+    assert!(!dest.exists());
+    assert_eq!(f.backup(current).unwrap()["state"], "verified");
+    assert_eq!(files(&f.source), original);
 }

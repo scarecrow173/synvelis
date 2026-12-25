@@ -71,6 +71,10 @@ pub const OPS: &[OpInfo] = &[
         summary: "save the live project to the open bundle",
     },
     OpInfo {
+        name: "syn.project.backup.scope",
+        summary: "read the selected owner and fixed Saved directory backup basis",
+    },
+    OpInfo {
         name: "syn.project.backup.directory",
         summary: "asynchronously back up one fixed Saved directory without switching project",
     },
@@ -686,6 +690,7 @@ impl AppService {
             }
             BUNDLE_ACTION_OP => self.bundle_form.apply(&mut self.app, params),
             "syn.project.save" => self.app.project_save().map_err(AppError::into_body),
+            "syn.project.backup.scope" => self.app.directory_backup_scope(),
             "syn.project.save.begin" => self.app.begin_frozen_save(params),
             "syn.project.save.status" => self.app.frozen_save_status(params),
             "syn.project.save.cancel" => self.app.cancel_frozen_save(params),
