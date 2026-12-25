@@ -37,7 +37,7 @@ fn assert_wav(path: &Path, wet: bool) {
         if &rest[..4] == b"data" {
             assert_eq!(length, OUTPUT_FRAMES * 2 * 4);
             let (samples, tail) = rest[8..8 + length].as_chunks::<4>();
-            assert!(tail.is_empty());
+            assert_eq!(tail, b"");
             for (index, sample) in samples.iter().enumerate() {
                 assert_eq!(
                     u32::from_le_bytes(*sample),
