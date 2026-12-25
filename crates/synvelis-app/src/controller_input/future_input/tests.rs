@@ -99,7 +99,7 @@ fn fixture(c: &ProjectController) -> (ControllerInputOwner, MockPort, Controller
 }
 
 /// Actual raw subscription read and the pinned SDK's original stamp
-/// conversion. This is deliberately not the production Grant::read
+/// conversion. This is deliberately not the production `Grant::read`
 /// path, which still refuses future stamps until the integration Issue
 /// is completed. The witness is an explicit deterministic fixture.
 fn read(owner: &mut ControllerInputOwner, ctx: ReadContext<'_>) -> Vec<ControllerCcSample> {
@@ -176,7 +176,10 @@ fn actual_raw_read_retains_boundary_and_releases_equal_stamps_in_original_order_
     let last = pending.observe(now, &[], NO_ECHO).unwrap();
     assert_eq!(last.ready, [later[1]]);
     assert_eq!(last.held, 0);
-    assert!(pending.observe(now, &[], NO_ECHO).unwrap().ready.is_empty());
+    assert_eq!(
+        pending.observe(now, &[], NO_ECHO).unwrap().ready,
+        [] as [ControllerCcSample; 0]
+    );
     assert_eq!(c.live(), &before);
     assert_eq!(port.pending_len(), 0);
 }
