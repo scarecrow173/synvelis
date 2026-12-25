@@ -9065,6 +9065,12 @@ impl SynvelisApp {
             }));
         }
         let patch = monitoring_track_patch(params)?;
+        if patch.mix.is_some() {
+            self.monitoring
+                .require_no_session("monitor mix")
+                .map_err(invalid)?;
+        }
+
         // authored 宣言部を project decl に畳み、変化があれば
         // `SetTrackMonitor` で write-through する（同一値の patch
         // は revision を消費しない）。session 観測 field は
@@ -10126,6 +10132,14 @@ fn monitoring_track_patch(params: &Value) -> Result<TrackPatch, ErrorBody> {
                 .as_str()
                 .ok_or_else(|| invalid("params.monitor (string)"))?,
         )?);
+    }
+    if let Some(mix) = params.get("mix") {
+        use synvelis_recording::monitor::MonitorMixMode;
+        patch.mix = Some(match mix.as_str() {
+            Some("exclusive") => MonitorMixMode::Exclusive,
+            Some("sound_on_sound") => MonitorMixMode::SoundOnSound,
+            _ => return Err(invalid("params.mix (exclusive|sound_on_sound)")),
+        });
     }
     if let Some(binding) = params.get("binding") {
         let channels = binding

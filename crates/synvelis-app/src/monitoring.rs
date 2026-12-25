@@ -50,6 +50,7 @@ use synvelis_project::{
     ClockEpochId, LaneId, MusicalTick, Project, SessionRange, TempoMapRef, TrackId,
     monitoring_data::{self, TrackMonitorDecl},
 };
+use synvelis_recording::monitor::{MonitorMixMode, decide_with_mix};
 use synvelis_recording::{
     ArmState, BoundedVec, BufferBudget, CaptureTarget, GateSpec, HardwareDirectMonitor,
     HardwareDirectState, MonitorProbe, MonitorRoute, MonitorSegment, MonitorState,
@@ -106,6 +107,8 @@ pub struct TrackPatch {
     pub input_output_ready: Option<bool>,
     /// Hardware Direct 観測の新値。
     pub hardware_direct: Option<HardwareDirectMonitor>,
+    /// Explicit session-only mix selection, not a recording permission.
+    pub mix: Option<MonitorMixMode>,
 }
 
 /// `syn.monitoring.transport` の action。
@@ -192,6 +195,8 @@ pub struct TrackSessionState {
     /// 外部 Hardware Direct Monitor の観測/申告。`decide` が
     /// notice 判定に使い、app は値を変更しない。
     pub hardware_direct: HardwareDirectMonitor,
+    /// Explicit in-memory mix. Never serialized with the Project.
+    pub mix: MonitorMixMode,
 }
 
 /// session-scope の monitor UX 状態。`SynvelisApp` が保持し、
@@ -278,7 +283,10 @@ impl MonitorUxState {
         track: TrackId,
         patch: &TrackPatch,
     ) -> Result<(), String> {
-        if patch.input_output_ready.is_none() && patch.hardware_direct.is_none() {
+        if patch.input_output_ready.is_none()
+            && patch.hardware_direct.is_none()
+            && patch.mix.is_none()
+        {
             return Ok(());
         }
         if !project.tracks.contains_key(&track) {
@@ -290,6 +298,9 @@ impl MonitorUxState {
         }
         if let Some(hw) = patch.hardware_direct {
             state.hardware_direct = hw;
+        }
+        if let Some(mix) = patch.mix {
+            state.mix = mix;
         }
         Ok(())
     }
@@ -472,13 +483,17 @@ impl MonitorUxState {
 
     /// `syn.monitoring.session` stop — session を破棄する。
     /// authored 宣言・punch は project 側にあり常に保持される。
-    /// session 観測 overlay・latency 注入も保持される。
+    /// readiness/hardware 観測・latency 注入は保持される。
+    /// 明示 mix 選択だけは次の session に持ち越さない。
     pub fn stop_session(&mut self) {
         if let Some(output) = &mut self.output {
             output.retire_audition_lifetime();
             output.retire_cue();
         }
         self.session = None;
+        for state in self.track_sessions.values_mut() {
+            state.mix = MonitorMixMode::Exclusive;
+        }
     }
 
     /// `syn.monitoring.latency` — 報告値を patch 更新する
@@ -630,6 +645,7 @@ impl MonitorUxState {
                 "lane": decl.lane.map(LaneId::to_tagged),
                 "arm": arm_str(from_project_arm(decl.arm)),
                 "monitor": monitor_str(from_project_monitor(decl.monitor)),
+                "mix": mix_str(session.mix),
                 "binding": {
                     "kind": binding_kind(decl.channel_map.channels()),
                     "channels": decl.channel_map.channels(),
@@ -825,7 +841,7 @@ impl MonitorUxState {
             .iter()
             .take(PROBE_TRACK_CAP)
             .map(|(track_id, ctx)| {
-                let (segments, truncated) = probe_segments(&session.plan, ctx);
+                let (segments, truncated) = probe_segments(&session.plan, ctx, self.mix(*track_id));
                 (
                     *track_id,
                     TrackSegments {
@@ -861,8 +877,19 @@ impl MonitorUxState {
             .map_or(TransportPhase::Stopped, transport_phase);
         contexts
             .iter()
-            .map(|(track_id, ctx)| (*track_id, decide(ctx, phase, gate_open_now)))
+            .map(|(track_id, ctx)| {
+                (
+                    *track_id,
+                    decide_with_mix(ctx, phase, gate_open_now, self.mix(*track_id)),
+                )
+            })
             .collect()
+    }
+
+    fn mix(&self, track: TrackId) -> MonitorMixMode {
+        self.track_sessions
+            .get(&track)
+            .map_or(MonitorMixMode::Exclusive, |state| state.mix)
     }
 
     /// latency 注入値の解決投影 — `LatencyReport::resolve` と
@@ -1049,8 +1076,10 @@ fn phase_str(phase: TransportPhase) -> &'static str {
 fn probe_segments(
     plan: &PreparedRecordingPlan,
     ctx: &TrackMonitorContext,
+    mix: MonitorMixMode,
 ) -> (Vec<MonitorSegment>, bool) {
     let mut probe = MonitorProbe::new(plan, ctx.clone());
+    probe.set_mix_mode(mix);
     let mut out = BoundedVec::with_capacity(64);
     let mut all = Vec::new();
     let end = plan.session_end.value();
@@ -1122,6 +1151,13 @@ fn monitor_str(monitor: MonitorState) -> &'static str {
         MonitorState::Off => "off",
         MonitorState::Auto => "auto",
         MonitorState::On => "on",
+    }
+}
+
+fn mix_str(mix: MonitorMixMode) -> &'static str {
+    match mix {
+        MonitorMixMode::Exclusive => "exclusive",
+        MonitorMixMode::SoundOnSound => "sound_on_sound",
     }
 }
 
