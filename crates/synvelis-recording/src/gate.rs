@@ -273,6 +273,30 @@ impl GateScheduler {
         })
     }
 
+    // A non-loop timeline position identifies an unambiguous session frame.
+    // Reuse the normal evaluator, with an initial cursor at the first
+    // intersecting template; no replay of prior callbacks or forged loop pass.
+    pub(crate) fn seek_nonrepeating(
+        &self,
+        schedule: &mut GateSchedule,
+        position: SessionFrame,
+    ) -> bool {
+        if self.repeating || self.pass_base != 0 || position >= self.session_end {
+            return false;
+        }
+        let template = self
+            .templates
+            .partition_point(|t| t.off_out <= position.value());
+        schedule.spans.clear();
+        schedule.scheduled_until = position;
+        schedule.cursor = SpanCursor {
+            pass: 0,
+            template,
+            exhausted: template == self.templates.len(),
+        };
+        true
+    }
+
     /// Gate 仕様を session-frame オフセットのテンプレート列へコンパイルする。
     ///
     /// `tempo_ticks` は tempo event の tick 列（順不同可。内部で sort/dedup）。

@@ -203,6 +203,7 @@ impl NativeCapture {
                 epoch: spec.clock_epoch,
                 max_frames: spec.max_frames,
                 input_channels,
+                input_speaker_mask: Some(format.layout.speaker_mask().bits()),
                 channel_map: spec.channel_map.channels().to_vec(),
             },
         )
@@ -397,6 +398,9 @@ fn verify_clock(area: &StagingArea) -> Result<&NativeStageClock, NativeCaptureEr
         || area.manifest.sample_rate == 0
         || area.manifest.streams.len() != 1
         || area.manifest.pcm_format != PCM_FORMAT
+        || clock
+            .input_speaker_mask
+            .is_some_and(|mask| mask.count_ones() != clock.input_channels)
         || clock.channel_map.is_empty()
         || clock
             .channel_map
