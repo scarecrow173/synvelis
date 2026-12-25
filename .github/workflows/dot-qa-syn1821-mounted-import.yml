@@ -26,10 +26,10 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: 202e8b6412679449270aceafe3305732583503b2
+          ref: ce70392b511e37d18c6bd07a3f6b6ca26dbb3d36
           persist-credentials: false
       - name: Verify immutable product SHA
-        run: test "$(git rev-parse HEAD)" = 202e8b6412679449270aceafe3305732583503b2
+        run: test "$(git rev-parse HEAD)" = ce70392b511e37d18c6bd07a3f6b6ca26dbb3d36
       - uses: scarecrow173/actions/actions/setup-ci-toolchain@d6d1f54d19dac43678409b2626738dc922953ee1
         with:
           tools: rust node sccache
@@ -61,10 +61,13 @@ jobs:
           export XDG_SESSION_TYPE=x11 LIBGL_ALWAYS_SOFTWARE=1
           export VK_ICD_FILENAMES="$(find /usr/share/vulkan/icd.d -name '*lvp*.json' -print -quit)"
           test -f "$VK_ICD_FILENAMES"
+          failed=0
           for test in gpui_delivery::import_flow::gpui_local_import_from_widgets_shares_one_job_and_saved_blob_between_windows gpui_delivery::gpui_library_ack_confirms_only_applied_spec_and_rejects_detached_generation gpui_delivery::gpui_library_button_opens_second_mounted_host_and_independent_provider; do
-            dbus-run-session -- xvfb-run -a -s '-screen 0 3000x1800x24' timeout 240 cargo test --locked -p synvelis-app --features gpui-test,uitest --test library_native_mount "$test" -- --exact --nocapture | tee "$RUNNER_TEMP/probe.log"
-            grep -F '1 passed; 0 failed; 0 ignored' "$RUNNER_TEMP/probe.log"
+            if ! dbus-run-session -- xvfb-run -a -s '-screen 0 3000x1800x24' timeout 240 cargo test --locked -p synvelis-app --features gpui-test,uitest --test library_native_mount "$test" -- --exact --nocapture | tee "$RUNNER_TEMP/probe.log" || ! grep -F '1 passed; 0 failed; 0 ignored' "$RUNNER_TEMP/probe.log"; then
+              failed=1
+            fi
           done
+          test "$failed" -eq 0
       - name: Strict scoped test target
         if: ${{ !cancelled() }}
         run: cargo clippy --locked -p synvelis-app --features gpui-test,uitest --test library_native_mount -- -D warnings

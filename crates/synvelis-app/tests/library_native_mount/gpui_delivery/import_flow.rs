@@ -220,7 +220,7 @@ impl Mounted {
         );
     }
 
-    fn committed(&mut self, second: WindowId) -> LibraryJobWire {
+    fn committed(&mut self, second: WindowId, after_epoch: u64) -> LibraryJobWire {
         let deadline = Instant::now() + Duration::from_secs(12);
         loop {
             settle_multi(&mut self.gui, &self.product);
@@ -229,7 +229,7 @@ impl Mounted {
             if let Some(job) = jobs
                 .into_iter()
                 .next()
-                .filter(|job| job.state == LibraryJobState::Done)
+                .filter(|job| job.state == LibraryJobState::Done && job.epoch > after_epoch)
             {
                 assert!(
                     matches!(
@@ -282,7 +282,7 @@ fn imported_project(project: &Project, job: &LibraryJobWire, digest: &str) {
     assert!(clip_id.is_none(), "ordinary Import is still byte-only");
     let (id, applied) = project.applied_imports.iter().next().unwrap();
     assert_eq!(id.to_tagged(), import_id.as_str());
-    assert_eq!(applied.content_hash, digest);
+    assert_eq!(applied.content_hash, format!("sha256:{digest}"));
     assert_eq!(applied.asset_id.to_tagged(), asset_id.as_str());
     assert_eq!(applied.source_id.to_tagged(), source_id.as_str());
     let asset = &project.assets[&applied.asset_id];
@@ -333,9 +333,9 @@ fn gpui_local_import_from_widgets_shares_one_job_and_saved_blob_between_windows(
     );
 
     mounted.invoke(first, "library.import.submit");
-    let first_job = mounted.committed(second);
+    let first_job = mounted.committed(second, 0);
     assert_eq!(first_job.kind, LibraryJobKind::ImportSubmit);
-    assert_eq!(first_job.view, mounted.first_view);
+    assert_eq!(first_job.view, instance_of(&mounted.first_view).to_string());
     assert!(matches!(
         first_job.terminal.as_ref(),
         Some(LibraryJobTerminal::CommittedLive { revision, reused: false, .. })
@@ -355,11 +355,12 @@ fn gpui_local_import_from_widgets_shares_one_job_and_saved_blob_between_windows(
     );
 
     mounted.invoke(first, "library.import.submit");
-    let replay = mounted.committed(second);
+    let replay = mounted.committed(second, first_job.epoch);
     assert_eq!(first_job.job_key, replay.job_key);
     assert!(matches!(
         replay.terminal.as_ref(),
-        Some(LibraryJobTerminal::CommittedLive { revision, .. }) if *revision == before + 1
+        Some(LibraryJobTerminal::CommittedLive { revision, reused: true, .. })
+            if *revision == before + 1
     ));
 
     mounted.invoke(main, "project.save");
