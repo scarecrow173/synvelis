@@ -15,6 +15,9 @@ use super::*;
 #[path = "strip_bake/controller_mapping.rs"]
 mod controller_mapping;
 
+#[path = "strip_bake/random_hold_fractional.rs"]
+mod random_hold_fractional;
+
 fn assign_step(
     c: &mut ProjectController,
     target: ParameterTargetId,
