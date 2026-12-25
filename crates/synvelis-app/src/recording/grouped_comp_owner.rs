@@ -85,6 +85,11 @@ impl SynvelisApp {
                 "stop and commit/discard the active recording first",
             ));
         }
+        // The current monitor route accepts driver-supplied playback PCM
+        // and cannot yet certify a simultaneous grouped-take switch.
+        self.monitoring
+            .require_no_session("grouped Comp activation")
+            .map_err(RecorderError::Spec)?;
         let session = self.workspace.session_mut();
         if session.revision() != ProjectRevision(request.expected_revision) {
             return Err(RecorderError::Spec("stale grouped Comp revision".into()));

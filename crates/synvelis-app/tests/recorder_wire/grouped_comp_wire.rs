@@ -278,6 +278,12 @@ fn actual_grouped_comp_adopts_two_recorded_tracks_together_with_one_undo() {
         single(&f, member);
     }
     assert_pcm(&f, &media, 7);
+    let track = with_live(&f, |p| p.lanes[&lanes[0]].track_id);
+    ok(
+        &mut f.rt,
+        "syn.monitoring.set",
+        json!({"track":track.to_tagged(),"monitor":"auto","arm":"on","input_output_ready":true}),
+    );
     let initial = with_live(&f, Clone::clone);
     verify_coordinate_rejections(&initial, new, second[1]);
 
@@ -291,6 +297,24 @@ fn actual_grouped_comp_adopts_two_recorded_tracks_together_with_one_undo() {
     stale["expected_revision"] = json!(revision(&f) - 1);
     assert_rejected(&mut f, stale, INVALID_PARAMS);
     let good = request(&f, new);
+    // Explicitly defer this edit while a monitor session consumes the
+    // old playback generation. A stop is enough; no new selection needed.
+    ok(
+        &mut f.rt,
+        "syn.monitoring.session",
+        json!({"action":"start","transport_start":0,"stop":3840,"sample_rate":RATE}),
+    );
+    ok(
+        &mut f.rt,
+        "syn.monitoring.transport",
+        json!({"action":"play"}),
+    );
+    assert_rejected(&mut f, good.clone(), INVALID_PARAMS);
+    ok(
+        &mut f.rt,
+        "syn.monitoring.session",
+        json!({"action":"stop"}),
+    );
     let digest = with_live(&f, |p| {
         p.sources[&p.recording.takes[&second[1]].source_id]
             .content_digest
