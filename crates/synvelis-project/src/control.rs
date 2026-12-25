@@ -35,8 +35,8 @@ use serde::{Deserialize, Serialize, de::Error as _};
 use crate::{
     error::Error,
     id::{
-        AutomationLaneId, ClipId, ModulationAssignmentId, ModulationSourceId, NoteId,
-        ParameterTargetId, ProcessorId, SendId, StripId, TrackId,
+        AutomationLaneId, ClipId, ControllerMappingId, ControllerSourceId, ModulationAssignmentId,
+        ModulationSourceId, NoteId, ParameterTargetId, ProcessorId, SendId, StripId, TrackId,
     },
     placement::{ClipExtent, TimeAnchor},
     project::Project,
@@ -46,6 +46,15 @@ use crate::{
 
 /// Bounded read-only modulation preview on the project sample grid.
 pub mod bake;
+mod controller_mapping;
+pub use controller_mapping::{
+    ControllerCcAddress, ControllerMapping, ControllerMappingSpec, ControllerRange,
+    ControllerSource, ControllerTakeover, ControllerValueMode,
+};
+pub(crate) use controller_mapping::{
+    deserialize_controller_rows, validate_controller_model, validate_controller_replace,
+    validate_controller_source_name, validate_controller_write,
+};
 pub mod random_hold_recipe;
 
 // ---------------------------------------------------------------------------
@@ -1256,6 +1265,20 @@ pub struct ControlModel {
     pub sources: BTreeMap<ModulationSourceId, ModulationSource>,
     /// Modulation assignments by ID.
     pub assignments: BTreeMap<ModulationAssignmentId, ModulationAssignment>,
+    /// Project-local logical controller slots; no physical endpoint permissions.
+    #[serde(
+        default,
+        skip_serializing_if = "BTreeMap::is_empty",
+        deserialize_with = "deserialize_controller_rows"
+    )]
+    pub controller_sources: BTreeMap<ControllerSourceId, ControllerSource>,
+    /// Authored controller mappings; runtime authorization is never persisted.
+    #[serde(
+        default,
+        skip_serializing_if = "BTreeMap::is_empty",
+        deserialize_with = "deserialize_controller_rows"
+    )]
+    pub controller_mappings: BTreeMap<ControllerMappingId, ControllerMapping>,
 }
 
 impl ControlModel {
@@ -1292,6 +1315,8 @@ impl ControlModel {
             lanes: BTreeMap::new(),
             sources: BTreeMap::new(),
             assignments: BTreeMap::new(),
+            controller_sources: BTreeMap::new(),
+            controller_mappings: BTreeMap::new(),
         }
     }
 }
@@ -2565,6 +2590,30 @@ impl ControlGraph {
     }
 }
 
+/// Whether a target has authored control beyond its static base.
+#[must_use]
+pub fn has_authored_time_control(project: &Project, target: ParameterTargetId) -> bool {
+    project.baked_automation.contains_key(&target)
+        || project
+            .control
+            .lanes
+            .values()
+            .any(|lane| lane.target == target && !lane.regions.is_empty())
+        || project
+            .control
+            .assignments
+            .values()
+            .any(|link| link.target == target && link.enabled)
+}
+
+/// Prepared index of a project-musical target. No owning Project or OS
+/// handle is required during evaluation; prepare the binding off RT.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MusicalControlTarget {
+    id: ParameterTargetId,
+    index: usize,
+}
+
 impl EvalPlan {
     /// Whether the inputs this plan froze at compile have since
     /// changed — `true` when a recompile of `project` would produce a
@@ -2647,12 +2696,68 @@ impl EvalPlan {
             return Err(Error::Validation("eval_rt scratch too small".into()));
         }
         scratch.computed.fill(false);
-        self.eval_node(project, idx, pos, manual, scratch)
+        self.eval_node(Some(project), idx, pos, manual, scratch)
+    }
+
+    /// Certifies that the target and every reachable depth driver use
+    /// project-musical coordinates. Their prepared definitions can then be
+    /// evaluated without retaining the Project on the callback.
+    ///
+    /// # Errors
+    /// Missing target, local or unsupported depth scope.
+    pub fn bind_project_musical(
+        &self,
+        target: ParameterTargetId,
+    ) -> Result<MusicalControlTarget, Error> {
+        let index = self
+            .order
+            .iter()
+            .position(|id| *id == target)
+            .ok_or_else(|| Error::NotFound(format!("param {target}")))?;
+        let mut needed = vec![index];
+        let mut visited = BTreeSet::new();
+        while let Some(i) = needed.pop() {
+            if !visited.insert(i) {
+                continue;
+            }
+            let p = &self.prepared[i];
+            if p.time_scope != AutomationTimeScope::ProjectMusical
+                || matches!(p.owner, ControlOwner::Clip(_) | ControlOwner::Note(_))
+            {
+                return Err(Error::ScopeUnavailable {
+                    detail: "non-project-musical control/lane dependency".into(),
+                });
+            }
+            needed.extend(p.assignments.iter().filter_map(|a| a.depth_source));
+        }
+        Ok(MusicalControlTarget { id: target, index })
+    }
+
+    /// Uses the same frozen evaluator as normal control calls, with an
+    /// already-certified project-musical scope rather than a runtime Project.
+    /// Uses caller scratch; no allocation on success.
+    ///
+    /// # Errors
+    /// Invalid binding/scratch, unsupported scope/source or time position.
+    pub fn eval_bound_musical_rt_at(
+        &self,
+        target: MusicalControlTarget,
+        pos: ControlPosition,
+        scratch: &mut EvalScratch,
+    ) -> Result<f64, Error> {
+        if self.order.get(target.index) != Some(&target.id) {
+            return Err(Error::Validation("foreign musical control target".into()));
+        }
+        if scratch.values.len() < self.order.len() || scratch.computed.len() < self.order.len() {
+            return Err(Error::Validation("eval_rt scratch too small".into()));
+        }
+        scratch.computed.fill(false);
+        self.eval_node(None, target.index, pos, None, scratch)
     }
 
     fn eval_node(
         &self,
-        project: &Project,
+        project: Option<&Project>,
         idx: usize,
         pos: ControlPosition,
         manual: Option<f64>,
@@ -2662,7 +2767,19 @@ impl EvalPlan {
             return Ok(scratch.values[idx]);
         }
         let t = &self.prepared[idx];
-        let local = resolve_scope_pos(project, t.owner, t.time_scope, pos.beat)?;
+        let local = match project {
+            Some(project) => resolve_scope_pos(project, t.owner, t.time_scope, pos.beat)?,
+            None if t.time_scope == AutomationTimeScope::ProjectMusical
+                && !matches!(t.owner, ControlOwner::Clip(_) | ControlOwner::Note(_)) =>
+            {
+                pos.beat
+            }
+            None => {
+                return Err(Error::ScopeUnavailable {
+                    detail: "musical control scope drift".into(),
+                });
+            }
+        };
         let baked = t.baked.as_ref().and_then(|region| {
             region
                 .value_at(local)

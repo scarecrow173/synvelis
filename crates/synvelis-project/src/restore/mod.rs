@@ -1035,6 +1035,18 @@ fn stable_id_counts(project: &Project) -> BTreeMap<String, u64> {
     bump("automation-lane", project.control.lanes.len());
     bump("mod-source", project.control.sources.len());
     bump("mod-assignment", project.control.assignments.len());
+    if !project.control.controller_sources.is_empty() {
+        bump(
+            "controller-source",
+            project.control.controller_sources.len(),
+        );
+    }
+    if !project.control.controller_mappings.is_empty() {
+        bump(
+            "controller-mapping",
+            project.control.controller_mappings.len(),
+        );
+    }
     bump("bus", project.routing.buses.len());
     bump("strip", project.routing.strips.len());
     bump("processor", project.routing.processors.len());

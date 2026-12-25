@@ -38,6 +38,13 @@ pub enum Error {
         /// Description of the conflicting lanes/ranges.
         detail: String,
     },
+    /// Competing authored controller claims, or a stale mapping observation.
+    ControllerMappingConflict {
+        /// Tagged logical controller source ID.
+        source: String,
+        /// Description of the conflict.
+        detail: String,
+    },
     /// A zero-delay cycle in the control graph (e.g. mutual
     /// depth-source references) — rejected at compile/eval.
     ControlCycle {
@@ -87,6 +94,9 @@ impl fmt::Display for Error {
             Self::Validation(s) => write!(f, "validation failed: {s}"),
             Self::AutomationConflict { target, detail } => {
                 write!(f, "automation conflict on {target}: {detail}")
+            }
+            Self::ControllerMappingConflict { source, detail } => {
+                write!(f, "controller mapping conflict on {source}: {detail}")
             }
             Self::ControlCycle { path } => write!(f, "control cycle: {path}"),
             Self::ScopeUnavailable { detail } => {

@@ -1934,3 +1934,62 @@ fn cb06_strip_559_adopt_unobservable_removal_denied() {
         assert_eq!(p.variant_sets[&set].adopted, adopted);
     });
 }
+
+#[test]
+fn send_removal_and_unbind_do_not_silently_retire_authored_controller_mapping() {
+    use synvelis_project::{ControllerCcAddress, ControllerMappingSpec};
+    let mut c = strip_send_controller();
+    let send = *c.live().routing.sends.keys().next().unwrap();
+    let target = c.live().routing.sends[&send].gain_target.unwrap();
+    c.apply(Command {
+        expected_revision: c.live_revision(),
+        op: ProjectOp::AddControllerSource {
+            name: "control slot".into(),
+        },
+    })
+    .unwrap();
+    let source = *c.live().control.controller_sources.keys().next().unwrap();
+    c.apply(Command {
+        expected_revision: c.live_revision(),
+        op: ProjectOp::AddControllerMapping {
+            spec: ControllerMappingSpec::new(
+                source,
+                ControllerCcAddress::absolute7(0, 74).unwrap(),
+                target,
+            ),
+        },
+    })
+    .unwrap();
+    let revision = c.live_revision();
+    let prior = c.live().clone();
+    for inner in [send_remove_op(), send_set_gain_target_op()] {
+        let mut rig = fixture_rig();
+        rig.source.commit(project(), revision, prior.clone());
+        let err = rig
+            .gw
+            .handle(
+                &prepare_req(None, None, inner, expected(revision.0)),
+                human(),
+            )
+            .expect_err("this gateway surface has no observable controller mapping deletion");
+        match err.code {
+            GatewayError::PreparationRejected { reason } => {
+                assert!(reason.contains("unverifiable"), "{reason:?}");
+            }
+            other => panic!("expected typed preparation rejection, got {other:?}"),
+        }
+    }
+    // The direct Project operation retains its ordinary explicit
+    // cascade and Undo contract; this is not a blanket removal ban.
+    c.apply(Command {
+        expected_revision: revision,
+        op: ProjectOp::RemoveSend { send_id: send },
+    })
+    .unwrap();
+    assert_eq!(
+        c.live().control.controller_mappings,
+        std::collections::BTreeMap::new()
+    );
+    assert!(c.undo().unwrap());
+    assert_eq!(c.live().control, prior.control);
+}

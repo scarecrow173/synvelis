@@ -45,10 +45,11 @@ use crate::{
     diff::{ObjectKind, SemanticObjectRef},
     id::{
         AssetId, AutomationLaneId, BranchId, BusId, CaptureSegmentId, CaptureStreamId, ChainId,
-        ClipId, ClockEpochId, CompId, CompRegionId, CompTransitionId, CounterIdGenerator, ImportId,
-        LaneId, ModulationAssignmentId, ModulationSourceId, NoteId, ParameterTargetId, ProcessorId,
-        ProjectId, RecordingPassId, RecordingSessionId, RoutingConnectionId, SemanticPortId,
-        SendId, SmpteSmfImportId, SourceId, StripId, TakeGroupId, TakeId, TrackId, VariantSetId,
+        ClipId, ClockEpochId, CompId, CompRegionId, CompTransitionId, ControllerMappingId,
+        ControllerSourceId, CounterIdGenerator, ImportId, LaneId, ModulationAssignmentId,
+        ModulationSourceId, NoteId, ParameterTargetId, ProcessorId, ProjectId, RecordingPassId,
+        RecordingSessionId, RoutingConnectionId, SemanticPortId, SendId, SmpteSmfImportId,
+        SourceId, StripId, TakeGroupId, TakeId, TrackId, VariantSetId,
     },
     snapshot::ContentDigest,
     variant::{
@@ -434,6 +435,21 @@ fn control_objects(project: &Project, out: &mut BTreeSet<SemanticObjectRef>) {
         ObjectKind::ModulationAssignment,
         project.control.assignments
     );
+    // Full semantic inventory includes authored mapping rows for the
+    // variant shared-context complement. Acoustic dependency selection
+    // never treats an unopened controller as a signal source.
+    ins_map!(
+        out,
+        pid,
+        ObjectKind::ControllerSource,
+        project.control.controller_sources
+    );
+    ins_map!(
+        out,
+        pid,
+        ObjectKind::ControllerMapping,
+        project.control.controller_mappings
+    );
 }
 
 fn routing_objects(project: &Project, out: &mut BTreeSet<SemanticObjectRef>) {
@@ -709,18 +725,12 @@ fn canonical_keyed_entity_value(
         ObjectKind::CompTransition => {
             keyed_value!(project.comp.transitions, CompTransitionId, object)
         }
-        ObjectKind::ParameterTarget => {
-            keyed_value!(project.control.targets, ParameterTargetId, object)
-        }
-        ObjectKind::AutomationLane => {
-            keyed_value!(project.control.lanes, AutomationLaneId, object)
-        }
-        ObjectKind::ModulationSource => {
-            keyed_value!(project.control.sources, ModulationSourceId, object)
-        }
-        ObjectKind::ModulationAssignment => {
-            keyed_value!(project.control.assignments, ModulationAssignmentId, object)
-        }
+        ObjectKind::ParameterTarget
+        | ObjectKind::AutomationLane
+        | ObjectKind::ModulationSource
+        | ObjectKind::ModulationAssignment
+        | ObjectKind::ControllerSource
+        | ObjectKind::ControllerMapping => canonical_control_entity_value(project, object)?,
         ObjectKind::Bus => keyed_value!(project.routing.buses, BusId, object),
         ObjectKind::Strip => keyed_value!(project.routing.strips, StripId, object),
         ObjectKind::Processor => keyed_value!(project.routing.processors, ProcessorId, object),
@@ -753,6 +763,34 @@ fn canonical_keyed_entity_value(
     })
 }
 
+fn canonical_control_entity_value(
+    project: &Project,
+    object: &SemanticObjectRef,
+) -> Result<Option<Value>, RenderInputError> {
+    let ctl = &project.control;
+    Ok(match object.kind {
+        ObjectKind::ParameterTarget => {
+            keyed_value!(ctl.targets, ParameterTargetId, object)
+        }
+        ObjectKind::AutomationLane => {
+            keyed_value!(ctl.lanes, AutomationLaneId, object)
+        }
+        ObjectKind::ModulationSource => {
+            keyed_value!(ctl.sources, ModulationSourceId, object)
+        }
+        ObjectKind::ModulationAssignment => {
+            keyed_value!(ctl.assignments, ModulationAssignmentId, object)
+        }
+        ObjectKind::ControllerSource => {
+            keyed_value!(ctl.controller_sources, ControllerSourceId, object)
+        }
+        ObjectKind::ControllerMapping => {
+            keyed_value!(ctl.controller_mappings, ControllerMappingId, object)
+        }
+        _ => unreachable!("canonical_control_entity_value: non-control kind"),
+    })
+}
+
 /// The canonical, display-name-free JSON view of one semantic object
 /// inside `project`. `Ok(None)` = the kind is known but the entity is
 /// absent (or, for `PunchMarks`, undeclared). Every variant of
@@ -781,6 +819,10 @@ pub fn canonical_entity_value(
     };
     if let Some(v) = &mut value {
         strip_display_name(v);
+        // Preserve the canonical BTreeMap order even when another
+        // workspace member enables serde_json's preserve_order feature.
+        // Sort after name removal (which can swap entries in IndexMap).
+        v.sort_all_objects();
     }
     Ok(value)
 }

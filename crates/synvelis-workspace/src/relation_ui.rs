@@ -32,9 +32,9 @@
 
 use serde::{Deserialize, Serialize};
 use synvelis_project::{
-    AutomationLaneId, ControlEntityRef, ModulationAssignmentId, ModulationSourceId,
-    ParameterTargetId, ProjectRevision, RelationCoverage, RelationDirection, RelationIndex,
-    RelationKind, RelationQuery, RelationState,
+    AutomationLaneId, ControlEntityRef, ControllerMappingId, ControllerSourceId,
+    ModulationAssignmentId, ModulationSourceId, ParameterTargetId, ProjectRevision,
+    RelationCoverage, RelationDirection, RelationIndex, RelationKind, RelationQuery, RelationState,
 };
 
 use crate::session::ProjectSession;
@@ -305,12 +305,14 @@ pub fn control_entity_tag(entity: ControlEntityRef) -> String {
         ControlEntityRef::AutomationLane(id) => id.to_tagged(),
         ControlEntityRef::ModulationSource(id) => id.to_tagged(),
         ControlEntityRef::Assignment(id) => id.to_tagged(),
+        ControlEntityRef::ControllerSource(id) => id.to_tagged(),
+        ControlEntityRef::ControllerMapping(id) => id.to_tagged(),
     }
 }
 
 /// Parses a [`control_entity_tag`] string back into a
 /// [`ControlEntityRef`]. Each id type validates its own `"<kind>-"`
-/// prefix, so trying all four parsers is unambiguous; `None` means
+/// prefix, so trying the parsers is unambiguous; `None` means
 /// the tag is malformed or names an unknown kind — callers degrade
 /// honestly rather than guessing an entity.
 #[must_use]
@@ -323,6 +325,12 @@ pub fn control_entity_parse(text: &str) -> Option<ControlEntityRef> {
     }
     if let Ok(id) = ModulationSourceId::from_tagged(text) {
         return Some(ControlEntityRef::ModulationSource(id));
+    }
+    if let Ok(id) = ControllerSourceId::from_tagged(text) {
+        return Some(ControlEntityRef::ControllerSource(id));
+    }
+    if let Ok(id) = ControllerMappingId::from_tagged(text) {
+        return Some(ControlEntityRef::ControllerMapping(id));
     }
     ModulationAssignmentId::from_tagged(text)
         .ok()

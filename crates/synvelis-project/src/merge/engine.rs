@@ -160,6 +160,7 @@ impl Rows {
             return Ok(false);
         }
         self.check_project_singleton(input);
+        self.check_controller_mapping(input);
         Ok(true)
     }
 
@@ -226,6 +227,33 @@ impl Rows {
                         }],
                     );
                 }
+            }
+        }
+    }
+
+    fn check_controller_mapping(&mut self, input: &MergeInput<'_>) {
+        // Controller sources and mappings are fully visible in semantic diff.
+        // The existing merge executor cannot transplant them. Never claim
+        // their authored intent was applied by a partial merge.
+        if !input.domains.contains(ComparisonDomain::Control) {
+            return;
+        }
+        let prior = &input.base.projection.project().control;
+        for (comparison, head) in [
+            (MergeComparison::BaseOurs, input.ours),
+            (MergeComparison::BaseTheirs, input.theirs),
+        ] {
+            let control = &head.projection.project().control;
+            if prior.controller_sources != control.controller_sources
+                || prior.controller_mappings != control.controller_mappings
+            {
+                self.collect(
+                    comparison,
+                    [ComparisonIssue::PartialProjection {
+                        domain: ComparisonDomain::Control,
+                        detail: "controller-mapping-merge-needs-typed-application".into(),
+                    }],
+                );
             }
         }
     }

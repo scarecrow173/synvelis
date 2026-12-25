@@ -764,6 +764,22 @@ impl DomainAdapter for ControlAdapter {
             no_range,
             false,
         )?;
+        diff_map(
+            ctx,
+            ObjectKind::ControllerSource,
+            &ctx.before.control.controller_sources,
+            &ctx.after.control.controller_sources,
+            no_range,
+            false,
+        )?;
+        diff_map(
+            ctx,
+            ObjectKind::ControllerMapping,
+            &ctx.before.control.controller_mappings,
+            &ctx.after.control.controller_mappings,
+            no_range,
+            false,
+        )?;
         Ok(())
     }
 }
