@@ -1,0 +1,115 @@
+name: dot-qa-syn1736-save-as-owner
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened]
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.event.pull_request.head.ref == 'dot-qa/syn1736-save-as-owner' && github.event.pull_request.draft
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            profile: old-owner
+            sha: da3c379d4d223d7a384dfafef0c19c8d24c739b4
+          - os: ubuntu-latest
+            profile: strict
+            sha: 0adaf8c1fedd8ea461c2794d1c7197aa015ab87b
+          - os: ubuntu-latest
+            profile: combined
+            sha: 0adaf8c1fedd8ea461c2794d1c7197aa015ab87b
+          - os: windows-latest
+            profile: combined
+            sha: 0adaf8c1fedd8ea461c2794d1c7197aa015ab87b
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    env:
+      MISE_ENV: ci
+      CARGO_INCREMENTAL: "0"
+      CARGO_BUILD_JOBS: "2"
+      CARGO_NET_GIT_FETCH_WITH_CLI: "true"
+      GIT_LFS_SKIP_SMUDGE: "1"
+      GIT_TERMINAL_PROMPT: "0"
+    steps:
+      - name: Checkout exact baseline or product candidate
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ matrix.sha }}
+          persist-credentials: false
+      - name: Verify exact checkout SHA
+        shell: bash
+        run: test "$(git rev-parse HEAD)" = '${{ matrix.sha }}'
+      - name: Set up locked CI tools
+        uses: scarecrow173/actions/actions/setup-ci-toolchain@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          tools: rust sccache git-lfs node
+          mise_version: 2026.12.13
+          cache_save: false
+      - name: Verify locked dependency contract
+        uses: scarecrow173/actions/actions/ruviform-dep-access@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          verify_lockfile: 'true'
+      - name: Install ALSA Linux build dependency
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y libasound2-dev
+      - name: Restore compiler cache only
+        uses: scarecrow173/actions/actions/compiler-cache@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          namespace: synvelis-v1-${{ runner.os }}
+          mode: read-only
+      - name: Expected old-owner failure with observed wrong bundle
+        if: matrix.profile == 'old-owner'
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +e
+          cargo test --locked --profile ci -p synvelis-app --test directory_backup directory_backup_stale_owner_baseline_wrong_bundle -- --exact --nocapture 2>&1 | tee old-owner.log
+          status=${PIPESTATUS[0]}
+          set -e
+          test "$status" = 101
+          grep -F 'STALE_BACKUP_OWNER_COPIED_OTHER_BUNDLE' old-owner.log
+          grep -F '1 failed' old-owner.log
+      - name: Strict exact product scope
+        if: matrix.profile == 'strict'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo fmt --all -- --check
+          cargo clippy --locked -p synvelis-project -p synvelis-app --lib --tests --profile ci -- -D warnings
+      - name: Actual ordinary and same-owner Backup plus explicit Save As
+        if: matrix.profile == 'combined'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --locked --profile ci -p synvelis-app --test directory_backup -- --nocapture 2>&1 | tee directory-backup.log
+          grep -F 'directory_backup_keeps_saved_identity_history_raw_and_live_selection ... ok' directory-backup.log
+          grep -F 'directory_backup_never_publishes_head_for_missing_or_corrupt_cas ... ok' directory-backup.log
+          grep -F 'directory_backup_requires_current_owner_before_destination_creation ... ok' directory-backup.log
+          grep -F 'directory_backup_reloaded_same_bundle_retires_previous_owner ... ok' directory-backup.log
+          grep -F 'save_as_forks_fixed_live_and_only_explicit_verified_adoption_switches ... ok' directory-backup.log
+          grep -F 'save_as_stale_owner_never_adopts_copy ... ok' directory-backup.log
+          grep -F 'save_as_owner_reload_retires_copy_even_with_same_project_id_and_revision ... ok' directory-backup.log
+          grep -F 'save_as_adoption_refuses_changed_source_saved_bytes_even_when_head_is_unchanged ... ok' directory-backup.log
+          grep -F 'save_as_adoption_revalidates_raw_bytes_and_never_switches_on_corruption ... ok' directory-backup.log
+          grep -F 'save_as_never_overwrites_existing_directory_and_cancel_keeps_copy_unswitched ... ok' directory-backup.log
+          cargo test --locked --profile ci -p synvelis-app --lib retirement_backup_ -- --nocapture 2>&1 | tee retirement-backup.log
+          grep -F 'retirement_backup_exact_same_id_reopen_retires_old_ids ... ok' retirement-backup.log
+          grep -F 'retirement_backup_rejects_mixed_ledger_with_unchanged_head_and_cancel_after_copy ... ok' retirement-backup.log
+          grep -F 'retirement_backup_refuses_a_healthy_current_ledger_that_collides_with_saved_history ... ok' retirement-backup.log
+          grep -F 'retirement_backup_refuses_foreign_or_missing_claim_and_does_not_synthesize_ledger ... ok' retirement-backup.log
+          cargo test --locked --profile ci -p synvelis-app --lib directory_backup_ -- --nocapture 2>&1 | tee backup-unit.log
+          grep -F 'directory_backup_cancel_after_reservation_leaves_no_head_or_source_changes ... ok' backup-unit.log
+          if test "$RUNNER_OS" = Linux; then
+            grep -F 'directory_backup_pinned_root_refuses_path_replacement_before_copy ... ok' backup-unit.log
+          fi
+          cargo test --locked --profile ci -p synvelis-app --lib save_as_ -- --nocapture 2>&1 | tee save-as-unit.log
+          grep -F 'save_as_final_owner_basis_refuses_late_raw_object_change ... ok' save-as-unit.log
+          grep -F 'save_as_retired_closed_project_refuses_without_transferring_old_owner ... ok' save-as-unit.log
+          git diff --exit-code -- Cargo.lock
