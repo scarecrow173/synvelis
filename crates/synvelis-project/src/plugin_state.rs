@@ -1797,11 +1797,21 @@ impl DirectoryPluginStateStore {
     ) -> Result<(), PluginStateStoreError> {
         match Self::publish_staged(path, bytes, PublishMode::CreateNew) {
             Ok(()) => Ok(()),
-            Err(PublishStepError::Publish(failure))
+            Err(PublishStepError::Publish(mut failure))
                 if failure.kind() == PublishFailureKind::DestinationExists =>
             {
                 match fs::read(path) {
-                    Ok(existing) if existing == bytes => Ok(()),
+                    Ok(existing) if existing == bytes => {
+                        // The actual immutable destination already holds the exact
+                        // bytes. Only this definite non-publish's owned recovery
+                        // stage is redundant; dropping its handle alone retains it.
+                        if failure.effect() == PublishEffect::NotPublished
+                            && let Some(handle) = failure.take_recovery_handle()
+                        {
+                            let _ = handle.cleanup();
+                        }
+                        Ok(())
+                    }
                     Ok(_) => Err(PluginStateStoreError::Failed(format!(
                         "content collision at {}",
                         path.display()
