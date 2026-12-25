@@ -3,7 +3,7 @@
 //! not inferred from physical device timings or project-assigned epochs.
 
 use ruviform_audio_core::{
-    AudioFormat, ChannelLayout, SampleFormat, SampleRate,
+    AudioFormat, ChannelLayout, SampleFormat, SampleRate, SpeakerMask,
     device::{BufferSize, InputStreamConfig, SupportedBufferSize, SupportedInputFormat},
 };
 use ruviform_audio_test::{
@@ -31,7 +31,7 @@ use synvelis_player::native_clock_sync::{
 use synvelis_project::{CaptureStreamId, ClockEpochId, LaneId, ProjectId, RecordingSessionId};
 use synvelis_recording::{
     BufferBudget, ChannelMap, StagingArea,
-    native::{NativeCapture, NativeCaptureSpec, NativeCaptureStatus},
+    native::{NativeCapture, NativeCaptureSpec, NativeCaptureStatus, inspect_native},
 };
 
 const FRAMES: u32 = 60_001;
@@ -511,4 +511,81 @@ fn check_clock_grid_ratio_and_degradation(
             .degradations
             .contains(&DegradationKind::RelationDowngrade)
     );
+}
+
+#[test]
+fn native_stage_requires_actual_layout_mask_and_keeps_legacy_unknown_raw() {
+    let root = synvelis_test_support::test_tmp_dir().join("native-layout-evidence");
+    fs::create_dir_all(&root).unwrap();
+    let source = capture(
+        &root.join("s"),
+        0,
+        format(44_100, 2),
+        100,
+        FRAMES,
+        PcmPattern::Noise {
+            seed: 7,
+            amplitude: 0.5,
+        },
+        0,
+    );
+    let target = capture(
+        &root.join("t"),
+        1,
+        format(48_000, 1),
+        0,
+        90_000,
+        PcmPattern::Constant { value: 0.0 },
+        120,
+    );
+    let receipt = inspect_native(&source.area).unwrap();
+    assert_eq!(
+        receipt.clock.input_speaker_mask,
+        Some(ChannelLayout::Stereo.speaker_mask().bits())
+    );
+    let pairs = measured_pairs(&source.source, &target.source, 120, 257);
+    let mut req = request(&source, &target, &pairs);
+    assert!(derive_native_stages(&source.area, &target.area, &req).is_ok());
+    let mut different = source.source.clone();
+    different.reported.format.layout =
+        ChannelLayout::custom(SpeakerMask::FRONT_CENTER.union(SpeakerMask::LOW_FREQUENCY)).unwrap();
+    assert_eq!(
+        different.reported.format.layout.channels(),
+        source.source.reported.format.layout.channels()
+    );
+    req.source = &different;
+    assert!(matches!(
+        derive_native_stages(&source.area, &target.area, &req),
+        Err(OfflineClockError::Identity)
+    ));
+    req.source = &source.source;
+    let mut different_target = target.source.clone();
+    different_target.reported.format.layout =
+        ChannelLayout::custom(SpeakerMask::FRONT_LEFT).unwrap();
+    req.target = &different_target;
+    assert!(matches!(
+        derive_native_stages(&source.area, &target.area, &req),
+        Err(OfflineClockError::Identity)
+    ));
+    req.target = &target.source;
+    // An actual older stage used the same manifest fields, apart from the
+    // absent mask. Do not reinterpret its preserved raw bytes as a known
+    // layout just because it has two channels.
+    let mut old = source.area.manifest.clone();
+    old.native_clock.as_mut().unwrap().input_speaker_mask = None;
+    let json = serde_json::to_vec(&old).unwrap();
+    assert!(!String::from_utf8_lossy(&json).contains("input_speaker_mask"));
+    fs::write(source.area.session_dir.join("manifest.json"), json).unwrap();
+    let old_area = StagingArea::open(&source.area.root, RecordingSessionId::new(2)).unwrap();
+    let old_receipt = inspect_native(&old_area).unwrap();
+    assert_eq!(old_receipt.clock.input_speaker_mask, None);
+    assert_eq!(old_receipt.finalized, receipt.finalized);
+    assert_eq!(old_receipt.status, NativeCaptureStatus::Complete);
+    assert!(matches!(
+        derive_native_stages(&old_area, &target.area, &req),
+        Err(OfflineClockError::Identity)
+    ));
+    assert_eq!(fs::read(&source.path).unwrap(), source.original);
+    assert_eq!(fs::read(&target.path).unwrap(), target.original);
+    fs::remove_dir_all(root).unwrap();
 }
