@@ -1113,17 +1113,19 @@ pub enum SelectionPlanDrive {
 /// engine 側の activation が先に起きてしまうため、境界側で
 /// 同じ規則を先に適用する）。
 fn selection_pin_fault(
-    key: &synvelis_project::RoutingBuildKey,
+    receipt: &synvelis_player::rcp::ReconciliationReceipt,
     live: &ResolvedGraphSnapshot,
     capabilities: &PluginCapabilitySnapshot,
 ) -> Option<RoutingFault> {
+    let key = &receipt.build_key;
     if key.project_id != live.project_id || key.project_revision != live.project_revision {
         return Some(RoutingFault::StaleProjectSnapshot);
     }
     if key.routing_fingerprint.0 != live.structure_digest {
         return Some(RoutingFault::SpeculativeMismatch);
     }
-    if key.capability_generation != live.capability_generation
+    if receipt.capability_generation != key.capability_generation
+        || key.capability_generation != live.capability_generation
         || capabilities.generation != live.capability_generation
     {
         return Some(RoutingFault::PluginCapabilityChanged);
@@ -1190,7 +1192,9 @@ pub struct PlanDrive<'a> {
 /// される）。`selection.verdict == Blocked` の selection をここへ
 /// 渡すこと自体は妨げない — plan 構築は機構であり、exact 実行の
 /// 可否は selection verdict が別層で担う。ただし呼び出し側は
-/// 通常 verdict を確認してから drive する。
+/// 通常 verdict を確認してから drive する。実際の capability 証拠世代と
+/// graph snapshot の要求世代が不一致の receipt は、この機構でも
+/// publish せず `PluginCapabilityChanged` として拒否する。
 ///
 /// fault は panic せず [`SelectionPlanDrive::Failed`] に収める。
 #[must_use]
@@ -1210,7 +1214,7 @@ pub fn drive_selection_plan(drive: PlanDrive<'_>) -> SelectionPlanDrive {
     // Pre-publish stale gate: selection pins that already diverged
     // from the live snapshot must never reach the engine — plan
     // publication for stale selection results is forbidden.
-    if let Some(fault) = selection_pin_fault(&selection.receipt.build_key, live, capabilities) {
+    if let Some(fault) = selection_pin_fault(&selection.receipt, live, capabilities) {
         let reconcile_receipt = reconciler.publish(&plan, live, capabilities, Err(fault));
         return SelectionPlanDrive::Failed {
             plan: Box::new(plan),

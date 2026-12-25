@@ -17,8 +17,9 @@
 use synvelis_project::snapshot::ContentDigest;
 
 use crate::artifact::manifest::{
-    AccessClass, ArtifactManifest, RenderArtifactId, STAGE_CHUNK_BYTES, codec_class_consistent,
-    frame_coverage_consistent, manifest_ports_consistent, port_digest, verify_manifest,
+    AccessClass, ArtifactManifest, RenderArtifactId, chunk_digests_consistent,
+    codec_class_consistent, frame_coverage_consistent, manifest_ports_consistent, port_digest,
+    verify_manifest,
 };
 use crate::artifact::publish::{DecodedBlob, decode_blob};
 use crate::artifact::store::{
@@ -70,7 +71,7 @@ pub enum ShareRegistration {
         /// The artifact identity.
         artifact: RenderArtifactId,
     },
-    /// Already present with identical content — idempotent no-op.
+    /// Already present with identical, verified local content — idempotent no-op.
     AlreadyPresent {
         /// The artifact identity.
         artifact: RenderArtifactId,
@@ -163,10 +164,10 @@ pub fn register_remote(
             });
         }
     }
-    // Idempotent: identical already-present content is a no-op.
-    // (Manifest ID is the hash of its bytes, so presence under this ID
-    // implies byte-identical content — conflicts cannot exist.)
-    if store.read_manifest(&remote.artifact)?.is_some() {
+    // Idempotence is an assertion about the local store, not just
+    // independently verified incoming bytes. Do not claim a healthy
+    // existing artifact or silently repair a quarantined identity.
+    if existing_remote_is_verified(store, remote, &manifest, blob)? {
         return Ok(ShareRegistration::AlreadyPresent {
             artifact: remote.artifact,
         });
@@ -196,6 +197,45 @@ pub fn register_remote(
     Ok(ShareRegistration::Registered {
         artifact: remote.artifact,
     })
+}
+
+/// A locally indexed artifact can be reused only when the existing
+/// immutable CAS records agree with this already verified remote
+/// manifest and payload. A local integrity/read failure is not a
+/// remote verification failure or permission to rewrite old state.
+fn existing_remote_is_verified(
+    store: &dyn ArtifactStore,
+    remote: &RemoteArtifact,
+    manifest: &ArtifactManifest,
+    verified_blob: &[u8],
+) -> Result<bool, StoreError> {
+    if store.is_quarantined(&remote.artifact) {
+        return Err(StoreError::Conflict {
+            detail: "artifact identity is quarantined".to_owned(),
+        });
+    }
+    let Some(local_manifest) = store.read_manifest(&remote.artifact)? else {
+        return Ok(false);
+    };
+    if local_manifest != remote.manifest_bytes {
+        return Err(StoreError::Integrity {
+            detail: "local manifest bytes disagree with verified remote identity".to_owned(),
+        });
+    }
+    if store.read_blob(&manifest.content_digest)?.as_deref() != Some(verified_blob) {
+        return Err(StoreError::Integrity {
+            detail: "local blob missing or differs from verified remote bytes".to_owned(),
+        });
+    }
+    if !store
+        .index_entries(&manifest.recipe_key)?
+        .contains(&remote.artifact)
+    {
+        return Err(StoreError::Integrity {
+            detail: "local artifact missing from its recipe index".to_owned(),
+        });
+    }
+    Ok(true)
 }
 
 /// `true` when every media fact the manifest declares — receipt
@@ -237,11 +277,7 @@ fn remote_media_consistent(
             port_digest(&decoded.planes, port.channel_offset, port.channels) == port.digest
         })
         // Chunk digest evidence re-hashes identically.
-        && manifest.verification.chunk_digests
-            == blob
-                .chunks(STAGE_CHUNK_BYTES)
-                .map(ContentDigest::sha256)
-                .collect::<Vec<_>>()
+        && chunk_digests_consistent(blob, &manifest.verification.chunk_digests)
 }
 
 /// An external render-manifest attachment request — binds an artifact

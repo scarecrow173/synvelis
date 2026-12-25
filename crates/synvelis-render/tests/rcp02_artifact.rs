@@ -487,6 +487,204 @@ fn rcp_store_02_partial_write_and_cas_conflict_rejected() {
     assert_eq!(entries, want);
 }
 
+#[derive(Debug, PartialEq, Eq)]
+struct SealedCommitObservation {
+    case: &'static str,
+    integrity_rejected_and_stage_preserved: (bool, bool),
+    index_preserved_and_candidate_manifest_absent: (bool, bool),
+    candidate_blob_and_reference_absent: (bool, bool),
+    blob_count: usize,
+}
+
+struct SealedCommitFixture {
+    store: InMemoryArtifactStore,
+    key: RecipeKey,
+    old_id: RenderArtifactId,
+    old_digest: ContentDigest,
+    old_bytes: Vec<u8>,
+    old_blob: Vec<u8>,
+    old_refs: Vec<synvelis_render::artifact::store::ReferenceRecord>,
+    new_blob: Vec<u8>,
+    new_digest: ContentDigest,
+    artifact: RenderArtifactId,
+    manifest_bytes: Vec<u8>,
+    stage: synvelis_render::artifact::store::StagingId,
+    new_reference: ArtifactReference,
+}
+
+fn sealed_commit_fixture(case: &'static str) -> SealedCommitFixture {
+    let mut store = InMemoryArtifactStore::new();
+    let key = recipe_key(0xD2);
+    let old_blob = sine_blob();
+    let (old_id, old_manifest) = publish_ok(&mut store, key, &old_blob);
+    let old_bytes = store.read_manifest(&old_id).unwrap().unwrap();
+    let old_reference = ArtifactReference::PlaybackLease {
+        lease_id: "active-old-verified".to_owned(),
+    };
+    store.attach_reference(&old_id, old_reference).unwrap();
+    let old_refs = store.references(&old_id).unwrap();
+
+    // New PCM and its manifest are independently verified by the
+    // real publication+reader path in a separate store. The target
+    // store deliberately has no copy of the new PCM.
+    let new_blob = other_blob();
+    let (_, mut candidate) = publish_ok(&mut InMemoryArtifactStore::new(), key, &new_blob);
+    let measured_digest = ContentDigest::sha256(&new_blob);
+    assert_eq!(candidate.content_digest, measured_digest);
+    assert_ne!(measured_digest, old_manifest.content_digest);
+    match case {
+        "foreign-existing-blob" => candidate.content_digest = old_manifest.content_digest,
+        "absent-blob" => candidate.content_digest = ContentDigest::sha256(b"absent-CAS-blob"),
+        "short-length" => candidate.byte_len -= 1,
+        "long-length" => candidate.byte_len += 1,
+        "valid" => {}
+        _ => panic!("unknown case"),
+    }
+    // Keep the receipt internally consistent when the false length
+    // is declared. Only the independent sealed bytes contradict it.
+    candidate.verification.byte_len = candidate.byte_len;
+    let manifest_bytes = candidate.canonical_bytes().unwrap();
+    let artifact = RenderArtifactId::of_manifest_bytes(&manifest_bytes);
+    assert_eq!(
+        verify_manifest(&artifact, &manifest_bytes).unwrap(),
+        candidate
+    );
+    assert_ne!(artifact, old_id);
+
+    let stage = store.stage_begin().unwrap();
+    store.stage_write(&stage, &new_blob).unwrap();
+    store.stage_seal(&stage, new_blob.len() as u64).unwrap();
+    assert_eq!(store.stage_read(&stage).unwrap(), new_blob);
+    let new_reference = ArtifactReference::InFlightJob {
+        job_id: "new-verified-candidate".to_owned(),
+    };
+    SealedCommitFixture {
+        store,
+        key,
+        old_id,
+        old_digest: old_manifest.content_digest,
+        old_bytes,
+        old_blob,
+        old_refs,
+        new_blob,
+        new_digest: measured_digest,
+        artifact,
+        manifest_bytes,
+        stage,
+        new_reference,
+    }
+}
+
+fn sealed_commit_binding_case(case: &'static str) -> SealedCommitObservation {
+    let SealedCommitFixture {
+        mut store,
+        key,
+        old_id,
+        old_digest,
+        old_bytes,
+        old_blob,
+        old_refs,
+        new_blob,
+        new_digest,
+        artifact,
+        manifest_bytes,
+        stage,
+        new_reference,
+    } = sealed_commit_fixture(case);
+    let result = store.commit_publish(&PublishCommit {
+        staging: stage,
+        blob_digest: new_digest,
+        manifest_id: artifact,
+        manifest_bytes: manifest_bytes.clone(),
+        recipe_key: key,
+        expected_index: vec![old_id],
+        reference: Some(new_reference.clone()),
+    });
+    // Prior verified artifact bytes/lease must survive either path.
+    assert_eq!(store.read_manifest(&old_id).unwrap().unwrap(), old_bytes);
+    assert_eq!(store.read_blob(&old_digest).unwrap().unwrap(), old_blob);
+    assert_eq!(store.references(&old_id).unwrap(), old_refs);
+    assert_eq!(store.tombstone(&old_id), None);
+    assert_eq!(store.tombstone(&artifact), None);
+
+    let observed = SealedCommitObservation {
+        case,
+        integrity_rejected_and_stage_preserved: (
+            matches!(result, Err(StoreError::Integrity { .. })),
+            store.staging_count() == 1
+                && store
+                    .stage_read(&stage)
+                    .is_ok_and(|bytes| bytes == new_blob),
+        ),
+        index_preserved_and_candidate_manifest_absent: (
+            store.index_entries(&key).unwrap() == [old_id],
+            store.read_manifest(&artifact).unwrap().is_none(),
+        ),
+        candidate_blob_and_reference_absent: (
+            store.read_blob(&new_digest).unwrap().is_none(),
+            store.references(&artifact).unwrap().is_empty(),
+        ),
+        blob_count: store.blob_count(),
+    };
+
+    if case == "valid" {
+        assert!(result.is_ok());
+        assert_eq!(store.staging_count(), 0);
+        assert_eq!(
+            store.read_manifest(&artifact).unwrap().unwrap(),
+            manifest_bytes
+        );
+        assert_eq!(store.read_blob(&new_digest).unwrap().unwrap(), new_blob);
+        let ids = store.index_entries(&key).unwrap();
+        assert_eq!(ids.len(), 2);
+        assert!(ids.contains(&old_id) && ids.contains(&artifact));
+        let refs = store.references(&artifact).unwrap();
+        assert_eq!(refs.len(), 1);
+        assert_eq!(refs[0].reference, new_reference);
+        assert_eq!(refs[0].state, RefState::Active);
+        store.release_reference(&artifact, &new_reference).unwrap();
+        let collected = sweep(&mut store, &GcPolicy { grace_ticks: 0 }).unwrap();
+        assert_eq!(collected.collected, [artifact]);
+        assert_eq!(collected.blobs_freed, [new_digest]);
+        assert_eq!(collected.kept_reachable, [old_id]);
+        assert_eq!(store.read_blob(&old_digest).unwrap().unwrap(), old_blob);
+    } else if observed.integrity_rejected_and_stage_preserved.0 {
+        // The rejected stage belongs to the caller; cleanup works
+        // without adding any published or referenced content.
+        store.stage_abort(&stage);
+        assert_eq!(store.staging_count(), 0);
+    }
+    observed
+}
+
+#[test]
+fn rcp_store_02_atomic_commit_requires_manifest_to_identify_the_sealed_blob() {
+    // The explicit positive low-level commit also proves that stage
+    // consumption and last-root collection still function.
+    let _ = sealed_commit_binding_case("valid");
+    let mut observed = Vec::new();
+    let mut expected = Vec::new();
+    for case in [
+        "foreign-existing-blob",
+        "absent-blob",
+        "short-length",
+        "long-length",
+    ] {
+        observed.push(sealed_commit_binding_case(case));
+        expected.push(SealedCommitObservation {
+            case,
+            integrity_rejected_and_stage_preserved: (true, true),
+            index_preserved_and_candidate_manifest_absent: (true, true),
+            candidate_blob_and_reference_absent: (true, true),
+            blob_count: 1,
+        });
+    }
+    assert_eq!(
+        observed, expected,
+        "canonical manifest must identify the exact sealed CAS payload before mutation"
+    );
+}
+
 #[test]
 fn rcp_store_02_cancellation_at_stage_boundaries() {
     let cancel = CancellationToken::new();
@@ -1082,6 +1280,112 @@ fn rcp_store_06_remote_registration_verified_and_idempotent() {
     // Idempotent re-registration.
     let result = register_remote(&mut sink, &remote).unwrap();
     assert!(matches!(result, ShareRegistration::AlreadyPresent { .. }));
+}
+
+#[test]
+fn rcp_store_06_remote_repeat_requires_healthy_local_cas() {
+    let mut origin = InMemoryArtifactStore::new();
+    let key = recipe_key(0xD3);
+    let blob = sine_blob();
+    let draft = shared_draft(key);
+    let PublishOutcome::Published { artifact, manifest } = publish_artifact(
+        &mut origin,
+        &draft,
+        &blob,
+        &expect(FRAMES),
+        None,
+        None,
+        None,
+    ) else {
+        panic!("real shared PCM must publish");
+    };
+    let remote = remote_of(&origin, &artifact, &blob);
+    let mut sink = InMemoryArtifactStore::new();
+    assert!(matches!(
+        register_remote(&mut sink, &remote).unwrap(),
+        ShareRegistration::Registered { artifact: actual } if actual == artifact
+    ));
+    let lease = ArtifactReference::PlaybackLease {
+        lease_id: "retained-shared-artifact".to_owned(),
+    };
+    sink.attach_reference(&artifact, lease).unwrap();
+    let original_refs = sink.references(&artifact).unwrap();
+    let mut shared_query = query(key);
+    shared_query.trust_scope = TrustScope::Shared;
+    let current = resolved(key);
+    assert!(matches!(
+        lookup(&sink, &shared_query, &current).unwrap().outcome,
+        LookupOutcome::EligibleExact { artifact: actual } if actual == artifact
+    ));
+    assert!(matches!(
+        register_remote(&mut sink, &remote).unwrap(),
+        ShareRegistration::AlreadyPresent { artifact: actual } if actual == artifact
+    ));
+
+    // A healthy identity alone is not proof that its local blob can
+    // actually be read. Arm the existing store's one-shot read fault.
+    let detail = "injected local CAS read failure";
+    sink.arm_fault(
+        FaultPoint::ReadBlob,
+        StoreError::Io {
+            detail: detail.to_owned(),
+        },
+    );
+    let unreadable = register_remote(&mut sink, &remote);
+    let read_error_reported =
+        matches!(unreadable, Err(StoreError::Io { detail: actual }) if actual == detail);
+    // If the old repeat path never inspected its local blob, the fault
+    // remains armed. This observation also drains it for the independent
+    // quarantine case; the expected corrected path already consumed it.
+    let read_fault_consumed = match sink.read_blob(&manifest.content_digest) {
+        Ok(Some(bytes)) => {
+            assert_eq!(bytes, blob);
+            true
+        }
+        Err(StoreError::Io { detail: actual }) if actual == detail => false,
+        other => panic!("unexpected local readback {other:?}"),
+    };
+    assert_eq!(
+        sink.read_blob(&manifest.content_digest).unwrap().unwrap(),
+        blob
+    );
+
+    // Quarantine is a local integrity state, not cured by a valid
+    // remote duplicate. Existing active lease and bytes must remain.
+    sink.quarantine(&artifact, "integrity-suspect-local");
+    let retry = register_remote(&mut sink, &remote);
+    let quarantine_rejected = matches!(retry, Err(StoreError::Conflict { .. }));
+    let result = lookup(&sink, &shared_query, &current).unwrap();
+    assert!(matches!(result.outcome, LookupOutcome::Corrupt));
+    assert_eq!(result.candidates[0].artifact, artifact);
+    assert_eq!(
+        result.candidates[0].eligibility,
+        ArtifactEligibility::Corrupt
+    );
+
+    assert!(sink.is_quarantined(&artifact));
+    assert_eq!(sink.index_entries(&key).unwrap(), [artifact]);
+    assert_eq!(
+        sink.read_manifest(&artifact).unwrap().unwrap(),
+        remote.manifest_bytes
+    );
+    assert_eq!(
+        sink.read_blob(&manifest.content_digest).unwrap().unwrap(),
+        blob
+    );
+    assert_eq!(sink.references(&artifact).unwrap(), original_refs);
+    assert_eq!(sink.tombstone(&artifact), None);
+    assert_eq!(sink.blob_count(), 1);
+    assert_eq!(sink.staging_count(), 0);
+    assert_eq!(
+        (
+            read_error_reported,
+            read_fault_consumed,
+            quarantine_rejected
+        ),
+        (true, true, true),
+        "remote repeat must not claim local AlreadyPresent on unreadable or quarantined CAS"
+    );
 }
 
 /// `RemoteArtifact` carrying explicit manifest bytes + blob.
@@ -1832,4 +2136,280 @@ fn rcp_store_06_external_manifest_attach_commit_sha_invariant() {
         },
         pcm_compared: false,
     };
+}
+
+struct MultiChunkArtifact {
+    blob: Vec<u8>,
+    manifest: ArtifactManifest,
+    artifact: RenderArtifactId,
+    query: CacheLookup,
+    current: RecipeResolution,
+}
+
+fn multi_chunk_artifact() -> MultiChunkArtifact {
+    let frames = 20_000_u64;
+    let blob = wav_i16(usize::try_from(frames).unwrap(), |f, c| {
+        i16::try_from((sample_i32(f) * 17 + sample_i32(c) * 3) % 20_003 - 10_001).unwrap()
+    });
+    // Independently pin the 64 KiB wire boundary, including the short
+    // final fragment. This is a real WAV with distinct measured chunks.
+    let width = 65_536;
+    assert!(blob.len() > width && blob.len() < 2 * width);
+    let chunks = [
+        ContentDigest::sha256(&blob[..width]),
+        ContentDigest::sha256(&blob[width..]),
+    ];
+    assert_ne!(chunks[0], chunks[1]);
+    let key = recipe_key(0xC9);
+    let mut d = shared_draft(key);
+    d.temporal = temporal(frames);
+    let mut store = InMemoryArtifactStore::new();
+    let (artifact, manifest) =
+        match publish_artifact(&mut store, &d, &blob, &expect(frames), None, None, None) {
+            PublishOutcome::Published { artifact, manifest } => (artifact, *manifest),
+            other => panic!("real multi-chunk WAV failed to publish: {other:?}"),
+        };
+    assert_eq!(manifest.verification.chunk_digests, chunks);
+    assert_eq!(manifest.content_digest, ContentDigest::sha256(&blob));
+    let mut query = query(key);
+    query.requested_span = FrameInterval::new(0, frames).unwrap();
+    let current = resolved(key);
+    assert!(
+        matches!(lookup(&store, &query, &current).unwrap().outcome, LookupOutcome::EligibleExact { artifact: hit } if hit == artifact)
+    );
+    let preview = CacheLookup {
+        intended_use: IntendedUse::Preview,
+        ..query.clone()
+    };
+    assert!(
+        matches!(lookup(&store, &preview, &current).unwrap().outcome, LookupOutcome::EligiblePreview { artifact: hit } if hit == artifact)
+    );
+    MultiChunkArtifact {
+        blob,
+        manifest,
+        artifact,
+        query,
+        current,
+    }
+}
+
+#[test]
+fn rcp_store_04_local_lookup_refuses_incomplete_or_contradictory_chunk_receipts_like_remote() {
+    let fixture = multi_chunk_artifact();
+    let MultiChunkArtifact {
+        blob,
+        manifest,
+        artifact,
+        query,
+        current,
+    } = fixture;
+    let key = manifest.recipe_key;
+    let mut sink = InMemoryArtifactStore::new();
+    let valid = remote_bytes(artifact, manifest.canonical_bytes().unwrap(), &blob);
+    assert!(
+        matches!(register_remote(&mut sink, &valid).unwrap(), ShareRegistration::Registered { artifact: hit } if hit == artifact)
+    );
+    let old_bytes = sink.read_manifest(&artifact).unwrap().unwrap();
+    let mut observed = Vec::new();
+    let mut expected = Vec::new();
+    for case in [
+        "empty",
+        "wrong digest",
+        "reverse order",
+        "missing suffix",
+        "extra",
+    ] {
+        let mut bad = manifest.clone();
+        let chunks = &mut bad.verification.chunk_digests;
+        match case {
+            "empty" => chunks.clear(),
+            "wrong digest" => chunks[0] = ContentDigest::sha256(b"forged per-chunk receipt"),
+            "reverse order" => chunks.swap(0, 1),
+            "missing suffix" => {
+                chunks.pop().unwrap();
+            }
+            "extra" => chunks.push(chunks[0]),
+            _ => unreachable!("fixed variants only"),
+        }
+        // Real whole SHA, PCM, decode facts, codec and every port
+        // digest remain unchanged. Only the receipt sequence differs.
+        assert_eq!(bad.content_digest, manifest.content_digest);
+        assert_eq!(bad.verification.decode, manifest.verification.decode);
+        assert_eq!(bad.ports, manifest.ports);
+        let mut local = InMemoryArtifactStore::new();
+        let id = commit_manifest(&mut local, &bad, &blob);
+        let manifest_bytes = local.read_manifest(&id).unwrap().unwrap();
+        assert_eq!(verify_manifest(&id, &manifest_bytes).unwrap(), bad);
+        for usage in [IntendedUse::Exact, IntendedUse::Preview] {
+            let q = CacheLookup {
+                intended_use: usage,
+                ..query.clone()
+            };
+            let result = lookup(&local, &q, &current).unwrap();
+            let [candidate] = &result.candidates[..] else {
+                panic!("one actual indexed candidate")
+            };
+            observed.push((
+                case,
+                usage,
+                candidate.eligibility,
+                matches!(
+                    result.outcome,
+                    LookupOutcome::EligibleExact { .. } | LookupOutcome::EligiblePreview { .. }
+                ),
+            ));
+            let status = if case == "empty" {
+                ArtifactEligibility::Unverified
+            } else {
+                ArtifactEligibility::Corrupt
+            };
+            expected.push((case, usage, status, false));
+        }
+        // Remote registration already independently rejects the exact
+        // same receipt sequence, keeping the established artifact intact.
+        let remote = remote_bytes(id, manifest_bytes, &blob);
+        assert_share_rejected(&mut sink, &remote, &ShareRejection::BlobInvalid);
+        assert_eq!(sink.index_entries(&key).unwrap(), [artifact]);
+        assert_eq!(sink.read_manifest(&artifact).unwrap().unwrap(), old_bytes);
+        assert_eq!(
+            sink.read_blob(&manifest.content_digest).unwrap().unwrap(),
+            blob
+        );
+        assert_eq!(sink.staging_count(), 0);
+    }
+    assert_eq!(
+        observed, expected,
+        "a whole SHA cannot launder false ordered chunk receipt evidence"
+    );
+}
+
+struct SaturatedGcFixture {
+    store: InMemoryArtifactStore,
+    artifact: RenderArtifactId,
+    root_artifact: RenderArtifactId,
+    digest: ContentDigest,
+    root: ArtifactReference,
+}
+
+fn saturated_gc_fixture(released: bool, quarantined: bool) -> SaturatedGcFixture {
+    let mut store = InMemoryArtifactStore::new();
+    let blob = sine_blob();
+    let reference = ArtifactReference::InFlightJob {
+        job_id: "finite-released".to_owned(),
+    };
+    // In one case the grace base is publish; in the other, the latest
+    // actual release long after publish. Both bases must equal MAX-2.
+    if !released {
+        store.advance_clock(u64::MAX - 2);
+    }
+    let (artifact, manifest) = publish_ok(&mut store, recipe_key(0xD0), &blob);
+    if released {
+        store
+            .attach_reference(&artifact, reference.clone())
+            .unwrap();
+        store.advance_clock(u64::MAX - 2);
+        store.release_reference(&artifact, &reference).unwrap();
+    }
+    assert_eq!(store.now(), u64::MAX - 2);
+    if quarantined {
+        // Same actual tick as the intended grace base: no new policy
+        // regarding the quarantine timestamp is needed in this case.
+        store.quarantine(&artifact, "test-integrity");
+    }
+    let (root_artifact, root_manifest) = publish_ok(&mut store, recipe_key(0xD1), &blob);
+    assert_ne!(artifact, root_artifact);
+    let digest = manifest.content_digest;
+    assert_eq!(root_manifest.content_digest, digest);
+    let root = ArtifactReference::InFlightJob {
+        job_id: "still-reachable".to_owned(),
+    };
+    store
+        .attach_reference(&root_artifact, root.clone())
+        .unwrap();
+    SaturatedGcFixture {
+        store,
+        artifact,
+        root_artifact,
+        digest,
+        root,
+    }
+}
+
+fn verify_exact_expiry_and_shared_root(fixture: &mut SaturatedGcFixture, quarantined: bool) {
+    let SaturatedGcFixture {
+        store,
+        artifact,
+        root_artifact,
+        digest,
+        root,
+    } = fixture;
+    // No elapsed tick can be manufactured by saturating again.
+    store.advance_clock(10);
+    assert_eq!(store.now(), u64::MAX);
+    let still = sweep(store, &GcPolicy { grace_ticks: 3 }).unwrap();
+    assert_eq!(still.kept_grace, [*artifact]);
+    assert_eq!(still.kept_reachable, [*root_artifact]);
+    let elapsed = sweep(store, &GcPolicy { grace_ticks: 2 }).unwrap();
+    if quarantined {
+        assert_eq!(elapsed.quarantined_collected, [*artifact]);
+        assert_eq!(elapsed.collected, []);
+    } else {
+        assert_eq!(elapsed.collected, [*artifact]);
+        assert_eq!(elapsed.quarantined_collected, []);
+    }
+    assert_eq!(store.tombstone(artifact), Some(u64::MAX));
+    assert!(store.read_manifest(artifact).unwrap().is_none());
+    assert_eq!(elapsed.kept_reachable, [*root_artifact]);
+    assert_eq!(elapsed.blobs_freed, []);
+    assert!(store.read_blob(digest).unwrap().is_some());
+    // Zero grace at the exact same tick remains a valid immediate
+    // expiry, and the shared CAS blob is freed exactly once at last root.
+    store.release_reference(root_artifact, root).unwrap();
+    let last = sweep(store, &GcPolicy { grace_ticks: 0 }).unwrap();
+    assert_eq!(last.collected, [*root_artifact]);
+    assert_eq!(last.blobs_freed, [*digest]);
+    assert_eq!(store.tombstone(root_artifact), Some(u64::MAX));
+    assert_eq!(store.blob_count(), 0);
+    assert!(store.read_blob(digest).unwrap().is_none());
+}
+
+#[test]
+fn rcp_store_05_gc_saturated_clock_cannot_manufacture_elapsed_grace() {
+    let mut observed = Vec::new();
+    let mut expected = Vec::new();
+    for released in [false, true] {
+        for quarantined in [false, true] {
+            let mut fixture = saturated_gc_fixture(released, quarantined);
+            let before = sweep(&mut fixture.store, &GcPolicy { grace_ticks: 3 }).unwrap();
+            assert_eq!(before.kept_grace, [fixture.artifact]);
+            assert_eq!(before.kept_reachable, [fixture.root_artifact]);
+            fixture.store.advance_clock(2);
+            assert_eq!(fixture.store.now(), u64::MAX);
+            let at_max = sweep(&mut fixture.store, &GcPolicy { grace_ticks: 3 }).unwrap();
+            let retained = at_max.kept_grace.contains(&fixture.artifact);
+            observed.push((
+                released,
+                quarantined,
+                retained,
+                fixture
+                    .store
+                    .read_manifest(&fixture.artifact)
+                    .unwrap()
+                    .is_some(),
+                fixture.store.tombstone(&fixture.artifact).is_some(),
+                fixture.store.read_blob(&fixture.digest).unwrap().is_some(),
+            ));
+            expected.push((released, quarantined, true, true, false, true));
+            assert_eq!(at_max.kept_reachable, [fixture.root_artifact]);
+            // In the pre-fix red case the artifact is already lost;
+            // collect all four real observations before failing.
+            if retained {
+                verify_exact_expiry_and_shared_root(&mut fixture, quarantined);
+            }
+        }
+    }
+    assert_eq!(
+        observed, expected,
+        "saturation must not shorten the three-tick grace to two"
+    );
 }

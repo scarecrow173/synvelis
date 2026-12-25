@@ -299,6 +299,11 @@ struct ActiveRecording {
     writers: Vec<(u16, StreamWriter)>,
     /// staging 領域（manifest/media/journal/finalized）。
     area: StagingArea,
+    // Capture the actual stage object before device start. Failure to
+    // obtain a handle leaves existing capture supported, but never
+    // grants explicit cancellation authority.
+    stage_scope: Option<RootedDir>,
+    retirement_bundle_scope: Option<RootedDir>,
     /// An applied commit whose marker could not be published can retry
     /// with its original verified publication and selected-directory scope.
     bundle_publication: Option<BundleRecordingPublication>,
@@ -934,10 +939,16 @@ struct RigInputs<'a> {
 /// stream start。失敗時は呼出側が best-effort `CloseSession` で
 /// Open session を残さない（`input`/`writer_ends` は drop で
 /// stream 停止・endpoint 解放される）。
+struct RiggedSession {
+    area: StagingArea,
+    writers: Vec<(u16, StreamWriter)>,
+    stage_scope: Option<RootedDir>,
+}
+
 fn rig_session(
     session: &mut ProjectSession,
     inputs: RigInputs<'_>,
-) -> Result<(StagingArea, Vec<(u16, StreamWriter)>), RecorderError> {
+) -> Result<RiggedSession, RecorderError> {
     let RigInputs {
         params,
         plan,
@@ -961,10 +972,15 @@ fn rig_session(
     }
     .map_err(RecorderError::Staging)?;
     let writers = build_writers(&area, writer_ends, input.fault())?;
+    let stage_scope = RootedDir::open(&area.session_dir).ok();
     for adapter in input.adapters() {
         adapter.stream().start().map_err(RecorderError::Device)?;
     }
-    Ok((area, writers))
+    Ok(RiggedSession {
+        area,
+        writers,
+        stage_scope,
+    })
 }
 
 fn register_open_streams(
@@ -1240,7 +1256,11 @@ impl RecorderOwner {
             },
         );
         match rig {
-            Ok((area, writers)) => {
+            Ok(RiggedSession {
+                area,
+                writers,
+                stage_scope,
+            }) => {
                 self.active = Some(ActiveRecording {
                     session_id,
                     name,
@@ -1251,6 +1271,8 @@ impl RecorderOwner {
                     input,
                     writers,
                     area,
+                    stage_scope,
+                    retirement_bundle_scope: None,
                     bundle_publication: None,
                 });
                 Ok(RecorderStartOutcome { session_id })
@@ -1379,6 +1401,63 @@ impl RecorderOwner {
         self.commit_inner(session, None)
     }
 
+    pub(crate) fn bind_retirement_bundle(&mut self, scope: Option<RootedDir>) {
+        if let Some(active) = &mut self.active {
+            active.retirement_bundle_scope = scope;
+        }
+    }
+
+    pub(crate) fn inspect_reservation(
+        &self,
+        session: &ProjectSession,
+        selected: &Path,
+    ) -> Result<
+        synvelis_project::store::recording_reservations::RetiredRecordingReservation,
+        RecorderError,
+    > {
+        let active = self.active.as_ref().ok_or(RecorderError::NoSession)?;
+        if active.phase != RecorderPhase::Stopped {
+            return Err(RecorderError::Phase(
+                "reservation retirement requires an owned stopped recorder",
+            ));
+        }
+        let held_bundle = active.retirement_bundle_scope.as_ref().ok_or_else(|| {
+            RecorderError::Io("selected bundle identity was unavailable at recording start".into())
+        })?;
+        let current_bundle = RootedDir::open(selected).map_err(recording_bundle_io)?;
+        if held_bundle.dir_identity().map_err(recording_bundle_io)?
+            != current_bundle.dir_identity().map_err(recording_bundle_io)?
+        {
+            return Err(recording_bundle_io(
+                "selected recording bundle changed since start",
+            ));
+        }
+        let scope = active.stage_scope.as_ref().ok_or_else(|| {
+            RecorderError::Io("recording stage identity is unavailable for retirement".into())
+        })?;
+        synvelis_recording::commit::inspect_recording_reservation(
+            session.controller(),
+            &active.area,
+            scope,
+        )
+        .map_err(RecorderError::Commit)
+    }
+
+    fn require_unretired_recording(
+        session: &ProjectSession,
+        active: &ActiveRecording,
+    ) -> Result<(), RecorderError> {
+        if session
+            .controller()
+            .recording_session_has_retirement(active.session_id)
+        {
+            return Err(RecorderError::Spec(
+                "recording reservation is retired or pending reconciliation".into(),
+            ));
+        }
+        Ok(())
+    }
+
     // Native bundle-following composition. The canonical recorder publisher
     // currently handles mono/stereo; do not change a valid wider capture's
     // existing raw commit contract, including mixed-width sessions.
@@ -1389,6 +1468,7 @@ impl RecorderOwner {
         media_root: &Path,
     ) -> Result<CommitReport, RecorderError> {
         let active = self.active.as_mut().ok_or(RecorderError::NoSession)?;
+        Self::require_unretired_recording(session, active)?;
         if active.phase != RecorderPhase::Stopped {
             return Err(RecorderError::Phase(
                 "commit requires a stopped recorder session",
@@ -1429,6 +1509,10 @@ impl RecorderOwner {
         session: &mut ProjectSession,
         selected_bundle: Option<(&Path, &Path)>,
     ) -> Result<CommitReport, RecorderError> {
+        Self::require_unretired_recording(
+            session,
+            self.active.as_ref().ok_or(RecorderError::NoSession)?,
+        )?;
         let mut active = self.active.take().ok_or(RecorderError::NoSession)?;
         if active.phase != RecorderPhase::Stopped {
             self.active = Some(active);

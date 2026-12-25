@@ -43,7 +43,7 @@ pub(crate) const LIBRARY_JOBS_SIDECAR: &str = "library-jobs.json";
 /// Versioned format tag — a file written by a newer writer fails
 /// loudly instead of silently degrading (the snapshot envelope's
 /// `deny_unknown_fields` honesty, applied to the sidecar).
-const LIBRARY_JOBS_FORMAT: &str = "synvelis-library-jobs/1";
+pub(crate) const LIBRARY_JOBS_FORMAT: &str = "synvelis-library-jobs/1";
 
 /// The persisted payload — a `jobs_snapshot()` verbatim plus the
 /// format tag and the owning project's tagged id (a foreign project's
@@ -51,9 +51,9 @@ const LIBRARY_JOBS_FORMAT: &str = "synvelis-library-jobs/1";
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct LibraryJobsSidecar {
-    format: String,
-    project_id: String,
-    jobs: Vec<LibraryJobWire>,
+    pub(crate) format: String,
+    pub(crate) project_id: String,
+    pub(crate) jobs: Vec<LibraryJobWire>,
 }
 
 impl SynvelisApp {

@@ -35,7 +35,7 @@ use super::{
         AddBranchReceipt, AdoptIntent, AdoptOutcome, AdoptReceipt, AdoptRecord, Branch,
         BranchContentRef, BranchLineage, BranchRevision, DiscardReceipt, EditReceipt, ForkReceipt,
         ProjectCommitEvidence, RuntimePublish, RuntimePublishEvidence, RuntimePublishRequest,
-        RuntimePublishState, VariantScope, VariantSet, VariantSetRevision,
+        RuntimePublishState, StripField, VariantScope, VariantSet, VariantSetRevision,
     },
 };
 use crate::{
@@ -799,8 +799,9 @@ pub fn add_branch(
 ///
 /// Fail-closed rules:
 ///
-/// - candidate-side removal of a still-live fork-origin object or
-///   a branch-lineage MIDI note materializes as a `Removed` write
+/// - candidate-side removal of a still-live fork-origin object,
+///   a branch-lineage MIDI note, or an observable outgoing-branch
+///   minted `StripFields` object materializes as a `Removed` write
 ///   only for kinds with
 ///   defined cascade semantics ([`entity::removal_supported_kind`]);
 ///   an entity that merely left the scope but still exists in the
@@ -830,6 +831,7 @@ pub(crate) fn plan_adopt_writes(
 ) -> Result<Vec<PlannedWrite>, VariantError> {
     let cand_scope = scope::scope_objects(candidate, scope)?;
     let live_scope = scope::scope_objects(live, scope)?;
+    validate_strip_processor_order(live, candidate, scope)?;
     let origin_ids: BTreeSet<String> = set
         .origin_objects
         .iter()
@@ -846,51 +848,26 @@ pub(crate) fn plan_adopt_writes(
             && branch.lineage.local_ids.contains_key(&object.stable_id)
             && !origin_ids.contains(&object.stable_id)
     });
+    // A strip revisit may also leave objects minted by the outgoing
+    // branch: never report the captured branch as materialized while
+    // carrying its sibling's scoped additions into the result.
+    let strip_departures =
+        proven_strip_departures(set, scope, &live_scope, &cand_scope, &origin_ids)?;
     // The entity must still be live-scoped but absent from the candidate scope. The
     // entity's own presence in the candidate distinguishes a genuine
     // deletion (absent → `Removed` write, kinds permitting) from a
     // move-out of the declared range (present → `Unsupported`, the
     // same verdict the adapter's edit-time removal check gives).
-    for origin in set.origin_objects.iter().chain(minted_midi_removals) {
+    for origin in set
+        .origin_objects
+        .iter()
+        .chain(minted_midi_removals)
+        .chain(strip_departures)
+    {
         if !live_scope.contains(origin) || cand_scope.contains(origin) {
             continue;
         }
-        if scope::scope_value(candidate, origin)?.is_some() {
-            return Err(VariantError::Unsupported {
-                detail: format!(
-                    "scope entity moved out of the declared scope: {}",
-                    origin.stable_id
-                ),
-            });
-        }
-        if !entity::removal_supported_kind(origin.kind) {
-            return Err(VariantError::Unsupported {
-                detail: format!(
-                    "scope entity removal is not supported for {:?}: {}",
-                    origin.kind, origin.stable_id
-                ),
-            });
-        }
-        if entity::unverifiable_removal_kind(origin.kind) {
-            return Err(VariantError::UnverifiableRemoval {
-                detail: format!(
-                    "scope entity removal has no observable effect to authorize: {:?}: {}",
-                    origin.kind, origin.stable_id
-                ),
-            });
-        }
-        // The payload carries the deleted entity's live serialization:
-        // `remove_entity` ignores it, but the apply preflight parses
-        // routing endpoints (`source`/`destination`/`connection`) off
-        // every `RoutingConnection`/`SendConfig` write payload —
-        // a `Null` payload would fail that parse before deletion ran.
-        let payload = scope::scope_value(live, origin)?.unwrap_or(serde_json::Value::Null);
-        writes.push(PlannedWrite {
-            object: origin.clone(),
-            change_id: ChangeId(format!("adopt-{:04}", writes.len())),
-            change_kind: ChangeKind::Removed,
-            payload,
-        });
+        writes.push(plan_scope_departure(live, candidate, origin, writes.len())?);
     }
 
     for cref in &cand_scope {
@@ -944,6 +921,144 @@ pub(crate) fn plan_adopt_writes(
         });
     }
     Ok(writes)
+}
+
+// Existing entity writes preserve relative order of live processors when
+// inserting new ones. They do not authorize or observe a reorder of
+// processors already present. Refuse that gap in the shared planner,
+// including for an immutable branch render pin acquired with a fresh CAS.
+fn validate_strip_processor_order(
+    live: &Project,
+    candidate: &Project,
+    scope: &VariantScope,
+) -> Result<(), VariantError> {
+    let VariantScope::StripFields { strip, fields } = scope else {
+        return Ok(());
+    };
+    if !fields.owns(StripField::Inserts) {
+        return Ok(());
+    }
+    let live_strip = live
+        .routing
+        .strips
+        .get(strip)
+        .ok_or_else(|| Error::NotFound(format!("strip {strip}")))?;
+    let candidate_strip = candidate
+        .routing
+        .strips
+        .get(strip)
+        .ok_or_else(|| Error::NotFound(format!("strip {strip}")))?;
+    if live_strip.chain != candidate_strip.chain {
+        return Err(VariantError::Unsupported {
+            detail: format!("strip {strip} captured insert-chain identity differs"),
+        });
+    }
+    let live_order = &live
+        .routing
+        .chains
+        .get(&live_strip.chain)
+        .ok_or_else(|| Error::NotFound(format!("chain {}", live_strip.chain)))?
+        .processors;
+    let candidate_order = &candidate
+        .routing
+        .chains
+        .get(&candidate_strip.chain)
+        .ok_or_else(|| Error::NotFound(format!("chain {}", candidate_strip.chain)))?
+        .processors;
+    let live_ids: BTreeSet<_> = live_order.iter().copied().collect();
+    let candidate_ids: BTreeSet<_> = candidate_order.iter().copied().collect();
+    if !live_order
+        .iter()
+        .filter(|id| candidate_ids.contains(*id))
+        .eq(candidate_order.iter().filter(|id| live_ids.contains(*id)))
+    {
+        return Err(VariantError::Unsupported {
+            detail: format!(
+                "strip {strip} captured relative processor order is outside observable adoption"
+            ),
+        });
+    }
+    Ok(())
+}
+
+fn plan_scope_departure(
+    live: &Project,
+    candidate: &Project,
+    origin: &SemanticObjectRef,
+    index: usize,
+) -> Result<PlannedWrite, VariantError> {
+    if scope::scope_value(candidate, origin)?.is_some() {
+        return Err(VariantError::Unsupported {
+            detail: format!(
+                "scope entity moved out of the declared scope: {}",
+                origin.stable_id
+            ),
+        });
+    }
+    if !entity::removal_supported_kind(origin.kind) {
+        return Err(VariantError::Unsupported {
+            detail: format!(
+                "scope entity removal is not supported for {:?}: {}",
+                origin.kind, origin.stable_id
+            ),
+        });
+    }
+    if entity::unverifiable_removal_kind(origin.kind) {
+        return Err(VariantError::UnverifiableRemoval {
+            detail: format!(
+                "scope entity removal has no observable effect to authorize: {:?}: {}",
+                origin.kind, origin.stable_id
+            ),
+        });
+    }
+    // The payload carries the deleted entity's live serialization:
+    // `remove_entity` ignores it, but the apply preflight parses
+    // routing endpoints (`source`/`destination`/`connection`) off
+    // every `RoutingConnection`/`SendConfig` write payload —
+    // a `Null` payload would fail that parse before deletion ran.
+    let payload = scope::scope_value(live, origin)?.unwrap_or(serde_json::Value::Null);
+    Ok(PlannedWrite {
+        object: origin.clone(),
+        change_id: ChangeId(format!("adopt-{index:04}")),
+        change_kind: ChangeKind::Removed,
+        payload,
+    })
+}
+
+// Keep all other domain scopes on their existing removal policy.
+// StripFields adoption claims the declared field families in their
+// entirety. A live-only scope object outside the fork-origin set
+// requires lineage from the outgoing branch, not a fresh CAS alone.
+fn proven_strip_departures<'a>(
+    set: &VariantSet,
+    scope: &VariantScope,
+    live_scope: &'a BTreeSet<SemanticObjectRef>,
+    candidate_scope: &'a BTreeSet<SemanticObjectRef>,
+    origin_ids: &BTreeSet<String>,
+) -> Result<Vec<&'a SemanticObjectRef>, VariantError> {
+    if !matches!(scope, VariantScope::StripFields { .. }) {
+        return Ok(Vec::new());
+    }
+    let outgoing = set
+        .branches
+        .get(&set.adopted)
+        .ok_or_else(|| Error::NotFound(format!("adopted branch {}", set.adopted)))?;
+    live_scope
+        .difference(candidate_scope)
+        .filter(|object| !origin_ids.contains(&object.stable_id))
+        .map(|object| {
+            if outgoing.lineage.local_ids.contains_key(&object.stable_id) {
+                Ok(object)
+            } else {
+                Err(VariantError::AmbiguousLineage {
+                    detail: format!(
+                        "strip adoption lacks outgoing-branch lineage for live-only scope entity {:?}: {}",
+                        object.kind, object.stable_id
+                    ),
+                })
+            }
+        })
+        .collect()
 }
 
 // Solo Safe is a routing policy, not the StripField::Solo Boolean

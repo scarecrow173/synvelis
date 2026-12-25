@@ -46,6 +46,15 @@ pub const ARTIFACT_HASH_ALGORITHM: &str = "sha-256";
 /// — per-chunk digests are recorded as receipt evidence.
 pub const STAGE_CHUNK_BYTES: usize = 64 * 1024;
 
+// Ordered stage/readback digests bind every measured chunk, including
+// the short final chunk. Compare lazily, without allocating another list.
+pub(crate) fn chunk_digests_consistent(blob: &[u8], declared: &[ContentDigest]) -> bool {
+    declared
+        .iter()
+        .copied()
+        .eq(blob.chunks(STAGE_CHUNK_BYTES).map(ContentDigest::sha256))
+}
+
 /// Maximum ports a manifest may declare — remote-offer bound.
 pub const MAX_ARTIFACT_PORTS: usize = 64;
 

@@ -11,6 +11,9 @@
 //! は commit 対象外として `recoverable` に分離し、Project へ自動昇格
 //! しない。
 
+mod retirement;
+pub use retirement::inspect_recording_reservation;
+
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs, io,
@@ -1295,7 +1298,13 @@ pub fn prepare_manifest(
     controller: &mut ProjectController,
     area: &StagingArea,
 ) -> Result<PreparedCommit, CommitError> {
-    prepare_manifest_checked(controller, area, CommitMode::Ordinary, |_| Ok(()))
+    prepare_manifest_checked(
+        controller,
+        area,
+        CommitMode::Ordinary,
+        ManifestPurpose::ExplicitReservation,
+        |_| Ok(()),
+    )
 }
 
 fn check_layer_selection(area: &StagingArea, payload: &CommitPayload) -> Result<(), CommitError> {
@@ -1340,12 +1349,53 @@ fn check_manifest_header(
     Ok(())
 }
 
+#[derive(Clone, Copy)]
+enum ManifestPurpose {
+    ExplicitReservation,
+    ImplicitCommit,
+}
+
+// No manifest is available to reuse. A nonempty, unapplied commit must
+// be eligible before it can reserve IDs. Preserve explicit preparation,
+// existing reservation/retry semantics, empty recovery reports, and
+// already-applied registry conflict handling.
+fn check_new_reservation_lifecycle(
+    project: &Project,
+    session_id: RecordingSessionId,
+    purpose: ManifestPurpose,
+    payload: &CommitPayload,
+) -> Result<(), Error> {
+    if matches!(purpose, ManifestPurpose::ImplicitCommit)
+        && !payload.streams.is_empty()
+        && !project.recording.applied_commits.contains_key(&session_id)
+    {
+        validate_commit_lifecycle(project, session_id)?;
+    }
+    Ok(())
+}
+
+fn require_unretired_session(
+    controller: &ProjectController,
+    area: &StagingArea,
+) -> Result<RecordingSessionId, CommitError> {
+    let session_id = RecordingSessionId::from_tagged(&area.manifest.session_id)
+        .map_err(|_| CommitError::Manifest("bad session_id tag".into()))?;
+    if controller.recording_session_has_retirement(session_id) {
+        return Err(CommitError::Manifest(
+            "recording reservation is retired or pending reconciliation".into(),
+        ));
+    }
+    Ok(session_id)
+}
+
 // Explicit preparation remains a reservation. A commit, in contrast, must
-// validate the proposed media before consuming IDs or publishing a reservation.
+// validate the proposed media and session lifecycle before consuming IDs or
+// publishing a new reservation.
 fn prepare_manifest_checked(
     controller: &mut ProjectController,
     area: &StagingArea,
     mode: CommitMode,
+    purpose: ManifestPurpose,
     check_media: impl Fn(&CommitPayload) -> Result<(), CommitError>,
 ) -> Result<PreparedCommit, CommitError> {
     let expected_punch = match mode {
@@ -1355,8 +1405,7 @@ fn prepare_manifest_checked(
         }
         CommitMode::PunchHandle => Some(selected_punch_window(controller.live(), area)?),
     };
-    let session_id = RecordingSessionId::from_tagged(&area.manifest.session_id)
-        .map_err(|_| CommitError::Manifest("bad session_id tag".into()))?;
+    let session_id = require_unretired_session(controller, area)?;
 
     if let Some(existing) = read_commit_manifest(area)? {
         check_manifest_header(&existing, session_id, expected_punch, area)?;
@@ -1426,6 +1475,7 @@ fn prepare_manifest_checked(
     // build_payload は project を読むだけで draw は generator のみを
     // 進めるため、二重借りを避けるこの順序で安全。
     check_media(&probe)?;
+    check_new_reservation_lifecycle(controller.live(), session_id, purpose, &probe)?;
     let needed = count_new_ids(&probe);
     let mut reserved: Vec<u128> = Vec::with_capacity(needed);
     for _ in 0..needed {
@@ -1612,9 +1662,13 @@ fn commit_session_inner(
 ) -> Result<CommitReport, CommitError> {
     let session_id = RecordingSessionId::from_tagged(&area.manifest.session_id)
         .map_err(|_| CommitError::Manifest("bad session_id tag".into()))?;
-    let prepared = prepare_manifest_checked(controller, area, mode, |payload| {
-        validate_publication_payload(area, session_id, payload, publication)
-    })?;
+    let prepared = prepare_manifest_checked(
+        controller,
+        area,
+        mode,
+        ManifestPurpose::ImplicitCommit,
+        |payload| validate_publication_payload(area, session_id, payload, publication),
+    )?;
     let manifest = prepared.manifest;
     let hash = manifest.identity.content_hash.clone();
 
@@ -1897,6 +1951,7 @@ pub fn reconcile_commit_receipt(
     area: &StagingArea,
     saved_revision: Option<ProjectRevision>,
 ) -> Result<CommitReceipt, CommitError> {
+    require_unretired_session(controller, area)?;
     let receipt = commit_receipt(controller.live(), area, saved_revision)?;
     if receipt.stage != ReceiptStage::PublishIndeterminate {
         return Ok(receipt);
@@ -2052,6 +2107,39 @@ fn validate_punch_payload(
     Ok(())
 }
 
+// Keep the lifecycle predicate common to early implicit reservation and
+// the final pure Project mutation check.
+fn validate_commit_lifecycle(
+    project: &Project,
+    session_id: RecordingSessionId,
+) -> Result<(), Error> {
+    let session = project
+        .recording
+        .sessions
+        .get(&session_id)
+        .ok_or_else(|| Error::NotFound(format!("session {session_id}")))?;
+    // commit 可能なのは Closed、または FinalizeSession で Finalized
+    // 化されたが media 登録は未実施の session（registry に記録が
+    // 無い場合のみ）。registry 有り = commit 済みとして拒否する。
+    let registered = project.recording.applied_commits.contains_key(&session_id);
+    match session.state {
+        SessionState::Closed => {}
+        SessionState::Finalized if !registered => {}
+        _ => {
+            return Err(Error::IllegalTransition(format!(
+                "session {session_id} is {:?}; commit requires Closed",
+                session.state
+            )));
+        }
+    }
+    if registered {
+        return Err(Error::Validation(format!(
+            "session {session_id} commit already applied"
+        )));
+    }
+    Ok(())
+}
+
 /// `CommitRecording` の全検査（純粋・副作用なし）。manifest の hash・
 /// session 状態・参照解決・新規 ID 衝突・範囲・Clock Evidence・
 /// lane 空判定を全て確認する。失敗は project を不変のまま拒否する。
@@ -2083,30 +2171,7 @@ pub fn validate_commit(project: &Project, manifest: &RecordingCommitManifest) ->
         return Err(Error::Validation("commit identity session mismatch".into()));
     }
     validate_punch_payload(&manifest.payload, session_id)?;
-    let session = project
-        .recording
-        .sessions
-        .get(&session_id)
-        .ok_or_else(|| Error::NotFound(format!("session {session_id}")))?;
-    // commit 可能なのは Closed、または FinalizeSession で Finalized
-    // 化されたが media 登録は未実施の session（registry に記録が
-    // 無い場合のみ）。registry 有り = commit 済みとして拒否する。
-    let registered = project.recording.applied_commits.contains_key(&session_id);
-    match session.state {
-        SessionState::Closed => {}
-        SessionState::Finalized if !registered => {}
-        _ => {
-            return Err(Error::IllegalTransition(format!(
-                "session {session_id} is {:?}; commit requires Closed",
-                session.state
-            )));
-        }
-    }
-    if registered {
-        return Err(Error::Validation(format!(
-            "session {session_id} commit already applied"
-        )));
-    }
+    validate_commit_lifecycle(project, session_id)?;
 
     // 新規 ID は全 map・applied registry・payload 内で一意であること。
     let mut new_ids: BTreeSet<u128> = BTreeSet::new();
