@@ -315,14 +315,7 @@ impl ValidatedCopy {
         let blobs = media_blobs();
         let original = restore_as_copy(&req, &media_ports(&blobs), &SnapshotCancel::new()).unwrap();
         assert_eq!(original.outcome, RestoreOutcome::Published);
-        let path = dest.join("restore.json");
-        let mut journal: serde_json::Value =
-            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-        assert_eq!(journal["stage"], "published");
-        journal["stage"] = serde_json::Value::String("validated".into());
-        journal["receipt"] = serde_json::Value::Null;
-        std::fs::write(&path, serde_json::to_vec(&journal).unwrap()).unwrap();
-        std::fs::remove_file(dest.join("restore-receipt.json")).unwrap();
+        mark_validated_journal(&dest);
         let staging = staging_dir(&root, "copy", "validated-case");
         if !renamed {
             std::fs::rename(&dest, &staging).unwrap();
@@ -388,6 +381,17 @@ impl ValidatedCopy {
         assert_eq!(self.retry().unwrap().outcome, RestoreOutcome::Replayed);
         assert_eq!(restore_tree_bytes(&self.root), before);
     }
+}
+
+fn mark_validated_journal(dest: &Path) {
+    let path = dest.join("restore.json");
+    let mut journal: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    assert_eq!(journal["stage"], "published");
+    journal["stage"] = serde_json::Value::String("validated".into());
+    journal["receipt"] = serde_json::Value::Null;
+    std::fs::write(&path, serde_json::to_vec(&journal).unwrap()).unwrap();
+    std::fs::remove_file(dest.join("restore-receipt.json")).unwrap();
 }
 
 impl Drop for ValidatedCopy {
@@ -463,6 +467,76 @@ fn validated_restore_refuses_changed_fixed_fork_content() {
         copy.assert_refused_without_change();
         std::fs::write(&path, original).unwrap();
         copy.assert_finalizes_once();
+    }
+}
+
+#[test]
+fn validated_restore_missing_plugin_tree_never_creates_directories() {
+    for renamed in [false, true] {
+        let (source_project, processor) = plugin_project();
+        let root = tmp_dir("validated-plugin-tree");
+        let state_root = root.join("source-state");
+        let mut source_store = DirectoryPluginStateStore::create(&state_root).unwrap();
+        let payload = b"fixture-opaque-plugin-state";
+        let (manifest_name, manifest_bytes, digest) = write_plugin_state_generation(
+            &mut source_store,
+            &source_project,
+            processor,
+            source_project.live_revision().0,
+            None,
+            payload,
+        );
+        let source = StoreBackedPluginState {
+            root: state_root,
+            manifest_name,
+            manifest_bytes,
+        };
+        let dest = root.join("copy");
+        let req = request(
+            snap_live(&source_project),
+            dest.clone(),
+            "validated-plugin-case",
+        );
+        let blobs = MapBlobs {
+            map: std::collections::BTreeMap::new(),
+        };
+        let ports = RestorePorts {
+            blobs: &blobs,
+            plugin_state: Some(&source),
+            storage: None,
+            branch_content: None,
+        };
+        let original = restore_as_copy(&req, &ports, &SnapshotCancel::new()).unwrap();
+        assert_eq!(original.outcome, RestoreOutcome::Published);
+        mark_validated_journal(&dest);
+        let staging = staging_dir(&root, "copy", "validated-plugin-case");
+        if !renamed {
+            std::fs::rename(&dest, &staging).unwrap();
+        }
+        let pending = if renamed { &dest } else { &staging };
+        let plugin_dir = pending.join("plugin-state");
+        let held = root.join("held-plugin-state");
+        std::fs::rename(&plugin_dir, &held).unwrap();
+        let before = restore_tree_bytes(&root);
+        let result = restore_as_copy(&req, &ports, &SnapshotCancel::new());
+        assert!(
+            matches!(
+                &result,
+                Err(RestoreError::Validation { .. } | RestoreError::Io { .. })
+            ),
+            "missing plugin-state must refuse the pending publication, got {result:?}"
+        );
+        assert!(!plugin_dir.exists());
+        assert!(!pending.join("restore-receipt.json").exists());
+        assert_eq!(restore_tree_bytes(&root), before);
+        std::fs::rename(&held, &plugin_dir).unwrap();
+        let receipt = restore_as_copy(&req, &ports, &SnapshotCancel::new()).unwrap();
+        assert_eq!(receipt.outcome, RestoreOutcome::Published);
+        assert!(receipt.plugin_state.is_some());
+        let restored = DirectoryPluginStateStore::create(dest.join("plugin-state")).unwrap();
+        assert_eq!(restored.read_blob(&digest).unwrap(), payload);
+        assert!(!staging.exists());
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
 
