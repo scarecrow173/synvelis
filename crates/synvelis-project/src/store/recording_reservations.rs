@@ -401,6 +401,11 @@ fn require_unapplied_root(
     ledger: &RecordingRetirementLedger,
     session: RecordingSessionId,
 ) -> Result<(), Error> {
+    if !project.variant_sets.is_empty() {
+        return Err(refused(
+            "external branch payload roots require a complete inventory",
+        ));
+    }
     if project.recording.applied_commits.contains_key(&session) {
         return Err(refused(
             "recording session is already applied in a Project root",

@@ -468,6 +468,14 @@ pub const OPS: &[OpInfo] = &[
         summary: "recorder commit — CloseSession+commit_session→Finalized takes/clips/sources",
     },
     OpInfo {
+        name: "syn.recorder.reservation",
+        summary: "inspect exact stopped unapplied reservation for explicit retirement",
+    },
+    OpInfo {
+        name: "syn.recorder.cancel_reservation",
+        summary: "explicitly retire observed reservation IDs; keep raw, manifest, Project and HEAD",
+    },
+    OpInfo {
         name: "syn.recorder.discard",
         summary: "recorder discard — drop the active session without commit (best-effort CloseSession)",
     },
@@ -764,6 +772,8 @@ impl AppService {
             "syn.recorder.pump" => self.app.op_recorder_pump(params),
             "syn.recorder.stop" => self.app.op_recorder_stop(params),
             "syn.recorder.commit" => self.app.op_recorder_commit(params),
+            "syn.recorder.reservation" => self.app.op_recorder_reservation(),
+            "syn.recorder.cancel_reservation" => self.app.op_recorder_cancel_reservation(params),
             "syn.recorder.discard" => self.app.op_recorder_discard(params),
             "syn.recorder.status" => Ok(self.app.op_recorder_status()),
             "syn.recorder.mark_take_verified" => self.app.op_recorder_mark_take_verified(params),

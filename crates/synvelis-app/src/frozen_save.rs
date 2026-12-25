@@ -123,6 +123,14 @@ pub(crate) struct FrozenSaves {
 }
 
 impl FrozenSaves {
+    // A retry capture, prepared save, or retired but not yet drained
+    // worker may still hold a Project snapshot outside Live/Undo/Saved.
+    pub(crate) fn has_pinned_roots(&self) -> bool {
+        self.jobs
+            .values()
+            .any(|job| job.in_flight() || job.retry.is_some())
+    }
+
     pub(crate) fn retire_current_owner(&mut self) {
         self.next = self.next.saturating_add(1);
         self.owner = Arc::new(self.next);

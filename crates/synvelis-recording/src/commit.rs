@@ -11,6 +11,9 @@
 //! は commit 対象外として `recoverable` に分離し、Project へ自動昇格
 //! しない。
 
+mod retirement;
+pub use retirement::inspect_recording_reservation;
+
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs, io,
@@ -1391,6 +1394,12 @@ fn prepare_manifest_checked(
     let session_id = RecordingSessionId::from_tagged(&area.manifest.session_id)
         .map_err(|_| CommitError::Manifest("bad session_id tag".into()))?;
 
+    if controller.recording_session_has_retirement(session_id) {
+        return Err(CommitError::Manifest(
+            "recording reservation is retired or pending reconciliation".into(),
+        ));
+    }
+
     if let Some(existing) = read_commit_manifest(area)? {
         check_manifest_header(&existing, session_id, expected_punch, area)?;
         // registry（applied_commits）は commit 判定の authority。
@@ -1935,6 +1944,12 @@ pub fn reconcile_commit_receipt(
     area: &StagingArea,
     saved_revision: Option<ProjectRevision>,
 ) -> Result<CommitReceipt, CommitError> {
+    let session_id = RecordingSessionId::from_tagged(&area.manifest.session_id)?;
+    if controller.recording_session_has_retirement(session_id) {
+        return Err(CommitError::Manifest(
+            "recording reservation is retired or pending reconciliation".into(),
+        ));
+    }
     let receipt = commit_receipt(controller.live(), area, saved_revision)?;
     if receipt.stage != ReceiptStage::PublishIndeterminate {
         return Ok(receipt);
