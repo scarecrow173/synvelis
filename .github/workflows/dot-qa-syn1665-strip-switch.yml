@@ -1,0 +1,79 @@
+name: dot-qa-syn1665-strip-switch
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened]
+permissions:
+  contents: read
+concurrency:
+  group: syn1665-switch-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  qualify:
+    if: github.event.pull_request.head.ref == 'dot-qa/syn1665-strip-switch' && github.event.pull_request.draft && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      MISE_ENV: ci
+      CARGO_INCREMENTAL: "0"
+      CARGO_BUILD_JOBS: "2"
+      PRODUCT_SHA: 31ad6867bc04ed68875fc62f3de0d45c24a60b53
+      EXPECT_RED: "1"
+    steps:
+      - name: Checkout exact baseline or product
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ env.PRODUCT_SHA }}
+          persist-credentials: false
+      - shell: bash
+        run: test "$(git rev-parse HEAD)" = "$PRODUCT_SHA"
+      - name: Setup pinned tools
+        uses: scarecrow173/actions/actions/setup-ci-toolchain@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          tools: rust sccache node cargo-nextest
+          cache_save: "false"
+          mise_version: '2026.12.13'
+      - uses: scarecrow173/actions/actions/ruviform-dep-access@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          verify_lockfile: 'true'
+      - uses: scarecrow173/actions/actions/compiler-cache@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          mode: read-only
+          namespace: synvelis-v1-${{ runner.os }}
+      - name: Linux prerequisites
+        run: |
+          sudo apt-get -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- update
+          sudo apt-get -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- install --yes --no-install-recommends libasound2-dev
+      - name: Exact baseline assertion failures or product success
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +e
+          cargo test --locked --profile ci -p synvelis-project --test cb06_strip_fields strip_switch:: -- --test-threads=1 --nocapture |& tee "$RUNNER_TEMP/switch.log"
+          model=${PIPESTATUS[0]}
+          cargo test --locked --profile ci -p synvelis-player --test sf06_send_path_pcm pcm_switch:: -- --test-threads=1 --nocapture |& tee "$RUNNER_TEMP/pcm.log"
+          pcm=${PIPESTATUS[0]}
+          set -e
+          if [[ "$EXPECT_RED" == 1 ]]; then
+            test "$model" = 101
+            test "$pcm" = 101
+            grep -F 'test result: FAILED. 0 passed; 4 failed' "$RUNNER_TEMP/switch.log"
+            grep -F 'test result: FAILED. 0 passed; 1 failed' "$RUNNER_TEMP/pcm.log"
+            grep -F 'old A must not resolve/apply a processor teardown' "$RUNNER_TEMP/switch.log"
+            grep -F "captured A must not inherit B's pan target" "$RUNNER_TEMP/switch.log"
+            grep -F 'a fresh CAS must not license an unknown scoped departure' "$RUNNER_TEMP/switch.log"
+            grep -F 'required external closure cannot be silently kept or deleted' "$RUNNER_TEMP/switch.log"
+            grep -F 'captured A must restore both stereo channels' "$RUNNER_TEMP/pcm.log"
+          else
+            test "$model" = 0
+            test "$pcm" = 0
+            grep -F 'test result: ok. 4 passed; 0 failed' "$RUNNER_TEMP/switch.log"
+            grep -F 'test result: ok. 1 passed; 0 failed' "$RUNNER_TEMP/pcm.log"
+          fi
+      - name: Strict and actual relevant regression suites
+        if: env.EXPECT_RED == '0'
+        run: |
+          cargo fmt --all -- --check
+          cargo clippy --locked --profile ci -p synvelis-project --test cb06_strip_fields -- -D warnings
+          cargo clippy --locked --profile ci -p synvelis-player --test sf06_send_path_pcm -- -D warnings
+          cargo nextest run --locked --no-fail-fast --no-tests=fail --cargo-profile ci -p synvelis-project -p synvelis-player -p synvelis-render -p synvelis-gateway --test cb06_strip_fields --test sf06_send_path_pcm --test cb06_strip_render --test cb06_strip_gateway
