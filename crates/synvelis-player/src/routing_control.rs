@@ -1862,10 +1862,10 @@ impl RoutingControlDispatch {
                 if surface.trace_context != trace_context || surface.plan.is_stale(project) {
                     pin.invalid = true;
                     surface.report.bound_targets = 0;
-                    surface
-                        .report
-                        .unbound
-                        .insert(pin.target, "retained manual binding requires rebuild".into());
+                    surface.report.unbound.insert(
+                        pin.target,
+                        "retained manual binding requires rebuild".into(),
+                    );
                 }
                 return Ok(SyncOutcome::Current(surface.report.clone()));
             }
