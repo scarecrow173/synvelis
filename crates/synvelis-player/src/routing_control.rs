@@ -97,7 +97,7 @@ use crate::binding::{
 };
 use crate::dispatch::{DispatchCycle, DispatchError, ParamDispatch, ScheduledPlanKind};
 use crate::driver::TransportMirror;
-use crate::host::{PluginParameterSnapshotEndpoint, ProcessorControl};
+use crate::host::{PluginParameterSnapshotEndpoint, PluginReportDrain, ProcessorControl};
 use crate::musical_transport::{MusicalTransportError, compile_project_musical_transport};
 use crate::plugin_state::PluginStateEndpoint;
 use crate::process_boundary::{
@@ -106,6 +106,10 @@ use crate::process_boundary::{
 };
 use crate::routing_engine::{RoutingControl, RoutingEngine};
 use crate::trace::{DispatchTraceAdapter, TraceAdapterConfig, TraceContext};
+
+mod reported_readback;
+use reported_readback::ReadbackOwner;
+pub use reported_readback::{CurrentPluginReadback, PluginReadbackBlock};
 
 /// Legacy static discovery evidence for processors without a host snapshot endpoint.
 pub type ParamCatalog = BTreeMap<ProcessorId, Vec<ParamInfo>>;
@@ -904,6 +908,7 @@ struct NodeSurface {
     session: PluginBindingSession,
     dispatch: DispatchTraceAdapter,
     parameter_snapshot: Option<PluginParameterSnapshotEndpoint>,
+    readback: ReadbackOwner,
     write_rejections: BTreeMap<ParameterTargetId, String>,
     /// Targets admitted by the latest binding pass. The session retains
     /// historical snapshot bindings to reject stale tokens; that history
@@ -1747,6 +1752,9 @@ impl RoutingControlDispatch {
             .parameter_snapshot
             .clone()
             .ok_or(HostError::Unsupported)?;
+        // Raw reports have no producer capability epoch. No later scan
+        // on this handle can re-arm the finite initial readback owner.
+        node.readback.retire();
         // A failed scan must not leave the preceding capability writable.
         if Self::query_node_parameter_status(node) {
             Self::discard_queued_writes(&mut self.queue, project, processor);
@@ -2023,6 +2031,33 @@ impl RoutingControlDispatch {
         endpoints: &[PluginStateEndpoint],
         generation: u64,
         active_generation: Option<u64>,
+        drain: impl FnMut(PluginHandle, &mut Vec<Event>) -> Result<ReportDrain, HostError>,
+    ) -> ReportDrainReport {
+        self.drain_output_reports_inner(endpoints, generation, active_generation, None, drain)
+    }
+
+    pub(crate) fn drain_actual_output_reports(
+        &mut self,
+        endpoints: &[PluginStateEndpoint],
+        generation: u64,
+        active_generation: Option<u64>,
+        actual: &PluginReportDrain,
+    ) -> ReportDrainReport {
+        self.drain_output_reports_inner(
+            endpoints,
+            generation,
+            active_generation,
+            Some(actual),
+            |handle, out| actual.pull_output_reports(handle, out),
+        )
+    }
+
+    fn drain_output_reports_inner(
+        &mut self,
+        endpoints: &[PluginStateEndpoint],
+        generation: u64,
+        active_generation: Option<u64>,
+        actual: Option<&PluginReportDrain>,
         mut drain: impl FnMut(PluginHandle, &mut Vec<Event>) -> Result<ReportDrain, HostError>,
     ) -> ReportDrainReport {
         let mut report = ReportDrainReport::default();
@@ -2042,11 +2077,22 @@ impl RoutingControlDispatch {
                     report.unrouted += 1;
                     continue;
                 };
+                let bound = Self::trusted_readback_bound(
+                    node,
+                    actual,
+                    endpoint.handle,
+                    surface.generation,
+                    surface.trace_context.project_revision,
+                    surface.clock_epoch_diverged,
+                );
                 out.clear();
                 match drain(endpoint.handle, &mut out) {
                     Ok(ReportDrain::Drained) => {
                         report.drained += 1;
                         report.events += out.len();
+                        if bound.is_some() && out.is_empty() {
+                            node.readback.empty_output(node.transport.clock_epoch());
+                        }
                         for event in &out {
                             let EventKind::ParamValue(param) = event.kind() else {
                                 continue;
@@ -2080,8 +2126,23 @@ impl RoutingControlDispatch {
                             if let Some(target) = target {
                                 if node.dispatch.record_reported(target, param.value) {
                                     report.reported += 1;
+                                    // A current ordinary ABI offset must fit the fresh
+                                    // connection's actual negotiated maximum. That
+                                    // does not prove which block produced this report.
+                                    if bound.is_some_and(|max| event.frame_offset() < max)
+                                        && let Some(observation) = node
+                                            .dispatch
+                                            .boundary_dispatch_mut()
+                                            .latest_reported_observation(target)
+                                            .filter(|obs| obs.value == Some(param.value))
+                                    {
+                                        node.readback.accepted(target, observation);
+                                    } else {
+                                        node.readback.clear_target(target);
+                                    }
                                 } else {
                                     report.no_pending += 1;
+                                    node.readback.clear_target(target);
                                 }
                             } else {
                                 report.unbound_param += 1;
@@ -2089,11 +2150,16 @@ impl RoutingControlDispatch {
                         }
                     }
                     Ok(ReportDrain::Unavailable) => {
+                        node.readback.retire();
                         report.unavailable += 1;
                         node.dispatch.mark_reporting_unavailable();
                     }
-                    Ok(_) => report.failed += 1,
+                    Ok(_) => {
+                        node.readback.retire();
+                        report.failed += 1;
+                    }
                     Err(error) => {
+                        node.readback.retire();
                         report.errors.push((endpoint.processor, error));
                         if matches!(
                             error,
@@ -2150,6 +2216,43 @@ impl RoutingControlDispatch {
         generation: u64,
         active_generation: Option<u64>,
         project: &Project,
+        drain: impl FnMut(PluginHandle, &mut Vec<ParamNotice>) -> Result<ReportDrain, HostError>,
+    ) -> ParamNoticeDrainReport {
+        self.drain_param_notices_inner(
+            endpoints,
+            generation,
+            active_generation,
+            project,
+            None,
+            drain,
+        )
+    }
+
+    pub(crate) fn drain_actual_param_notices(
+        &mut self,
+        endpoints: &[PluginStateEndpoint],
+        generation: u64,
+        active_generation: Option<u64>,
+        project: &Project,
+        actual: &PluginReportDrain,
+    ) -> ParamNoticeDrainReport {
+        self.drain_param_notices_inner(
+            endpoints,
+            generation,
+            active_generation,
+            project,
+            Some(actual),
+            |handle, out| actual.pull_param_notices(handle, out),
+        )
+    }
+
+    fn drain_param_notices_inner(
+        &mut self,
+        endpoints: &[PluginStateEndpoint],
+        generation: u64,
+        active_generation: Option<u64>,
+        project: &Project,
+        actual: Option<&PluginReportDrain>,
         mut drain: impl FnMut(PluginHandle, &mut Vec<ParamNotice>) -> Result<ReportDrain, HostError>,
     ) -> ParamNoticeDrainReport {
         let mut report = ParamNoticeDrainReport::default();
@@ -2170,6 +2273,14 @@ impl RoutingControlDispatch {
                     report.unrouted += 1;
                     continue;
                 };
+                let bound = Self::trusted_readback_bound(
+                    node,
+                    actual,
+                    endpoint.handle,
+                    surface.generation,
+                    surface.trace_context.project_revision,
+                    surface.clock_epoch_diverged,
+                );
                 notices.clear();
                 match drain(endpoint.handle, &mut notices) {
                     Ok(ReportDrain::Drained) => {
@@ -2179,8 +2290,24 @@ impl RoutingControlDispatch {
                             .iter()
                             .any(|notice| matches!(notice, ParamNotice::RescanRequested { .. }))
                         {
+                            // Only the actual post-report notice pass with the
+                            // same live registry publication can confirm a marker.
+                            if bound.is_some()
+                                && Self::trusted_readback_bound(
+                                    node,
+                                    actual,
+                                    endpoint.handle,
+                                    surface.generation,
+                                    surface.trace_context.project_revision,
+                                    surface.clock_epoch_diverged,
+                                )
+                                .is_some()
+                            {
+                                node.readback.notices_current();
+                            }
                             continue;
                         }
+                        node.readback.retire();
                         report.rescans += 1;
                         if Self::query_node_parameter_status(node) {
                             report.authority_changed.push(endpoint.processor);
@@ -2192,9 +2319,16 @@ impl RoutingControlDispatch {
                             );
                         }
                     }
-                    Ok(ReportDrain::Unavailable) => report.unavailable += 1,
-                    Ok(_) => report.failed += 1,
+                    Ok(ReportDrain::Unavailable) => {
+                        node.readback.retire();
+                        report.unavailable += 1;
+                    }
+                    Ok(_) => {
+                        node.readback.retire();
+                        report.failed += 1;
+                    }
                     Err(error) => {
+                        node.readback.retire();
                         report.errors.push((endpoint.processor, error));
                         if matches!(
                             error,
@@ -2216,6 +2350,117 @@ impl RoutingControlDispatch {
         }
         self.surface = Some(surface);
         report
+    }
+
+    fn trusted_readback_bound(
+        node: &mut NodeSurface,
+        actual: Option<&PluginReportDrain>,
+        handle: PluginHandle,
+        generation: u64,
+        revision: ProjectRevision,
+        clock_diverged: bool,
+    ) -> Option<u32> {
+        let Some(actual) = actual else {
+            // Legacy externally supplied drains keep their ledger evidence,
+            // but cannot authorize current actual-source readback.
+            node.readback.retire();
+            return None;
+        };
+        let Some(endpoint) = node.parameter_snapshot.as_ref() else {
+            node.readback.retire();
+            return None;
+        };
+        let bound = endpoint.fresh_report_bound(generation);
+        let matches =
+            bound.is_some() && endpoint.is_report_source(actual, handle) && !clock_diverged;
+        let status = if matches { endpoint.query().ok() } else { None };
+        if node.readback.current(
+            revision,
+            node.transport.clock_epoch(),
+            status.as_ref(),
+            matches,
+        ) {
+            bound
+        } else {
+            None
+        }
+    }
+
+    /// Latest finite actual-host readback after the explicit empty
+    /// boundary, real accepted report and subsequent actual notice pass.
+    /// RT activation must be observed by the caller. This is neither
+    /// a transport-timestamp receipt nor a manual/automation reference.
+    ///
+    /// # Errors
+    /// Unproven owner/publication, stale graph/Project revision, inactive
+    /// generation, changed binding, or no exact current reported value.
+    pub fn current_plugin_readback(
+        &mut self,
+        project: &Project,
+        revision: ProjectRevision,
+        target: ParameterTargetId,
+        active_generation: Option<u64>,
+    ) -> Result<CurrentPluginReadback, PluginReadbackBlock> {
+        let surface = self
+            .surface
+            .as_mut()
+            .ok_or(PluginReadbackBlock::StaleSurface)?;
+        if !Self::surface_is_current(surface, project)
+            || surface.plan.is_stale(project)
+            || surface.trace_context.project_id != project.project_id
+            || surface.trace_context.project_revision != revision
+            || surface.clock_epoch_diverged
+        {
+            return Err(PluginReadbackBlock::StaleSurface);
+        }
+        if active_generation != Some(surface.generation) {
+            return Err(PluginReadbackBlock::InactiveGeneration);
+        }
+        let target_row = project
+            .control
+            .targets
+            .get(&target)
+            .ok_or(PluginReadbackBlock::ChangedBinding)?;
+        let (ControlOwner::Processor(processor), Some(capability)) =
+            (target_row.owner, target_row.capability)
+        else {
+            return Err(PluginReadbackBlock::ChangedBinding);
+        };
+        let node = surface
+            .nodes
+            .get_mut(&processor)
+            .ok_or(PluginReadbackBlock::ChangedBinding)?;
+        if !node.report_targets.contains(&target)
+            || node
+                .session
+                .binding(target)
+                .is_none_or(|binding| binding.plugin_param.0 != capability.param_id)
+            || !node
+                .dispatch
+                .boundary_dispatch_mut()
+                .resolve_write(target)
+                .is_ok_and(|binding| binding.param.0 == capability.param_id)
+        {
+            node.readback.clear_target(target);
+            return Err(PluginReadbackBlock::ChangedBinding);
+        }
+        let Some(endpoint) = node.parameter_snapshot.as_ref() else {
+            return Err(PluginReadbackBlock::UnsupportedInitialPublication);
+        };
+        let status = endpoint.query().ok();
+        let fresh = endpoint.fresh_report_bound(surface.generation).is_some();
+        let _ = node.readback.current(
+            revision,
+            node.transport.clock_epoch(),
+            status.as_ref(),
+            fresh,
+        );
+        let latest = node
+            .dispatch
+            .boundary_dispatch_mut()
+            .latest_reported_observation(target);
+        node.readback
+            .observation(target, latest, surface.generation)
     }
 
     /// Advances one node's dispatch ledger through one physical call
@@ -3715,6 +3960,7 @@ impl RoutingControlDispatch {
             let mut node = NodeSurface {
                 session,
                 parameter_snapshot: control.parameter_snapshot,
+                readback: ReadbackOwner::new(surface.trace_context.project_revision, None, false),
                 write_rejections: BTreeMap::new(),
                 report_targets: BTreeSet::new(),
                 wrap_sim: WrapSim::new(control.frame_base),
@@ -3730,6 +3976,16 @@ impl RoutingControlDispatch {
                 outcome_overflow_high_water: Some(0),
             };
             Self::query_node_parameter_status(&mut node);
+            let fresh = node
+                .parameter_snapshot
+                .as_ref()
+                .and_then(|endpoint| endpoint.fresh_report_bound(surface.generation))
+                .is_some();
+            node.readback = ReadbackOwner::new(
+                surface.trace_context.project_revision,
+                node.dispatch.boundary_dispatch_mut().parameter_status(),
+                fresh,
+            );
             Self::bind_node(
                 &mut node,
                 &surface.catalogs,

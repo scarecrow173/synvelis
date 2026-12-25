@@ -749,6 +749,9 @@ impl BoundaryDeclaration {
 /// `!Send` by design — `PluginHost` is single-owner non-RT state.
 pub struct PluginHostProcessors {
     host: Rc<RefCell<PluginHost>>,
+    // Only successful actual fresh host connections mint these pins.
+    // The existing generation lease retires the matching handle.
+    readback_connections: Rc<RefCell<Vec<ReadbackConnection>>>,
     offline_attestation: Option<Box<OfflineAttestationSource>>,
     preset_state_store: Option<Rc<dyn PluginStateStore>>,
     /// TIM-03 attach-time boundary declarations keyed by semantic
@@ -778,6 +781,13 @@ pub struct PluginHostProcessors {
     registration_epoch: u64,
 }
 
+#[derive(Clone, Copy)]
+struct ReadbackConnection {
+    handle: PluginHandle,
+    graph_generation: u64,
+    max_frames: u32,
+}
+
 type OfflineAttestationSource = dyn FnMut(
     &mut PluginHost,
     PluginHandle,
@@ -796,6 +806,7 @@ impl PluginHostProcessors {
     pub fn new(host: PluginHost) -> Self {
         Self {
             host: Rc::new(RefCell::new(host)),
+            readback_connections: Rc::new(RefCell::new(Vec::new())),
             offline_attestation: None,
             preset_state_store: None,
             boundaries: BTreeMap::new(),
@@ -1051,9 +1062,20 @@ impl PluginHostProcessors {
 pub struct PluginParameterSnapshotEndpoint {
     host: Rc<RefCell<PluginHost>>,
     handle: PluginHandle,
+    fresh: Option<ReadbackConnection>,
 }
 
 impl PluginParameterSnapshotEndpoint {
+    pub(crate) fn fresh_report_bound(&self, graph_generation: u64) -> Option<u32> {
+        let fresh = self.fresh?;
+        (fresh.handle == self.handle && fresh.graph_generation == graph_generation)
+            .then_some(fresh.max_frames)
+    }
+
+    pub(crate) fn is_report_source(&self, drain: &PluginReportDrain, handle: PluginHandle) -> bool {
+        handle == self.handle && Rc::ptr_eq(&self.host, &drain.host)
+    }
+
     /// Reads the published registry state without invoking the plugin's scan hook.
     ///
     /// # Errors
@@ -1101,6 +1123,22 @@ pub struct PluginReportDrain {
 }
 
 impl PluginReportDrain {
+    pub(crate) fn pull_output_reports(
+        &self,
+        handle: PluginHandle,
+        out: &mut Vec<ruviform_plugin_core::Event>,
+    ) -> Result<ruviform_plugin_host::ReportDrain, HostError> {
+        self.host.borrow_mut().drain_output_reports(handle, out)
+    }
+
+    pub(crate) fn pull_param_notices(
+        &self,
+        handle: PluginHandle,
+        out: &mut Vec<ParamNotice>,
+    ) -> Result<ruviform_plugin_host::ReportDrain, HostError> {
+        self.host.borrow_mut().drain_param_notices(handle, out)
+    }
+
     /// Wraps the shared host cell — composition roots obtain it via
     /// [`PluginHostProcessors::report_drain`].
     #[must_use]
@@ -1127,14 +1165,8 @@ impl PluginReportDrain {
         generation: u64,
         active_generation: Option<u64>,
     ) -> crate::ReportDrainReport {
-        let mut report = dispatch.drain_output_reports(
-            endpoints,
-            generation,
-            active_generation,
-            &mut |handle: PluginHandle, out: &mut Vec<ruviform_plugin_core::Event>| {
-                self.host.borrow_mut().drain_output_reports(handle, out)
-            },
-        );
+        let mut report =
+            dispatch.drain_actual_output_reports(endpoints, generation, active_generation, self);
         report.process_outcomes = dispatch.drain_process_outcomes(generation, active_generation);
         report
     }
@@ -1156,15 +1188,7 @@ impl PluginReportDrain {
         active_generation: Option<u64>,
         project: &Project,
     ) -> crate::ParamNoticeDrainReport {
-        dispatch.drain_param_notices(
-            endpoints,
-            generation,
-            active_generation,
-            project,
-            &mut |handle: PluginHandle, out: &mut Vec<ParamNotice>| {
-                self.host.borrow_mut().drain_param_notices(handle, out)
-            },
-        )
+        dispatch.drain_actual_param_notices(endpoints, generation, active_generation, project, self)
     }
 
     /// [`Self::drain`] plus the parameter-notice leg (CTL-02 notice
@@ -1343,8 +1367,18 @@ impl PluginHostProcessors {
                     }
                     (None, _) => None,
                 };
+                let readback_connections = Rc::clone(&self.readback_connections);
+                readback_connections.borrow_mut().push(ReadbackConnection {
+                    handle,
+                    graph_generation: request.generation,
+                    max_frames: process_config.max_frames(),
+                });
                 let host_rc = Rc::clone(&self.host);
                 let lease = ProcessorLease::new(move || {
+                    // Retire the exact actual connection's readback before host teardown.
+                    if let Ok(mut connections) = readback_connections.try_borrow_mut() {
+                        connections.retain(|entry| entry.handle != handle);
+                    }
                     // Retire the input slot before plugin teardown. Its drop
                     // is deliberately inside the same generation lease, so a
                     // stale registry handle stops pumping even while the old
@@ -1388,9 +1422,13 @@ impl ProcessorHost for PluginHostProcessors {
         &self,
         handle: PluginHandle,
     ) -> Option<PluginParameterSnapshotEndpoint> {
+        let matches = self.readback_connections.borrow();
+        let mut entries = matches.iter().filter(|entry| entry.handle == handle);
+        let fresh = entries.next().copied().filter(|_| entries.next().is_none());
         Some(PluginParameterSnapshotEndpoint {
             host: Rc::clone(&self.host),
             handle,
+            fresh,
         })
     }
 
