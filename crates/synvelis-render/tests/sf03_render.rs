@@ -810,3 +810,6 @@ mod solo_relay;
 
 #[path = "sf03_render/explicit_index_map.rs"]
 mod explicit_index_map;
+
+#[path = "sf03_render/explicit_sidechain_map.rs"]
+mod explicit_sidechain_map;

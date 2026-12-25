@@ -72,6 +72,86 @@ impl From<PictureError> for IndexedAviPrepareError {
 /// Hard input bound for the opt-in in-memory indexed AVI worker.
 pub const MAX_INDEXED_AVI_BYTES: usize = 64 * 1024 * 1024;
 
+/// Validate a bounded, stored classic CFR AVI reference without opening
+/// a window or playing any audio. This is the exact selected stream's
+/// declared metadata **and measured** complete decode sequence; header
+/// counts and timestamps alone are not a source-end proof.
+///
+/// Only the existing normalized 1/rate CFR grid is qualified here.
+/// Other containers, VFR, unsupported codecs and unknown/contradictory
+/// declarations are deliberately not certified by this Backup helper.
+///
+/// # Errors
+/// Missing or unsupported selected stream, changed bytes, contradictory
+/// metadata or decoded PTS, cancellation or exhausted input/work bounds.
+pub fn verify_saved_cfr_avi_reference(
+    reference: &synvelis_project::picture::PictureRef,
+    bytes: Vec<u8>,
+    max_steps: usize,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<(), PictureError> {
+    if cancelled() || max_steps == 0 || bytes.len() > MAX_INDEXED_AVI_BYTES {
+        return Err(PictureError::Interrupted);
+    }
+    if reference.vfr.is_some() || reference.source_time_base.num != 1 || reference.source_end <= 0 {
+        return Err(PictureError::UnsupportedCodec);
+    }
+    if ContentDigest::sha256(&bytes) != reference.asset_digest {
+        return Err(PictureError::Corrupt);
+    }
+    let base = TimeBase::new(
+        reference.source_time_base.num,
+        reference.source_time_base.den,
+    )
+    .map_err(|_| PictureError::Clock)?;
+    let id = StreamId(reference.stream_id);
+    let demux = ruviform_io_avi::open_demuxer(Cursor::new(bytes)).map_err(|e| decode_error(&e))?;
+    let info = demux
+        .streams()
+        .iter()
+        .find(|s| s.stream.id == id && s.stream.kind == StreamKind::Video)
+        .ok_or(PictureError::NoVideo)?;
+    if info.stream.time_base.get() != Some(&base)
+        || info.stream.duration != Some(MediaDuration::new(reference.source_end, base))
+        || info.facts.start.get() != Some(&0)
+        || info.facts.declared_units.get().copied() != u64::try_from(reference.source_end).ok()
+    {
+        return Err(PictureError::Corrupt);
+    }
+    let mut video = open_avi_video(demux, id)?;
+    let generation = video.generation();
+    let mut decoded = 0_i64;
+    for _ in 0..max_steps {
+        if cancelled() {
+            return Err(PictureError::Interrupted);
+        }
+        match video.step().map_err(|e| decode_error(&e))? {
+            VideoStep::Frame {
+                generation: frame_generation,
+                frame,
+                ..
+            } => {
+                if frame_generation != generation {
+                    return Err(PictureError::Stale);
+                }
+                if decoded >= reference.source_end || frame.pts() != MediaTime::new(decoded, base) {
+                    return Err(PictureError::Corrupt);
+                }
+                decoded = decoded.checked_add(1).ok_or(PictureError::Clock)?;
+            }
+            VideoStep::End => {
+                return if decoded == reference.source_end {
+                    Ok(())
+                } else {
+                    Err(PictureError::MissingPts)
+                };
+            }
+            _ => {}
+        }
+    }
+    Err(PictureError::Interrupted)
+}
+
 /// Pinned dispatch key for a single frame. Created only by [`PictureFollower`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PictureRequest {
