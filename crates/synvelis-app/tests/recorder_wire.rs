@@ -53,6 +53,8 @@ use synvelis_recording::{MockPcm, RecordingOp, SynvelisOp};
 mod grouped_comp_wire;
 #[path = "recorder_wire/ordinary_publication_wire.rs"]
 mod ordinary_publication_wire;
+#[path = "recorder_wire/reservation_retirement.rs"]
+mod reservation_retirement;
 
 // ---------- test-local fake device port ----------
 

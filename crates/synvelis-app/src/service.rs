@@ -7,10 +7,9 @@
 //! project/session source of truth.
 //!
 //! Op names live under `syn.*` — `sys.*` is reserved to the runtime.
-//! Every op returns [`CallOutcome::Result`] except the job-shaped
-//! `syn.library.action` variants (ALIB-05: `preview.fetch`,
-//! `import.submit`, `import.retry`) which return [`CallOutcome::Job`]
-//! so ruviform owns the worker thread and `job` lifecycle events.
+//! Job-shaped service operations return [`CallOutcome::Job`] so Ruviform
+//! owns the worker thread and `job` lifecycle events; synchronous operations
+//! return [`CallOutcome::Result`].
 
 use serde_json::{Value, json};
 
@@ -70,6 +69,10 @@ pub const OPS: &[OpInfo] = &[
     OpInfo {
         name: "syn.project.save",
         summary: "save the live project to the open bundle",
+    },
+    OpInfo {
+        name: "syn.project.backup.directory",
+        summary: "asynchronously back up one fixed Saved directory without switching project",
     },
     OpInfo {
         name: "syn.project.save.begin",
@@ -468,6 +471,14 @@ pub const OPS: &[OpInfo] = &[
         summary: "recorder commit — CloseSession+commit_session→Finalized takes/clips/sources",
     },
     OpInfo {
+        name: "syn.recorder.reservation",
+        summary: "inspect exact stopped unapplied reservation for explicit retirement",
+    },
+    OpInfo {
+        name: "syn.recorder.cancel_reservation",
+        summary: "explicitly retire observed reservation IDs; keep raw, manifest, Project and HEAD",
+    },
+    OpInfo {
         name: "syn.recorder.discard",
         summary: "recorder discard — drop the active session without commit (best-effort CloseSession)",
     },
@@ -764,6 +775,8 @@ impl AppService {
             "syn.recorder.pump" => self.app.op_recorder_pump(params),
             "syn.recorder.stop" => self.app.op_recorder_stop(params),
             "syn.recorder.commit" => self.app.op_recorder_commit(params),
+            "syn.recorder.reservation" => self.app.op_recorder_reservation(),
+            "syn.recorder.cancel_reservation" => self.app.op_recorder_cancel_reservation(params),
             "syn.recorder.discard" => self.app.op_recorder_discard(params),
             "syn.recorder.status" => Ok(self.app.op_recorder_status()),
             "syn.recorder.mark_take_verified" => self.app.op_recorder_mark_take_verified(params),
@@ -818,7 +831,9 @@ impl Service for AppService {
         // `CallOutcome::Job` so the runtime owns the worker thread and
         // emits `job` lifecycle events; the app-owned ledger keeps the
         // typed terminal either way.
-        let result = if op == "syn.library.action" {
+        let result = if op == "syn.project.backup.directory" {
+            self.app.directory_backup_call(params)
+        } else if op == "syn.library.action" {
             self.app.library_action_call(params)
         } else if op == "syn.plugin.catalog.scan" {
             self.app.plugin_catalog_scan_call(params)

@@ -873,17 +873,26 @@ pub(crate) fn verified_prefix_sha256(
     media_path: &Path,
     media_len: u64,
 ) -> Result<String, WriterError> {
-    use sha2::Digest as _;
     let mut file = File::open(media_path).map_err(|e| WriterError::Io {
         op: "open media for verified sha256",
         source: e,
     })?;
+    verified_prefix_sha256_reader(&mut file, media_len)
+}
+
+// Same byte-for-byte verified-prefix computation for a caller that
+// already holds an independently qualified regular-file descriptor.
+pub(crate) fn verified_prefix_sha256_reader(
+    file: &mut impl io::Read,
+    media_len: u64,
+) -> Result<String, WriterError> {
+    use sha2::Digest as _;
     let mut hasher = sha2::Sha256::new();
     let mut remaining = media_len;
     let mut buf = [0u8; 8 * 1024];
     while remaining > 0 {
         let want = usize::try_from(remaining.min(8 * 1024)).unwrap_or(8 * 1024);
-        let n = std::io::Read::read(&mut file, &mut buf[..want]).map_err(|e| WriterError::Io {
+        let n = std::io::Read::read(file, &mut buf[..want]).map_err(|e| WriterError::Io {
             op: "read media for verified sha256",
             source: e,
         })?;

@@ -17,7 +17,10 @@ use crate::{
     error::Error,
     id::IdGenerator,
     project::Project,
-    store::{HeadCasError, ProjectStore, SCHEMA_VERSION, SnapshotEnvelope},
+    store::{
+        HeadCasError, ProjectStore, SCHEMA_VERSION, SnapshotEnvelope,
+        recording_reservations::RecordingRetirementLedger,
+    },
 };
 
 /// Undo/history provenance types and authoritative manifest correlation.
@@ -141,6 +144,8 @@ pub struct ProjectController {
     undo: Vec<HistoryEntry>,
     redo: Vec<HistoryEntry>,
     saved: Option<SavedState>,
+    recording_retirements: RecordingRetirementLedger,
+    pending_recording_retirements: Option<RecordingRetirementLedger>,
 }
 
 struct HistoryEntry {
@@ -159,6 +164,8 @@ impl ProjectController {
         Self {
             baseline_identity: ProjectBaselineIdentity(Arc::new(())),
             revision_lease: OnceLock::new(),
+            recording_retirements: RecordingRetirementLedger::empty(project.project_id),
+            pending_recording_retirements: None,
             live: project,
             live_provenance,
             live_revision: 0,
@@ -187,6 +194,8 @@ impl ProjectController {
         Self {
             baseline_identity: ProjectBaselineIdentity(Arc::new(())),
             revision_lease: OnceLock::new(),
+            recording_retirements: RecordingRetirementLedger::empty(project.project_id),
+            pending_recording_retirements: None,
             live: project,
             live_provenance,
             live_revision: revision.0,
@@ -310,6 +319,7 @@ impl ProjectController {
     /// that consumes externally reserved IDs must `reseed` past them on
     /// apply so a reload from an older save cannot re-issue them.
     pub fn draw_raw_id(&mut self) -> u128 {
+        self.enforce_retirement_floor();
         self.generator.next()
     }
 
@@ -320,6 +330,90 @@ impl ProjectController {
     #[must_use]
     pub fn peek_raw_id(&self) -> u128 {
         self.generator.peek()
+    }
+
+    /// Whether the exact reservation has been durably retired or is fenced
+    /// pending reconciliation on the currently selected Project owner.
+    #[must_use]
+    pub fn recording_reservation_retired(
+        &self,
+        session: crate::RecordingSessionId,
+        content_hash: &str,
+    ) -> bool {
+        self.recording_retirements.contains(session, content_hash)
+            || self
+                .pending_recording_retirements
+                .as_ref()
+                .is_some_and(|ledger| ledger.contains(session, content_hash))
+    }
+
+    /// An explicitly retired or indeterminate session cannot implicitly
+    /// reserve replacement IDs for the same abandoned capture.
+    #[must_use]
+    pub fn recording_session_has_retirement(&self, session: crate::RecordingSessionId) -> bool {
+        self.recording_retirements.contains_session(session)
+            || self
+                .pending_recording_retirements
+                .as_ref()
+                .is_some_and(|ledger| ledger.contains_session(session))
+    }
+
+    pub(crate) fn recording_retirements(&self) -> &RecordingRetirementLedger {
+        &self.recording_retirements
+    }
+
+    pub(crate) fn pending_recording_retirements(&self) -> Option<&RecordingRetirementLedger> {
+        self.pending_recording_retirements.as_ref()
+    }
+
+    pub(crate) fn install_recording_retirements(&mut self, ledger: RecordingRetirementLedger) {
+        if self.recording_retirements != ledger || self.pending_recording_retirements.is_some() {
+            self.retire_revision_lease();
+        }
+        self.recording_retirements = ledger;
+        self.pending_recording_retirements = None;
+        self.enforce_retirement_floor();
+    }
+
+    pub(crate) fn fence_pending_recording_retirements(
+        &mut self,
+        ledger: RecordingRetirementLedger,
+    ) {
+        self.retire_revision_lease();
+        self.pending_recording_retirements = Some(ledger);
+        self.enforce_retirement_floor();
+    }
+
+    fn retirement_floor(&self) -> u128 {
+        self.recording_retirements.allocator_floor().max(
+            self.pending_recording_retirements
+                .as_ref()
+                .map_or(0, RecordingRetirementLedger::allocator_floor),
+        )
+    }
+
+    fn enforce_retirement_floor(&mut self) {
+        let floor = self.retirement_floor();
+        if self.generator.peek() < floor {
+            self.generator.reseed(floor);
+        }
+    }
+
+    fn validate_recording_retirements(&self, project: &Project) -> Result<(), Error> {
+        self.recording_retirements.validate_project(project)?;
+        if let Some(pending) = &self.pending_recording_retirements {
+            pending.validate_project(project)?;
+        }
+        Ok(())
+    }
+
+    fn require_resolved_retirements(&self) -> Result<(), Error> {
+        if self.pending_recording_retirements.is_some() {
+            return Err(Error::Store(
+                "recording retirement publication requires reconciliation".into(),
+            ));
+        }
+        Ok(())
     }
 
     /// Applies a command atomically.
@@ -339,7 +433,10 @@ impl ProjectController {
         }
         command.op.validate(&self.live)?;
         let mut next = self.live.clone();
-        command.op.apply(&mut next, self.generator.as_mut())?;
+        let applied = command.op.apply(&mut next, self.generator.as_mut());
+        self.enforce_retirement_floor();
+        applied?;
+        self.validate_recording_retirements(&next)?;
         // The writer — not each op — owns the persisted-state
         // invariant: the post-apply state must satisfy the same oracle
         // `load` enforces, so no op can commit a snapshot the loader
@@ -412,6 +509,9 @@ impl ProjectController {
                 "preset history requires transactional engine adoption".into(),
             ));
         }
+        if let Some(entry) = self.undo.last() {
+            self.validate_recording_retirements(&entry.project)?;
+        }
         let Some(restored) = self.undo.pop() else {
             return Ok(false);
         };
@@ -424,7 +524,8 @@ impl ProjectController {
             preset_processor: None,
         });
         self.live_revision += 1;
-        self.generator.reseed(self.live.id_watermark);
+        self.generator
+            .reseed(self.live.id_watermark.max(self.retirement_floor()));
         Ok(true)
     }
 
@@ -443,6 +544,9 @@ impl ProjectController {
                 "preset history requires transactional engine adoption".into(),
             ));
         }
+        if let Some(entry) = self.redo.last() {
+            self.validate_recording_retirements(&entry.project)?;
+        }
         let Some(restored) = self.redo.pop() else {
             return Ok(false);
         };
@@ -455,7 +559,8 @@ impl ProjectController {
             preset_processor: None,
         });
         self.live_revision += 1;
-        self.generator.reseed(self.live.id_watermark);
+        self.generator
+            .reseed(self.live.id_watermark.max(self.retirement_floor()));
         Ok(true)
     }
 
@@ -476,6 +581,14 @@ impl ProjectController {
     /// Any store/serialization error, including a head CAS conflict;
     /// live and prior saved state persist.
     pub fn save(&mut self, store: &mut dyn ProjectStore) -> Result<SavedState, Error> {
+        self.require_resolved_retirements()?;
+        if RecordingRetirementLedger::read(store, self.live.project_id)?
+            != self.recording_retirements
+        {
+            return Err(Error::Store(
+                "recording retirement ledger changed since load".into(),
+            ));
+        }
         if let Some(picture) = &self.live.picture {
             picture.validate(&self.live)?;
         }
@@ -578,7 +691,11 @@ impl ProjectController {
         };
         project.validate_references()?;
         project.check_id_watermark()?;
+        let recording_retirements = RecordingRetirementLedger::read(store, project.project_id)?;
+        recording_retirements.validate_project(&project)?;
         self.retire_revision_lease();
+        self.recording_retirements = recording_retirements;
+        self.pending_recording_retirements = None;
         self.live = project;
         self.live_revision = envelope.revision.0 + u64::from(migrated);
         self.live_provenance = if migrated {
@@ -602,7 +719,8 @@ impl ProjectController {
         });
         self.undo.clear();
         self.redo.clear();
-        self.generator.reseed(self.live.id_watermark);
+        self.generator
+            .reseed(self.live.id_watermark.max(self.retirement_floor()));
         self.baseline_identity = ProjectBaselineIdentity(Arc::new(()));
         Ok(())
     }

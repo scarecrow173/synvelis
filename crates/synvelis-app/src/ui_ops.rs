@@ -11,6 +11,7 @@
 
 #[path = "native_smf_branch_surface.rs"]
 pub(crate) mod native_smf_branch_surface;
+mod recording_reservation;
 
 use std::cell::{Cell, Ref, RefCell};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
@@ -9478,6 +9479,19 @@ impl SynvelisApp {
         params: &Value,
         layered: bool,
     ) -> Result<Value, ErrorBody> {
+        // The held actual selected root is cancellation authority only.
+        // Ordinary recording remains available even on hosts without
+        // a supported directory identity observation.
+        let retirement_bundle = if matches!(
+            &self.library_import,
+            LibraryImportBinding::LocalBundle(Some(_))
+        ) {
+            self.bundle_path
+                .as_deref()
+                .and_then(|path| ruviform_io_file::rooted::RootedDir::open(Path::new(path)).ok())
+        } else {
+            None
+        };
         let request = Self::recorder_start_params(params)?;
         let outcome = if layered {
             self.recorder
@@ -9486,6 +9500,7 @@ impl SynvelisApp {
             self.recorder.start(self.workspace.session_mut(), request)
         }
         .map_err(RecorderError::into_body)?;
+        self.recorder.bind_retirement_bundle(retirement_bundle);
         let mut status = json!({
             "action": "start",
             "session_id": outcome.session_id.to_tagged(),

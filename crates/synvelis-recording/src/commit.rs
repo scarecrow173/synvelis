@@ -11,6 +11,9 @@
 //! は commit 対象外として `recoverable` に分離し、Project へ自動昇格
 //! しない。
 
+mod retirement;
+pub use retirement::inspect_recording_reservation;
+
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs, io,
@@ -1371,6 +1374,20 @@ fn check_new_reservation_lifecycle(
     Ok(())
 }
 
+fn require_unretired_session(
+    controller: &ProjectController,
+    area: &StagingArea,
+) -> Result<RecordingSessionId, CommitError> {
+    let session_id = RecordingSessionId::from_tagged(&area.manifest.session_id)
+        .map_err(|_| CommitError::Manifest("bad session_id tag".into()))?;
+    if controller.recording_session_has_retirement(session_id) {
+        return Err(CommitError::Manifest(
+            "recording reservation is retired or pending reconciliation".into(),
+        ));
+    }
+    Ok(session_id)
+}
+
 // Explicit preparation remains a reservation. A commit, in contrast, must
 // validate the proposed media and session lifecycle before consuming IDs or
 // publishing a new reservation.
@@ -1388,8 +1405,7 @@ fn prepare_manifest_checked(
         }
         CommitMode::PunchHandle => Some(selected_punch_window(controller.live(), area)?),
     };
-    let session_id = RecordingSessionId::from_tagged(&area.manifest.session_id)
-        .map_err(|_| CommitError::Manifest("bad session_id tag".into()))?;
+    let session_id = require_unretired_session(controller, area)?;
 
     if let Some(existing) = read_commit_manifest(area)? {
         check_manifest_header(&existing, session_id, expected_punch, area)?;
@@ -1935,6 +1951,7 @@ pub fn reconcile_commit_receipt(
     area: &StagingArea,
     saved_revision: Option<ProjectRevision>,
 ) -> Result<CommitReceipt, CommitError> {
+    require_unretired_session(controller, area)?;
     let receipt = commit_receipt(controller.live(), area, saved_revision)?;
     if receipt.stage != ReceiptStage::PublishIndeterminate {
         return Ok(receipt);

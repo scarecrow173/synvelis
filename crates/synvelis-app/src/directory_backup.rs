@@ -1,0 +1,947 @@
+//! Fixed-saved, same-identity Directory backup.  Worker-only I/O; no live
+//! controller, import, render, or plugin authority is transferred to a copy.
+
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs,
+    io::{Read, Write},
+    path::{Path, PathBuf},
+};
+
+use ruviform_io_file::{
+    Durability, PublishMode, PublishOptions, StagedFile,
+    rooted::{EntryFlow, FollowMode, NodeKind, RelativePath, RootedDir},
+};
+use ruviform_ui::{
+    CallOutcome, JobContext, JobSpec,
+    ipc::{ErrorBody, codes},
+};
+use serde::Serialize;
+use serde_json::{Value, json};
+use sha2::{Digest as _, Sha256};
+use synvelis_library::{ImportStage, decode_import_recovery};
+use synvelis_project::{
+    AppliedImport, DirectoryBundleStore, Error, ImportId, Project, ProjectId, ProjectRevision,
+    ProjectStore, RecordingRegistry, SavedState,
+    snapshot::{SnapshotCancel, SnapshotLimits, SnapshotLocator, SnapshotResolver},
+    snapshot_revision,
+};
+use synvelis_workspace::{LibraryJobState, LibraryJobTerminal};
+
+use super::{PLUGIN_DOCKS_FORMAT, PluginDocksSidecar, SynvelisApp};
+use crate::library_jobs::LibraryJobsSidecar;
+
+const MAX_ENTRIES: usize = 100_000;
+const SMALL_LIMIT: u64 = 16 * 1024 * 1024;
+
+#[derive(Debug)]
+struct Failure {
+    reason: &'static str,
+    destination_created: bool,
+}
+
+impl Failure {
+    const fn new(reason: &'static str) -> Self {
+        Self {
+            reason,
+            destination_created: false,
+        }
+    }
+
+    fn wire(self) -> ErrorBody {
+        let code = if self.reason == "cancelled" {
+            codes::CANCELLED
+        } else {
+            codes::SERVICE_ERROR
+        };
+        let mut body = ErrorBody::new(code, self.reason);
+        body.details = Some(json!({
+            "state": "incomplete",
+            "reason": self.reason,
+            "destination_created": self.destination_created,
+        }));
+        body
+    }
+}
+
+type Result<T> = std::result::Result<T, Failure>;
+type Inventory = BTreeMap<String, NodeKind>;
+
+fn interrupted(cancelled: &dyn Fn() -> bool) -> Result<()> {
+    if cancelled() {
+        return Err(Failure::new("cancelled"));
+    }
+    Ok(())
+}
+
+fn relative(name: &str) -> Result<RelativePath> {
+    RelativePath::new(name).map_err(|_| Failure::new("unsupported-entry"))
+}
+
+fn rooted(path: &Path) -> Result<RootedDir> {
+    RootedDir::open(path).map_err(|_| Failure::new("directory-unavailable"))
+}
+
+fn regular(root: &RootedDir, name: &str) -> Result<ruviform_io_file::rooted::RootedFile> {
+    root.open_regular(&relative(name)?, FollowMode::NoFollow)
+        .map_err(|_| Failure::new("missing-or-nonregular-file"))
+}
+
+fn read_small(
+    root: &RootedDir,
+    name: &str,
+    limit: u64,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<Vec<u8>> {
+    interrupted(cancelled)?;
+    let file = regular(root, name)?;
+    let size = file
+        .info()
+        .byte_len
+        .ok_or(Failure::new("unknown-file-size"))?;
+    if size > limit {
+        return Err(Failure::new("metadata-limit"));
+    }
+    let mut result = Vec::new();
+    file.into_file()
+        .take(limit + 1)
+        .read_to_end(&mut result)
+        .map_err(|_| Failure::new("read-failed"))?;
+    if u64::try_from(result.len()).ok() != Some(size) {
+        return Err(Failure::new("source-changed"));
+    }
+    interrupted(cancelled)?;
+    Ok(result)
+}
+
+fn lower_hex(value: &str, length: usize) -> bool {
+    value.len() == length
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+fn import_key(value: &str) -> Option<ImportId> {
+    let hex = value.strip_prefix("import-")?;
+    if !lower_hex(hex, 32) {
+        return None;
+    }
+    u128::from_str_radix(hex, 16).ok().map(ImportId::new)
+}
+
+/// Only this profile's actual persisted root inventory. Unknown roots and
+/// nonregular entries are refusals, never dropped from a successful backup.
+fn entry_kind(name: &str) -> Option<NodeKind> {
+    let parts = name.split('/').collect::<Vec<_>>();
+    match parts.as_slice() {
+        ["HEAD" | "main.json" | "library-jobs.json" | "plugin-docks.json"] => Some(NodeKind::File),
+        ["snapshots" | "media" | "staging"] | ["media", "blobs"] | ["media", "blobs", "sha256"] => {
+            Some(NodeKind::Dir)
+        }
+        ["snapshots", snapshot] if snapshot_revision(snapshot).is_some() => Some(NodeKind::File),
+        ["media", "blobs", "sha256", hex] if lower_hex(hex, 64) => Some(NodeKind::File),
+        ["staging", job] if import_key(job).is_some() => Some(NodeKind::Dir),
+        ["staging", job, "source.bin" | "import-manifest.json"] if import_key(job).is_some() => {
+            Some(NodeKind::File)
+        }
+        _ => None,
+    }
+}
+
+fn inventory(root: &RootedDir, source: bool, cancelled: &dyn Fn() -> bool) -> Result<Inventory> {
+    let mut entries = BTreeMap::new();
+    let mut directories = vec![String::new()];
+    while let Some(dir) = directories.pop() {
+        interrupted(cancelled)?;
+        let mut failure = None;
+        root.read_dir_each(&relative(&dir)?, FollowMode::NoFollow, &mut |entry| {
+            if cancelled() {
+                failure = Some(Failure::new("cancelled"));
+                return EntryFlow::Stop;
+            }
+            let Ok(leaf) = entry.name.into_string() else {
+                failure = Some(Failure::new("unsupported-entry"));
+                return EntryFlow::Stop;
+            };
+            let name = if dir.is_empty() {
+                leaf
+            } else {
+                format!("{dir}/{leaf}")
+            };
+            // Permanent writer guard and external Git repository are
+            // deliberately not part of the authored backup. HEAD.lock is
+            // the cooperating Saved writer lease, not project content.
+            if source
+                && ((name == ".git" && matches!(entry.kind, NodeKind::File | NodeKind::Dir))
+                    || (name == "HEAD.lock" && entry.kind == NodeKind::File)
+                    || (name == "media/.synvelis-import-write.guard"
+                        && entry.kind == NodeKind::File))
+            {
+                return EntryFlow::Continue;
+            }
+            if entry_kind(&name) != Some(entry.kind) || entries.len() >= MAX_ENTRIES {
+                failure = Some(Failure::new("unsupported-entry-or-limit"));
+                return EntryFlow::Stop;
+            }
+            if entry.kind == NodeKind::Dir {
+                directories.push(name.clone());
+            }
+            entries.insert(name, entry.kind);
+            EntryFlow::Continue
+        })
+        .map_err(|_| Failure::new("inventory-failed"))?;
+        if let Some(error) = failure {
+            return Err(error);
+        }
+    }
+    Ok(entries)
+}
+
+/// The existing `SnapshotResolver` validates exact historical bytes (including
+/// migration), over a bounded, no-follow read-only view instead of a mutable
+/// controller or path-level, unbounded snapshot read.
+struct ReadOnlyStore<'a> {
+    root: &'a RootedDir,
+    cancelled: &'a dyn Fn() -> bool,
+}
+
+impl ProjectStore for ReadOnlyStore<'_> {
+    fn save(
+        &mut self,
+        _: &str,
+        _: ProjectRevision,
+        _: &[u8],
+    ) -> std::result::Result<String, Error> {
+        Err(Error::Store("read-only backup view".into()))
+    }
+
+    fn head(&self) -> std::result::Result<Option<String>, Error> {
+        let bytes = read_small(self.root, "HEAD", 1024, self.cancelled)
+            .map_err(|e| Error::Store(e.reason.into()))?;
+        let head = String::from_utf8(bytes).map_err(|e| Error::Store(e.to_string()))?;
+        Ok(Some(head.trim().to_owned()))
+    }
+
+    fn read_snapshot(&self, name: &str) -> std::result::Result<Vec<u8>, Error> {
+        if snapshot_revision(name).is_none() {
+            return Err(Error::Store("noncanonical snapshot name".into()));
+        }
+        read_small(
+            self.root,
+            &format!("snapshots/{name}"),
+            SnapshotLimits::default().max_snapshot_bytes as u64,
+            self.cancelled,
+        )
+        .map_err(|e| Error::Store(e.reason.into()))
+    }
+}
+
+#[derive(Default)]
+struct Roots {
+    media: BTreeSet<String>,
+    imports: BTreeMap<ImportId, AppliedImport>,
+}
+
+impl Roots {
+    fn add(&mut self, project: &Project) -> Result<()> {
+        // These profiles have additional domain-specific persisted roots.
+        // Do not certify the ordinary media profile until their exact
+        // dependency/owner policies are covered by the backup operation.
+        if !project.routing.processors.is_empty()
+            || !project.variant_sets.is_empty()
+            || !project.frozen_tracks.is_empty()
+            || project.picture.is_some()
+            || !project.smpte_smf_imports.is_empty()
+            || project.recording != RecordingRegistry::default()
+        {
+            return Err(Failure::new("unsupported-project-profile"));
+        }
+        for digest in project
+            .assets
+            .values()
+            .map(|a| &a.digest)
+            .chain(project.sources.values().map(|s| &s.content_digest))
+            .chain(project.applied_imports.values().map(|a| &a.content_hash))
+        {
+            let digest = digest.to_ascii_lowercase();
+            let Some(hex) = digest.strip_prefix("sha256:") else {
+                return Err(Failure::new("unsupported-content-identity"));
+            };
+            if !lower_hex(hex, 64) {
+                return Err(Failure::new("invalid-content-identity"));
+            }
+            self.media.insert(format!("media/blobs/sha256/{hex}"));
+        }
+        for (id, applied) in &project.applied_imports {
+            if self
+                .imports
+                .insert(*id, applied.clone())
+                .is_some_and(|old| old != *applied)
+            {
+                return Err(Failure::new("conflicting-import-history"));
+            }
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+struct FileProof {
+    bytes: u64,
+    sha256: String,
+}
+
+impl FileProof {
+    fn of(bytes: &[u8]) -> Self {
+        Self {
+            bytes: bytes.len() as u64,
+            sha256: format!("sha256:{:x}", Sha256::digest(bytes)),
+        }
+    }
+}
+
+/// Actual staged copy/readback, bounded to the opened file's first measured
+/// length (+ one byte to reject growth), with cooperative cancellation.
+fn file_proof(
+    root: &RootedDir,
+    name: &str,
+    cancelled: &dyn Fn() -> bool,
+    mut output: Option<&mut StagedFile>,
+) -> Result<FileProof> {
+    let file = regular(root, name)?;
+    let expected = file
+        .info()
+        .byte_len
+        .ok_or(Failure::new("unknown-file-size"))?;
+    let mut file = file.into_file();
+    let mut buffer = vec![0u8; 64 * 1024];
+    let mut count = 0u64;
+    let mut digest = Sha256::new();
+    loop {
+        interrupted(cancelled)?;
+        let remaining = expected.saturating_sub(count).saturating_add(1);
+        let length = usize::try_from(remaining.min(buffer.len() as u64))
+            .map_err(|_| Failure::new("size-overflow"))?;
+        let read = file
+            .read(&mut buffer[..length])
+            .map_err(|_| Failure::new("read-failed"))?;
+        if read == 0 {
+            break;
+        }
+        count = count
+            .checked_add(read as u64)
+            .ok_or(Failure::new("size-overflow"))?;
+        if count > expected {
+            return Err(Failure::new("source-changed"));
+        }
+        digest.update(&buffer[..read]);
+        if let Some(writer) = output.as_deref_mut() {
+            writer
+                .write_all(&buffer[..read])
+                .map_err(|_| Failure::new("write-failed"))?;
+        }
+    }
+    if count != expected {
+        return Err(Failure::new("source-changed"));
+    }
+    Ok(FileProof {
+        bytes: count,
+        sha256: format!("sha256:{:x}", digest.finalize()),
+    })
+}
+
+#[allow(clippy::too_many_arguments)] // fixed source basis and the two verification ledgers
+fn check_sidecars(
+    root: &RootedDir,
+    entries: &Inventory,
+    project_id: ProjectId,
+    cancelled: &dyn Fn() -> bool,
+    roots: &Roots,
+    saved: &SavedState,
+    proofs: &mut BTreeMap<String, FileProof>,
+    lengths: &mut BTreeMap<String, u64>,
+) -> Result<()> {
+    let tagged = project_id.to_tagged();
+    if entries.contains_key("library-jobs.json") {
+        let bytes = read_small(root, "library-jobs.json", SMALL_LIMIT, cancelled)?;
+        let ledger: LibraryJobsSidecar =
+            serde_json::from_slice(&bytes).map_err(|_| Failure::new("invalid-library-ledger"))?;
+        if ledger.format != crate::library_jobs::LIBRARY_JOBS_FORMAT
+            || ledger.project_id != tagged
+            || ledger.jobs.iter().any(|job| {
+                job.state != LibraryJobState::Done
+                    || job.pending_commit
+                    || matches!(
+                        job.terminal.as_ref(),
+                        None | Some(
+                            LibraryJobTerminal::Recoverable { .. }
+                                | LibraryJobTerminal::Cancelled {
+                                    resumable: true,
+                                    ..
+                                }
+                        )
+                    )
+            })
+        {
+            return Err(Failure::new("unsupported-library-ledger"));
+        }
+        for job in &ledger.jobs {
+            if let Some(LibraryJobTerminal::CommittedLive {
+                import_id,
+                asset_id,
+                source_id,
+                revision,
+                content_digest,
+                byte_len,
+                ..
+            }) = job.terminal.as_ref()
+            {
+                let id = ImportId::from_tagged(import_id)
+                    .map_err(|_| Failure::new("invalid-library-ledger"))?;
+                let recorded = roots
+                    .imports
+                    .get(&id)
+                    .ok_or(Failure::new("unsupported-library-ledger"))?;
+                if job.import_id.as_deref() != Some(import_id.as_str())
+                    || recorded.asset_id.to_tagged() != *asset_id
+                    || recorded.source_id.to_tagged() != *source_id
+                    || *revision > saved.revision.0
+                    || recorded.content_hash != format!("sha256:{content_digest}")
+                {
+                    return Err(Failure::new("unsupported-library-ledger"));
+                }
+                let cas = format!("media/blobs/sha256/{content_digest}");
+                if !entries.contains_key(&cas)
+                    || lengths
+                        .insert(cas, *byte_len)
+                        .is_some_and(|old| old != *byte_len)
+                {
+                    return Err(Failure::new("unsupported-library-ledger"));
+                }
+            }
+        }
+        proofs.insert("library-jobs.json".into(), FileProof::of(&bytes));
+    }
+    if entries.contains_key("plugin-docks.json") {
+        let bytes = read_small(root, "plugin-docks.json", SMALL_LIMIT, cancelled)?;
+        let docks: PluginDocksSidecar =
+            serde_json::from_slice(&bytes).map_err(|_| Failure::new("invalid-plugin-docks"))?;
+        if docks.format != PLUGIN_DOCKS_FORMAT
+            || docks.project_id != tagged
+            || !docks.panels.is_empty()
+        {
+            return Err(Failure::new("unsupported-plugin-docks"));
+        }
+        proofs.insert("plugin-docks.json".into(), FileProof::of(&bytes));
+    }
+    Ok(())
+}
+
+/// Expected manifest/CAS identities and small metadata observed before the
+/// destination is reserved. Actual independent bytes are checked in the
+/// streaming copy and again on source re-observation.
+struct Plan {
+    entries: Inventory,
+    metadata: BTreeMap<String, FileProof>,
+    content: BTreeMap<String, String>,
+    lengths: BTreeMap<String, u64>,
+}
+
+#[allow(clippy::too_many_lines)] // ordered validation of the single fixed inventory
+fn plan(
+    root: &RootedDir,
+    project_id: ProjectId,
+    saved: &SavedState,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<Plan> {
+    let entries = inventory(root, true, cancelled)?;
+    let head = read_small(root, "HEAD", 1024, cancelled)?;
+    if std::str::from_utf8(&head).ok().map(str::trim) != Some(saved.head.as_str())
+        || snapshot_revision(&saved.head) != Some(saved.revision)
+    {
+        return Err(Failure::new("saved-basis-changed"));
+    }
+    let mut metadata = BTreeMap::from([("HEAD".to_owned(), FileProof::of(&head))]);
+    let mut roots = Roots::default();
+    let resolver = SnapshotResolver::new();
+    let view = ReadOnlyStore { root, cancelled };
+    let mut actual_head = None;
+    for name in entries
+        .keys()
+        .filter_map(|name| name.strip_prefix("snapshots/"))
+    {
+        interrupted(cancelled)?;
+        let revision = snapshot_revision(name).ok_or(Failure::new("invalid-snapshot-name"))?;
+        if revision > saved.revision {
+            return Err(Failure::new("unacknowledged-future-snapshot"));
+        }
+        let fixed = resolver
+            .resolve_recovery(
+                &view,
+                &SnapshotLocator::Recovery {
+                    project_id,
+                    checkpoint: name.to_owned(),
+                },
+                &SnapshotCancel::new(),
+                None,
+            )
+            .map_err(|_| Failure::new("invalid-snapshot"))?;
+        if fixed.projection.source_revision() != Some(revision)
+            || fixed.projection.project().project_id != project_id
+        {
+            return Err(Failure::new("foreign-snapshot"));
+        }
+        roots.add(fixed.projection.project())?;
+        let bytes = view
+            .read_snapshot(name)
+            .map_err(|_| Failure::new("invalid-snapshot"))?;
+        let proof = FileProof::of(&bytes);
+        if proof.sha256 != fixed.identity.digest.to_string() {
+            return Err(Failure::new("snapshot-changed"));
+        }
+        if name == saved.head {
+            actual_head = Some(proof.clone());
+        }
+        metadata.insert(format!("snapshots/{name}"), proof);
+    }
+    let actual_head = actual_head.ok_or(Failure::new("missing-saved-snapshot"))?;
+    if entries.contains_key("main.json") {
+        let bytes = read_small(
+            root,
+            "main.json",
+            SnapshotLimits::default().max_snapshot_bytes as u64,
+            cancelled,
+        )?;
+        let proof = FileProof::of(&bytes);
+        if proof != actual_head {
+            return Err(Failure::new("project-file-not-saved-head"));
+        }
+        metadata.insert("main.json".into(), proof);
+    }
+    if roots.media.iter().any(|path| !entries.contains_key(path)) {
+        return Err(Failure::new("missing-raw-content"));
+    }
+    let mut content = BTreeMap::new();
+    let mut lengths = BTreeMap::new();
+    check_sidecars(
+        root,
+        &entries,
+        project_id,
+        cancelled,
+        &roots,
+        saved,
+        &mut metadata,
+        &mut lengths,
+    )?;
+    for path in entries.keys() {
+        if let Some(hex) = path.strip_prefix("media/blobs/sha256/") {
+            content.insert(path.clone(), format!("sha256:{hex}"));
+        }
+        if let Some(job) = path.strip_prefix("staging/").and_then(import_key) {
+            let manifest_name = format!("{path}/import-manifest.json");
+            let bytes = read_small(root, &manifest_name, SMALL_LIMIT, cancelled)?;
+            let recovered = decode_import_recovery(&bytes, job)
+                .map_err(|_| Failure::new("invalid-import-manifest"))?;
+            let manifest = recovered.manifest;
+            let digest = manifest
+                .content_digest
+                .ok_or(Failure::new("uncommitted-import"))?;
+            let applied = roots
+                .imports
+                .get(&job)
+                .ok_or(Failure::new("uncommitted-import"))?;
+            if manifest.stage != ImportStage::Committed
+                || applied.asset_id != manifest.asset_id
+                || applied.source_id != manifest.source_id
+                || applied.content_hash != digest.to_string()
+            {
+                return Err(Failure::new("uncommitted-import"));
+            }
+            let cas = format!("media/blobs/sha256/{}", digest.hex());
+            if !entries.contains_key(&cas) {
+                return Err(Failure::new("missing-raw-content"));
+            }
+            if lengths
+                .insert(cas, manifest.byte_len)
+                .is_some_and(|old| old != manifest.byte_len)
+            {
+                return Err(Failure::new("conflicting-import-history"));
+            }
+            let staged = format!("{path}/source.bin");
+            if entries.contains_key(&staged) {
+                content.insert(staged.clone(), digest.to_string());
+                lengths.insert(staged, manifest.byte_len);
+            }
+            metadata.insert(manifest_name, FileProof::of(&bytes));
+        }
+    }
+    Ok(Plan {
+        entries,
+        metadata,
+        content,
+        lengths,
+    })
+}
+
+fn publish(mut stage: StagedFile) -> Result<()> {
+    // The source has already been read and hashed; publish only to the
+    // Brand-new destination tree, using the existing atomic file primitive.
+    stage.flush().map_err(|_| Failure::new("write-failed"))?;
+    let mut receipt = stage
+        .seal()
+        .publish(PublishOptions::new(
+            PublishMode::CreateNew,
+            Durability::FileAndDirectorySync,
+        ))
+        .map_err(|_| Failure::new("publish-unconfirmed"))?;
+    if let Some(handle) = receipt.take_recovery_handle() {
+        handle
+            .cleanup()
+            .map_err(|_| Failure::new("publish-cleanup-failed"))?;
+    }
+    Ok(())
+}
+
+fn ensure_destination_parent(dest: &RootedDir, target: &Path, name: &str) -> Result<()> {
+    if !same_directory(dest, target)? {
+        return Err(Failure::new("destination-changed"));
+    }
+    if let Some((parent, _)) = name.rsplit_once('/')
+        && dest
+            .metadata(&relative(parent)?, FollowMode::NoFollow)
+            .map_err(|_| Failure::new("destination-changed"))?
+            .kind
+            != NodeKind::Dir
+    {
+        return Err(Failure::new("destination-changed"));
+    }
+    Ok(())
+}
+
+fn copy_file(
+    source: &RootedDir,
+    dest: &RootedDir,
+    target: &Path,
+    name: &str,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<FileProof> {
+    ensure_destination_parent(dest, target, name)?;
+    let mut stage =
+        StagedFile::create(target.join(name)).map_err(|_| Failure::new("stage-failed"))?;
+    let proof = file_proof(source, name, cancelled, Some(&mut stage))?;
+    interrupted(cancelled)?;
+    publish(stage)?;
+    Ok(proof)
+}
+
+fn check_proof(plan: &Plan, name: &str, proof: &FileProof) -> Result<()> {
+    if plan.metadata.get(name).is_some_and(|value| value != proof)
+        || plan
+            .content
+            .get(name)
+            .is_some_and(|digest| *digest != proof.sha256)
+        || plan
+            .lengths
+            .get(name)
+            .is_some_and(|length| *length != proof.bytes)
+    {
+        return Err(Failure::new("content-verification-failed"));
+    }
+    // Every file in this profile is tied to its actual metadata or
+    // content identity. An accidentally new file type is not copied
+    // with a fabricated verification claim.
+    if !plan.metadata.contains_key(name) && !plan.content.contains_key(name) {
+        return Err(Failure::new("unsupported-entry"));
+    }
+    Ok(())
+}
+
+fn same_directory(root: &RootedDir, path: &Path) -> Result<bool> {
+    let current = rooted(path)?;
+    let old = root
+        .dir_identity()
+        .map_err(|_| Failure::new("directory-unavailable"))?;
+    let new = current
+        .dir_identity()
+        .map_err(|_| Failure::new("directory-unavailable"))?;
+    Ok(old == new)
+}
+
+fn destination(source: &RootedDir, requested: &Path) -> Result<PathBuf> {
+    // No implicit mkdir or replacement of an existing parent. Canonical
+    // parent + pinned identity excludes same/nested/aliased source roots.
+    let leaf = requested
+        .file_name()
+        .ok_or(Failure::new("invalid-destination"))?;
+    let parent = requested
+        .parent()
+        .ok_or(Failure::new("invalid-destination"))?;
+    if requested
+        .components()
+        .any(|component| component == std::path::Component::ParentDir)
+        || parent.ancestors().any(|path| {
+            !path
+                .symlink_metadata()
+                .is_ok_and(|m| m.file_type().is_dir())
+        })
+    {
+        return Err(Failure::new("invalid-destination-parent"));
+    }
+    let parent =
+        fs::canonicalize(parent).map_err(|_| Failure::new("invalid-destination-parent"))?;
+    let source_id = source
+        .dir_identity()
+        .map_err(|_| Failure::new("source-unavailable"))?;
+    for ancestor in parent.ancestors() {
+        let observed = rooted(ancestor)?;
+        if observed
+            .dir_identity()
+            .map_err(|_| Failure::new("invalid-destination-parent"))?
+            == source_id
+        {
+            return Err(Failure::new("destination-inside-source"));
+        }
+    }
+    let target = parent.join(leaf);
+    if target.symlink_metadata().is_ok() || source.canonical_root().starts_with(&target) {
+        return Err(Failure::new("destination-exists"));
+    }
+    Ok(target)
+}
+
+#[allow(clippy::too_many_lines)] // one ordered publication transaction; HEAD is deliberately last
+fn backup(
+    source_path: &Path,
+    target_path: &Path,
+    project_id: ProjectId,
+    saved: &SavedState,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<Value> {
+    interrupted(cancelled)?;
+    if !source_path
+        .symlink_metadata()
+        .is_ok_and(|metadata| metadata.file_type().is_dir())
+    {
+        return Err(Failure::new("invalid-source"));
+    }
+    let source = rooted(source_path)?;
+    let target = destination(&source, target_path)?;
+    let store = DirectoryBundleStore::open_existing(source.canonical_root())
+        .map_err(|_| Failure::new("source-unavailable"))?;
+    // Existing cooperating Saved writer fence, never a promise that external
+    // filesystem writers cooperate; all files and inventory are rechecked.
+    let lease = store
+        .try_acquire_raw_asset_maintenance_lease()
+        .map_err(|_| Failure::new("source-busy"))?
+        .ok_or(Failure::new("source-busy"))?;
+    let plan = plan(&source, project_id, saved, cancelled)?;
+    interrupted(cancelled)?;
+    fs::create_dir(&target).map_err(|_| Failure::new("destination-reservation-failed"))?;
+
+    let result = (|| {
+        let dest = rooted(&target)?;
+        let mut proofs = BTreeMap::new();
+        for (name, kind) in &plan.entries {
+            interrupted(cancelled)?;
+            if *kind == NodeKind::Dir {
+                ensure_destination_parent(&dest, &target, name)?;
+                fs::create_dir(target.join(name))
+                    .map_err(|_| Failure::new("destination-directory-failed"))?;
+            } else if name != "HEAD" {
+                let proof = copy_file(&source, &dest, &target, name, cancelled)?;
+                check_proof(&plan, name, &proof)?;
+                proofs.insert(name.clone(), proof);
+            }
+        }
+        // No claim based solely on successful writes, and no HEAD is
+        // published while content, source or directory identity is unsettled.
+        let mut expected_dest = plan.entries.clone();
+        expected_dest.remove("HEAD");
+        if inventory(&dest, false, cancelled)? != expected_dest
+            || inventory(&source, true, cancelled)? != plan.entries
+        {
+            return Err(Failure::new("inventory-changed"));
+        }
+        for (name, proof) in &proofs {
+            if file_proof(&source, name, cancelled, None)? != *proof
+                || file_proof(&dest, name, cancelled, None)? != *proof
+            {
+                return Err(Failure::new("content-changed"));
+            }
+        }
+        if !lease.still_ours()
+            || !same_directory(&source, source_path)?
+            || !same_directory(&dest, &target)?
+            || store
+                .head()
+                .map_err(|_| Failure::new("saved-basis-changed"))?
+                .as_deref()
+                != Some(saved.head.as_str())
+        {
+            return Err(Failure::new("saved-basis-changed"));
+        }
+        let head_bytes = read_small(&source, "HEAD", 1024, cancelled)?;
+        let head = FileProof::of(&head_bytes);
+        check_proof(&plan, "HEAD", &head)?;
+        interrupted(cancelled)?;
+        let mut stage =
+            StagedFile::create(target.join("HEAD")).map_err(|_| Failure::new("stage-failed"))?;
+        stage
+            .write_all(&head_bytes)
+            .map_err(|_| Failure::new("write-failed"))?;
+        publish(stage)?;
+        if file_proof(&dest, "HEAD", cancelled, None)? != head {
+            return Err(Failure::new("destination-readback-mismatch"));
+        }
+        proofs.insert("HEAD".into(), head);
+        // Independently reopen the real product store, without loading the
+        // source controller or switching the active application project.
+        let reopened = DirectoryBundleStore::open_existing(&target)
+            .map_err(|_| Failure::new("reopen-failed"))?;
+        let fixed = SnapshotResolver::new()
+            .resolve_saved(
+                &reopened,
+                &SnapshotLocator::Saved {
+                    project_id,
+                    head_ref: Some(saved.head.clone()),
+                },
+                &SnapshotCancel::new(),
+                None,
+            )
+            .map_err(|_| Failure::new("reopen-failed"))?;
+        if fixed.projection.source_revision() != Some(saved.revision)
+            || fixed.projection.project().project_id != project_id
+            || proofs
+                .get(&format!("snapshots/{}", saved.head))
+                .map(|p| p.sha256.as_str())
+                != Some(fixed.identity.digest.to_string().as_str())
+            || inventory(&dest, false, cancelled)? != plan.entries
+        {
+            return Err(Failure::new("reopen-mismatch"));
+        }
+        let bytes = proofs
+            .values()
+            .try_fold(0u64, |sum, proof| sum.checked_add(proof.bytes))
+            .ok_or(Failure::new("size-overflow"))?;
+        Ok(json!({
+            "state": "verified",
+            "profile": "ordinary-saved-directory/1",
+            "project_id": project_id.to_tagged(),
+            "saved_revision": saved.revision.0,
+            "head": saved.head,
+            "snapshot_sha256": fixed.identity.digest.to_string(),
+            "files": proofs,
+            "bytes": bytes,
+            "switched": false,
+        }))
+    })();
+    result.map_err(|mut error: Failure| {
+        // No automatic removal, repair, or overwrite of even an incomplete
+        // destination. A finished job without Verified is not a backup proof.
+        error.destination_created = true;
+        error
+    })
+}
+
+impl SynvelisApp {
+    /// Capture the selected Saved basis on the service thread; all copying
+    /// and verification run on the existing asynchronous job boundary.
+    pub(crate) fn directory_backup_call(
+        &self,
+        params: &Value,
+    ) -> std::result::Result<CallOutcome, ErrorBody> {
+        self.ensure_project_import_idle()
+            .map_err(super::AppError::into_body)?;
+        let controller = self.workspace.session().controller();
+        let saved = controller
+            .saved()
+            .ok_or_else(|| Failure::new("no-saved-project").wire())?
+            .clone();
+        let project_id = controller.live().project_id;
+        if params.get("project_id").and_then(Value::as_str) != Some(project_id.to_tagged().as_str())
+            || params.get("expected_head").and_then(Value::as_str) != Some(saved.head.as_str())
+            || params
+                .get("expected_saved_revision")
+                .and_then(Value::as_u64)
+                != Some(saved.revision.0)
+        {
+            return Err(Failure::new("saved-basis-changed").wire());
+        }
+        let source = self
+            .bundle_path
+            .as_deref()
+            .map(PathBuf::from)
+            .ok_or_else(|| Failure::new("no-saved-project").wire())?;
+        let target = params
+            .get("destination")
+            .and_then(Value::as_str)
+            .map(PathBuf::from)
+            .filter(|path| path.is_absolute())
+            .ok_or_else(|| {
+                ErrorBody::new(codes::INVALID_PARAMS, "absolute destination required")
+            })?;
+        Ok(CallOutcome::Job(JobSpec::new(
+            "Directory backup",
+            move |ctx: &JobContext| {
+                backup(&source, &target, project_id, &saved, &|| ctx.is_cancelled())
+                    .map_err(Failure::wire)
+            },
+        )))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{
+        io::ErrorKind,
+        sync::atomic::{AtomicU64, Ordering},
+    };
+
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+    struct Temp(PathBuf);
+    impl Drop for Temp {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn directory_backup_cancel_after_reservation_leaves_no_head_or_source_changes() {
+        let parent = fs::canonicalize(synvelis_test_support::test_tmp_dir()).unwrap();
+        let root = Temp(loop {
+            let nonce = SEQ.fetch_add(1, Ordering::Relaxed);
+            let path = parent.join(format!("syn1708-cancel-{}-{nonce}", std::process::id()));
+            match fs::create_dir(&path) {
+                Ok(()) => break path,
+                Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
+                Err(error) => panic!("claim root: {error}"),
+            }
+        });
+        let source = root.0.join("source");
+        let dest = root.0.join("destination");
+        let mut app = SynvelisApp::new(ruviform_ui::BackendReport::available(
+            "backup-cancel",
+            "test".into(),
+        ));
+        app.project_new(source.to_str().unwrap(), Some("base"))
+            .unwrap();
+        let controller = app.workspace.session().controller();
+        let saved = controller.saved().unwrap().clone();
+        let id = controller.live().project_id;
+        let before_head = fs::read(source.join("HEAD")).unwrap();
+        let before_body = fs::read(source.join("snapshots").join(&saved.head)).unwrap();
+        let error = backup(&source, &dest, id, &saved, &|| dest.exists()).unwrap_err();
+        assert!(error.destination_created);
+        assert_eq!(error.reason, "cancelled");
+        assert!(dest.is_dir());
+        assert!(!dest.join("HEAD").exists());
+        assert_eq!(fs::read(source.join("HEAD")).unwrap(), before_head);
+        assert_eq!(
+            fs::read(source.join("snapshots").join(&saved.head)).unwrap(),
+            before_body
+        );
+        assert!(!source.join("HEAD.lock").exists());
+        assert_eq!(app.workspace.session().controller().saved(), Some(&saved));
+    }
+}
