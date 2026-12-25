@@ -18,7 +18,7 @@ use synvelis_project::{
 
 use super::{
     BTreeMap, DirectoryBundleStore, ErrorBody, Failure, FileErrorKind, FileProof, FollowMode,
-    Inventory, NodeKind, Path, PathBuf, Project, ProjectId, ProjectRevision, ProjectStore,
+    Inventory, NodeKind, Path, PathBuf, Project, ProjectId, ProjectRevision,
     RECORDING_RETIREMENTS_SIDECAR, RecordingRegistry, Result, RootedDir, Roots, SavedState,
     SnapshotCancel, SnapshotResolver, SynvelisApp, Value, check_proof, codes, copy_file,
     destination, ensure_destination_parent, file_proof, fs, interrupted, inventory, json,
@@ -51,13 +51,13 @@ pub(crate) struct DirectorySaveAs {
 
 impl DirectorySaveAs {
     pub(crate) fn retire_current_owner(&mut self) {
-        if let Some(job) = &mut self.active {
-            if !matches!(&job.phase, Phase::Terminal(_)) {
-                job.cancel.cancel();
-                job.phase = Phase::Terminal(json!({
-                    "state":"not-switched", "reason":"source-retired", "switched":false,
-                }));
-            }
+        if let Some(job) = &mut self.active
+            && !matches!(&job.phase, Phase::Terminal(_))
+        {
+            job.cancel.cancel();
+            job.phase = Phase::Terminal(json!({
+                "state":"not-switched", "reason":"source-retired", "switched":false,
+            }));
         }
     }
 }
@@ -473,7 +473,7 @@ fn job_id(params: &Value) -> std::result::Result<u64, ErrorBody> {
     Ok(job.job)
 }
 
-fn worker_failure(error: Failure, adoption: bool) -> Phase {
+fn worker_failure(error: &Failure, adoption: bool) -> Phase {
     Phase::Terminal(json!({
         "state": if adoption { "not-switched" } else { "incomplete" },
         "reason": error.reason,
@@ -718,19 +718,19 @@ impl SynvelisApp {
             Phase::Copying(worker) => match worker.try_recv() {
                 Err(TryRecvError::Empty) => Phase::Copying(worker),
                 Ok(Ok(prepared)) if !job.cancel.is_cancelled() => Phase::Verified(prepared),
-                Ok(Err(error)) => worker_failure(error, false),
+                Ok(Err(error)) => worker_failure(&error, false),
                 _ => Phase::Terminal(
                     json!({"state":"incomplete","reason":"cancelled-or-worker-failed","switched":false}),
                 ),
             },
             Phase::Rechecking(worker) => match worker.try_recv() {
                 Err(TryRecvError::Empty) => Phase::Rechecking(worker),
-                Ok(Err(error)) => worker_failure(error, true),
+                Ok(Err(error)) => worker_failure(&error, true),
                 Ok(Ok(prepared))
                     if !job.cancel.is_cancelled() && self.save_as_owner_current(&job) =>
                 {
                     if let Err(error) = prepared.verify_switch_basis() {
-                        worker_failure(error, true)
+                        worker_failure(&error, true)
                     } else if let Some(path) = prepared.destination_path.to_str() {
                         match self.project_open_inner_with_authority(
                             path,
