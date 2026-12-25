@@ -1035,22 +1035,35 @@ fn stage_l1_fixture(format: &str, artifact: &Path, runner: &Path) -> Result<Path
     );
     let staged = runner
         .parent()
-        .ok_or_else(|| "runner has no parent directory".to_owned())?
+        .ok_or_else(|| format!("runner has no parent directory: {}", runner.display()))?
         .join(name);
     if staged == artifact {
         return Ok(staged);
     }
-    // Parallel registry cases in this binary share the runner's private
-    // directory, and Windows locks a DLL while a runner child has it
-    // loaded: the check-copy-verify sequence must be serialized or two
-    // first-time copies collide with a sharing violation. The mutex
-    // serializes staging only; the runner processes themselves still
-    // execute in parallel.
+    // Nextest processes share the runner directory but not the mutex.
+    // Lock a separate file so the runner can load the DLL after staging.
     let _guard = STAGE_LOCK
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let source_sha = sha256_hex(artifact).map_err(|error| error.to_string())?;
-    if staged.exists() && sha256_hex(&staged).map_err(|error| error.to_string())? == source_sha {
+    let lock_path = staged.with_extension("stage.lock");
+    let lock = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(&lock_path)
+        .map_err(|error| format!("cannot open {}: {error}", lock_path.display()))?;
+    lock.lock()
+        .map_err(|error| format!("cannot lock {}: {error}", lock_path.display()))?;
+
+    let digest = |path: &Path| {
+        sha256_hex(path).map_err(|error| format!("cannot hash {}: {error}", path.display()))
+    };
+    let source_sha = digest(artifact)?;
+    let exists = staged
+        .try_exists()
+        .map_err(|error| format!("cannot inspect {}: {error}", staged.display()))?;
+    if exists && digest(&staged)? == source_sha {
         return Ok(staged);
     }
     std::fs::copy(artifact, &staged).map_err(|error| {
@@ -1060,7 +1073,7 @@ fn stage_l1_fixture(format: &str, artifact: &Path, runner: &Path) -> Result<Path
             staged.display()
         )
     })?;
-    if sha256_hex(&staged).map_err(|error| error.to_string())? != source_sha {
+    if digest(&staged)? != source_sha {
         return Err(format!(
             "staged fixture {} is not byte-identical to resolved artifact {}",
             staged.display(),
