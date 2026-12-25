@@ -900,6 +900,35 @@ fn open_windows(
     Ok((mounts, library_pin))
 }
 
+// Individual roots keep their existing spec update path; a composite
+// is refreshed once by the Dock port after all its logical mounts.
+fn push_changed_mount_specs(
+    shell: &NativeShell,
+    view_driver: &mut GpuiDriver,
+    mounts: &[PendingMount],
+    state: &MainScreenState,
+    vcs_state: &BTreeMap<ViewInstanceId, VcsScreenState>,
+    autx_state: &BTreeMap<ViewInstanceId, AutomationScreenPublish>,
+) {
+    let mut pushed = false;
+    for m in mounts.iter().filter(|m| {
+        m.attached
+            && shell.view_window(&m.view_id) == Some(m.window)
+            && !matches!(m.spec_kind, MountSpec::Library(..))
+            && !shell.is_composite_dock_mount(m.window, mounts)
+    }) {
+        if let Some(spec) = m.spec(state, vcs_state, autx_state) {
+            match view_driver.update_mounted_window(m.window, spec) {
+                Ok(()) => pushed = true,
+                Err(e) => tracing::error!(error = %e, "screen state update failed"),
+            }
+        }
+    }
+    if pushed {
+        log_screen_state_update(state);
+    }
+}
+
 /// Drives the shell through the driver's blocking event loop. Each
 /// mount attaches its view on its window's first `Ready` — after
 /// `handle` so the shell has registered the window (owner resolution
@@ -995,23 +1024,14 @@ fn run_loop(
             applied_state = state.clone();
             applied_vcs = vcs_state.clone();
             applied_autx = autx_revs;
-            let mut pushed = false;
-            for m in mounts.iter().filter(|m| {
-                m.attached
-                    && shell.view_window(&m.view_id) == Some(m.window)
-                    && !matches!(m.spec_kind, MountSpec::Library(..))
-                    && !shell.is_composite_dock_mount(m.window, &mounts)
-            }) {
-                if let Some(spec) = m.spec(&state, &vcs_state, &autx_state) {
-                    match view_driver.update_mounted_window(m.window, spec) {
-                        Ok(()) => pushed = true,
-                        Err(e) => tracing::error!(error = %e, "screen state update failed"),
-                    }
-                }
-            }
-            if pushed {
-                log_screen_state_update(&state);
-            }
+            push_changed_mount_specs(
+                &shell,
+                &mut view_driver,
+                &mounts,
+                &state,
+                &vcs_state,
+                &autx_state,
+            );
         }
         shell.refresh_composite_dock_mounts(&mounts, state_changed || !ready.is_empty(), driver);
         // A `syn.library.*` op ran — mounted Asset Library specs are
