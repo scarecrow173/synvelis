@@ -1,6 +1,7 @@
 //! Actual App ownership of the authored logical slot → current input
 //! subscription binding. Physical capabilities never enter a Project
-//! snapshot; the only write here is the explicitly reviewed Learn CAS.
+//! snapshot; reviewed Learn and stopped internal Off commits use the
+//! existing single Project writer. Runtime domain previews are not delivery.
 
 use std::collections::BTreeMap;
 
@@ -8,13 +9,17 @@ use ruviform_audio_core::midi_input::{MidiInputEnumerator, MidiInputInfo};
 use ruviform_media_core::{ClockAnchor, EngineFrame, TimeBase};
 use synvelis_project::{
     Command, ControllerCcAddress, ControllerMapping, ControllerMappingId, ControllerMappingSpec,
-    ControllerSourceId, Error as ProjectError, ParameterTargetId, Project, ProjectOp,
-    ProjectRevision, controller::ProjectBaselineIdentity,
+    ControllerSourceId, Error as ProjectError, ParameterTargetId, ProjectOp, ProjectRevision,
+    controller::ProjectBaselineIdentity,
 };
+
+use synvelis_workspace::ProjectSession;
 
 use super::{
     ControllerClockWitness, ControllerGrantId, ControllerInputFault, ControllerInputOwner,
     ControllerLearnCandidate, ControllerLearnId, ControllerLearnStatus, ControllerPortChoice,
+    ControllerRead,
+    playback::{ControllerPlayback, LiveAccess, PlaybackBlock, ReadOwner, SampleOutcome},
 };
 use crate::{
     SessionRoutingControl, SessionRoutingEngine, SynvelisApp, midi_input::ControllerPortConflict,
@@ -86,15 +91,16 @@ pub enum ControllerSlotStatus {
     Blocked(ControllerInputFault),
 }
 
-/// Non-RT read evidence. Until the delivery slice is implemented, valid
-/// non-Learn samples are observed only; this is not a write receipt.
+/// Non-RT backend read evidence. A qualified domain preview or Off edit
+/// is separately observed; no sample in this counter is an RT receipt.
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
 pub struct ControllerReadObservation {
     /// Whether the current device cursor allowed an actual backend read.
     pub read_performed: bool,
     /// Number of events drained from that subscription.
     pub drained: usize,
-    /// Qualified samples observed outside Learn, not dispatched to parameters.
+    /// Qualified samples outside Learn, not delivered to an engine.
+    /// Domain preview/commit observations are separately inspectable.
     pub not_routed: usize,
     /// Backend-reported queue pressure notifications; these are not
     /// event loss, and actual dropped input retires the current grant.
@@ -204,17 +210,29 @@ enum ClockRoute {
     Split(SessionRoutingControl),
 }
 
+struct QualifiedRead {
+    slot: ControllerSourceId,
+    grant: ControllerGrantId,
+    revision: ProjectRevision,
+    clock: ControllerClockWitness,
+    read: ControllerRead,
+}
+
 #[derive(Default)]
 pub(crate) struct ControllerInputApp {
     owner: ControllerInputOwner,
     slots: BTreeMap<ControllerSourceId, ControllerGrantId>,
     blocked: BTreeMap<ControllerSourceId, ControllerInputFault>,
     last_reads: BTreeMap<ControllerSourceId, ControllerReadObservation>,
+    last_domain: BTreeMap<ControllerSourceId, (ProjectRevision, SampleOutcome)>,
+    playback: ControllerPlayback,
     route: Option<ClockRoute>,
 }
 
 impl ControllerInputApp {
-    pub(crate) fn clear(&mut self) {
+    pub(crate) fn clear(&mut self, session: &mut ProjectSession) {
+        self.playback.clear(session);
+        self.last_domain.clear();
         self.owner.reset_session();
         self.slots.clear();
         self.blocked.clear();
@@ -222,20 +240,30 @@ impl ControllerInputApp {
         self.route = None;
     }
 
-    pub(crate) fn clear_grants(&mut self) {
+    pub(crate) fn clear_grants(&mut self, session: &mut ProjectSession) {
+        self.playback.clear(session);
+        self.last_domain.clear();
         self.owner.clear();
         self.slots.clear();
         self.blocked.clear();
         self.last_reads.clear();
     }
 
-    pub(crate) fn attach_legacy(&mut self, engine: SessionRoutingEngine) {
-        self.clear();
+    pub(crate) fn attach_legacy(
+        &mut self,
+        session: &mut ProjectSession,
+        engine: SessionRoutingEngine,
+    ) {
+        self.clear(session);
         self.route = Some(ClockRoute::Legacy(engine));
     }
 
-    pub(crate) fn attach_split(&mut self, engine: SessionRoutingControl) {
-        self.clear();
+    pub(crate) fn attach_split(
+        &mut self,
+        session: &mut ProjectSession,
+        engine: SessionRoutingControl,
+    ) {
+        self.clear(session);
         self.route = Some(ClockRoute::Split(engine));
     }
 
@@ -246,38 +274,60 @@ impl ControllerInputApp {
         }
     }
 
-    fn retire_missing(&mut self, project: &Project) {
+    fn retire_missing(&mut self, session: &mut ProjectSession) {
         let missing = self
             .slots
-            .iter()
-            .filter_map(|(slot, grant)| {
-                (!project.control.controller_sources.contains_key(slot)).then_some((*slot, *grant))
+            .keys()
+            .filter(|slot| {
+                !session
+                    .project()
+                    .control
+                    .controller_sources
+                    .contains_key(slot)
             })
+            .copied()
             .collect::<Vec<_>>();
-        for (slot, grant) in missing {
-            self.owner.revoke(grant);
-            self.slots.remove(&slot);
+        for slot in missing {
+            self.revoke(session, slot);
         }
-        self.blocked
-            .retain(|slot, _| project.control.controller_sources.contains_key(slot));
-        self.last_reads
-            .retain(|slot, _| project.control.controller_sources.contains_key(slot));
+        self.blocked.retain(|slot, _| {
+            session
+                .project()
+                .control
+                .controller_sources
+                .contains_key(slot)
+        });
+        self.last_reads.retain(|slot, _| {
+            session
+                .project()
+                .control
+                .controller_sources
+                .contains_key(slot)
+        });
+        self.last_domain.retain(|slot, _| {
+            session
+                .project()
+                .control
+                .controller_sources
+                .contains_key(slot)
+        });
     }
 
-    fn retire_inactive(&mut self) {
+    fn retire_inactive(&mut self, session: &mut ProjectSession) {
         let retired = self
             .slots
             .iter()
             .filter_map(|(slot, grant)| (!self.owner.active(*grant)).then_some(*slot))
             .collect::<Vec<_>>();
         for slot in retired {
-            self.slots.remove(&slot);
-            self.last_reads.remove(&slot);
+            self.revoke(session, slot);
             self.blocked.insert(slot, ControllerInputFault::StaleGrant);
         }
     }
 
-    fn revoke(&mut self, slot: ControllerSourceId) -> bool {
+    fn revoke(&mut self, session: &mut ProjectSession, slot: ControllerSourceId) -> bool {
+        self.playback.retire_source(session, slot);
+        self.last_domain.remove(&slot);
         self.blocked.remove(&slot);
         self.last_reads.remove(&slot);
         self.slots
@@ -300,55 +350,138 @@ impl ControllerInputApp {
             .map_or(ControllerSlotStatus::Unbound, ControllerSlotStatus::Blocked)
     }
 
-    fn pump(
-        &mut self,
-        project: &Project,
-        baseline: ProjectBaselineIdentity,
-        revision: ProjectRevision,
-        now_ms: u64,
-    ) {
-        self.retire_missing(project);
+    fn retire_untrusted_clock(&mut self, session: &mut ProjectSession) {
+        let removed = std::mem::take(&mut self.slots);
+        self.owner.clear();
+        self.playback.clear(session);
+        self.last_domain.clear();
         self.last_reads.clear();
-        if self.slots.is_empty() {
-            return;
+        for slot in removed.keys() {
+            self.blocked
+                .insert(*slot, ControllerInputFault::UntrustedClock);
         }
-        let Some(clock) = self.witness(baseline) else {
-            // No current active device observation is not a substitute
-            // for a running clock. Retire the affected input owners
-            // rather than interpreting a previous timeline witness.
-            let slots = std::mem::take(&mut self.slots);
-            self.owner.clear();
-            for slot in slots.keys() {
-                self.blocked
-                    .insert(*slot, ControllerInputFault::UntrustedClock);
-            }
-            return;
-        };
+    }
+
+    fn collect_reads(&mut self, session: &mut ProjectSession, now_ms: u64) -> Vec<QualifiedRead> {
         let slots = self
             .slots
             .iter()
             .map(|(slot, grant)| (*slot, *grant))
             .collect::<Vec<_>>();
+        let mut reads = Vec::new();
         for (slot, grant) in slots {
+            let Some(clock) = self.witness(session.controller().baseline_identity()) else {
+                self.retire_untrusted_clock(session);
+                return Vec::new();
+            };
+            let revision = session.revision();
             match self.owner.pump(grant, &clock, revision, now_ms) {
-                Ok(read) => {
-                    self.last_reads.insert(
-                        slot,
-                        ControllerReadObservation {
-                            read_performed: read.read_performed,
-                            drained: read.drained,
-                            not_routed: read.samples.len(),
-                            pressure_notifications: read.pressure_notifications,
-                            unsupported: read.unsupported,
-                        },
-                    );
-                }
+                Ok(read) => reads.push(QualifiedRead {
+                    slot,
+                    grant,
+                    revision,
+                    clock,
+                    read,
+                }),
                 Err(fault) => {
-                    self.owner.revoke(grant);
-                    self.slots.remove(&slot);
+                    self.revoke(session, slot);
                     self.blocked.insert(slot, fault);
                 }
             }
+        }
+        reads
+    }
+
+    fn poll_domain(
+        &mut self,
+        session: &mut ProjectSession,
+        clock: &ControllerClockWitness,
+        now_ms: u64,
+    ) {
+        let access = LiveAccess {
+            slots: &self.slots,
+            owner: &self.owner,
+            clock: Some(clock),
+        };
+        for outcome in self.playback.poll(session, &access, now_ms) {
+            if let Some(mapping) = session
+                .project()
+                .control
+                .controller_mappings
+                .get(&outcome.mapping)
+            {
+                let status = match outcome.result {
+                    Ok(end) => SampleOutcome::Ended {
+                        mapping: outcome.mapping,
+                        end,
+                    },
+                    Err(reason) => SampleOutcome::Blocked(reason),
+                };
+                self.last_domain
+                    .insert(mapping.source, (session.revision(), status));
+            }
+        }
+    }
+
+    fn process_read(&mut self, session: &mut ProjectSession, batch: QualifiedRead, now_ms: u64) {
+        if self.slots.get(&batch.slot) != Some(&batch.grant) {
+            return;
+        }
+        let observation = ControllerReadObservation {
+            read_performed: batch.read.read_performed,
+            drained: batch.read.drained,
+            not_routed: batch.read.samples.len(),
+            pressure_notifications: batch.read.pressure_notifications,
+            unsupported: batch.read.unsupported,
+        };
+        let read_owner = ReadOwner {
+            source: batch.slot,
+            grant: batch.grant,
+            revision: batch.revision,
+            clock: &batch.clock,
+        };
+        for sample in batch.read.samples {
+            // No deferred host queue: each actual sample is checked again
+            // synchronously against the current clock/grant/Project.
+            let Some(current) = self.witness(session.controller().baseline_identity()) else {
+                self.retire_untrusted_clock(session);
+                return;
+            };
+            let access = LiveAccess {
+                slots: &self.slots,
+                owner: &self.owner,
+                clock: Some(&current),
+            };
+            let status =
+                self.playback
+                    .sample_stopped(session, &read_owner, &access, sample, now_ms);
+            self.last_domain
+                .insert(batch.slot, (session.revision(), status));
+        }
+        if self.slots.get(&batch.slot) == Some(&batch.grant) {
+            self.last_reads.insert(batch.slot, observation);
+        }
+    }
+
+    fn pump(&mut self, session: &mut ProjectSession, now_ms: u64) {
+        self.retire_missing(session);
+        self.retire_inactive(session);
+        self.last_reads.clear();
+        if self.slots.is_empty() {
+            self.playback.clear(session);
+            return;
+        }
+        // Observe backend loss/disconnect first, before an idle Off write.
+        // These owned read batches live only on this non-RT stack; no queued
+        // sample may survive a revision change at the group end boundary.
+        let reads = self.collect_reads(session, now_ms);
+        let Some(clock) = self.witness(session.controller().baseline_identity()) else {
+            self.retire_untrusted_clock(session);
+            return;
+        };
+        self.poll_domain(session, &clock, now_ms);
+        for batch in reads {
+            self.process_read(session, batch, now_ms);
         }
     }
 }
@@ -376,14 +509,15 @@ impl SynvelisApp {
         backend: &str,
         enumerator: &dyn MidiInputEnumerator,
     ) -> Result<Vec<ControllerPortChoice>, ControllerAppError> {
-        let controller = self.workspace.session().controller();
-        self.controller_input.retire_missing(controller.live());
+        let session = self.workspace.session_mut();
+        self.controller_input.retire_missing(session);
+        let controller = session.controller();
         let result = self.controller_input.owner.enumerate(
             backend,
             enumerator,
             controller.baseline_identity(),
         );
-        self.controller_input.retire_inactive();
+        self.controller_input.retire_inactive(session);
         Ok(result?)
     }
 
@@ -401,9 +535,10 @@ impl SynvelisApp {
         choice: &ControllerPortChoice,
         anchor: ClockAnchor,
     ) -> Result<(), ControllerAppError> {
-        let controller = self.workspace.session().controller();
-        self.controller_input.retire_missing(controller.live());
-        self.controller_input.retire_inactive();
+        let session = self.workspace.session_mut();
+        self.controller_input.retire_missing(session);
+        self.controller_input.retire_inactive(session);
+        let controller = session.controller();
         if !controller
             .live()
             .control
@@ -435,7 +570,8 @@ impl SynvelisApp {
 
     /// Close the current subscription and revoke its pending input and Learn.
     pub fn revoke_controller_input(&mut self, slot: ControllerSourceId) -> bool {
-        self.controller_input.revoke(slot)
+        self.controller_input
+            .revoke(self.workspace.session_mut(), slot)
     }
 
     /// Latest non-persisted slot observation. It is not a permission token.
@@ -463,16 +599,31 @@ impl SynvelisApp {
         self.controller_input.last_reads.get(&slot).copied()
     }
 
+    /// Latest stopped domain observation for this source slot. The live
+    /// input owner and current project revision, not an old read, govern
+    /// this read-only display value. Never an applied plugin/RT receipt.
+    #[must_use]
+    pub fn controller_last_domain_status(&self, slot: ControllerSourceId) -> Option<SampleOutcome> {
+        let session = self.workspace.session();
+        let grant = *self.controller_input.slots.get(&slot)?;
+        let current = self
+            .controller_input
+            .witness(session.controller().baseline_identity());
+        if !current
+            .as_ref()
+            .is_some_and(|clock| self.controller_input.owner.current_grant(grant, clock))
+        {
+            return Some(SampleOutcome::Blocked(PlaybackBlock::StaleAuthority));
+        }
+        let (revision, status) = self.controller_input.last_domain.get(&slot)?;
+        (*revision == session.revision()).then_some(status.clone())
+    }
+
     /// Pump the already opened current input owners once. Only the
     /// controller service cadence calls this, never the audio callback.
     pub(crate) fn pump_controller_inputs(&mut self) {
-        let session = self.workspace.session();
-        self.controller_input.pump(
-            session.project(),
-            session.controller().baseline_identity(),
-            session.revision(),
-            self.ui.clock.get(),
-        );
+        self.controller_input
+            .pump(self.workspace.session_mut(), self.ui.clock.get());
     }
 
     /// Arm one Learn against an explicit logical slot and semantic target.
@@ -485,9 +636,9 @@ impl SynvelisApp {
         slot: ControllerSourceId,
         target: ParameterTargetId,
     ) -> Result<ControllerLearnId, ControllerAppError> {
-        let session = self.workspace.session();
-        self.controller_input.retire_missing(session.project());
-        self.controller_input.retire_inactive();
+        let session = self.workspace.session_mut();
+        self.controller_input.retire_missing(session);
+        self.controller_input.retire_inactive(session);
         if !session
             .project()
             .control
@@ -514,13 +665,24 @@ impl SynvelisApp {
             .controller_input
             .witness(session.controller().baseline_identity())
             .ok_or(ControllerAppError::NoClock)?;
-        Ok(self.controller_input.owner.begin_learn(
+        let learn = match self.controller_input.owner.begin_learn(
             grant,
             target,
             session.revision(),
             &clock,
             self.ui.clock.get(),
-        )?)
+        ) {
+            Ok(learn) => learn,
+            Err(error) => {
+                self.controller_input.retire_inactive(session);
+                return Err(error.into());
+            }
+        };
+        // A Learn grant cannot finish an old normal gesture while its
+        // physical input is reserved for review.
+        self.controller_input.playback.retire_source(session, slot);
+        self.controller_input.last_domain.remove(&slot);
+        Ok(learn)
     }
 
     /// The Learn state as of the current service cadence; candidate review
@@ -550,9 +712,9 @@ impl SynvelisApp {
         &mut self,
         id: ControllerLearnId,
     ) -> Result<ControllerLearnReview, ControllerAppError> {
-        let session = self.workspace.session();
-        self.controller_input.retire_missing(session.project());
-        self.controller_input.retire_inactive();
+        let session = self.workspace.session_mut();
+        self.controller_input.retire_missing(session);
+        self.controller_input.retire_inactive(session);
         let clock = self
             .controller_input
             .witness(session.controller().baseline_identity())
@@ -598,7 +760,7 @@ impl SynvelisApp {
     }
 
     /// Explicitly confirm the exact current review. This is the only
-    /// Learn-to-Project write; all input observations alone are read-only.
+    /// Learn-to-Project write; a Learn observation alone is read-only.
     ///
     /// # Errors
     /// Stale/expired/changed review, unapproved existing-row replacement,
@@ -659,7 +821,7 @@ impl SynvelisApp {
             .confirmed(current.id(), &clock)
             .is_err()
         {
-            self.controller_input.revoke(current.source());
+            self.controller_input.revoke(session, current.source());
             self.controller_input
                 .blocked
                 .insert(current.source(), ControllerInputFault::StaleGrant);
