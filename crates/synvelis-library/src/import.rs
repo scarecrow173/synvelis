@@ -54,6 +54,7 @@ use std::path::{Path, PathBuf};
 use ruviform_io_file::{
     Durability, DurabilityEvidence, PublishEffect, PublishFailureKind, PublishMode, PublishOptions,
     PublishPhase, StagedFile,
+    rooted::RootedDir,
 };
 use serde::{Deserialize, Serialize};
 use sha2::Digest as _;
@@ -333,14 +334,33 @@ impl BlobWriteLease {
     /// Media-root or guard creation/opening/locking failure, including a
     /// non-regular-file guard occupant.
     pub fn acquire(media_root: &Path) -> io::Result<Self> {
+        Self::acquire_inner(media_root, false).map(|(lease, _)| lease)
+    }
+
+    // Canonical recording publication also retains a directory-object
+    // witness from lease acquisition. Ordinary generic leases do not
+    // depend on the availability of the rooted-directory backend.
+    fn acquire_inner(
+        media_root: &Path,
+        retain_root: bool,
+    ) -> io::Result<(Self, Option<RootedDir>)> {
         fs::create_dir_all(media_root)?;
         let canonical_root = fs::canonicalize(media_root)?;
+        let root = if retain_root {
+            RootedDir::open(&canonical_root).ok()
+        } else {
+            None
+        };
         let guard = open_blob_write_guard(&canonical_root)?;
         guard.lock_shared()?;
-        Ok(Self {
-            _guard: guard,
-            media_root: canonical_root,
-        })
+        let root = root.filter(|root| same_directory(root, &canonical_root));
+        Ok((
+            Self {
+                _guard: guard,
+                media_root: canonical_root,
+            },
+            root,
+        ))
     }
 
     /// Canonical media root covered by this lease.
@@ -356,12 +376,24 @@ impl BlobWriteLease {
     }
 }
 
+// Compare actual live directory objects, not just their path strings.
+fn same_directory(expected: &RootedDir, current: &Path) -> bool {
+    let Ok(current) = RootedDir::open(current) else {
+        return false;
+    };
+    let (Ok(expected), Ok(observed)) = (expected.dir_identity(), current.dir_identity()) else {
+        return false;
+    };
+    expected == observed
+}
+
 /// A recording-specific scope established by observing the published
 /// bytes under the same live lease. Session IDs alone are insufficient
 /// because independent project/staging stores can allocate identical IDs.
 struct RecordingPublicationBinding {
     session_id: RecordingSessionId,
     session_dir: PathBuf,
+    session_scope: RootedDir,
     streams: BTreeMap<u16, (String, String)>,
 }
 
@@ -373,6 +405,7 @@ struct RecordingPublicationBinding {
 /// The capability is non-cloneable and never exposes its lease by value.
 pub struct CanonicalPublication {
     write_lease: BlobWriteLease,
+    recording_root: Option<RootedDir>,
     recording: Option<RecordingPublicationBinding>,
 }
 
@@ -393,8 +426,10 @@ impl CanonicalPublication {
     /// # Errors
     /// Same as [`BlobWriteLease::acquire`].
     pub fn acquire(media_root: &Path) -> io::Result<Self> {
+        let (write_lease, recording_root) = BlobWriteLease::acquire_inner(media_root, true)?;
         Ok(Self {
-            write_lease: BlobWriteLease::acquire(media_root)?,
+            write_lease,
+            recording_root,
             recording: None,
         })
     }
@@ -411,7 +446,8 @@ impl CanonicalPublication {
     ///
     /// # Errors
     /// An already-bound capability, duplicate stream, invalid content
-    /// identity, missing staging directory, or failed blob verification.
+    /// identity, missing or replaced media/staging directory, or failed
+    /// blob verification.
     pub fn bind_recorded_media<'a>(
         &mut self,
         session_id: RecordingSessionId,
@@ -426,6 +462,16 @@ impl CanonicalPublication {
         }
         let session_dir = fs::canonicalize(session_dir)
             .map_err(|e| io_import("canonicalize recording session directory", e))?;
+        let session_scope = RootedDir::open(&session_dir).map_err(|e| ImportError::Corrupt {
+            detail: format!("identify recording session directory: {e}"),
+        })?;
+        let observed_root = self
+            .recording_root
+            .as_ref()
+            .filter(|root| same_directory(root, self.media_root()))
+            .ok_or_else(|| ImportError::Corrupt {
+                detail: "recording publication media root no longer matches its lease".into(),
+            })?;
         let store = LocalBlobDir::new(self.media_root().join("blobs"));
         let mut verified = BTreeMap::new();
         for (index, sha256, raw, len) in streams {
@@ -439,9 +485,17 @@ impl CanonicalPublication {
             verify_existing_blob(&store, &identity, &digest, len, cx)?;
             verified.insert(index, (sha256.to_owned(), raw.to_owned()));
         }
+        if !same_directory(observed_root, self.media_root())
+            || !same_directory(&session_scope, &session_dir)
+        {
+            return Err(ImportError::Corrupt {
+                detail: "recording publication directory changed during binding".into(),
+            });
+        }
         self.recording = Some(RecordingPublicationBinding {
             session_id,
             session_dir,
+            session_scope,
             streams: verified,
         });
         Ok(())
@@ -463,7 +517,10 @@ impl CanonicalPublication {
     ) -> bool {
         self.recording.as_ref().is_some_and(|binding| {
             binding.session_id == session_id
-                && fs::canonicalize(session_dir).is_ok_and(|path| path == binding.session_dir)
+                && self.covers_media_root(self.media_root())
+                && fs::canonicalize(session_dir).is_ok_and(|path| {
+                    path == binding.session_dir && same_directory(&binding.session_scope, &path)
+                })
                 && streams.into_iter().all(|(index, digest, raw)| {
                     binding
                         .streams
@@ -487,9 +544,15 @@ impl CanonicalPublication {
     }
 
     /// Whether this publication covers `media_root` after canonicalization.
+    /// Bound recording evidence also requires the original directory object.
     #[must_use]
     pub fn covers_media_root(&self, media_root: &Path) -> bool {
         self.write_lease.covers_media_root(media_root)
+            && (self.recording.is_none()
+                || self
+                    .recording_root
+                    .as_ref()
+                    .is_some_and(|root| same_directory(root, media_root)))
     }
 }
 
