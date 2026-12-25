@@ -2,6 +2,8 @@
 //! review. Actual MIDI observations, mapping writes and Undo remain with
 //! the existing controller App owner.
 
+mod unlearn;
+
 use std::{cell::RefCell, rc::Rc};
 
 use ruviform_ui::{
@@ -13,8 +15,8 @@ use ruviform_ui::{
 };
 use serde_json::{Value, json};
 use synvelis_project::{
-    ControllerSourceId, MASTER_FADER_RAW, ParameterTargetId, ProjectRevision,
-    controller::ProjectBaselineIdentity,
+    ControllerMapping, ControllerMappingId, ControllerSourceId, MASTER_FADER_RAW,
+    ParameterTargetId, ProjectRevision, controller::ProjectBaselineIdentity,
 };
 
 use crate::{
@@ -61,7 +63,7 @@ pub(crate) fn valid_action(
         (action @ ("begin" | "cancel" | "confirm" | "replace"), None) => {
             control == format!("controller.learn.{action}")
         }
-        _ => false,
+        _ => unlearn::valid_action(control, action, params),
     }
 }
 
@@ -93,6 +95,7 @@ struct Basis {
     revision: ProjectRevision,
     sources: Vec<ControllerSourceId>,
     targets: Vec<ParameterTargetId>,
+    mappings: Vec<ControllerMappingId>,
 }
 
 impl Basis {
@@ -121,6 +124,12 @@ impl Basis {
                 .take(ROW_LIMIT)
                 .collect(),
             targets,
+            mappings: control
+                .controller_mappings
+                .keys()
+                .copied()
+                .take(ROW_LIMIT)
+                .collect(),
         })
     }
 }
@@ -139,6 +148,7 @@ pub(crate) struct Screen {
     source: Option<ControllerSourceId>,
     target: Option<ParameterTargetId>,
     pending: Option<Pending>,
+    unlearn: Option<ControllerMapping>,
     serial: u64,
     exhausted: bool,
     notice: String,
@@ -177,6 +187,7 @@ impl Screen {
             return;
         }
         self.cancel_owned(app);
+        self.unlearn = None;
         let same_owner = self
             .basis
             .as_ref()
@@ -245,6 +256,17 @@ impl Screen {
                 "Controller Map changed; use its current controls.",
             ));
         }
+        if unlearn::owns_control(&delivery.control) {
+            self.apply_unlearn(app, delivery)?;
+        } else {
+            self.apply_learn(app, delivery)?;
+        }
+        self.bump();
+        self.synchronize_basis(app);
+        Ok(json!({"status": "applied"}))
+    }
+
+    fn apply_learn(&mut self, app: &mut SynvelisApp, delivery: &Delivery) -> Result<(), ErrorBody> {
         let action = delivery.action.as_str();
         let key = delivery.control.as_str();
         match (action, key, delivery.params.as_ref()) {
@@ -282,6 +304,7 @@ impl Screen {
                 let id = app
                     .begin_controller_learn(source, target)
                     .map_err(|error| rejected(error.to_string()))?;
+                self.unlearn = None;
                 self.pending = Some(Pending {
                     id,
                     source,
@@ -328,15 +351,14 @@ impl Screen {
             }
             _ => return Err(rejected("The Learn action is not available.")),
         }
-        self.bump();
-        self.synchronize_basis(app);
-        Ok(json!({"status": "applied"}))
+        Ok(())
     }
 
     pub(super) fn projection(&self, app: &SynvelisApp) -> ComponentSpec {
         let mut children = vec![label("controller.learn.notice", self.notice.clone())];
         let current = Basis::current(app);
-        if self.exhausted || self.basis != current || self.basis.is_none() {
+        let current_mount = !self.exhausted && self.basis == current && self.basis.is_some();
+        if !current_mount {
             // Keep stable regions mounted across project/view retirement,
             // but do not retain any selectable row or actionable control.
             children.extend([
@@ -356,6 +378,7 @@ impl Screen {
         } else {
             children.extend(self.selection_controls(app));
         }
+        children.push(self.unlearn_projection(app, current_mount));
         panel("controller.learn", Some("MIDI Learn"), children)
     }
 
@@ -433,23 +456,50 @@ impl Screen {
                 &target,
             ),
         ];
-        let ready = self.source.is_some_and(|id| {
-            matches!(
-                app.controller_slot_status(id),
-                ControllerSlotStatus::Connected { .. }
-            )
-        }) && self
-            .target
-            .and_then(|id| control.targets.get(&id))
-            .is_some_and(|parameter| !parameter.is_readonly())
-            && app.controller_observed_clock().is_some()
-            && active_id(&app.controller_learn_progress()).is_none();
-        if ready {
+        let blockers = self.begin_blockers(app);
+        if blockers.is_empty() {
             controls.push(button("begin", "Begin MIDI Learn", &target));
         } else {
-            controls.push(label("controller.learn.unavailable", "Choose a writable parameter and an open input with a current device clock. Finish any previous Learn first.".into()));
+            controls.push(label("controller.learn.unavailable", blockers.join(" ")));
         }
         controls
+    }
+
+    // Only project current App facts. A missing open handle is not proof
+    // of a permission denial or an available device.
+    fn begin_blockers(&self, app: &SynvelisApp) -> Vec<String> {
+        let mut reasons = Vec::new();
+        match self.source.map(|id| app.controller_slot_status(id)) {
+            None => reasons.push("Select a source slot.".into()),
+            Some(ControllerSlotStatus::Unknown) => {
+                reasons.push("Selected source no longer exists.".into());
+            }
+            Some(ControllerSlotStatus::Unbound) => {
+                reasons.push("Selected source has no open input handle.".into());
+            }
+            Some(ControllerSlotStatus::Blocked(reason)) => {
+                reasons.push(format!("Selected input blocked: {reason:?}."));
+            }
+            Some(ControllerSlotStatus::Connected { .. }) => {}
+        }
+        let control = &app.workspace().session().project().control;
+        match self.target {
+            None => reasons.push("Select a fixed parameter.".into()),
+            Some(id) => match control.targets.get(&id) {
+                None => reasons.push("Selected target no longer exists.".into()),
+                Some(target) if target.is_readonly() => {
+                    reasons.push("Selected parameter is read-only.".into());
+                }
+                Some(_) => {}
+            },
+        }
+        if app.controller_observed_clock().is_none() {
+            reasons.push("No observed device clock.".into());
+        }
+        if active_id(&app.controller_learn_progress()).is_some() {
+            reasons.push("Another Learn is active; finish it before beginning a new one.".into());
+        }
+        reasons
     }
 
     fn pending_controls(&self, pending: &Pending) -> Vec<ComponentSpec> {
