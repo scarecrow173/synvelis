@@ -1,4 +1,4 @@
-//! Actual NativeOnly capture worker through the RF #628 deterministic backend.
+//! Actual `NativeOnly` capture worker through the RF #628 deterministic backend.
 //! No hardware, OS endpoint, or clock alignment claim.
 
 #[allow(dead_code)]

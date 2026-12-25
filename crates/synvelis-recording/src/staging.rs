@@ -104,7 +104,7 @@ pub struct ManifestStream {
     pub finalized: String,
 }
 
-/// NativeOnly capture identity. The project epoch denotes this opening of
+/// `NativeOnly` capture identity. The project epoch denotes this opening of
 /// the device stream; the SDK reports discontinuity rather than an epoch ID.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -139,7 +139,7 @@ pub struct StagingManifest {
     pub streams: Vec<ManifestStream>,
     /// 検出した FS capability。
     pub capabilities: StagingCapabilities,
-    /// Present only for an explicitly selected unplaced NativeOnly capture.
+    /// Present only for an explicitly selected unplaced `NativeOnly` capture.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub native_clock: Option<NativeStageClock>,
 }

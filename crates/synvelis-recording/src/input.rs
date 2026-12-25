@@ -433,20 +433,11 @@ impl InputAdapter {
         let max_frames = usize::try_from(spec.max_block_frames).unwrap_or(usize::MAX);
         let exp_channels = expected_channels;
         let frame_base = spec.config.format.sample_rate.time_base();
-        // stamp 経路の累積配置状態（callback 内でのみ更新）。
-        let mut stamp_state = StampState::default();
-        let mut native_remaining = spec
-            .taps
-            .first()
-            .map_or(0, |tap| tap.session_end.value().cast_unsigned());
+        let mut position_policy = CapturePositionPolicy::new(native_enabled, spec);
 
         let data_callback: InputDataCallback = Box::new(
             move |view: AudioBufferView<'_, f32>, info: InputCallbackInfo| {
-                if fault_for_cb.is_faulted()
-                    || native_enabled.as_ref().is_some_and(|enabled| {
-                        !enabled.load(Ordering::Acquire) || native_remaining == 0
-                    })
-                {
+                if fault_for_cb.is_faulted() || !position_policy.accepting() {
                     return;
                 }
                 // clock domain: stream open 時の値と per-callback 値を
@@ -464,16 +455,8 @@ impl InputAdapter {
                 // （値の捏造はしない）。
                 let frames = view.frames();
                 let frames_u64 = u64::try_from(frames).unwrap_or(u64::MAX);
-                let position = if native_enabled.is_some() {
-                    info.frame_position.ok_or(FAULT_INPUT_DISCONTINUITY)
-                } else {
-                    resolve_first_frame(
-                        &info,
-                        cell_for_stamp.get().copied(),
-                        frames_u64,
-                        &mut stamp_state,
-                    )
-                };
+                let position =
+                    position_policy.resolve(&info, cell_for_stamp.get().copied(), frames_u64);
                 let first_frame = match position {
                     Ok(frame) => frame,
                     Err(bit) => {
@@ -489,11 +472,7 @@ impl InputAdapter {
                     fault_for_cb.set(FAULT_CONTRACT);
                     return;
                 };
-                let capture_frames = if native_enabled.is_some() {
-                    u32::try_from(native_remaining.min(u64::from(frames_u32))).unwrap_or(frames_u32)
-                } else {
-                    frames_u32
-                };
+                let capture_frames = position_policy.retain_frames(frames_u32);
                 let block = InputBlock {
                     clock_epoch,
                     first_input_frame: first_frame,
@@ -504,9 +483,6 @@ impl InputAdapter {
                     if fault_for_cb.is_faulted() {
                         return;
                     }
-                }
-                if native_enabled.is_some() {
-                    native_remaining = native_remaining.saturating_sub(u64::from(capture_frames));
                 }
             },
         );
@@ -643,6 +619,65 @@ impl InputAdapter {
                 })
                 .collect(),
             fault: Some(fault),
+        }
+    }
+}
+
+// A native stream has an explicitly authorized local bound and requires
+// exact device positions. Aligned recording retains the existing timestamp
+// placement policy and has no callback-side capture limit.
+enum CapturePositionPolicy {
+    Aligned(StampState),
+    Native {
+        enabled: Arc<AtomicBool>,
+        remaining: u64,
+    },
+}
+
+impl CapturePositionPolicy {
+    fn new(enabled: Option<Arc<AtomicBool>>, spec: &InputStreamSpec) -> Self {
+        if let Some(enabled) = enabled {
+            Self::Native {
+                enabled,
+                remaining: spec
+                    .taps
+                    .first()
+                    .map_or(0, |tap| tap.session_end.value().cast_unsigned()),
+            }
+        } else {
+            Self::Aligned(StampState::default())
+        }
+    }
+
+    fn accepting(&self) -> bool {
+        match self {
+            Self::Aligned(_) => true,
+            Self::Native { enabled, remaining } => {
+                *remaining > 0 && enabled.load(Ordering::Acquire)
+            }
+        }
+    }
+
+    fn resolve(
+        &mut self,
+        info: &InputCallbackInfo,
+        placement: Option<StampPlacement>,
+        frames: u64,
+    ) -> Result<u64, u32> {
+        match self {
+            Self::Aligned(state) => resolve_first_frame(info, placement, frames, state),
+            Self::Native { .. } => info.frame_position.ok_or(FAULT_INPUT_DISCONTINUITY),
+        }
+    }
+
+    fn retain_frames(&mut self, frames: u32) -> u32 {
+        match self {
+            Self::Aligned(_) => frames,
+            Self::Native { remaining, .. } => {
+                let retained = u32::try_from((*remaining).min(u64::from(frames))).unwrap_or(frames);
+                *remaining = remaining.saturating_sub(u64::from(retained));
+                retained
+            }
         }
     }
 }

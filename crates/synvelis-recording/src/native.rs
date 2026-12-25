@@ -401,7 +401,7 @@ fn verify_clock(area: &StagingArea) -> Result<&NativeStageClock, NativeCaptureEr
 /// Read and independently reverify a finalized native journal's exact raw prefix.
 /// No Project placement is generated. An absent stop receipt is incomplete.
 /// # Errors
-/// Missing/inconsistent NativeOnly stage, finalize evidence or bytes.
+/// Missing/inconsistent `NativeOnly` stage, finalize evidence or bytes.
 #[allow(clippy::too_many_lines)] // one sequential evidence reconciliation
 pub fn inspect_native(area: &StagingArea) -> Result<NativeCaptureReceipt, NativeCaptureError> {
     let clock = verify_clock(area)?.clone();
@@ -566,7 +566,7 @@ pub fn inspect_native(area: &StagingArea) -> Result<NativeCaptureReceipt, Native
 /// Existing journal/recovery implementation verifies the durable checkpoint;
 /// no missing stop, frames or Project placement is fabricated.
 /// # Errors
-/// Missing verifiable durable prefix or invalid NativeOnly stage.
+/// Missing verifiable durable prefix or invalid `NativeOnly` stage.
 pub fn recover_native(area: &StagingArea) -> Result<NativeCaptureReceipt, NativeCaptureError> {
     verify_clock(area)?;
     let index = area.manifest.streams[0].stream_index;
