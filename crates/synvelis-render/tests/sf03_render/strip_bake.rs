@@ -319,6 +319,9 @@ fn nonzero_latency_strip_control_refuses_wav_publication_instead_of_wrong_coordi
     let mut req = export_request(path.clone(), 2);
     req.inserts
         .push(synvelis_render::spec::Insert::Delay { frames: 8 });
+    // Satisfy the independent existing insert-tail preflight so the
+    // named uncompensated-control guard is the actual refusal.
+    req.tail = Some(TailPolicy::Known(8));
     let snapshot = RenderSnapshot::freeze(&c, root.join("media"));
     let outcome = export(&snapshot, &req, OutputHooks::default(), &ExportJob::new());
     assert!(

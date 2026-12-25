@@ -222,6 +222,57 @@ impl GateScheduler {
         }
     }
 
+    // Only an explicitly authorized non-repeating Punch uses this extension.
+    // Preserve every body template (including tempo changes). Handle templates
+    // use the no-placement sentinel and cannot be exposed as body pieces.
+    pub(crate) fn punch_bounds(&self) -> Option<(i64, i64)> {
+        if self.repeating || self.pass_base != 0 {
+            return None;
+        }
+        let start = self.templates.first()?.off_in;
+        let end = self.templates.last()?.off_out.min(self.session_end.value());
+        (start >= 0 && start < end).then_some((start, end))
+    }
+
+    pub(crate) fn with_punch_handles(
+        &self,
+        pre_start: i64,
+        post_end: i64,
+        span_budget: usize,
+    ) -> Option<Self> {
+        let (body_start, body_end) = self.punch_bounds()?;
+        if pre_start < 0
+            || pre_start > body_start
+            || post_end < body_end
+            || post_end > self.session_end.value()
+        {
+            return None;
+        }
+        let make_handle = |off_in, off_out| Template {
+            off_in,
+            off_out,
+            project_in: MusicalTick::new(0),
+            project_out: MusicalTick::new(0),
+        };
+        let mut templates = self.templates.clone();
+        if pre_start < body_start {
+            templates.insert(0, make_handle(pre_start, body_start));
+        }
+        if post_end > body_end {
+            templates.push(make_handle(body_end, post_end));
+        }
+        if templates.len() > span_budget {
+            return None;
+        }
+        Some(Self {
+            templates,
+            pass_base: 0,
+            pass_len: 0,
+            repeating: false,
+            session_end: self.session_end,
+        })
+    }
+
     /// Gate 仕様を session-frame オフセットのテンプレート列へコンパイルする。
     ///
     /// `tempo_ticks` は tempo event の tick 列（順不同可。内部で sort/dedup）。

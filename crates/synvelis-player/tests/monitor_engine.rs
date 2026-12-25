@@ -283,6 +283,7 @@ fn assert_segments_tiled_and_routed(
                     MonitorRoute::Input => INPUT_VALUE,
                     MonitorRoute::Muted => 0.0,
                     MonitorRoute::Playback => report.playback[ch][i],
+                    MonitorRoute::InputAndPlayback => report.playback[ch][i] + INPUT_VALUE,
                 };
                 assert_eq!(
                     report.monitor[ch][i], expected,
@@ -837,5 +838,65 @@ fn count_in_and_playback_click_leave_master_samples_unchanged() {
         assert_eq!(report.playback, master);
         assert_ne!(report.monitor, original);
         assert_eq!(&report.monitor[0][128..], &original[0][128..]);
+    }
+}
+
+#[test]
+fn explicit_sound_on_sound_mix_routes_only_open_recording_region() {
+    use synvelis_recording::monitor::MonitorMixMode;
+    let fx = fx("sound-on-sound", 8_192, None);
+    let plan = plan_for(&fx, punch_gate(), 200);
+    let mut me = make_engine(
+        &fx,
+        &plan,
+        ctx(MonitorState::Auto, ArmState::On, true),
+        engine_cfg(RATE),
+    );
+    me.session_mut().set_mix_mode(MonitorMixMode::SoundOnSound);
+    let report = run(&mut me, 20, true);
+    assert_playback_non_silent(&report);
+    assert_segments_tiled_and_routed(&report, me.session().segment_log(), 20 * BLOCK);
+    for rec in me.session().segment_log() {
+        assert_eq!(
+            rec.route,
+            if rec.gate_open {
+                MonitorRoute::InputAndPlayback
+            } else {
+                MonitorRoute::Playback
+            }
+        );
+    }
+    let mut baseline = make_engine(
+        &fx,
+        &plan,
+        ctx(MonitorState::Auto, ArmState::On, true),
+        engine_cfg(RATE),
+    );
+    let baseline_report = run(&mut baseline, 20, true);
+    assert_eq!(report.playback, baseline_report.playback);
+
+    let mut missing = make_engine(
+        &fx,
+        &plan,
+        ctx(MonitorState::Auto, ArmState::On, true),
+        engine_cfg(RATE),
+    );
+    missing
+        .session_mut()
+        .set_mix_mode(MonitorMixMode::SoundOnSound);
+    for _ in 0..20 {
+        missing.push_input_block(vec![vec![99.0; BLOCK], vec![88.0; BLOCK - 1]]);
+    }
+    let missing_report = run(&mut missing, 20, false);
+    assert_eq!(missing_report.monitor, missing_report.playback);
+    for rec in missing
+        .session()
+        .segment_log()
+        .iter()
+        .filter(|rec| rec.gate_open)
+    {
+        assert_eq!(rec.route, MonitorRoute::InputAndPlayback);
+        assert_eq!(rec.effective_route, MonitorRoute::Playback);
+        assert!(rec.input_missing && !rec.input_supplied);
     }
 }

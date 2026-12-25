@@ -44,6 +44,7 @@ use synvelis_project::{SessionFrame, SessionRange};
 use synvelis_recording::{
     BoundedVec, MonitorDecision, MonitorNotices, MonitorProbe, MonitorRoute, MonitorSegment,
     MonitorState, PreparedRecordingPlan, TrackMonitorContext, TransportPhase, decide,
+    monitor::MonitorMixMode,
 };
 
 use crate::driver::{HeadlessDriver, PlayReport, PumpPolicy};
@@ -270,6 +271,11 @@ impl<'a> MonitorSession<'a> {
         self.phase = phase;
     }
 
+    /// Select an independent runtime monitoring mix for subsequent blocks.
+    pub const fn set_mix_mode(&mut self, mix: MonitorMixMode) {
+        self.probe.set_mix_mode(mix);
+    }
+
     /// 現在の transport 相。
     #[must_use]
     pub const fn phase(&self) -> TransportPhase {
@@ -459,7 +465,7 @@ impl<'a> MonitorSession<'a> {
                 self.faulted = true;
                 return silence(self.channels, frames);
             };
-            let input = if seg.route == MonitorRoute::Input {
+            let input = if seg.route.includes_input() {
                 input_block
                     .as_ref()
                     .map(|pcm| slice_block(pcm, self.channels, seg_start, seg_end))

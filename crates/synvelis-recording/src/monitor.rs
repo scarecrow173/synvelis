@@ -65,6 +65,33 @@ pub enum MonitorRoute {
     Playback,
     /// 無音（playback 抑制・mute/solo・input unavailable 等）。
     Muted,
+    /// Explicit armed recording monitor: existing playback plus input.
+    InputAndPlayback,
+}
+
+impl MonitorRoute {
+    /// Whether input samples are selected by this route.
+    #[must_use]
+    pub const fn includes_input(self) -> bool {
+        matches!(self, Self::Input | Self::InputAndPlayback)
+    }
+
+    /// Whether playback samples are selected by this route.
+    #[must_use]
+    pub const fn includes_playback(self) -> bool {
+        matches!(self, Self::Playback | Self::InputAndPlayback)
+    }
+}
+
+/// Explicit runtime selection separate from Off/Auto/On and capture layering.
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+pub enum MonitorMixMode {
+    /// Existing exclusive monitor route. This is the default.
+    #[default]
+    Exclusive,
+    /// During an armed open recording gate, monitor the independent input
+    /// and audible playback routes together. Monitor Off still disables it.
+    SoundOnSound,
 }
 
 /// Hardware Direct Monitor の既知状態（Issue #117 の 3 分類）。
@@ -225,6 +252,44 @@ pub fn decide(
     }
 }
 
+/// Apply an explicitly selected recording monitor mix without changing the
+/// existing Off/Auto/On policy. Outside rolling recording gates the existing
+/// result is returned. A missing/invalid input is never replaced by fabricated
+/// samples: the independently audible playback route remains selected.
+#[must_use]
+pub fn decide_with_mix(
+    ctx: &TrackMonitorContext,
+    phase: TransportPhase,
+    gate_open: bool,
+    mix: MonitorMixMode,
+) -> MonitorDecision {
+    if mix == MonitorMixMode::Exclusive
+        || ctx.arm != ArmState::On
+        || !gate_open
+        || !matches!(phase, TransportPhase::Playing | TransportPhase::PunchOpen)
+        || ctx.monitor == MonitorState::Off
+    {
+        return decide(ctx, phase, gate_open);
+    }
+    let playback = playback_route(ctx);
+    let route = if !ctx.input_output_ready {
+        playback
+    } else if playback == MonitorRoute::Playback {
+        MonitorRoute::InputAndPlayback
+    } else {
+        MonitorRoute::Input
+    };
+    MonitorDecision {
+        route,
+        notices: MonitorNotices {
+            double_monitoring: route.includes_input()
+                && ctx.hardware_direct.observed_active == Some(true),
+            hardware_direct_unknown: ctx.hardware_direct.state == HardwareDirectState::Unknown,
+            input_unavailable: !ctx.input_output_ready,
+        },
+    }
+}
+
 /// `MonitorProbe::feed` が返す 1 region 分の判定結果。
 #[derive(Copy, Clone, Debug, PartialEq)]
 pub struct MonitorSegment {
@@ -252,6 +317,7 @@ pub struct MonitorProbe<'a> {
     cursor: SessionFrame,
     session_end: SessionFrame,
     ctx: TrackMonitorContext,
+    mix: MonitorMixMode,
     /// `evaluate_gate` の契約違反で以後の feed を停止したか
     /// （fail-closed。発生は設計上あり得ない）。
     faulted: bool,
@@ -270,8 +336,15 @@ impl<'a> MonitorProbe<'a> {
             cursor: SessionFrame::ZERO,
             session_end: plan.session_end,
             ctx,
+            mix: MonitorMixMode::Exclusive,
             faulted: false,
         }
+    }
+
+    /// Select the explicit monitoring mix for subsequent blocks. This never
+    /// changes record arm, capture gate, playback clips, or the raw writer.
+    pub const fn set_mix_mode(&mut self, mix: MonitorMixMode) {
+        self.mix = mix;
     }
 
     /// 現在の session 位置。
@@ -343,8 +416,7 @@ impl<'a> MonitorProbe<'a> {
         for piece in self.scratch.as_slice() {
             if piece.session_in > pos
                 && !emit_segment(
-                    &self.ctx,
-                    phase,
+                    decide_with_mix(&self.ctx, phase, false, self.mix),
                     false,
                     pos,
                     piece.session_in,
@@ -355,8 +427,7 @@ impl<'a> MonitorProbe<'a> {
                 break;
             }
             if !emit_segment(
-                &self.ctx,
-                phase,
+                decide_with_mix(&self.ctx, phase, true, self.mix),
                 true,
                 piece.session_in,
                 piece.session_out,
@@ -368,7 +439,14 @@ impl<'a> MonitorProbe<'a> {
             pos = piece.session_out;
         }
         if !overflow && pos < eval_end {
-            let _ = emit_segment(&self.ctx, phase, false, pos, eval_end, out, &mut overflow);
+            let _ = emit_segment(
+                decide_with_mix(&self.ctx, phase, false, self.mix),
+                false,
+                pos,
+                eval_end,
+                out,
+                &mut overflow,
+            );
         }
         // out 容量不足は契約違反として fail-closed（部分出力は
         // faulted() を見た呼出し側が破棄する）。
@@ -381,8 +459,7 @@ impl<'a> MonitorProbe<'a> {
 /// 空区間は push しない。`out` 満杯時は `overflow` を立てて
 /// `false` を返す。
 fn emit_segment(
-    ctx: &TrackMonitorContext,
-    phase: TransportPhase,
+    d: MonitorDecision,
     gate_open: bool,
     start: SessionFrame,
     end: SessionFrame,
@@ -395,7 +472,6 @@ fn emit_segment(
     if range.is_empty() {
         return true;
     }
-    let d = decide(ctx, phase, gate_open);
     if out
         .push(MonitorSegment {
             session: range,
