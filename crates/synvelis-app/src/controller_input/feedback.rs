@@ -84,6 +84,7 @@ struct OutputGrantId(u64);
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OutputChoice {
     catalog: u64,
+    baseline: ProjectBaselineIdentity,
     backend: String,
     info: MidiOutputInfo,
 }
@@ -250,6 +251,7 @@ impl OutputOwner {
             .iter()
             .map(|entry| OutputChoice {
                 catalog: token,
+                baseline: baseline.clone(),
                 backend: backend.into(),
                 info: entry.info.clone(),
             })
@@ -292,7 +294,8 @@ impl OutputOwner {
         let catalog = self.catalog.as_mut().ok_or(OutputFault::StaleSelection)?;
         if catalog.token != choice.catalog
             || catalog.backend != choice.backend
-            || catalog.baseline != clock.baseline
+            || catalog.baseline != choice.baseline
+            || choice.baseline != clock.baseline
         {
             return Err(OutputFault::StaleSelection);
         }
@@ -1226,6 +1229,44 @@ mod tests {
                 .contains(&ControllerCcAddress::absolute7(2, 80).unwrap())
         );
         assert_eq!(f.port.sent_count(), 0);
+    }
+
+    #[test]
+    fn equal_project_and_endpoint_metadata_do_not_reuse_a_foreign_catalog_choice() {
+        let mut first = controller();
+        let mut second = controller();
+        let a = slot(&mut first, "equal");
+        let b = slot(&mut second, "equal");
+        assert_eq!(a, b);
+        assert_eq!(first.live(), second.live());
+        let mut first_backend = MockBackend::new();
+        let mut second_backend = MockBackend::new();
+        let first_port = first_backend.add_port(info("same"));
+        let second_port = second_backend.add_port(info("same"));
+        let mut first_owner = OutputOwner::default();
+        let mut second_owner = OutputOwner::default();
+        let first_choice = first_owner
+            .enumerate("mock", &first_backend, first.baseline_identity())
+            .unwrap()
+            .remove(0);
+        let second_choice = second_owner
+            .enumerate("mock", &second_backend, second.baseline_identity())
+            .unwrap()
+            .remove(0);
+        assert_eq!(first_choice.catalog, second_choice.catalog);
+        assert_eq!(first_choice.info(), second_choice.info());
+        let now = clock(&second, 100, 4);
+        assert_eq!(
+            second_owner.attach(b, &first_choice, second.live(), &now),
+            Err(OutputFault::StaleSelection)
+        );
+        assert!(!first_port.is_open() && !second_port.is_open());
+        assert!(
+            second_owner
+                .attach(b, &second_choice, second.live(), &now)
+                .is_ok()
+        );
+        assert!(!first_port.is_open() && second_port.is_open());
     }
 
     #[test]
