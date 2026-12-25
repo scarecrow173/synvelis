@@ -2,6 +2,62 @@
 use super::*;
 use crate::save_as::{begin, wait_state};
 
+fn assert_native_candidate(
+    target: &Path,
+    source: &Path,
+    expected: &synvelis_project::Project,
+    originals: &[(&Path, &[u8])],
+) {
+    // Read the verified candidate independently through the actual store,
+    // without prematurely opening the App (which may write its mirror).
+    let store = DirectoryBundleStore::open_existing(target).unwrap();
+    let head = store.head().unwrap().unwrap();
+    let envelope: synvelis_project::SnapshotEnvelope =
+        serde_json::from_slice(&store.read_snapshot(&head).unwrap()).unwrap();
+    assert_eq!(envelope.project_id, expected.project_id);
+    assert_eq!(&envelope.project, expected);
+    for (blob, bytes) in originals {
+        assert_eq!(
+            fs::read(target.join(blob.strip_prefix(source).unwrap()))
+                .unwrap()
+                .as_slice(),
+            *bytes
+        );
+    }
+    assert!(!target.join("staging").exists());
+    assert!(!target.join("library-jobs.json").exists());
+    assert!(
+        !target
+            .join("recording-reservation-retirements.json")
+            .exists()
+    );
+}
+
+fn assert_old_native_basis_refused(f: &mut Fixture, old_basis: &Value) {
+    let stale_output = f.root.0.join("stale-owner.mid");
+    // Old request must not inherit authority merely because all authored
+    // asset and import IDs remain inside the new Project copy.
+    let stale = call(
+        &mut f.rt,
+        "syn.project.export_smpte_original",
+        json!({
+            "path":stale_output,
+            "basis":old_basis,
+        }),
+    )
+    .unwrap_err();
+    assert_eq!(stale.details.unwrap()["smf_error"]["kind"], "project_basis");
+    assert!(!stale_output.exists());
+}
+
+fn assert_new_native_owner(f: &Fixture, expected: &synvelis_project::Project, revision: u64) {
+    let service = f.service.borrow();
+    let controller = service.app().workspace().session().controller();
+    assert_eq!(controller.live(), expected);
+    assert_eq!(controller.live_revision().0, revision);
+    assert!(controller.history_states().next().is_none());
+}
+
 #[test]
 fn save_as_native_smpte_copies_fixed_live_absolute_clip_and_only_explicit_adoption_changes_owner() {
     let mut f = Fixture::new(false);
@@ -77,58 +133,22 @@ fn save_as_native_smpte_copies_fixed_live_absolute_clip_and_only_explicit_adopti
         history
     );
     assert_eq!(files(&f.source), source_before);
-    // Read the verified candidate independently through the actual store,
-    // without prematurely opening the App (which may write its mirror).
-    let store = DirectoryBundleStore::open_existing(&target).unwrap();
-    let head = store.head().unwrap().unwrap();
-    let envelope: synvelis_project::SnapshotEnvelope =
-        serde_json::from_slice(&store.read_snapshot(&head).unwrap()).unwrap();
-    assert_eq!(envelope.project_id, new_id);
-    assert_eq!(envelope.project, expected);
-    assert_eq!(
-        fs::read(target.join(first_blob.strip_prefix(&f.source).unwrap())).unwrap(),
-        first_bytes
-    );
-    assert_eq!(
-        fs::read(target.join(second_blob.strip_prefix(&f.source).unwrap())).unwrap(),
-        second_bytes
-    );
-    assert!(!target.join("staging").exists());
-    assert!(!target.join("library-jobs.json").exists());
-    assert!(
-        !target
-            .join("recording-reservation-retirements.json")
-            .exists()
+    assert_native_candidate(
+        &target,
+        &f.source,
+        &expected,
+        &[
+            (first_blob.as_path(), first_bytes.as_slice()),
+            (second_blob.as_path(), second_bytes.as_slice()),
+        ],
     );
 
     let ack = ok(&mut f.rt, "syn.project.save_as.adopt", json!({"job":job}));
     assert_eq!(ack["state"], "adopting");
     wait_state(&mut f, job, "switched");
-    {
-        let service = f.service.borrow();
-        let controller = service.app().workspace().session().controller();
-        assert_eq!(controller.live(), &expected);
-        assert_eq!(
-            controller.live_revision().0,
-            live["revision"].as_u64().unwrap()
-        );
-        assert!(controller.history_states().next().is_none());
-    }
+    assert_new_native_owner(&f, &expected, live["revision"].as_u64().unwrap());
     assert_eq!(files(&f.source), source_before);
-    let stale_output = f.root.0.join("stale-owner.mid");
-    // Old request must not inherit authority merely because all authored
-    // asset and import IDs remain inside the new Project copy.
-    let stale = call(
-        &mut f.rt,
-        "syn.project.export_smpte_original",
-        json!({
-            "path":stale_output,
-            "basis":old_basis,
-        }),
-    )
-    .unwrap_err();
-    assert_eq!(stale.details.unwrap()["smf_error"]["kind"], "project_basis");
-    assert!(!stale_output.exists());
+    assert_old_native_basis_refused(&mut f, &old_basis);
     assert_exported_original(&mut f.rt, &f.root.0, 0, &first, &first_bytes);
     assert_exported_original(&mut f.rt, &f.root.0, 1, &second, &second_bytes);
     assert_eq!(
