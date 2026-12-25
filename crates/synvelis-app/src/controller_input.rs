@@ -6,6 +6,7 @@
 
 mod app;
 mod feedback;
+mod future_input;
 mod playback;
 pub(crate) use app::ControllerInputApp;
 pub use app::{
@@ -21,6 +22,8 @@ pub use playback::{
 };
 
 use std::collections::{BTreeMap, BTreeSet};
+
+use future_input::{FutureFault, PendingCc, Purpose, ReadContext, Refused};
 
 use ruviform_audio_core::{
     device::DeviceError,
@@ -48,6 +51,8 @@ pub(crate) struct ControllerClockWitness {
     pub baseline: ProjectBaselineIdentity,
     pub runtime: RuntimeInstanceId,
     pub geometry: u64,
+    /// Prepared maximum frames per callback, not a predicted next interval.
+    pub max_callback_frames: u32,
     pub device_epoch: RuntimeClockEpochRef,
     pub now: EngineFrame,
     pub frame_base: TimeBase,
@@ -58,6 +63,7 @@ impl ControllerClockWitness {
         self.baseline == current.baseline
             && self.runtime == current.runtime
             && self.geometry == current.geometry
+            && self.max_callback_frames == current.max_callback_frames
             && self.device_epoch == current.device_epoch
             && self.frame_base == current.frame_base
             && self.now.same_epoch(current.now)
@@ -124,6 +130,20 @@ pub enum ControllerInputFault {
     NonMonotonic,
     /// A timestamp lies beyond the observed device timeline.
     FutureStamp,
+    /// The one-read candidate budget could not contain all exact work.
+    FutureQueueFull {
+        /// Previously retained candidates discarded with the rejected batch.
+        pending: usize,
+        /// New candidates discarded with the rejected batch.
+        read: usize,
+    },
+    /// The next advanced actual reservation did not cover the held stamp.
+    FutureReservationMissed {
+        /// Previously retained candidates discarded with the rejected batch.
+        pending: usize,
+        /// New candidates discarded with the rejected batch.
+        read: usize,
+    },
     /// An event contradicts the declared native seven-bit MIDI1 format.
     WrongFormat,
     /// The monotonic token or deadline domain is exhausted.
@@ -155,6 +175,8 @@ pub(crate) struct ControllerRead {
     pub pressure_notifications: u64,
     pub unsupported: u64,
     pub feedback_suppressed: usize,
+    pub future_held: usize,
+    pub future_retired: usize,
     pub read_performed: bool,
 }
 
@@ -180,6 +202,37 @@ struct Grant {
     accept_after: u64,
     last_ticks: Option<u64>,
     batch: Vec<TimedMidiInput>,
+    pending: Option<PendingCc>,
+    retired_pending: usize,
+}
+
+#[derive(Clone, Copy)]
+struct PendingAdmission<'a> {
+    revision: ProjectRevision,
+    generation: u64,
+    purpose: Purpose,
+    reserved: &'a BTreeSet<ControllerCcAddress>,
+}
+
+impl From<Refused> for ControllerInputFault {
+    fn from(fault: Refused) -> Self {
+        match fault.kind {
+            FutureFault::Retired | FutureFault::ChangedOwner | FutureFault::UnadvancedWitness => {
+                Self::StaleGrant
+            }
+            FutureFault::UntrustedSample => Self::UntrustedClock,
+            FutureFault::NonMonotonic => Self::NonMonotonic,
+            FutureFault::TooFar | FutureFault::FutureLearnUnsupported => Self::FutureStamp,
+            FutureFault::Capacity => Self::FutureQueueFull {
+                pending: fault.discarded_pending,
+                read: fault.discarded_read,
+            },
+            FutureFault::UnreachedAtNextWitness => Self::FutureReservationMissed {
+                pending: fault.discarded_pending,
+                read: fault.discarded_read,
+            },
+        }
+    }
 }
 
 impl Grant {
@@ -187,6 +240,7 @@ impl Grant {
         &mut self,
         id: ControllerGrantId,
         clock: &ControllerClockWitness,
+        allow_normal_future: bool,
     ) -> Result<ControllerRead, ControllerInputFault> {
         if !self.owner.same_owner(clock) {
             return Err(ControllerInputFault::StaleGrant);
@@ -225,18 +279,27 @@ impl Grant {
             if mapped.provenance == TimestampProvenance::Estimated {
                 return Err(ControllerInputFault::UntrustedClock);
             }
-            if mapped.frame.frame() > clock.now.frame() {
+            let future = mapped.frame.frame() > clock.now.frame();
+            if future && !allow_normal_future {
                 return Err(ControllerInputFault::FutureStamp);
             }
             if event.event.group != MidiGroup::ZERO {
                 return Err(ControllerInputFault::WrongFormat);
             }
             let MidiKind::ControlChange { controller, value } = event.event.kind else {
+                // Only qualified absolute CC can be retained. Other
+                // MIDI data keeps the existing strict future boundary.
+                if future {
+                    return Err(ControllerInputFault::FutureStamp);
+                }
                 continue;
             };
             // Channel-mode messages are valid MIDI1 but not initial
             // absolute controller mappings.
             if controller.get() >= 120 {
+                if future {
+                    return Err(ControllerInputFault::FutureStamp);
+                }
                 continue;
             }
             let value7 = MidiValue::as_u7(value);
@@ -262,8 +325,74 @@ impl Grant {
             pressure_notifications: stats.pressure_notifications,
             unsupported: stats.unsupported,
             feedback_suppressed: 0,
+            future_held: 0,
+            future_retired: 0,
             read_performed: true,
         })
+    }
+
+    fn discard_future(&mut self) {
+        if let Some(mut pending) = self.pending.take() {
+            self.retired_pending = self.retired_pending.saturating_add(pending.retire());
+        }
+    }
+
+    fn read_for_pump(
+        &mut self,
+        id: ControllerGrantId,
+        clock: &ControllerClockWitness,
+        admission: PendingAdmission<'_>,
+    ) -> Result<ControllerRead, ControllerInputFault> {
+        if !self.owner.same_owner(clock) {
+            return Err(ControllerInputFault::StaleGrant);
+        }
+        if self.port.info() != self.info {
+            return Err(ControllerInputFault::ChangedEndpoint);
+        }
+        let prior = self.owner.clone();
+        let mut read = if prior.now == clock.now {
+            ControllerRead {
+                samples: Vec::new(),
+                drained: 0,
+                pressure_notifications: 0,
+                unsupported: 0,
+                feedback_suppressed: 0,
+                future_held: 0,
+                future_retired: 0,
+                read_performed: false,
+            }
+        } else {
+            self.read(id, clock, admission.purpose == Purpose::Normal)?
+        };
+        let context = ReadContext {
+            grant: id,
+            revision: admission.revision,
+            generation: admission.generation,
+            witness: clock,
+            anchor: self.anchor,
+            purpose: admission.purpose,
+            accept_after: self.accept_after,
+            lookahead_frames: clock.max_callback_frames,
+        };
+        let pending = self.pending.get_or_insert_with(|| {
+            PendingCc::new(ReadContext {
+                witness: &prior,
+                ..context
+            })
+        });
+        // Every raw event was already timestamp/format/loss validated.
+        // Check the current reservation on both fresh and deferred CCs,
+        // before either Learn or normal domain delivery.
+        let candidates = pending.observe(context, &read.samples, |sample| {
+            !ControllerCcAddress::absolute7(sample.channel.get(), sample.controller.get())
+                .is_ok_and(|address| !admission.reserved.contains(&address))
+        })?;
+        read.samples = candidates.ready;
+        read.feedback_suppressed = candidates.echo_suppressed;
+        read.future_held = candidates.held;
+        read.future_retired =
+            std::mem::take(&mut self.retired_pending).saturating_add(candidates.retired);
+        Ok(read)
     }
 }
 
@@ -454,6 +583,8 @@ impl ControllerInputOwner {
                 accept_after: clock.now.frame(),
                 last_ticks: None,
                 batch: Vec::with_capacity(MAX_READ),
+                pending: None,
+                retired_pending: 0,
             },
         );
         Ok(id)
@@ -511,7 +642,15 @@ impl ControllerInputOwner {
             .grants
             .get_mut(&id)
             .ok_or(ControllerInputFault::StaleGrant)?
-            .read(id, clock);
+            .read(id, clock, false);
+        self.finish_read(id, result)
+    }
+
+    fn finish_read(
+        &mut self,
+        id: ControllerGrantId,
+        result: Result<ControllerRead, ControllerInputFault>,
+    ) -> Result<ControllerRead, ControllerInputFault> {
         if let Err(ref fault) = result {
             // A failed/ambiguous subscription is not reused as a
             // current permission. Retiring it also retires Learn.
@@ -528,6 +667,7 @@ impl ControllerInputOwner {
             && grant.owner.same_owner(clock)
         {
             grant.accept_after = grant.accept_after.max(clock.now.frame());
+            grant.discard_future();
         }
     }
 
@@ -584,6 +724,12 @@ impl ControllerInputOwner {
         if self.arm.is_some() {
             return Err(ControllerInputFault::Busy);
         }
+        // A prior normal candidate must not become the first new Learn
+        // observation. The pre-arm drain is still the existing strict
+        // raw boundary, not a future-enabled read.
+        if let Some(owner) = self.grants.get_mut(&grant) {
+            owner.discard_future();
+        }
         let mut empty = false;
         for _ in 0..MAX_PREARM_READS {
             let read = self.read_raw(grant, clock)?;
@@ -624,7 +770,7 @@ impl ControllerInputOwner {
         revision: ProjectRevision,
         now_ms: u64,
     ) -> Result<ControllerRead, ControllerInputFault> {
-        self.pump_with_reservations(grant, clock, revision, now_ms, &BTreeSet::new())
+        self.pump_with_reservations(grant, clock, revision, 1, now_ms, &BTreeSet::new())
     }
 
     pub(crate) fn pump_with_reservations(
@@ -632,41 +778,36 @@ impl ControllerInputOwner {
         grant: ControllerGrantId,
         clock: &ControllerClockWitness,
         revision: ProjectRevision,
+        generation: u64,
         now_ms: u64,
         reserved: &BTreeSet<ControllerCcAddress>,
     ) -> Result<ControllerRead, ControllerInputFault> {
-        let was_learning = self.arm.as_ref().is_some_and(|arm| arm.grant == grant);
+        let purpose = self
+            .arm
+            .as_ref()
+            .filter(|arm| arm.grant == grant)
+            .map_or(Purpose::Normal, |arm| Purpose::Learn(arm.id));
         self.tick_learn(clock, revision, now_ms);
-        // UI cadence can exceed callback cadence. With no newly
-        // reserved device frames, do not drain on an old time witness;
-        // no candidate or normal event may be fabricated while the
-        // device clock is stopped. The Learn deadline above still runs.
-        if self.current_grant(grant, clock)
-            && self
-                .grants
-                .get(&grant)
-                .is_some_and(|g| g.owner.now == clock.now)
-        {
-            return Ok(ControllerRead {
-                samples: Vec::new(),
-                drained: 0,
-                pressure_notifications: 0,
-                unsupported: 0,
-                feedback_suppressed: 0,
-                read_performed: false,
-            });
-        }
-        let mut read = self.read_raw(grant, clock)?;
-        // Filter exact reserved feedback addresses before *either* Learn
-        // adjudication or normal domain delivery. Raw timestamps and loss
-        // qualification still apply to the real backend read.
-        let qualified = read.samples.len();
-        read.samples.retain(|sample| {
-            ControllerCcAddress::absolute7(sample.channel.get(), sample.controller.get())
-                .is_ok_and(|address| !reserved.contains(&address))
-        });
-        read.feedback_suppressed = qualified - read.samples.len();
-        if was_learning {
+        // Recheck retained candidates even on the same witness; no
+        // backend read or ready sample is manufactured without progress.
+        // Preserve the prior Learn phase across timeout/cancel in this
+        // cadence, exactly as the old was-learning suppression did.
+        let result = self
+            .grants
+            .get_mut(&grant)
+            .ok_or(ControllerInputFault::StaleGrant)?
+            .read_for_pump(
+                grant,
+                clock,
+                PendingAdmission {
+                    revision,
+                    generation,
+                    purpose,
+                    reserved,
+                },
+            );
+        let mut read = self.finish_read(grant, result)?;
+        if purpose != Purpose::Normal {
             if let Some(arm) = self.arm.as_ref()
                 && matches!(self.status, Some(ControllerLearnStatus::Armed(_)))
                 && let Some(sample) = read
@@ -797,6 +938,7 @@ mod tests {
             baseline: c.baseline_identity(),
             runtime: RuntimeInstanceId(17),
             geometry: 3,
+            max_callback_frames: 256,
             device_epoch: RuntimeClockEpochRef(epoch),
             now: EngineFrame::new(ClockEpochId::new(epoch), frame),
             frame_base: frame_base(),
