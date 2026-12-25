@@ -17,7 +17,7 @@ jobs:
       MISE_ENV: ci
       CARGO_INCREMENTAL: "0"
       CARGO_BUILD_JOBS: "2"
-      PRODUCT_SHA: c4e81287acc3ac2bc5f4dabca392a523991a9be0
+      PRODUCT_SHA: d8c81ac38311b5ce58f9ee252174219d6ab2559c
     steps:
       - name: Checkout exact independent candidate
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -47,6 +47,7 @@ jobs:
         run: |
           cargo fmt --all -- --check
           cargo clippy --locked --profile ci -p synvelis-workspace --all-targets -- -D warnings
+          cargo clippy --locked --profile ci -p synvelis-app --tests -- -D warnings
       - name: Exact owner and existing writer oracles
         shell: bash
         run: |
@@ -54,3 +55,9 @@ jobs:
           cargo test --locked --profile ci -p synvelis-workspace --test controller_gesture_lease -- --nocapture |& tee "$RUNNER_TEMP/lease.log"
           grep -F 'test result: ok. 4 passed; 0 failed; 0 ignored' "$RUNNER_TEMP/lease.log"
           cargo test --locked --profile ci -p synvelis-workspace --test aut_01 --test aut_03 --test aut_04 --test aut_04_rt --test autx07_automation_ui --test sv47_controls -- --nocapture
+      - name: Actual bounded subscription and domain writer qualification (no RT)
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --locked --profile ci -p synvelis-app --lib controller_input::playback -- --nocapture |& tee "$RUNNER_TEMP/controller-domain.log"
+          grep -F 'test result: ok. 9 passed; 0 failed; 0 ignored' "$RUNNER_TEMP/controller-domain.log"

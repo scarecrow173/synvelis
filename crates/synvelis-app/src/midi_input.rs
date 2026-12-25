@@ -26,6 +26,39 @@ use synvelis_player::{
 };
 use synvelis_project::ProcessorId;
 
+/// Current exact endpoint identity supplied by the trusted composition
+/// that owns an enumerated/opened voice or sync subscription. Display
+/// names are not used as connection identities.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LiveMidiEndpointIdentity {
+    backend: String,
+    port_id: String,
+}
+
+impl LiveMidiEndpointIdentity {
+    /// Identity of an explicitly opened backend-scoped port.
+    ///
+    /// # Errors
+    /// Empty backend namespace or port identifier.
+    pub fn new(
+        backend: impl Into<String>,
+        port_id: impl Into<String>,
+    ) -> Result<Self, DeviceError> {
+        let backend = backend.into();
+        let port_id = port_id.into();
+        if backend.trim().is_empty() || port_id.trim().is_empty() {
+            return Err(DeviceError::UnsupportedConfig);
+        }
+        Ok(Self { backend, port_id })
+    }
+}
+
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub(crate) enum ControllerPortConflict {
+    SharedEndpoint,
+    UnprovenOtherEndpoint,
+}
+
 /// composition callerが注入する explicit live MIDI input subscription。
 /// subscription は headless/backend-agnostic であり、この sliceの
 /// production compositionは OS portを列挙も open もしない。
@@ -42,7 +75,30 @@ impl LiveMidiInput {
     #[must_use]
     pub fn new(input: Box<dyn MidiInput>, config: InputConfig, anchor: ClockAnchor) -> Self {
         Self {
-            input: OwnedInput::Voice(input),
+            input: OwnedInput::Voice {
+                input,
+                endpoint: None,
+            },
+            config,
+            anchor,
+        }
+    }
+
+    /// Explicit voice owner with current endpoint provenance. The legacy
+    /// constructor remains valid for voice delivery, but its unknown
+    /// endpoint cannot establish coexistence with a controller input.
+    #[must_use]
+    pub fn with_endpoint(
+        input: Box<dyn MidiInput>,
+        endpoint: LiveMidiEndpointIdentity,
+        config: InputConfig,
+        anchor: ClockAnchor,
+    ) -> Self {
+        Self {
+            input: OwnedInput::Voice {
+                input,
+                endpoint: Some(endpoint),
+            },
             config,
             anchor,
         }
@@ -63,6 +119,29 @@ impl LiveMidiInput {
             input: OwnedInput::WithClock {
                 input,
                 port_id,
+                endpoint: None,
+                batch: Vec::with_capacity(MAX_EXTERNAL_CLOCK_BATCH),
+                stats: None,
+            },
+            config,
+            anchor,
+        }
+    }
+
+    /// Explicit voice+sync owner with current backend endpoint provenance.
+    /// Voice and clock still share exactly the same physical read.
+    #[must_use]
+    pub fn with_clock_endpoint(
+        input: Box<dyn MidiLiveInput>,
+        endpoint: LiveMidiEndpointIdentity,
+        config: InputConfig,
+        anchor: ClockAnchor,
+    ) -> Self {
+        Self {
+            input: OwnedInput::WithClock {
+                input,
+                port_id: endpoint.port_id.clone(),
+                endpoint: Some(endpoint),
                 batch: Vec::with_capacity(MAX_EXTERNAL_CLOCK_BATCH),
                 stats: None,
             },
@@ -89,10 +168,14 @@ impl LiveMidiInput {
 pub type LiveMidiInputSubscriptions = BTreeMap<ProcessorId, LiveMidiInput>;
 
 enum OwnedInput {
-    Voice(Box<dyn MidiInput>),
+    Voice {
+        input: Box<dyn MidiInput>,
+        endpoint: Option<LiveMidiEndpointIdentity>,
+    },
     WithClock {
         input: Box<dyn MidiLiveInput>,
         port_id: String,
+        endpoint: Option<LiveMidiEndpointIdentity>,
         batch: Vec<TimedMidiLive1>,
         stats: Option<MidiReadStats>,
     },
@@ -101,7 +184,7 @@ enum OwnedInput {
 impl MidiInput for OwnedInput {
     fn read(&mut self, out: &mut Vec<TimedMidiInput>, max: usize) -> DeviceResult<MidiReadStats> {
         match self {
-            Self::Voice(input) => input.read(out, max),
+            Self::Voice { input, .. } => input.read(out, max),
             Self::WithClock {
                 input,
                 batch,
@@ -134,7 +217,7 @@ impl MidiInput for OwnedInput {
 
     fn close(&mut self) {
         match self {
-            Self::Voice(input) => input.close(),
+            Self::Voice { input, .. } => input.close(),
             Self::WithClock { input, .. } => input.close(),
         }
     }
@@ -229,6 +312,39 @@ impl LiveMidiInputOwner {
             slots,
             active: None,
         }
+    }
+
+    /// Physical input reads may not be split between a controller and
+    /// another voice/record/clock owner. Distinct IDs are sufficient only
+    /// inside the same explicitly identified backend namespace.
+    pub(crate) fn controller_attachment_available(
+        &self,
+        backend: &str,
+        port_id: &str,
+    ) -> Result<(), ControllerPortConflict> {
+        for slot in self.slots.values() {
+            let known = match &slot.input {
+                OwnedInput::Voice { endpoint, .. } => endpoint.as_ref(),
+                OwnedInput::WithClock {
+                    port_id: existing,
+                    endpoint,
+                    ..
+                } => {
+                    if existing == port_id {
+                        return Err(ControllerPortConflict::SharedEndpoint);
+                    }
+                    endpoint.as_ref()
+                }
+            };
+            let known = known.ok_or(ControllerPortConflict::UnprovenOtherEndpoint)?;
+            if known.backend != backend {
+                return Err(ControllerPortConflict::UnprovenOtherEndpoint);
+            }
+            if known.port_id == port_id {
+                return Err(ControllerPortConflict::SharedEndpoint);
+            }
+        }
+        Ok(())
     }
 
     /// 全 subscriptionと registry pairingを外す。engine/session pairing
@@ -380,5 +496,84 @@ impl Default for LiveMidiInputOwner {
             active: None,
             slots: BTreeMap::new(),
         }
+    }
+}
+
+#[cfg(test)]
+mod controller_ownership_tests {
+    use super::*;
+    use ruviform_audio_core::midi_input::{
+        MidiInputInfo, MidiInputPort, MidiPortCapabilities, MidiPortOrigin, mock::MockBackend,
+    };
+    use ruviform_media_core::{ClockDomainId, ClockEpochId, TimeBase, TimestampProvenance};
+
+    #[test]
+    fn existing_voice_owner_requires_exact_disjoint_endpoint_provenance() {
+        let mut backend = MockBackend::new();
+        let domain = ClockDomainId::new(70);
+        let port = backend.add_port(MidiInputInfo::new(
+            "voice-a".into(),
+            "same label".into(),
+            MidiPortOrigin::External,
+            MidiPortCapabilities::stamped(false, domain),
+        ));
+        let anchor = ClockAnchor {
+            domain,
+            stamp_ticks: 0,
+            stamp_base: TimeBase::sample_rate(48_000).unwrap(),
+            frame: EngineFrame::new(ClockEpochId::new(1), 0),
+            calibration: TimestampProvenance::Carried,
+        };
+        let mut owner = LiveMidiInputOwner::new(
+            LiveMidiInputRegistry::new(),
+            BTreeMap::from([(
+                ProcessorId::new(1),
+                LiveMidiInput::new(port.open().unwrap(), InputConfig::new(8), anchor),
+            )]),
+        );
+        assert!(port.is_open());
+        assert_eq!(
+            owner.controller_attachment_available("mock", "different"),
+            Err(ControllerPortConflict::UnprovenOtherEndpoint)
+        );
+        owner.clear();
+        assert!(port.is_closed());
+
+        let mut backend = MockBackend::new();
+        let port = backend.add_port(MidiInputInfo::new(
+            "voice-a".into(),
+            "same label".into(),
+            MidiPortOrigin::External,
+            MidiPortCapabilities::stamped(false, domain),
+        ));
+        let endpoint = LiveMidiEndpointIdentity::new("mock", "voice-a").unwrap();
+        let mut owner = LiveMidiInputOwner::new(
+            LiveMidiInputRegistry::new(),
+            BTreeMap::from([(
+                ProcessorId::new(1),
+                LiveMidiInput::with_endpoint(
+                    port.open().unwrap(),
+                    endpoint,
+                    InputConfig::new(8),
+                    anchor,
+                ),
+            )]),
+        );
+        assert_eq!(
+            owner.controller_attachment_available("mock", "voice-a"),
+            Err(ControllerPortConflict::SharedEndpoint)
+        );
+        assert_eq!(
+            owner.controller_attachment_available("other", "different"),
+            Err(ControllerPortConflict::UnprovenOtherEndpoint)
+        );
+        assert!(
+            owner
+                .controller_attachment_available("mock", "controller-b")
+                .is_ok()
+        );
+        assert!(port.is_open());
+        owner.clear();
+        assert!(port.is_closed());
     }
 }

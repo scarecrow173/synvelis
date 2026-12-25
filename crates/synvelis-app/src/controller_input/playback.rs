@@ -1,0 +1,529 @@
+//! Private non-RT controller-to-domain writer bridge. A qualified input
+//! is not itself permission to deliver to an engine or plugin.
+
+mod pickup;
+
+use std::collections::BTreeMap;
+
+use synvelis_project::{
+    BeatPoint, ControlOwner, ControllerCcAddress, ControllerMapping, ControllerMappingId,
+    ControllerSourceId, Error, ParameterTarget, ProjectRevision,
+};
+use synvelis_workspace::{
+    AutomationMode, GestureEnd, LoopPassId, PlaybackStatus, ProjectSession, RecordingTransactionId,
+    WriteArm, WriterState,
+    control::{ControllerGestureError, ControllerGestureLease},
+};
+
+use super::{ControllerCcSample, ControllerClockWitness, ControllerGrantId, ControllerInputOwner};
+use pickup::{GestureIdle, IdleBoundary, PickupDecision, PickupState};
+
+/// Observed input owner and Project revision at the actual read boundary.
+/// The current App must independently supply live access again.
+pub(super) struct ReadOwner<'a> {
+    pub source: ControllerSourceId,
+    pub grant: ControllerGrantId,
+    pub revision: ProjectRevision,
+    pub clock: &'a ControllerClockWitness,
+}
+
+/// Current live App state, not an externally constructible permission.
+pub(super) struct LiveAccess<'a> {
+    pub slots: &'a BTreeMap<ControllerSourceId, ControllerGrantId>,
+    pub owner: &'a ControllerInputOwner,
+    pub clock: Option<&'a ControllerClockWitness>,
+}
+
+impl LiveAccess<'_> {
+    fn permits(&self, source: ControllerSourceId, grant: ControllerGrantId) -> bool {
+        self.slots.get(&source) == Some(&grant) && self.owner.active(grant)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(super) enum PlaybackBlock {
+    StaleAuthority,
+    InvalidAddress,
+    Disabled,
+    UnavailableTarget,
+    ReadOnly,
+    /// A rolling position must come from an actual qualified transport
+    /// span, not the device reservation cursor or a GUI poll time.
+    RollingClockUnproven,
+    /// This finite domain bridge cannot establish actual RT delivery.
+    /// Never persist a plugin value as a substitute for that delivery.
+    DeliveryUnproven,
+    Busy,
+    ClockRegressed,
+    CadenceRequired,
+    Project(Error),
+    Gesture(ControllerGestureError),
+}
+
+impl From<Error> for PlaybackBlock {
+    fn from(error: Error) -> Self {
+        Self::Project(error)
+    }
+}
+
+impl From<ControllerGestureError> for PlaybackBlock {
+    fn from(error: ControllerGestureError) -> Self {
+        match error {
+            ControllerGestureError::Busy => Self::Busy,
+            ControllerGestureError::Retired => Self::StaleAuthority,
+            other => Self::Gesture(other),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(super) enum SampleOutcome {
+    Unmapped,
+    Blocked(PlaybackBlock),
+    PickupWaiting,
+    OutOfRange,
+    MatchedReference,
+    /// The existing domain writer updated one preview point. This is
+    /// deliberately *not* a delivered or applied engine receipt.
+    Previewed {
+        mapping: ControllerMappingId,
+        value: f64,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct EndOutcome {
+    pub mapping: ControllerMappingId,
+    pub result: Result<GestureEnd, PlaybackBlock>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct TransportOwner {
+    status: PlaybackStatus,
+    epoch: ruviform_media_core::ClockEpochId,
+    pass: LoopPassId,
+    generation: Option<u64>,
+    position: BeatPoint,
+    mode: AutomationMode,
+    arm: WriteArm,
+    record_enabled: bool,
+    recording: Option<RecordingTransactionId>,
+}
+
+impl TransportOwner {
+    fn current(session: &ProjectSession, target: &ParameterTarget) -> Self {
+        let control = session.control();
+        let playback = control.playback();
+        Self {
+            status: playback.status,
+            epoch: playback.epoch,
+            pass: playback.pass,
+            generation: control.transport_generation(),
+            position: playback.position,
+            mode: control.mode(target.id),
+            arm: control.arm(target.id),
+            record_enabled: control.record_enabled(),
+            recording: control.recording().map(|transaction| transaction.id),
+        }
+    }
+
+    fn check_stopped(&self, target: &ParameterTarget) -> Result<(), PlaybackBlock> {
+        if self.status != PlaybackStatus::Stopped || self.generation.is_none() {
+            return Err(PlaybackBlock::RollingClockUnproven);
+        }
+        if !matches!(self.mode, AutomationMode::Off | AutomationMode::Read)
+            || matches!(target.owner, ControlOwner::Processor(_))
+            || target.capability.is_some()
+        {
+            return Err(PlaybackBlock::DeliveryUnproven);
+        }
+        Ok(())
+    }
+}
+
+struct BindingOwner {
+    mapping: ControllerMapping,
+    target: ParameterTarget,
+    grant: ControllerGrantId,
+    revision: ProjectRevision,
+    clock: ControllerClockWitness,
+    transport: TransportOwner,
+}
+
+impl BindingOwner {
+    fn matches(&self, session: &ProjectSession, access: &LiveAccess<'_>) -> bool {
+        let project = session.project();
+        access.permits(self.mapping.source, self.grant)
+            && session.revision() == self.revision
+            && self.clock.baseline.matches(session.controller())
+            && access
+                .clock
+                .is_some_and(|clock| self.clock.same_owner(clock))
+            && project
+                .control
+                .controller_sources
+                .contains_key(&self.mapping.source)
+            && project.control.controller_mappings.get(&self.mapping.id) == Some(&self.mapping)
+            && project.control.targets.get(&self.target.id) == Some(&self.target)
+            && self.transport == TransportOwner::current(session, &self.target)
+    }
+}
+
+struct BindingState {
+    basis: BindingOwner,
+    pickup: PickupState,
+    idle: GestureIdle,
+    lease: Option<ControllerGestureLease>,
+}
+
+impl BindingState {
+    fn new(basis: BindingOwner) -> Self {
+        Self {
+            basis,
+            pickup: PickupState::default(),
+            idle: GestureIdle::default(),
+            lease: None,
+        }
+    }
+
+    fn retire(self, session: &mut ProjectSession) {
+        if let Some(lease) = self.lease {
+            let _ = session.control_mut().retire_controller_gesture(&lease);
+        }
+    }
+
+    fn reference(&self, session: &ProjectSession) -> Result<f64, PlaybackBlock> {
+        Ok(session
+            .control()
+            .evaluate(
+                session.project(),
+                self.basis.target.id,
+                self.basis.transport.position,
+            )?
+            .reference)
+    }
+
+    fn ensure_owned(&mut self, session: &mut ProjectSession) -> Result<(), PlaybackBlock> {
+        let target = self.basis.target.id;
+        let pos = self.basis.transport.position;
+        let revision = self.basis.revision;
+        if let Some(lease) = &self.lease {
+            if !session.control().owns_controller_gesture(lease) {
+                return Err(PlaybackBlock::StaleAuthority);
+            }
+            if session.control().writer_state(target) != WriterState::Gesture {
+                session.control_with(|control, project| {
+                    control.controller_gesture_resume(project, lease, pos, revision)
+                })?;
+            }
+        } else {
+            self.lease = Some(session.control_with(|control, project| {
+                control.controller_gesture_begin(project, target, pos, revision)
+            })?);
+        }
+        Ok(())
+    }
+
+    fn update(
+        &mut self,
+        session: &mut ProjectSession,
+        value: f64,
+        now_ms: u64,
+    ) -> Result<(), PlaybackBlock> {
+        // The cadence must close a due group before admitting a sample.
+        match self.idle.boundary(now_ms) {
+            IdleBoundary::ClockRegressed => return Err(PlaybackBlock::ClockRegressed),
+            IdleBoundary::End => return Err(PlaybackBlock::CadenceRequired),
+            _ => {}
+        }
+        self.ensure_owned(session)?;
+        let lease = self.lease.as_ref().ok_or(PlaybackBlock::StaleAuthority)?;
+        session.control_mut().controller_gesture_update(
+            lease,
+            self.basis.transport.position,
+            value,
+        )?;
+        self.idle
+            .note_input(now_ms)
+            .map_err(|_| PlaybackBlock::ClockRegressed)
+    }
+
+    fn sample(
+        &mut self,
+        session: &mut ProjectSession,
+        raw: u8,
+        now_ms: u64,
+    ) -> Result<SampleOutcome, PlaybackBlock> {
+        let reference = self.reference(session)?;
+        match &self.lease {
+            Some(lease) if !session.control().owns_controller_gesture(lease) => {
+                return Err(PlaybackBlock::StaleAuthority);
+            }
+            None if !session
+                .control()
+                .controller_gesture_available(self.basis.target.id) =>
+            {
+                return Err(PlaybackBlock::Busy);
+            }
+            _ => {}
+        }
+        let proposal =
+            self.pickup
+                .propose(self.basis.mapping.range, &self.basis.target, raw, reference)?;
+        let result = match proposal.decision {
+            PickupDecision::Waiting => SampleOutcome::PickupWaiting,
+            PickupDecision::OutOfRange => SampleOutcome::OutOfRange,
+            PickupDecision::MatchedReference => {
+                if self.idle.boundary(now_ms) == IdleBoundary::Active {
+                    self.idle
+                        .note_input(now_ms)
+                        .map_err(|_| PlaybackBlock::ClockRegressed)?;
+                }
+                SampleOutcome::MatchedReference
+            }
+            PickupDecision::Write(value) => {
+                self.update(session, value, now_ms)?;
+                SampleOutcome::Previewed {
+                    mapping: self.basis.mapping.id,
+                    value,
+                }
+            }
+        };
+        // A failed owner never acquires a pickup. Install only after the
+        // actual domain writer accepted the proposal, if it needed one.
+        self.pickup = proposal.next;
+        Ok(result)
+    }
+
+    fn finish(self, session: &mut ProjectSession) -> Result<GestureEnd, PlaybackBlock> {
+        let Some(lease) = self.lease else {
+            return Err(PlaybackBlock::StaleAuthority);
+        };
+        match session.control_controller_gesture_end(&lease) {
+            Ok(result) => Ok(result),
+            Err(error) => {
+                let _ = session.control_mut().retire_controller_gesture(&lease);
+                Err(error.into())
+            }
+        }
+    }
+}
+
+/// This preparatory finite bridge admits only stopped internal targets.
+/// Rolling/hosted delivery remains explicitly unimplemented until a
+/// transport-span witness and the existing routing path are connected.
+#[derive(Default)]
+pub(super) struct ControllerPlayback {
+    bindings: BTreeMap<ControllerMappingId, BindingState>,
+    last_ms: Option<u64>,
+}
+
+impl ControllerPlayback {
+    pub fn clear(&mut self, session: &mut ProjectSession) {
+        for state in std::mem::take(&mut self.bindings).into_values() {
+            state.retire(session);
+        }
+        self.last_ms = None;
+    }
+
+    pub fn retire_source(&mut self, session: &mut ProjectSession, source: ControllerSourceId) {
+        let stale: Vec<_> = self
+            .bindings
+            .iter()
+            .filter_map(|(id, state)| (state.basis.mapping.source == source).then_some(*id))
+            .collect();
+        for id in stale {
+            if let Some(state) = self.bindings.remove(&id) {
+                state.retire(session);
+            }
+        }
+    }
+
+    fn retire_read_basis(&mut self, session: &mut ProjectSession, read: &ReadOwner<'_>) {
+        let stale: Vec<_> = self
+            .bindings
+            .iter()
+            .filter_map(|(id, state)| {
+                (state.basis.mapping.source == read.source
+                    && state.basis.grant == read.grant
+                    && state.basis.revision == read.revision
+                    && state.basis.clock.baseline == read.clock.baseline)
+                    .then_some(*id)
+            })
+            .collect();
+        for id in stale {
+            if let Some(state) = self.bindings.remove(&id) {
+                state.retire(session);
+            }
+        }
+    }
+
+    /// Run once per App cadence before the actual sample handoff. Only
+    /// a current owner may finish an idle group; stale owners are retired,
+    /// never committed. App/system revisions are checked again for each
+    /// group because one Off commit can advance the Project.
+    pub fn poll(
+        &mut self,
+        session: &mut ProjectSession,
+        access: &LiveAccess<'_>,
+        now_ms: u64,
+    ) -> Vec<EndOutcome> {
+        let regressed = self.last_ms.is_some_and(|last| now_ms < last);
+        if !regressed {
+            self.last_ms = Some(now_ms);
+        }
+        let keys: Vec<_> = self.bindings.keys().copied().collect();
+        let mut outcomes = Vec::new();
+        for mapping in keys {
+            let Some(mut state) = self.bindings.remove(&mapping) else {
+                continue;
+            };
+            let stale = !state.basis.matches(session, access)
+                || state
+                    .lease
+                    .as_ref()
+                    .is_some_and(|lease| !session.control().owns_controller_gesture(lease));
+            if regressed || stale {
+                state.retire(session);
+                outcomes.push(EndOutcome {
+                    mapping,
+                    result: Err(if regressed {
+                        PlaybackBlock::ClockRegressed
+                    } else {
+                        PlaybackBlock::StaleAuthority
+                    }),
+                });
+            } else if state.idle.boundary(now_ms) == IdleBoundary::End {
+                outcomes.push(EndOutcome {
+                    mapping,
+                    result: state.finish(session),
+                });
+            } else if let Some(clock) = access.clock {
+                // Subsequent observations must be nondecreasing relative
+                // to the latest verified witness, not only the first read.
+                state.basis.clock = clock.clone();
+                self.bindings.insert(mapping, state);
+            }
+        }
+        outcomes
+    }
+
+    /// Accept only an already-read sample from the current grant owner.
+    /// This is deliberately the stopped/internal finite path: any
+    /// unsupported runtime configuration is blocked *before* preview,
+    /// Undo or automation writer mutation.
+    pub fn sample_stopped(
+        &mut self,
+        session: &mut ProjectSession,
+        read: &ReadOwner<'_>,
+        access: &LiveAccess<'_>,
+        sample: ControllerCcSample,
+        now_ms: u64,
+    ) -> SampleOutcome {
+        // Non-RT caller must have polled this exact virtual clock first.
+        if self.last_ms != Some(now_ms) {
+            return SampleOutcome::Blocked(PlaybackBlock::CadenceRequired);
+        }
+        let clock_is_current = access.clock.is_some_and(|clock| {
+            read.clock.same_owner(clock)
+                && sample.frame.same_epoch(read.clock.now)
+                && sample.frame.frame() <= read.clock.now.frame()
+                && sample.frame.same_epoch(clock.now)
+                && sample.frame.frame() <= clock.now.frame()
+        });
+        if sample.grant != read.grant
+            || !access.permits(read.source, read.grant)
+            || session.revision() != read.revision
+            || !read.clock.baseline.matches(session.controller())
+            || !clock_is_current
+        {
+            self.retire_read_basis(session, read);
+            return SampleOutcome::Blocked(PlaybackBlock::StaleAuthority);
+        }
+        let Ok(address) =
+            ControllerCcAddress::absolute7(sample.channel.get(), sample.controller.get())
+        else {
+            return SampleOutcome::Blocked(PlaybackBlock::InvalidAddress);
+        };
+        let Some(mapping) = session
+            .project()
+            .control
+            .controller_mappings
+            .values()
+            .find(|row| row.source == read.source && row.cc == address)
+            .cloned()
+        else {
+            return SampleOutcome::Unmapped;
+        };
+        let mapping_id = mapping.id;
+        let mut previous = self.bindings.remove(&mapping_id);
+        let result = Self::admit_stopped(session, read, access, mapping);
+        let basis = match result {
+            Ok(basis) => basis,
+            Err(reason) => {
+                if let Some(state) = previous {
+                    state.retire(session);
+                }
+                return SampleOutcome::Blocked(reason);
+            }
+        };
+        let mut state = if let Some(state) = previous.take() {
+            if state.basis.matches(session, access) {
+                state
+            } else {
+                state.retire(session);
+                BindingState::new(basis)
+            }
+        } else {
+            BindingState::new(basis)
+        };
+        match state.sample(session, sample.value, now_ms) {
+            Ok(outcome) => {
+                self.bindings.insert(mapping_id, state);
+                outcome
+            }
+            Err(reason) => {
+                state.retire(session);
+                SampleOutcome::Blocked(reason)
+            }
+        }
+    }
+
+    fn admit_stopped(
+        session: &ProjectSession,
+        read: &ReadOwner<'_>,
+        access: &LiveAccess<'_>,
+        mapping: ControllerMapping,
+    ) -> Result<BindingOwner, PlaybackBlock> {
+        if !mapping.enabled {
+            return Err(PlaybackBlock::Disabled);
+        }
+        let target = session
+            .project()
+            .control
+            .targets
+            .get(&mapping.target)
+            .ok_or(PlaybackBlock::UnavailableTarget)?
+            .clone();
+        if target.is_readonly() {
+            return Err(PlaybackBlock::ReadOnly);
+        }
+        let transport = TransportOwner::current(session, &target);
+        transport.check_stopped(&target)?;
+        let basis = BindingOwner {
+            mapping,
+            target,
+            transport,
+            grant: read.grant,
+            revision: read.revision,
+            clock: access.clock.ok_or(PlaybackBlock::StaleAuthority)?.clone(),
+        };
+        if !basis.matches(session, access) {
+            return Err(PlaybackBlock::StaleAuthority);
+        }
+        Ok(basis)
+    }
+}
+
+#[cfg(test)]
+mod tests;

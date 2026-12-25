@@ -51,6 +51,16 @@ impl ControlSession {
             && self.writer_state(lease.target) != WriterState::Idle
     }
 
+    /// Whether this target is free of an active gesture or an external
+    /// held owner. This is only an ownership observation; admission still
+    /// checks the current Project, mapping and clock in its caller.
+    #[must_use]
+    pub fn controller_gesture_available(&self, target: ParameterTargetId) -> bool {
+        !self.gestures.contains_key(&target)
+            && (!self.controller_owners.contains_key(&target)
+                || self.writer_state(target) == WriterState::Idle)
+    }
+
     /// Begins the existing manual gesture under an exclusive external owner.
     /// The caller has already verified endpoint, mapping, pickup and clock.
     /// A regular UI gesture has priority; another controller cannot take

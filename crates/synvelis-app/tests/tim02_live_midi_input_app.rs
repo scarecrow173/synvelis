@@ -855,7 +855,7 @@ fn live_midi_capture_finalizes_once_and_roundtrips_the_take() {
         .unwrap();
     let serialized: serde_json::Value =
         serde_json::from_slice(&store.read_snapshot(&saved.head).unwrap()).unwrap();
-    assert_eq!(SCHEMA_VERSION, 29);
+    assert_eq!(SCHEMA_VERSION, 30);
     assert_eq!(serialized["schema_version"], SCHEMA_VERSION);
 
     let store = DirectoryBundleStore::open_existing(&bundle).unwrap();
@@ -1065,4 +1065,111 @@ fn live_midi_capture_app_subscription_routes_once() {
     assert_eq!(ctrl.live_revision(), revision);
     assert_eq!(ctrl.history_states().count(), undo);
     assert_eq!(store.head().unwrap(), head);
+}
+
+#[test]
+fn controller_endpoint_open_does_not_steal_the_existing_real_voice_subscription() {
+    use synvelis_app::{
+        controller_input::{ControllerAppError, ControllerSlotStatus},
+        midi_input::LiveMidiEndpointIdentity,
+    };
+    use synvelis_project::ControllerSourceId;
+
+    fn add_slot(app: &mut SynvelisApp) -> ControllerSourceId {
+        let c = app.workspace_mut().session_mut().controller_mut();
+        let slot = ControllerSourceId::new(c.peek_raw_id());
+        apply(
+            c,
+            ProjectOp::AddControllerSource {
+                name: "controller".into(),
+            },
+        );
+        slot
+    }
+    fn selected_anchor(app: &SynvelisApp, domain: ClockDomainId) -> ClockAnchor {
+        let (frame, base) = app.controller_observed_clock().unwrap();
+        ClockAnchor {
+            domain,
+            stamp_ticks: 0,
+            stamp_base: base,
+            frame: EngineFrame::new(frame.epoch(), 0),
+            calibration: TimestampProvenance::Carried,
+        }
+    }
+    const REMOTE: ClockDomainId = ClockDomainId::new(43);
+
+    let mut backend = MockBackend::new();
+    let voice = backend.add_port(MidiInputInfo::new(
+        "voice".into(),
+        "identical label".into(),
+        MidiPortOrigin::External,
+        MidiPortCapabilities::stamped(false, DOMAIN),
+    ));
+    let remote = backend.add_port(MidiInputInfo::new(
+        "remote".into(),
+        "identical label".into(),
+        MidiPortOrigin::External,
+        MidiPortCapabilities::stamped(false, REMOTE),
+    ));
+    let mut fx = fixture();
+    let slot = add_slot(&mut fx.app);
+    fx.engine.run(1, PumpPolicy::Every(1)).unwrap();
+    let choices = fx
+        .app
+        .enumerate_controller_inputs("mock", &backend)
+        .unwrap();
+    let remote_choice = choices.iter().find(|c| c.info().id == "remote").unwrap();
+    let clock = selected_anchor(&fx.app, REMOTE);
+    assert_eq!(
+        fx.app.attach_controller_input(slot, remote_choice, clock),
+        Err(ControllerAppError::UnprovenOtherEndpoint)
+    );
+    assert!(!remote.is_open());
+    assert!(fx.port.is_open());
+    drop(fx);
+
+    let mut fx = fixture_with(anchor(), |instrument, _| {
+        BTreeMap::from([(
+            instrument,
+            LiveMidiInput::with_endpoint(
+                voice.open().unwrap(),
+                LiveMidiEndpointIdentity::new("mock", "voice").unwrap(),
+                InputConfig::new(8),
+                anchor(),
+            ),
+        )])
+    });
+    let slot = add_slot(&mut fx.app);
+    fx.engine.run(1, PumpPolicy::Every(1)).unwrap();
+    let choices = fx
+        .app
+        .enumerate_controller_inputs("mock", &backend)
+        .unwrap();
+    let voice_choice = choices.iter().find(|c| c.info().id == "voice").unwrap();
+    let remote_choice = choices.iter().find(|c| c.info().id == "remote").unwrap();
+    let clock = selected_anchor(&fx.app, DOMAIN);
+    assert_eq!(
+        fx.app.attach_controller_input(slot, voice_choice, clock),
+        Err(ControllerAppError::EndpointInUse)
+    );
+    let clock = selected_anchor(&fx.app, REMOTE);
+    fx.app
+        .attach_controller_input(slot, remote_choice, clock)
+        .unwrap();
+    assert!(matches!(
+        fx.app.controller_slot_status(slot),
+        ControllerSlotStatus::Connected { .. }
+    ));
+    assert!(voice.is_open());
+    assert!(remote.is_open());
+    // Real instrument input remains on its original owner while the
+    // distinct controller endpoint is independently open.
+    voice.push(timed(288, note_on(60)));
+    fx.app.ui_pump();
+    fx.engine.run(1, PumpPolicy::Every(1)).unwrap();
+    let log = delivered(&fx.instances, 0);
+    assert_eq!(log.iter().filter(|r| r.event == note_on(60)).count(), 1);
+    assert!(fx.app.revoke_controller_input(slot));
+    assert!(remote.is_closed());
+    assert!(voice.is_open());
 }

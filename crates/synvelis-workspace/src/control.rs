@@ -1895,7 +1895,11 @@ impl ControlSession {
         self.gesture_begin_inner(project, target, at, revision)?;
         // A successful UI retouch may take over a previously held runtime
         // value, but an in-flight gesture already fails in the inner gate.
-        self.controller_owners.remove(&target);
+        // The previous controller's held value cannot reappear if the new
+        // UI gesture is cancelled; it was used only to seed the retouch.
+        if self.controller_owners.remove(&target).is_some() {
+            self.latch_held.remove(&target);
+        }
         Ok(())
     }
 

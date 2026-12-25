@@ -1,0 +1,691 @@
+//! Actual App ownership of the authored logical slot → current input
+//! subscription binding. Physical capabilities never enter a Project
+//! snapshot; the only write here is the explicitly reviewed Learn CAS.
+
+use std::collections::BTreeMap;
+
+use ruviform_audio_core::midi_input::{MidiInputEnumerator, MidiInputInfo};
+use ruviform_media_core::{ClockAnchor, EngineFrame, TimeBase};
+use synvelis_project::{
+    Command, ControllerCcAddress, ControllerMapping, ControllerMappingId, ControllerMappingSpec,
+    ControllerSourceId, Error as ProjectError, ParameterTargetId, Project, ProjectOp,
+    ProjectRevision, controller::ProjectBaselineIdentity,
+};
+
+use super::{
+    ControllerClockWitness, ControllerGrantId, ControllerInputFault, ControllerInputOwner,
+    ControllerLearnCandidate, ControllerLearnId, ControllerLearnStatus, ControllerPortChoice,
+};
+use crate::{
+    SessionRoutingControl, SessionRoutingEngine, SynvelisApp, midi_input::ControllerPortConflict,
+};
+
+/// An unavailable or rejected controller operation. Neither a port label
+/// nor a previously observed MIDI event supplies authority.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ControllerAppError {
+    /// The current input owner rejected the operation.
+    Input(ControllerInputFault),
+    /// No current device-timeline observation is available.
+    NoClock,
+    /// The authored logical slot is missing.
+    UnknownSlot(ControllerSourceId),
+    /// The logical slot already owns a subscription.
+    SlotAlreadyBound,
+    /// The logical slot has no current input permission.
+    UnboundSlot,
+    /// An instrument/record/clock input already owns this endpoint.
+    EndpointInUse,
+    /// The existing input owner's identity cannot establish distinct endpoints.
+    UnprovenOtherEndpoint,
+    /// The selected semantic target does not exist.
+    UnknownTarget(ParameterTargetId),
+    /// The selected target is read-only.
+    ReadOnlyTarget,
+    /// Existing mapping requires an explicit replacement choice.
+    ReplaceRequired,
+    /// The submitted review no longer describes the exact live candidate.
+    StaleReview,
+    /// The authoritative Project transaction rejected the edit.
+    Project(ProjectError),
+}
+
+impl std::fmt::Display for ControllerAppError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "controller operation rejected: {self:?}")
+    }
+}
+impl std::error::Error for ControllerAppError {}
+impl From<ControllerInputFault> for ControllerAppError {
+    fn from(value: ControllerInputFault) -> Self {
+        Self::Input(value)
+    }
+}
+impl From<ProjectError> for ControllerAppError {
+    fn from(value: ProjectError) -> Self {
+        Self::Project(value)
+    }
+}
+
+/// Runtime status of a logical slot. This is a read-only observation,
+/// never a persisted connection profile or a reusable permission.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ControllerSlotStatus {
+    /// The authored source slot does not exist.
+    Unknown,
+    /// No current input grant.
+    Unbound,
+    /// The explicitly opened current handle.
+    Connected {
+        /// Backend namespace of the selected handle.
+        backend: String,
+        /// Backend-supplied port metadata for display/inspection.
+        info: MidiInputInfo,
+    },
+    /// The previous owner was retired; a fresh explicit selection is needed.
+    Blocked(ControllerInputFault),
+}
+
+/// Non-RT read evidence. Until the delivery slice is implemented, valid
+/// non-Learn samples are observed only; this is not a write receipt.
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+pub struct ControllerReadObservation {
+    /// Whether the current device cursor allowed an actual backend read.
+    pub read_performed: bool,
+    /// Number of events drained from that subscription.
+    pub drained: usize,
+    /// Qualified samples observed outside Learn, not dispatched to parameters.
+    pub not_routed: usize,
+    /// Backend-reported queue pressure notifications; these are not
+    /// event loss, and actual dropped input retires the current grant.
+    pub pressure_notifications: u64,
+    /// Backend-reported unsupported messages, not learned.
+    pub unsupported: u64,
+}
+
+/// The current Learn phase. The candidate itself is obtainable only through
+/// a fresh, revision-aware review.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ControllerLearnProgress {
+    /// No Learn has been armed.
+    Idle,
+    /// Waiting for a new qualified CC on the selected grant.
+    Armed(ControllerLearnId),
+    /// One address is frozen pending explicit user review.
+    Candidate(ControllerLearnId),
+    /// The pending Learn was cancelled without a Project edit.
+    Cancelled(ControllerLearnId),
+    /// The reviewed mapping was committed.
+    Confirmed(ControllerLearnId),
+    /// A stale, expired or otherwise invalid Learn is not confirmable.
+    Blocked(ControllerLearnId, ControllerInputFault),
+}
+
+/// Opaque exact review of one observed input address and its current
+/// authored-row conflict. Only the App's explicit confirmation entry
+/// accepts this value, and then rechecks every owner/revision field.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ControllerLearnReview {
+    candidate: ControllerLearnCandidate,
+    source: ControllerSourceId,
+    address: ControllerCcAddress,
+    existing: Option<ControllerMapping>,
+}
+
+impl ControllerLearnReview {
+    /// Identity of the pending Learn.
+    #[must_use]
+    pub const fn id(&self) -> ControllerLearnId {
+        self.candidate.id()
+    }
+    /// Project-local source selected for the observed handle.
+    #[must_use]
+    pub const fn source(&self) -> ControllerSourceId {
+        self.source
+    }
+    /// Fixed semantic parameter selected when Learn was armed.
+    #[must_use]
+    pub const fn target(&self) -> ParameterTargetId {
+        self.candidate.target()
+    }
+    /// Project revision the review refers to.
+    #[must_use]
+    pub const fn revision(&self) -> ProjectRevision {
+        self.candidate.revision()
+    }
+    /// Frozen absolute MIDI1 address.
+    #[must_use]
+    pub const fn address(&self) -> ControllerCcAddress {
+        self.address
+    }
+    /// Actual seven-bit observation; this value is not written to the target.
+    #[must_use]
+    pub const fn value(&self) -> u8 {
+        self.candidate.sample.value
+    }
+    /// Exact backend stamp of the frozen physical observation.
+    #[must_use]
+    pub const fn stamp(&self) -> ruviform_media_core::InputStamp {
+        self.candidate.sample.stamp
+    }
+    /// Qualified device-timeline frame, not a transport position.
+    #[must_use]
+    pub const fn frame(&self) -> EngineFrame {
+        self.candidate.sample.frame
+    }
+    /// Existing authored row at this source/address, if any.
+    #[must_use]
+    pub const fn conflict(&self) -> Option<&ControllerMapping> {
+        self.existing.as_ref()
+    }
+}
+
+/// Explicit choice at the confirmation boundary.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ControllerLearnChoice {
+    /// Create only if the reviewed address has no mapping.
+    Create,
+    /// Replace exactly the reviewed row; retain its stable identity and
+    /// authored range/takeover/feedback settings.
+    Replace(ControllerMapping),
+}
+
+/// One successful authored mapping edit from the reviewed input.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub struct ControllerLearnApplied {
+    /// Authoritative mapping identity.
+    pub mapping: ControllerMappingId,
+    /// Revision after the single Project transaction.
+    pub revision: ProjectRevision,
+}
+
+enum ClockRoute {
+    Legacy(SessionRoutingEngine),
+    Split(SessionRoutingControl),
+}
+
+#[derive(Default)]
+pub(crate) struct ControllerInputApp {
+    owner: ControllerInputOwner,
+    slots: BTreeMap<ControllerSourceId, ControllerGrantId>,
+    blocked: BTreeMap<ControllerSourceId, ControllerInputFault>,
+    last_reads: BTreeMap<ControllerSourceId, ControllerReadObservation>,
+    route: Option<ClockRoute>,
+}
+
+impl ControllerInputApp {
+    pub(crate) fn clear(&mut self) {
+        self.owner.reset_session();
+        self.slots.clear();
+        self.blocked.clear();
+        self.last_reads.clear();
+        self.route = None;
+    }
+
+    pub(crate) fn clear_grants(&mut self) {
+        self.owner.clear();
+        self.slots.clear();
+        self.blocked.clear();
+        self.last_reads.clear();
+    }
+
+    pub(crate) fn attach_legacy(&mut self, engine: SessionRoutingEngine) {
+        self.clear();
+        self.route = Some(ClockRoute::Legacy(engine));
+    }
+
+    pub(crate) fn attach_split(&mut self, engine: SessionRoutingControl) {
+        self.clear();
+        self.route = Some(ClockRoute::Split(engine));
+    }
+
+    fn witness(&self, baseline: ProjectBaselineIdentity) -> Option<ControllerClockWitness> {
+        match self.route.as_ref()? {
+            ClockRoute::Legacy(engine) => engine.controller_clock_witness(baseline),
+            ClockRoute::Split(engine) => engine.controller_clock_witness(baseline),
+        }
+    }
+
+    fn retire_missing(&mut self, project: &Project) {
+        let missing = self
+            .slots
+            .iter()
+            .filter_map(|(slot, grant)| {
+                (!project.control.controller_sources.contains_key(slot)).then_some((*slot, *grant))
+            })
+            .collect::<Vec<_>>();
+        for (slot, grant) in missing {
+            self.owner.revoke(grant);
+            self.slots.remove(&slot);
+        }
+        self.blocked
+            .retain(|slot, _| project.control.controller_sources.contains_key(slot));
+        self.last_reads
+            .retain(|slot, _| project.control.controller_sources.contains_key(slot));
+    }
+
+    fn retire_inactive(&mut self) {
+        let retired = self
+            .slots
+            .iter()
+            .filter_map(|(slot, grant)| (!self.owner.active(*grant)).then_some(*slot))
+            .collect::<Vec<_>>();
+        for slot in retired {
+            self.slots.remove(&slot);
+            self.last_reads.remove(&slot);
+            self.blocked.insert(slot, ControllerInputFault::StaleGrant);
+        }
+    }
+
+    fn revoke(&mut self, slot: ControllerSourceId) -> bool {
+        self.blocked.remove(&slot);
+        self.last_reads.remove(&slot);
+        self.slots
+            .remove(&slot)
+            .is_some_and(|grant| self.owner.revoke(grant))
+    }
+
+    fn slot_status(&self, slot: ControllerSourceId) -> ControllerSlotStatus {
+        if let Some(grant) = self.slots.get(&slot)
+            && let Some((backend, info)) = self.owner.grant_info(*grant)
+        {
+            return ControllerSlotStatus::Connected {
+                backend: backend.into(),
+                info: info.clone(),
+            };
+        }
+        self.blocked
+            .get(&slot)
+            .cloned()
+            .map_or(ControllerSlotStatus::Unbound, ControllerSlotStatus::Blocked)
+    }
+
+    fn pump(
+        &mut self,
+        project: &Project,
+        baseline: ProjectBaselineIdentity,
+        revision: ProjectRevision,
+        now_ms: u64,
+    ) {
+        self.retire_missing(project);
+        self.last_reads.clear();
+        if self.slots.is_empty() {
+            return;
+        }
+        let Some(clock) = self.witness(baseline) else {
+            // No current active device observation is not a substitute
+            // for a running clock. Retire the affected input owners
+            // rather than interpreting a previous timeline witness.
+            let slots = std::mem::take(&mut self.slots);
+            self.owner.clear();
+            for slot in slots.keys() {
+                self.blocked
+                    .insert(*slot, ControllerInputFault::UntrustedClock);
+            }
+            return;
+        };
+        let slots = self
+            .slots
+            .iter()
+            .map(|(slot, grant)| (*slot, *grant))
+            .collect::<Vec<_>>();
+        for (slot, grant) in slots {
+            match self.owner.pump(grant, &clock, revision, now_ms) {
+                Ok(read) => {
+                    self.last_reads.insert(
+                        slot,
+                        ControllerReadObservation {
+                            read_performed: read.read_performed,
+                            drained: read.drained,
+                            not_routed: read.samples.len(),
+                            pressure_notifications: read.pressure_notifications,
+                            unsupported: read.unsupported,
+                        },
+                    );
+                }
+                Err(fault) => {
+                    self.owner.revoke(grant);
+                    self.slots.remove(&slot);
+                    self.blocked.insert(slot, fault);
+                }
+            }
+        }
+    }
+}
+
+impl SynvelisApp {
+    /// Current observed device-timeline reservation cursor, independent
+    /// of the transport and plugin-node scheduler. Not hardware playback
+    /// completion or a guessed clock. The composition owner may use this
+    /// to establish a current controller clock anchor.
+    #[must_use]
+    pub fn controller_observed_clock(&self) -> Option<(EngineFrame, TimeBase)> {
+        let clock = self
+            .controller_input
+            .witness(self.workspace.session().controller().baseline_identity())?;
+        Some((clock.now, clock.frame_base))
+    }
+
+    /// Enumerate exact live input selections in the host-owned controller
+    /// path. No open, Project write, or permission is implied by listing.
+    ///
+    /// # Errors
+    /// Enumeration or stale/invalid backend selection.
+    pub fn enumerate_controller_inputs(
+        &mut self,
+        backend: &str,
+        enumerator: &dyn MidiInputEnumerator,
+    ) -> Result<Vec<ControllerPortChoice>, ControllerAppError> {
+        let controller = self.workspace.session().controller();
+        self.controller_input.retire_missing(controller.live());
+        let result = self.controller_input.owner.enumerate(
+            backend,
+            enumerator,
+            controller.baseline_identity(),
+        );
+        self.controller_input.retire_inactive();
+        Ok(result?)
+    }
+
+    /// Explicitly select and permit one current enumerated MIDI1 input
+    /// for a Project logical slot. The supplied anchor comes from the
+    /// trusted composition's calibrated selected device; the actual
+    /// current engine clock is independently observed by the App.
+    ///
+    /// # Errors
+    /// Unknown/occupied slot, overlapping or unproven other endpoint,
+    /// unavailable device clock, stale selection or backend rejection.
+    pub fn attach_controller_input(
+        &mut self,
+        slot: ControllerSourceId,
+        choice: &ControllerPortChoice,
+        anchor: ClockAnchor,
+    ) -> Result<(), ControllerAppError> {
+        let controller = self.workspace.session().controller();
+        self.controller_input.retire_missing(controller.live());
+        self.controller_input.retire_inactive();
+        if !controller
+            .live()
+            .control
+            .controller_sources
+            .contains_key(&slot)
+        {
+            return Err(ControllerAppError::UnknownSlot(slot));
+        }
+        if self.controller_input.slots.contains_key(&slot) {
+            return Err(ControllerAppError::SlotAlreadyBound);
+        }
+        self.live_midi_inputs
+            .controller_attachment_available(choice.backend(), &choice.info().id)
+            .map_err(|conflict| match conflict {
+                ControllerPortConflict::SharedEndpoint => ControllerAppError::EndpointInUse,
+                ControllerPortConflict::UnprovenOtherEndpoint => {
+                    ControllerAppError::UnprovenOtherEndpoint
+                }
+            })?;
+        let clock = self
+            .controller_input
+            .witness(controller.baseline_identity())
+            .ok_or(ControllerAppError::NoClock)?;
+        let grant = self.controller_input.owner.attach(choice, &clock, anchor)?;
+        self.controller_input.slots.insert(slot, grant);
+        self.controller_input.blocked.remove(&slot);
+        Ok(())
+    }
+
+    /// Close the current subscription and revoke its pending input and Learn.
+    pub fn revoke_controller_input(&mut self, slot: ControllerSourceId) -> bool {
+        self.controller_input.revoke(slot)
+    }
+
+    /// Latest non-persisted slot observation. It is not a permission token.
+    #[must_use]
+    pub fn controller_slot_status(&self, slot: ControllerSourceId) -> ControllerSlotStatus {
+        if !self
+            .workspace
+            .session()
+            .project()
+            .control
+            .controller_sources
+            .contains_key(&slot)
+        {
+            return ControllerSlotStatus::Unknown;
+        }
+        self.controller_input.slot_status(slot)
+    }
+
+    /// Last read evidence for the slot, never an actual parameter-delivery receipt.
+    #[must_use]
+    pub fn controller_last_read(
+        &self,
+        slot: ControllerSourceId,
+    ) -> Option<ControllerReadObservation> {
+        self.controller_input.last_reads.get(&slot).copied()
+    }
+
+    /// Pump the already opened current input owners once. Only the
+    /// controller service cadence calls this, never the audio callback.
+    pub(crate) fn pump_controller_inputs(&mut self) {
+        let session = self.workspace.session();
+        self.controller_input.pump(
+            session.project(),
+            session.controller().baseline_identity(),
+            session.revision(),
+            self.ui.clock.get(),
+        );
+    }
+
+    /// Arm one Learn against an explicit logical slot and semantic target.
+    ///
+    /// # Errors
+    /// Unbound source, unknown/read-only target, another active Learn,
+    /// unavailable current clock, or an unproven input queue boundary.
+    pub fn begin_controller_learn(
+        &mut self,
+        slot: ControllerSourceId,
+        target: ParameterTargetId,
+    ) -> Result<ControllerLearnId, ControllerAppError> {
+        let session = self.workspace.session();
+        self.controller_input.retire_missing(session.project());
+        self.controller_input.retire_inactive();
+        if !session
+            .project()
+            .control
+            .controller_sources
+            .contains_key(&slot)
+        {
+            return Err(ControllerAppError::UnknownSlot(slot));
+        }
+        let t = session
+            .project()
+            .control
+            .targets
+            .get(&target)
+            .ok_or(ControllerAppError::UnknownTarget(target))?;
+        if t.is_readonly() {
+            return Err(ControllerAppError::ReadOnlyTarget);
+        }
+        let grant = *self
+            .controller_input
+            .slots
+            .get(&slot)
+            .ok_or(ControllerAppError::UnboundSlot)?;
+        let clock = self
+            .controller_input
+            .witness(session.controller().baseline_identity())
+            .ok_or(ControllerAppError::NoClock)?;
+        Ok(self.controller_input.owner.begin_learn(
+            grant,
+            target,
+            session.revision(),
+            &clock,
+            self.ui.clock.get(),
+        )?)
+    }
+
+    /// The Learn state as of the current service cadence; candidate review
+    /// itself always performs a fresh owner/revision/deadline check.
+    #[must_use]
+    pub fn controller_learn_progress(&self) -> ControllerLearnProgress {
+        match self.controller_input.owner.status() {
+            ControllerLearnStatus::Idle => ControllerLearnProgress::Idle,
+            ControllerLearnStatus::Armed(id) => ControllerLearnProgress::Armed(id),
+            ControllerLearnStatus::Candidate(review) => {
+                ControllerLearnProgress::Candidate(review.id())
+            }
+            ControllerLearnStatus::Cancelled(id) => ControllerLearnProgress::Cancelled(id),
+            ControllerLearnStatus::Confirmed(id) => ControllerLearnProgress::Confirmed(id),
+            ControllerLearnStatus::Blocked(id, fault) => {
+                ControllerLearnProgress::Blocked(id, fault)
+            }
+        }
+    }
+
+    /// Review the actual qualified CC, fixed target and existing authored
+    /// conflict without writing anything.
+    ///
+    /// # Errors
+    /// Stale/expired/no candidate, missing source or target, read-only target.
+    pub fn review_controller_learn(
+        &mut self,
+        id: ControllerLearnId,
+    ) -> Result<ControllerLearnReview, ControllerAppError> {
+        let session = self.workspace.session();
+        self.controller_input.retire_missing(session.project());
+        self.controller_input.retire_inactive();
+        let clock = self
+            .controller_input
+            .witness(session.controller().baseline_identity())
+            .ok_or(ControllerAppError::NoClock)?;
+        let candidate = self.controller_input.owner.review(
+            id,
+            &clock,
+            session.revision(),
+            self.ui.clock.get(),
+        )?;
+        let source = self
+            .controller_input
+            .slots
+            .iter()
+            .find_map(|(slot, grant)| (*grant == candidate.sample.grant).then_some(*slot))
+            .ok_or(ControllerAppError::StaleReview)?;
+        let target = session
+            .project()
+            .control
+            .targets
+            .get(&candidate.target())
+            .ok_or(ControllerAppError::UnknownTarget(candidate.target()))?;
+        if target.is_readonly() {
+            return Err(ControllerAppError::ReadOnlyTarget);
+        }
+        let address = ControllerCcAddress::absolute7(
+            candidate.sample.channel.get(),
+            candidate.sample.controller.get(),
+        )?;
+        let existing = session
+            .project()
+            .control
+            .controller_mappings
+            .values()
+            .find(|row| row.source == source && row.cc == address)
+            .cloned();
+        Ok(ControllerLearnReview {
+            candidate,
+            source,
+            address,
+            existing,
+        })
+    }
+
+    /// Explicitly confirm the exact current review. This is the only
+    /// Learn-to-Project write; all input observations alone are read-only.
+    ///
+    /// # Errors
+    /// Stale/expired/changed review, unapproved existing-row replacement,
+    /// missing target, or rejected Project transaction.
+    pub fn confirm_controller_learn(
+        &mut self,
+        review: &ControllerLearnReview,
+        choice: ControllerLearnChoice,
+    ) -> Result<ControllerLearnApplied, ControllerAppError> {
+        let current = self.review_controller_learn(review.id())?;
+        if &current != review {
+            return Err(ControllerAppError::StaleReview);
+        }
+        let session = self.workspace.session();
+        let clock = self
+            .controller_input
+            .witness(session.controller().baseline_identity())
+            .ok_or(ControllerAppError::NoClock)?;
+        let (mapping, op) = match (choice, current.conflict()) {
+            (ControllerLearnChoice::Create, None) => (
+                ControllerMappingId::new(session.controller().peek_raw_id()),
+                ProjectOp::AddControllerMapping {
+                    spec: ControllerMappingSpec::new(
+                        current.source(),
+                        current.address(),
+                        current.target(),
+                    ),
+                },
+            ),
+            (ControllerLearnChoice::Replace(expected), Some(actual)) if &expected == actual => {
+                let mut spec = expected.spec();
+                spec.target = current.target();
+                spec.enabled = true;
+                (
+                    actual.id,
+                    ProjectOp::ReplaceControllerMapping {
+                        mapping_id: actual.id,
+                        expected,
+                        spec,
+                    },
+                )
+            }
+            (ControllerLearnChoice::Create, Some(_)) => {
+                return Err(ControllerAppError::ReplaceRequired);
+            }
+            _ => return Err(ControllerAppError::StaleReview),
+        };
+        let session = self.workspace.session_mut();
+        let revision = session.controller_mut().apply(Command {
+            expected_revision: current.revision(),
+            op,
+        })?;
+        // The Project edit is now committed. Projection retirement is
+        // not allowed to report this committed revision as a failed edit.
+        if self
+            .controller_input
+            .owner
+            .confirmed(current.id(), &clock)
+            .is_err()
+        {
+            self.controller_input.revoke(current.source());
+            self.controller_input
+                .blocked
+                .insert(current.source(), ControllerInputFault::StaleGrant);
+        }
+        session.notify_committed_change();
+        Ok(ControllerLearnApplied { mapping, revision })
+    }
+
+    /// Cancel the exact pending Learn without modifying the Project.
+    ///
+    /// # Errors
+    /// Stale Learn or unavailable/currently invalid device clock.
+    pub fn cancel_controller_learn(
+        &mut self,
+        id: ControllerLearnId,
+    ) -> Result<(), ControllerAppError> {
+        let session = self.workspace.session();
+        let clock = self
+            .controller_input
+            .witness(session.controller().baseline_identity())
+            .ok_or(ControllerAppError::NoClock)?;
+        Ok(self.controller_input.owner.cancel(
+            id,
+            &clock,
+            session.revision(),
+            self.ui.clock.get(),
+        )?)
+    }
+}

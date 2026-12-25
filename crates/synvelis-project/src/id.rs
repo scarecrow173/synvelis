@@ -206,6 +206,16 @@ define_id!(
     "mod-assign"
 );
 define_id!(
+    /// Identifies a project-local logical controller source slot.
+    ControllerSourceId,
+    "controller-source"
+);
+define_id!(
+    /// Identifies a project-authored controller mapping.
+    ControllerMappingId,
+    "controller-mapping"
+);
+define_id!(
     /// Identifies a note entity (placeholder for clip-local note scope).
     NoteId,
     "note"

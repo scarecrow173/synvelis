@@ -207,6 +207,21 @@ fn revoke_after_latch_or_write_release_preserves_recorded_points_and_other_ui_wr
             .unwrap();
         assert_eq!(s.control().recording().unwrap().segments[&lane], recorded);
         assert!(!s.control_mut().retire_controller_gesture(&owned));
+
+        // UI retouch legitimately supersedes this new held controller
+        // owner. Cancelling the replacement cannot expose its old latch.
+        let held = begin(&mut s, a).unwrap();
+        let at = BeatPoint::new(2, 1).unwrap();
+        s.control_mut()
+            .controller_gesture_update(&held, at, 0.75)
+            .unwrap();
+        s.control_controller_gesture_end(&held).unwrap();
+        assert!(s.control().owns_controller_gesture(&held));
+        ui_begin(&mut s, a);
+        assert!(!s.control_mut().retire_controller_gesture(&held));
+        s.control_mut().gesture_cancel(a).unwrap();
+        assert_eq!(s.control().writer_state(a), WriterState::Idle);
+        assert!(!s.control().owns_controller_gesture(&held));
     }
 }
 
