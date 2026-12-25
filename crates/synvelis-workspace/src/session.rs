@@ -270,6 +270,50 @@ impl ProjectSession {
     /// for the `Off`-mode base apply.
     pub fn control_gesture_end(&mut self, target: ParameterTargetId) -> Result<GestureEnd, Error> {
         let end = self.control_with(|c, p| c.gesture_end(p, target))?;
+        self.commit_gesture_end(target, end)
+    }
+
+    /// Releases an exact external controller gesture through the same
+    /// project commit bridge as a UI gesture. No final point is invented.
+    ///
+    /// # Errors
+    /// Retired owner, failed recording write or failed project base edit.
+    pub fn control_controller_gesture_end(
+        &mut self,
+        lease: &crate::control::ControllerGestureLease,
+    ) -> Result<GestureEnd, crate::control::ControllerGestureError> {
+        let target = lease.target();
+        let preserve_stopped_off = self.control.playback().status
+            == crate::control::PlaybackStatus::Stopped
+            && self.control.recording().is_none()
+            && self.control.mode(target) == crate::control::AutomationMode::Off
+            && self
+                .project()
+                .control
+                .targets
+                .get(&target)
+                .is_some_and(|row| {
+                    !matches!(row.owner, synvelis_project::ControlOwner::Processor(_))
+                        && row.capability.is_none()
+                });
+        let end = self.control_with(|c, p| c.end_owned_controller_gesture(p, lease))?;
+        if preserve_stopped_off && let GestureEnd::BaseEdit { value } = end {
+            self.apply_internal(
+                ProjectOp::SetParameterBase { target, value },
+                self.revision(),
+            )?;
+            self.control
+                .note_stopped_controller_base_applied(self.controller.live(), target);
+            return Ok(end);
+        }
+        self.commit_gesture_end(target, end).map_err(Into::into)
+    }
+
+    fn commit_gesture_end(
+        &mut self,
+        target: ParameterTargetId,
+        end: GestureEnd,
+    ) -> Result<GestureEnd, Error> {
         if let GestureEnd::BaseEdit { value } = end {
             let rev = self.revision();
             self.apply(ProjectOp::SetParameterBase { target, value }, rev)?;

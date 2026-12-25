@@ -316,3 +316,9 @@ fn explicit_rebuild_with_changed_processing_latency_binds_the_new_generation() {
     assert_eq!(engine.strip_control_faults() - faults_before, 2);
     fs::remove_dir_all(root).unwrap();
 }
+
+#[path = "pdc/baked_depth.rs"]
+mod baked_depth;
+
+#[path = "pdc/smooth_bake.rs"]
+mod smooth_bake;

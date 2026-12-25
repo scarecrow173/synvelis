@@ -12,6 +12,9 @@ use synvelis_project::{
 
 use super::*;
 
+#[path = "strip_bake/controller_mapping.rs"]
+mod controller_mapping;
+
 fn assign_step(
     c: &mut ProjectController,
     target: ParameterTargetId,

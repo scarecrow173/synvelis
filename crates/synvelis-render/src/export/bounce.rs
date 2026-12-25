@@ -23,6 +23,10 @@ use synvelis_project::{
 
 use super::{Completed, RunStop, Target, dispatch, failed, graph_failure, stems};
 use crate::delivery::DeliveryRecipe;
+use crate::dependency::{
+    NAMED_BOUNCE_BACKEND, NAMED_BOUNCE_RENDERER, certified_named_bus_musical_controls,
+    has_authored_bounce_controls,
+};
 use crate::job::{ExportJob, ExportStage};
 use crate::recipe::{
     ClockDependency, DenormalMode, FrameInterval, OutputContract, OutputPortContract, PcmFormat,
@@ -142,9 +146,13 @@ fn check_snapshot(
     if !project.routing.processors.is_empty() && !restored {
         return Err(capability("bounce has no exact hosted processor state"));
     }
-    if !project.control.lanes.is_empty() || !project.control.assignments.is_empty() {
+    if has_authored_bounce_controls(project)
+        && !project.routing.buses.get(&request.bus).is_some_and(|bus| {
+            certified_named_bus_musical_controls(project, bus.strip, request.sample_rate)
+        })
+    {
         return Err(capability(
-            "bounce has no exact automation or modulation execution",
+            "bounce has no exact automation or modulation execution for this scope",
         ));
     }
     if !project.comp.take_groups.is_empty() {
@@ -256,8 +264,9 @@ fn select_bus(
 }
 
 /// Prepare a detached WAV with the real sequential offline graph, verified
-/// sources and its named native-layout bus tap. Built-ins only: hosted
-/// processors, authored automation/modulation and comps fail closed. The
+/// sources and its named native-layout bus tap. Built-ins only: selected
+/// internal zero-delay bus Fader/Pan modulation is supported; hosted
+/// processors, other authored controls and comps fail closed. The
 /// caller must provide an already authorized snapshot media root.
 ///
 /// # Errors
@@ -363,11 +372,11 @@ fn resolve(
             seek_boundaries: Vec::new(),
         },
         renderer: RendererProfile {
-            renderer_id: "synvelis-offline-post-fader-bounce".into(),
+            renderer_id: NAMED_BOUNCE_RENDERER.into(),
             renderer_version: env!("CARGO_PKG_VERSION").into(),
             compatibility_profile: ContentDigest::sha256(&profile),
             precision: RenderPrecision::F32,
-            backend: "ruviform-render-taps-sequential".into(),
+            backend: NAMED_BOUNCE_BACKEND.into(),
             seed: 0,
             denormal_mode: DenormalMode::Preserve,
         },
