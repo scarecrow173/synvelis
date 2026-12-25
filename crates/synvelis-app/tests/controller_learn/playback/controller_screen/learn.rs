@@ -1,4 +1,4 @@
-//! Ordinary mounted ViewHost → NativeShell → App Learn interaction with
+//! Ordinary mounted `ViewHost` → `NativeShell` → App Learn interaction with
 //! two actual RF mock controller inputs and a real split callback.
 use super::*;
 use ruviform_ui::{
