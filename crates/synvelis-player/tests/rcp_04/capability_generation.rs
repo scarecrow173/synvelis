@@ -17,14 +17,20 @@ fn assert_incoherent(
     assert_eq!(selection.receipt.build_key.capability_generation, expected);
     assert!(selection.receipt.plugin_verdicts.is_empty());
     assert!(selection.receipt.candidate_attempts.is_empty());
-    assert!(selection.live_regions.is_empty());
+    assert_eq!(
+        selection.live_regions,
+        [] as [synvelis_player::rcp::LiveRegion; 0]
+    );
     assert!(selection.substitutions.is_empty());
     assert!(
         selection.unresolved.is_empty(),
         "do not invent an unresolved node"
     );
-    assert!(selection.skipped.is_empty());
-    assert!(selection.degraded.is_empty());
+    assert_eq!(
+        selection.skipped,
+        [] as [synvelis_player::rcp::SkippedNode; 0]
+    );
+    assert_eq!(selection.degraded, [] as [RcpNodeId; 0]);
 }
 
 #[test]
@@ -39,7 +45,10 @@ fn mismatched_capability_generation_blocks_even_previously_live_plugins() {
         valid.receipt.capability_generation,
         snap.capability_generation
     );
-    assert!(!valid.live_regions.is_empty());
+    assert_ne!(
+        valid.live_regions,
+        [] as [synvelis_player::rcp::LiveRegion; 0]
+    );
     for wrong in [
         snap.capability_generation - 1,
         snap.capability_generation + 1,
