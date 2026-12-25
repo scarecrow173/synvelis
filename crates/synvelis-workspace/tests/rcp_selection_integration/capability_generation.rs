@@ -2,6 +2,7 @@
 //! receipt against a freshly matching environment and graph snapshot.
 use super::*;
 use synvelis_player::PumpPolicy;
+use synvelis_project::RoutingFault;
 
 fn assert_retained_refusal(
     driven: SelectionPlanDrive,
