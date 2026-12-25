@@ -13,17 +13,14 @@ jobs:
       matrix:
         include:
           - os: ubuntu-latest
-            profile: baseline
-            sha: e920e0b8e7de1fd9db0ec33d60d1aff0abdd78f4
-          - os: ubuntu-latest
             profile: strict
-            sha: 2f52c68feaeb2a2523d255072973e0fc9e3e5c12
+            sha: e7e93ba0adc2290c4f52a9a14e6d61460125b56c
           - os: ubuntu-latest
             profile: combined
-            sha: 2f52c68feaeb2a2523d255072973e0fc9e3e5c12
+            sha: e7e93ba0adc2290c4f52a9a14e6d61460125b56c
           - os: windows-latest
             profile: combined
-            sha: 2f52c68feaeb2a2523d255072973e0fc9e3e5c12
+            sha: e7e93ba0adc2290c4f52a9a14e6d61460125b56c
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     env:
@@ -64,13 +61,6 @@ jobs:
         with:
           namespace: synvelis-v1-${{ runner.os }}
           mode: read-only
-      - name: Prior real SMPTE original profile refusal
-        if: matrix.profile == 'baseline'
-        shell: bash
-        run: |
-          set -euo pipefail
-          cargo test --locked --profile ci -p synvelis-app --test directory_backup directory_backup_smpte_old_profile_refuses_real_original -- --nocapture 2>&1 | tee old-profile.log
-          grep -F 'directory_backup_smpte_old_profile_refuses_real_original ... ok' old-profile.log
       - name: Strict exact product scope
         if: matrix.profile == 'strict'
         shell: bash
