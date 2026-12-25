@@ -1,0 +1,54 @@
+name: dot-qa-syn1688-prefetch-recovery
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened]
+permissions:
+  contents: read
+concurrency:
+  group: syn1688-prefetch-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  qualify:
+    if: github.event.pull_request.head.ref == 'dot-qa/syn1688-prefetch-recovery' && github.event.pull_request.draft && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      MISE_ENV: ci
+      CARGO_INCREMENTAL: "0"
+      CARGO_BUILD_JOBS: "2"
+      PRODUCT_SHA: 9058913f4fd8d7e836a70145ea7c35013eb0a28f
+      EXPECT_RED: "1"
+    steps:
+      - name: Checkout exact baseline or product
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ env.PRODUCT_SHA }}
+          persist-credentials: false
+      - shell: bash
+        run: test "$(git rev-parse HEAD)" = "$PRODUCT_SHA"
+      - name: Setup pinned tools
+        uses: scarecrow173/actions/actions/setup-ci-toolchain@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          tools: rust sccache node cargo-nextest
+          cache_save: "false"
+          mise_version: '2026.12.13'
+      - uses: scarecrow173/actions/actions/ruviform-dep-access@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          verify_lockfile: 'true'
+      - uses: scarecrow173/actions/actions/compiler-cache@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          mode: read-only
+          namespace: synvelis-v1-${{ runner.os }}
+      - name: Linux prerequisites
+        run: |
+          sudo apt-get -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- update
+          sudo apt-get -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- install --yes --no-install-recommends libasound2-dev
+      - name: Actual production semantic callback prefetched PCM exhaustion and recovery
+        run: |
+          cargo test --locked --profile ci -p synvelis-player --test sf03_l1 prefetch_recovery:: -- --nocapture
+      - name: Strict and prior independent regressions
+        run: |
+          cargo fmt --all -- --check
+          cargo clippy --locked --profile ci -p synvelis-player --test sf03_l1 -- -D warnings
+          cargo nextest run --locked --no-fail-fast --no-tests=fail --cargo-profile ci -p synvelis-player -p synvelis-render --test sf03_l1 --test l1_e2e --test clip_input_rt --test x_e2e
