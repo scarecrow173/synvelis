@@ -506,6 +506,7 @@ pub struct SynvelisApp {
     /// without borrowing all of `self`.
     pub(crate) store: Option<DirectoryBundleStore>,
     pub(crate) frozen_saves: crate::frozen_save::FrozenSaves,
+    directory_save_as: directory_backup::save_as::DirectorySaveAs,
     audio: AudioRuntimeSlot,
     /// Recorder session owner (`syn.recorder.*` の lifecycle 状態)。
     /// `pub(crate)` so `ui_ops` can drive the ops disjoint from
@@ -772,6 +773,7 @@ impl SynvelisApp {
             native_branch_inbox: Rc::default(),
             store: None,
             frozen_saves: crate::frozen_save::FrozenSaves::default(),
+            directory_save_as: directory_backup::save_as::DirectorySaveAs::default(),
             audio: AudioRuntimeSlot::default(),
             recorder: crate::recording::RecorderOwner::default(),
             observability: ObservabilityOwner::new(),
@@ -1991,6 +1993,7 @@ impl SynvelisApp {
         // Different bundles can carry the same project ID and revision.
         self.main_screen.borrow_mut().render_availability = None;
         self.frozen_saves.retire_current_owner();
+        self.directory_save_as.retire_current_owner();
         self.store = Some(store);
         self.bundle_path = Some(path.to_string());
         self.library_import = imports;
@@ -2072,6 +2075,15 @@ impl SynvelisApp {
         path: &str,
         reattach_operation: crate::composition::ProjectEngineReattachOperation,
     ) -> Result<Value, AppError> {
+        self.project_open_inner_with_authority(path, reattach_operation, |_| Ok(()))
+    }
+
+    pub(crate) fn project_open_inner_with_authority(
+        &mut self,
+        path: &str,
+        reattach_operation: crate::composition::ProjectEngineReattachOperation,
+        validate_candidate: impl FnOnce(&ProjectController) -> Result<(), AppError>,
+    ) -> Result<Value, AppError> {
         let (store, imports) = self.prepare_project_bundle(path)?;
         let session = Self::fresh_session("loading");
         let mut workspace = WorkspaceManager::new(self.workspace.host.fresh_for_project(), session);
@@ -2084,6 +2096,7 @@ impl SynvelisApp {
         // closing any of its plugin editors.
         Self::restore_library_jobs(&workspace, &store, imports.services())?;
         let dock_sidecar = Self::read_plugin_docks_sidecar(&store)?;
+        validate_candidate(workspace.session().controller())?;
         Self::refresh_project_file(&store, path)?;
         self.converge_plugin_docks_for_project_boundary();
         self.script_editor_documents.clear();
@@ -2092,6 +2105,7 @@ impl SynvelisApp {
         // Different bundles can carry the same project ID and revision.
         self.main_screen.borrow_mut().render_availability = None;
         self.frozen_saves.retire_current_owner();
+        self.directory_save_as.retire_current_owner();
         self.store = Some(store);
         self.bundle_path = Some(path.to_string());
         self.library_import = imports;

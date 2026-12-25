@@ -398,9 +398,9 @@ fn query(key: RecipeKey, ports: Vec<OutputPortContract>, span: FrameInterval) ->
     }
 }
 
-/// Minimal `Resolved` resolution — lookup reads `key` only (RCP-02
-/// contract); used where the authentic resolution is not at hand
-/// (orchestrator-published artifacts).
+/// Minimal `Resolved` resolution for orchestrator-published artifacts
+/// where the authentic resolution is not at hand: the pinned key and
+/// known physical sample rate supply lookup's currency/rate authority.
 fn synthetic_resolved(key: RecipeKey) -> RecipeResolution {
     RecipeResolution::Resolved {
         recipe: Box::new(RenderRecipeV1 {

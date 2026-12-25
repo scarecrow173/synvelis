@@ -308,7 +308,16 @@ struct Onset {
 
 impl NotePairing {
     fn observe(&mut self, ordinal: usize, event: &SmfEvent) -> Option<Onset> {
-        match event.kind {
+        self.observe_kind(ordinal, event.tick, &event.kind)
+    }
+
+    fn observe_kind(
+        &mut self,
+        ordinal: usize,
+        tick: MidiTick,
+        kind: &SmfEventKind,
+    ) -> Option<Onset> {
+        match *kind {
             SmfEventKind::NoteOn {
                 channel,
                 key,
@@ -316,7 +325,7 @@ impl NotePairing {
             } => {
                 self.0.entry((channel, key)).or_default().push_back(Onset {
                     ordinal,
-                    tick: event.tick,
+                    tick,
                     channel,
                     key,
                     velocity,
@@ -613,8 +622,8 @@ pub enum SmfError {
     },
     /// Well-formed SMF outside the supported subset (Format 2,
     /// SMPTE division, MIDI 2.0/MPE markers) or an export parameter
-    /// outside the SMF domain or unable to preserve a positive note
-    /// duration at the requested division.
+    /// outside the SMF domain or unable to preserve positive note
+    /// duration or pairing at the requested division and format.
     Unsupported {
         /// What was unsupported.
         detail: String,
@@ -1335,6 +1344,55 @@ fn ensure_representable_note_ranges(
     Ok(())
 }
 
+// A Format 1 document has a FIFO per source track; Format 0 has only one.
+// Compare the positive-note projections at the requested output resolution
+// before encoding a lossy track merge. Raw order/channel/length changes
+// cannot be used to repair the pairing.
+fn ensure_merged_note_projection(
+    doc: &SmfDocument,
+    merged: &[(i64, SmfEventKind)],
+    to_div: u32,
+) -> Result<(), SmfError> {
+    let source_notes = doc
+        .paired_notes()
+        .map_err(|error| malformed(0, format!("smf document failed note pairing: {error}")))?;
+    let mut expected = Vec::with_capacity(source_notes.len());
+    for note in source_notes {
+        let start = note.start.value();
+        let end = start
+            .checked_add(note.len.value())
+            .ok_or_else(|| overflow("smf note end overflows while merging source tracks"))?;
+        let (start, _) = rescale_tick_half_up(start, doc.division, to_div)?;
+        let (end, _) = rescale_tick_half_up(end, doc.division, to_div)?;
+        expected.push((note.channel, note.key, note.velocity, start, end));
+    }
+    expected.sort_unstable();
+
+    let mut actual = Vec::with_capacity(expected.len());
+    let mut pending = NotePairing::default();
+    for (ordinal, (tick, kind)) in merged.iter().enumerate() {
+        let tick = midi_tick(*tick).map_err(|error| malformed(0, error.to_string()))?;
+        if let Some(on) = pending.observe_kind(ordinal, tick, kind)
+            && tick > on.tick
+        {
+            actual.push((
+                on.channel,
+                on.key,
+                on.velocity,
+                on.tick.value(),
+                tick.value(),
+            ));
+        }
+    }
+    actual.sort_unstable();
+    if pending.unclosed().is_some() || actual != expected {
+        return Err(unsupported(
+            "Format 1 to Format 0 merge cannot preserve source-track note pairing; export Format 1 instead",
+        ));
+    }
+    Ok(())
+}
+
 /// Converts one source tick to the target division with round-half-up
 /// and reports exactness + absolute error.
 fn convert_tick(
@@ -1489,6 +1547,13 @@ pub fn export_smf(
         converted.push(EmitItem { tick, ..item });
     }
     let out_tracks = shape_tracks(options.format, doc.map(|d| d.tracks.len()), converted);
+    if let Some(doc) = doc
+        && doc.format == SmfFormat::Format1
+        && doc.tracks.len() > 1
+        && options.format == SmfFormat::Format0
+    {
+        ensure_merged_note_projection(doc, &out_tracks[0], options.division)?;
+    }
 
     let bytes = encode_smf(
         options.format,

@@ -3027,6 +3027,7 @@ impl SynvelisApp {
     /// carries the full consequence of the op.
     pub fn ui_pump(&mut self) {
         self.poll_frozen_save_jobs();
+        self.poll_directory_save_as_job();
         self.drain_plugin_catalog_work();
         let now = self.ui.clock.get();
         // The shared cell is the single clock source — the shell may

@@ -348,6 +348,7 @@ fn eval_candidate(
     id: RenderArtifactId,
     query: &CacheLookup,
     current_key: &RecipeKey,
+    current_sample_rate_hz: u32,
     now: u64,
 ) -> Result<CandidateReport, StoreError> {
     let base = |eligibility, rejection| CandidateReport {
@@ -418,6 +419,13 @@ fn eval_candidate(
     if manifest.recipe_key != *current_key {
         return Ok(base(ArtifactEligibility::Stale, None));
     }
+    // A valid media receipt only proves the stored payload's rate.
+    // The current recipe controls the physical unit of every requested
+    // frame; a manifest asserting the same key at another rate is an
+    // integrity contradiction, not Exact or Preview coverage.
+    if manifest.temporal.sample_rate_hz != current_sample_rate_hz {
+        return Ok(base(ArtifactEligibility::Corrupt, None));
+    }
     let (access, access_rejection) = eval_access(&manifest, query.trust_scope, now);
     let repro = repro_of(&manifest);
     let (fit, rejection) = eval_fitness(&manifest, query, &access, access_rejection);
@@ -440,7 +448,8 @@ fn eval_candidate(
 /// Issue-vocabulary outcome.
 ///
 /// `current` is the caller's fresh RCP-01 resolution — the input
-/// completeness authority. A non-`Resolved` current resolution yields
+/// completeness and physical sample-rate authority for frame spans.
+/// A non-`Resolved` current resolution yields
 /// `Unknown` with no candidates: without recipe validity nothing can
 /// be Exact, and pretending otherwise would violate fail-closed.
 ///
@@ -452,7 +461,7 @@ pub fn lookup(
     query: &CacheLookup,
     current: &RecipeResolution,
 ) -> Result<CacheLookupResult, StoreError> {
-    let RecipeResolution::Resolved { key, .. } = current else {
+    let RecipeResolution::Resolved { key, recipe, .. } = current else {
         return Ok(CacheLookupResult {
             outcome: LookupOutcome::Unknown {
                 reason: "current recipe resolution is not Resolved".to_owned(),
@@ -464,7 +473,14 @@ pub fn lookup(
     let ids = store.index_entries(&query.recipe_key)?;
     let mut candidates = Vec::with_capacity(ids.len());
     for id in ids {
-        candidates.push(eval_candidate(store, id, query, key, now)?);
+        candidates.push(eval_candidate(
+            store,
+            id,
+            query,
+            key,
+            recipe.temporal.sample_rate_hz,
+            now,
+        )?);
     }
     // Deterministic order: eligibility rank → reproducibility → id.
     candidates.sort_by(|a, b| {

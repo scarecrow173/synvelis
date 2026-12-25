@@ -271,7 +271,13 @@ impl RecordingRetirementLedger {
         self.entries.iter().any(|entry| entry.session_id == session)
     }
 
-    pub(crate) fn validate_project(&self, project: &Project) -> Result<(), Error> {
+    /// Read-only consistency check against an exact Project projection, for
+    /// callers preserving already-validated Saved history. This does not mint
+    /// or transfer recording ownership or authorize deletion.
+    ///
+    /// # Errors
+    /// A foreign Project, retired ID collision or already-applied retired session.
+    pub fn validate_project(&self, project: &Project) -> Result<(), Error> {
         if project.project_id != self.project_id {
             return Err(refused("retirement ledger belongs to another Project"));
         }

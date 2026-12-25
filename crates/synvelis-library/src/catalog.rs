@@ -15,6 +15,7 @@
 //! generation changed — or after the index was rebuilt — fails with
 //! `CursorInvalid`, exactly like provider cursors.
 
+use std::io::Read;
 use std::sync::Arc;
 use std::time::SystemTime;
 
@@ -249,7 +250,7 @@ fn decode_cache_cursor(
 /// `Coverage` overlay on stale serves.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 enum IndexResolution {
-    /// A fresh index was built (or a fresh hit was served).
+    /// A fresh build or ordinary pinned cache read; TTL remains authoritative.
     Fresh,
     /// Provider unreachable — serve the aged snapshot as
     /// `OfflineCached`.
@@ -299,20 +300,21 @@ fn index_fp_of(meta: &EntryMeta) -> Option<&str> {
     }
 }
 
-/// `Some(coverage)` when the served index is past TTL — the caller
-/// decides whether the resolution was an offline or generic stale
-/// serve. Fresh entries pass `None`.
+/// A failed provider re-walk is an independent observation, even
+/// when the retained index has time left on its TTL. Ordinary cache
+/// hits and pinned cursor reads still use TTL to classify freshness.
 fn freshness_override(
     meta: Option<&EntryMeta>,
     resolution: IndexResolution,
     now: SystemTime,
 ) -> Option<Coverage> {
-    match meta {
-        Some(meta) if meta.expired(now) => Some(match resolution {
-            IndexResolution::OfflineCached => Coverage::OfflineCached,
-            IndexResolution::Fresh | IndexResolution::StaleServe => Coverage::Stale,
-        }),
-        _ => None,
+    match resolution {
+        IndexResolution::OfflineCached => Some(Coverage::OfflineCached),
+        IndexResolution::StaleServe => Some(Coverage::Stale),
+        IndexResolution::Fresh if meta.is_some_and(|meta| meta.expired(now)) => {
+            Some(Coverage::Stale)
+        }
+        IndexResolution::Fresh => None,
     }
 }
 
@@ -815,18 +817,31 @@ impl LibraryCache {
         Ok(self.core.commit_entry(meta, SystemTime::now()))
     }
 
-    /// Reads and parses an entry's `index.json`. Corrupt or missing
-    /// payloads retire the entry and return `None` — a damaged
-    /// cache degrades to a rebuild, never a user-facing failure.
+    /// Reads only an actual index payload matching its existing
+    /// instance fingerprint. A half-published next index must not be
+    /// served under the previous metadata or cursor token.
     fn load_index(&self, meta: &EntryMeta) -> Option<CatalogIndexRecord> {
         let path = self.core.payload_path(meta);
-        let result = std::fs::read(&path)
-            .ok()
-            .and_then(|bytes| serde_json::from_slice::<CatalogIndexRecord>(&bytes).ok());
+        let limit = self.core.policy.max_index_payload_bytes;
+        let result = std::fs::File::open(&path).ok().and_then(|file| {
+            let mut bytes = Vec::new();
+            file.take(limit.saturating_add(1))
+                .read_to_end(&mut bytes)
+                .ok()?;
+            if bytes.len() as u64 > limit
+                || index_fp_of(meta) != Some(short_fingerprint(&bytes).as_str())
+            {
+                return None;
+            }
+            serde_json::from_slice::<CatalogIndexRecord>(&bytes).ok()
+        });
         match result {
             Some(record) if record.format_version == INDEX_FORMAT => Some(record),
             _ => {
-                self.core.remove_entry(&meta.rel_dir);
+                // A reader may have observed the next valid payload
+                // before its publishing flight commits the sidecar.
+                // Reject this observation without deleting that flight.
+                self.core.remove_unavailable_catalog_if_idle(meta);
                 None
             }
         }
@@ -854,8 +869,7 @@ impl LibraryCache {
         let Some(record) = self.load_index(&meta) else {
             return Err(cursor_invalid("catalog index is unavailable"));
         };
-        let freshness =
-            freshness_override(Some(&meta), IndexResolution::StaleServe, SystemTime::now());
+        let freshness = freshness_override(Some(&meta), IndexResolution::Fresh, SystemTime::now());
         Self::serve_page(
             key_fp,
             Some(&meta),
