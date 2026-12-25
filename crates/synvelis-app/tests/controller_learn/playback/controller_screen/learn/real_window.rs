@@ -41,7 +41,7 @@ fn setup(
     driver: &mut ruviform_ui_gpui::GpuiDriver,
     requests: mpsc::Receiver<Request>,
     info: mpsc::Sender<FixtureInfo>,
-) -> Result<impl FnMut(DriverEvent, &mut dyn WindowDriver) + 'static, UiError> {
+) -> Result<impl FnMut(DriverEvent, &mut dyn WindowDriver) + 'static + use<>, UiError> {
     let f = DomainFixture::new(AutomationMode::Off);
     let start = f.app.controller_observed_clock().unwrap().0.frame();
     let event = cc(&f.app, DOMAIN, start + 1, 64);
