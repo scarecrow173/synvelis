@@ -10,8 +10,8 @@ use ruviform_ui::{
 use serde_json::{Value, json};
 use synvelis_player::EngineConfig;
 use synvelis_project::{
-    PlaybackContentRef, ProjectBaselineIdentity, ProjectRevision, RoutingActivationReceipt,
-    RoutingSourceMap, TrackId,
+    PlaybackContentRef, ProjectRevision, RoutingActivationReceipt, RoutingSourceMap, TrackId,
+    controller::ProjectBaselineIdentity,
 };
 use synvelis_render::ExportJob;
 use synvelis_workspace::SemanticTarget;
