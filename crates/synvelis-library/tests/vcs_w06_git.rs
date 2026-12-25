@@ -738,109 +738,113 @@ fn vcsw_fault_04_post_publication_process_interruption() {
         panic!("post-publication commit subprocess returned before it was killed");
     }
     for sha256 in [false, true] {
-        let fx = fixture(sha256);
-        let repo = fx.path();
-        let provider = fx.provider();
-        stage(repo, &provider, "published before process exit");
-        let request = commit_intent(repo, &provider);
-        let before = observe(repo);
-        let pre_objects = objects(repo);
-        let pre_reflog = git(repo, &["reflog", "show", "--format=%H", MAIN]);
-        let dir = fx.git_common();
-        fx.hook(
-            "post-commit",
-            &format!("echo once >> \"$GIT_DIR/published\"\ncd \"$GIT_DIR\"\n{GATE}"),
-        );
-        let mut child = Command::new(std::env::current_exe().unwrap())
-            .args([
-                "--exact",
-                "vcsw_fault_04_post_publication_process_interruption",
-            ])
-            .env(CHILD, repo)
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .unwrap();
-        let deadline = Instant::now() + Duration::from_secs(15);
-        while !dir.join("entered").is_file() && Instant::now() < deadline {
-            if child.try_wait().unwrap().is_some() {
-                break;
-            }
-            thread::sleep(Duration::from_millis(20));
-        }
-        let published = dir
-            .join("entered")
-            .is_file()
-            .then(|| (child.try_wait().unwrap().is_none(), observe(repo)));
-        let killed = child.kill().is_ok();
-        let status = child.wait();
-        // Release the still-running shell hook even if the fixture failed.
-        fs::write(dir.join("release"), b"").unwrap();
-        assert!(killed && !status.unwrap().success());
-        let (was_live, published) = published.expect("post-commit gate not reached");
-        assert!(was_live);
-        wait_for(&dir.join("exited"));
-
-        assert_ne!(published.head, before.head);
-        assert_eq!(published.head.len(), if sha256 { 64 } else { 40 });
-        assert_eq!(published.head, git(repo, &["rev-parse", MAIN]));
-        assert_eq!(git(repo, &["rev-parse", "HEAD^"]), before.head);
-        assert_eq!(
-            git(repo, &["rev-parse", "HEAD^{tree}"]),
-            request.index_tree_oid
-        );
-        assert_eq!(
-            git(repo, &["show", &format!("HEAD:{FILE}")]),
-            "published before process exit"
-        );
-        assert_eq!(published.index, before.index);
-        assert_eq!(published.file, before.file);
-        assert_eq!(published.status, "");
-        assert_eq!(observe(repo), published);
-        let mut expected: Vec<_> = pre_objects.lines().map(str::to_owned).collect();
-        expected.push(format!("{} commit", published.head));
-        expected.sort_unstable();
-        let inventory = objects(repo);
-        let mut actual: Vec<_> = inventory.lines().collect();
-        actual.sort_unstable();
-        assert_eq!(actual, expected);
-        let reflog = git(repo, &["reflog", "show", "--format=%H", MAIN]);
-        assert_eq!(reflog, format!("{}\n{pre_reflog}", published.head));
-        assert_eq!(fs::read(dir.join("published")).unwrap(), b"once\n");
-        assert!(dir.join("index.lock").is_file());
-        assert_eq!(scratch_count(&dir), 1);
-
-        // Each independent provider must reconcile the exact already-published
-        // commit, without claiming that it observed post-commit completion.
-        for _ in 0..2 {
-            let reopened = fx.provider();
-            let receipt = reopened.commit(&request, &VcsCancel::new());
-            assert_eq!(receipt.outcome, CommitOutcome::UnknownOutcome);
-            assert_eq!(
-                receipt.before_head_oid.as_deref(),
-                Some(before.head.as_str())
-            );
-            assert_eq!(
-                receipt.after_head_oid.as_deref(),
-                Some(published.head.as_str())
-            );
-            assert_eq!(receipt.commit_oid, receipt.after_head_oid);
-            assert_eq!(
-                receipt.tree_oid.as_deref(),
-                Some(request.index_tree_oid.as_str())
-            );
-            assert_eq!(observe(repo), published);
-            assert_eq!(objects(repo), inventory);
-            assert_eq!(git(repo, &["reflog", "show", "--format=%H", MAIN]), reflog);
-            assert_eq!(fs::read(dir.join("published")).unwrap(), b"once\n");
-            assert!(!dir.join("index.lock").exists());
-            assert_eq!(scratch_count(&dir), 0);
-        }
-        println!(
-            "VCSW-FAULT-04-POST-PUBLICATION sha256={sha256} killed=true outcome=UnknownOutcome parent={} commit={} tree={} publications=1 hook=1 scratch=1->0 fresh_replays=2",
-            before.head, published.head, request.index_tree_oid
-        );
+        post_publication_process_interruption(sha256);
     }
+}
+
+fn post_publication_process_interruption(sha256: bool) {
+    let fx = fixture(sha256);
+    let repo = fx.path();
+    let provider = fx.provider();
+    stage(repo, &provider, "published before process exit");
+    let request = commit_intent(repo, &provider);
+    let before = observe(repo);
+    let pre_objects = objects(repo);
+    let pre_reflog = git(repo, &["reflog", "show", "--format=%H", MAIN]);
+    let dir = fx.git_common();
+    fx.hook(
+        "post-commit",
+        &format!("echo once >> \"$GIT_DIR/published\"\ncd \"$GIT_DIR\"\n{GATE}"),
+    );
+    let mut child = Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "vcsw_fault_04_post_publication_process_interruption",
+        ])
+        .env(CHILD, repo)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while !dir.join("entered").is_file() && Instant::now() < deadline {
+        if child.try_wait().unwrap().is_some() {
+            break;
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+    let published = dir
+        .join("entered")
+        .is_file()
+        .then(|| (child.try_wait().unwrap().is_none(), observe(repo)));
+    let killed = child.kill().is_ok();
+    let status = child.wait();
+    // Release the still-running shell hook even if the fixture failed.
+    fs::write(dir.join("release"), b"").unwrap();
+    assert!(killed && !status.unwrap().success());
+    let (was_live, published) = published.expect("post-commit gate not reached");
+    assert!(was_live);
+    wait_for(&dir.join("exited"));
+
+    assert_ne!(published.head, before.head);
+    assert_eq!(published.head.len(), if sha256 { 64 } else { 40 });
+    assert_eq!(published.head, git(repo, &["rev-parse", MAIN]));
+    assert_eq!(git(repo, &["rev-parse", "HEAD^"]), before.head);
+    assert_eq!(
+        git(repo, &["rev-parse", "HEAD^{tree}"]),
+        request.index_tree_oid
+    );
+    assert_eq!(
+        git(repo, &["show", &format!("HEAD:{FILE}")]),
+        "published before process exit"
+    );
+    assert_eq!(published.index, before.index);
+    assert_eq!(published.file, before.file);
+    assert_eq!(published.status, "");
+    assert_eq!(observe(repo), published);
+    let mut expected: Vec<_> = pre_objects.lines().map(str::to_owned).collect();
+    expected.push(format!("{} commit", published.head));
+    expected.sort_unstable();
+    let inventory = objects(repo);
+    let mut actual: Vec<_> = inventory.lines().collect();
+    actual.sort_unstable();
+    assert_eq!(actual, expected);
+    let reflog = git(repo, &["reflog", "show", "--format=%H", MAIN]);
+    assert_eq!(reflog, format!("{}\n{pre_reflog}", published.head));
+    assert_eq!(fs::read(dir.join("published")).unwrap(), b"once\n");
+    assert!(dir.join("index.lock").is_file());
+    assert_eq!(scratch_count(&dir), 1);
+
+    // Each independent provider must reconcile the exact already-published
+    // commit, without claiming that it observed post-commit completion.
+    for _ in 0..2 {
+        let reopened = fx.provider();
+        let receipt = reopened.commit(&request, &VcsCancel::new());
+        assert_eq!(receipt.outcome, CommitOutcome::UnknownOutcome);
+        assert_eq!(
+            receipt.before_head_oid.as_deref(),
+            Some(before.head.as_str())
+        );
+        assert_eq!(
+            receipt.after_head_oid.as_deref(),
+            Some(published.head.as_str())
+        );
+        assert_eq!(receipt.commit_oid, receipt.after_head_oid);
+        assert_eq!(
+            receipt.tree_oid.as_deref(),
+            Some(request.index_tree_oid.as_str())
+        );
+        assert_eq!(observe(repo), published);
+        assert_eq!(objects(repo), inventory);
+        assert_eq!(git(repo, &["reflog", "show", "--format=%H", MAIN]), reflog);
+        assert_eq!(fs::read(dir.join("published")).unwrap(), b"once\n");
+        assert!(!dir.join("index.lock").exists());
+        assert_eq!(scratch_count(&dir), 0);
+    }
+    println!(
+        "VCSW-FAULT-04-POST-PUBLICATION sha256={sha256} killed=true outcome=UnknownOutcome parent={} commit={} tree={} publications=1 hook=1 scratch=1->0 fresh_replays=2",
+        before.head, published.head, request.index_tree_oid
+    );
 }
 
 fn assert_recovered_once(
