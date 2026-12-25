@@ -1073,3 +1073,6 @@ pub fn valid_locator(locator: &str) -> bool {
         && !locator.contains("..")
         && !locator.chars().any(|c| c.is_control() || c.is_whitespace())
 }
+
+#[cfg(test)]
+mod gc_integrity_tests;
