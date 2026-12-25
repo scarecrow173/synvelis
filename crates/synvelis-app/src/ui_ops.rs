@@ -9447,7 +9447,7 @@ impl SynvelisApp {
         let request = Self::recorder_start_params(params)?;
         let outcome = self
             .recorder
-            .start_punch_handles(self.workspace.session_mut(), request, handles)
+            .start_punch_handles(self.workspace.session_mut(), &request, handles)
             .map_err(RecorderError::into_body)?;
         Ok(
             json!({"action":"start","mode":"punch_handles","session_id":outcome.session_id.to_tagged(),

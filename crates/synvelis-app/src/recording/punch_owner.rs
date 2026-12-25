@@ -148,7 +148,7 @@ impl RecorderOwner {
     pub(crate) fn start_punch_handles(
         &mut self,
         session: &mut ProjectSession,
-        params: RecorderStartParams,
+        params: &RecorderStartParams,
         handles: HandleRequest,
     ) -> Result<RecorderStartOutcome, RecorderError> {
         if self.active() {
@@ -157,8 +157,8 @@ impl RecorderOwner {
         if self.devices.is_empty() {
             return Err(RecorderError::NoDevice);
         }
-        validate_stream_params(&params, self.devices.len())?;
-        let (plan, specs, clock_epoch) = prepare_aligned(session.project(), &params)?;
+        validate_stream_params(params, self.devices.len())?;
+        let (plan, specs, clock_epoch) = prepare_aligned(session.project(), params)?;
         if params
             .targets
             .iter()
