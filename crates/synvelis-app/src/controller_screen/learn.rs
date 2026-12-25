@@ -37,6 +37,32 @@ pub(crate) fn owns_target(value: &str) -> bool {
     value.starts_with(TARGET)
 }
 
+/// The existing view wire admits only the mounted Learn control shapes.
+/// This does not select a device or confirm a mapping.
+pub(crate) fn valid_action(
+    target: &str,
+    control: &str,
+    action: &str,
+    params: Option<&Value>,
+) -> bool {
+    if target.strip_prefix(TARGET).is_none_or(|serial| {
+        serial.starts_with('0')
+            || !serial.bytes().all(|byte| byte.is_ascii_digit())
+            || serial.parse::<u64>().is_err()
+    }) {
+        return false;
+    }
+    match (action, params) {
+        ("select", Some(Value::Object(params))) if matches!(control, SOURCES | TARGETS) => {
+            params.len() == 1 && params.get("row").is_some_and(Value::is_u64)
+        }
+        (action @ ("begin" | "cancel" | "confirm" | "replace"), None) => {
+            control == format!("controller.learn.{action}")
+        }
+        _ => false,
+    }
+}
+
 fn rejected(message: impl Into<String>) -> ErrorBody {
     ErrorBody::new(codes::INVALID_PARAMS, message)
 }
