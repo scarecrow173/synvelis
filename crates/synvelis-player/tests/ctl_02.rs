@@ -13,6 +13,8 @@
 //!
 //! Headless only: real OS/plugin/GUI paths are `NotRun`.
 
+#[path = "ctl_02/active_retry_queue.rs"]
+mod active_retry_queue;
 #[path = "ctl_02/verified_readback.rs"]
 mod verified_readback;
 

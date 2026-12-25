@@ -686,3 +686,5 @@ fn bounce_copy_refuses_a_midi_destination_without_guessing_an_audio_lane() {
 
 #[path = "stem_delivery/baked_recipe.rs"]
 mod baked_recipe;
+#[path = "stem_delivery/solo_recipe.rs"]
+mod solo_recipe;
