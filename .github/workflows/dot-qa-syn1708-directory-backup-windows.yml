@@ -21,11 +21,11 @@ jobs:
       - name: Checkout exact product candidate
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: f7967461fbed42f79279f8bb3d0a7878ba51ea6c
+          ref: f62df17d1d91bf89c2247a0fdbfc3ca35a6c5ab9
           persist-credentials: false
       - name: Verify exact checkout SHA
         shell: bash
-        run: test "$(git rev-parse HEAD)" = 'f7967461fbed42f79279f8bb3d0a7878ba51ea6c'
+        run: test "$(git rev-parse HEAD)" = 'f62df17d1d91bf89c2247a0fdbfc3ca35a6c5ab9'
       - name: Set up locked CI tools
         uses: scarecrow173/actions/actions/setup-ci-toolchain@d6d1f54d19dac43678409b2626738dc922953ee1
         with:
@@ -49,6 +49,7 @@ jobs:
           grep -F 'directory_backup_keeps_saved_identity_history_raw_and_live_selection ... ok' directory-backup-windows.log
           grep -F 'directory_backup_refuses_existing_nested_stale_and_unknown_source ... ok' directory-backup-windows.log
           grep -F 'directory_backup_never_publishes_head_for_missing_or_corrupt_cas ... ok' directory-backup-windows.log
+          grep -F 'directory_backup_refuses_opaque_processor_project_without_claiming_complete ... ok' directory-backup-windows.log
           cargo test --locked --profile ci -p synvelis-app --lib directory_backup_cancel_after_reservation_leaves_no_head_or_source_changes -- --nocapture 2>&1 | tee directory-backup-cancel-windows.log
           grep -F 'directory_backup_cancel_after_reservation_leaves_no_head_or_source_changes ... ok' directory-backup-cancel-windows.log
           git diff --exit-code -- Cargo.lock

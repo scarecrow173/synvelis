@@ -31,7 +31,9 @@ use synvelis_library::{
     AssetProvider, ImportManifest, ImportStage, ImportStore, PrincipalId, ProviderDescriptor,
     ProviderRegistry,
 };
-use synvelis_project::{DirectoryBundleStore, ImportId, ProjectOp, ProjectStore};
+use synvelis_project::{
+    DirectoryBundleStore, ImportId, PluginRef, ProcessorBinding, ProjectId, ProjectOp, ProjectStore,
+};
 use synvelis_workspace::LibraryBackend;
 
 const RAW: &[u8] = b"ordinary synthetic non-audio raw media fixture";
@@ -371,11 +373,95 @@ fn directory_backup_refuses_existing_nested_stale_and_unknown_source() {
     assert_eq!(error.message, "saved-basis-changed");
     assert!(!target.exists());
 
+    // The actual on-disk immutable envelope and HEAD must still belong to
+    // the selected Saved basis, independently of caller admission.
+    let params = f.params(&target);
+    let head_path = f.source.join("HEAD");
+    let saved_head = fs::read(&head_path).unwrap();
+    let historic = fs::read_dir(f.source.join("snapshots"))
+        .unwrap()
+        .map(Result::unwrap)
+        .find(|entry| entry.file_name().to_str() != params["expected_head"].as_str())
+        .unwrap()
+        .path();
+    fs::write(&head_path, historic.file_name().unwrap().to_str().unwrap()).unwrap();
+    assert_eq!(
+        f.backup(params.clone()).unwrap_err().message,
+        "saved-basis-changed"
+    );
+    assert!(!target.exists());
+    fs::write(&head_path, saved_head).unwrap();
+
+    let old_snapshot = fs::read(&historic).unwrap();
+    let mut foreign: Value = serde_json::from_slice(&old_snapshot).unwrap();
+    let foreign_id = ProjectId::new(999).to_tagged();
+    foreign["project_id"] = json!(foreign_id);
+    foreign["project"]["project_id"] = json!(foreign_id);
+    fs::write(&historic, serde_json::to_vec(&foreign).unwrap()).unwrap();
+    let foreign_before = files(&f.source);
+    assert_eq!(f.backup(params).unwrap_err().message, "invalid-snapshot");
+    assert!(!target.exists());
+    assert_eq!(files(&f.source), foreign_before);
+    fs::write(&historic, old_snapshot).unwrap();
+
     fs::write(f.source.join("unknown-sidecar.json"), b"{}").unwrap();
     let before = files(&f.source);
     let params = f.params(&target);
     let error = f.backup(params).unwrap_err();
     assert_eq!(error.message, "unsupported-entry-or-limit");
+    assert!(!target.exists());
+    assert_eq!(files(&f.source), before);
+}
+
+#[test]
+fn directory_backup_refuses_opaque_processor_project_without_claiming_complete() {
+    let mut f = Fixture::new(false);
+    {
+        let mut service = f.service.borrow_mut();
+        let app = service.app_mut();
+        let session = app.workspace_mut().session_mut();
+        session
+            .apply(
+                ProjectOp::AddTrack {
+                    name: "opaque fixture".into(),
+                },
+                session.revision(),
+            )
+            .unwrap();
+        let track_id = *session.project().tracks.keys().next_back().unwrap();
+        session
+            .apply(ProjectOp::AddTrackStrip { track_id }, session.revision())
+            .unwrap();
+        let strip_id = session
+            .project()
+            .routing
+            .strip_of_track(track_id)
+            .unwrap()
+            .id;
+        session
+            .apply(
+                ProjectOp::InsertProcessor {
+                    strip_id,
+                    index: 0,
+                    name: "Opaque".into(),
+                    sidechain_input: false,
+                    binding: ProcessorBinding::Resolved(PluginRef {
+                        descriptor: "org.synvelis.test.directory-backup-opaque".into(),
+                        version: "0.1.0".into(),
+                        capability_revision: 0,
+                    }),
+                },
+                session.revision(),
+            )
+            .unwrap();
+        app.project_save().unwrap();
+    }
+    let before = files(&f.source);
+    let target = f.root.0.join("incomplete");
+    let params = f.params(&target);
+    let error = f.backup(params).unwrap_err();
+    assert_eq!(error.message, "unsupported-project-profile");
+    assert_eq!(error.details.unwrap()["state"], "incomplete");
     assert!(!target.exists());
     assert_eq!(files(&f.source), before);
 }
