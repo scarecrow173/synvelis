@@ -1480,12 +1480,106 @@ impl<'a> Lower<'a> {
     }
 }
 
+fn is_direct_strip_baked_target(
+    project: &Project,
+    id: synvelis_project::ParameterTargetId,
+) -> bool {
+    project.control.targets.get(&id).is_some_and(|target| {
+        matches!(target.owner, ControlOwner::Strip(_))
+            && matches!(target.role, ParameterRole::Fader | ParameterRole::Pan)
+    })
+}
+
 fn unsupported_baked_target(project: &Project) -> Option<synvelis_project::ParameterTargetId> {
-    project.baked_automation.keys().copied().find(|target| {
-        project.control.targets.get(target).is_none_or(|t| {
-            !matches!(t.owner, ControlOwner::Strip(_))
-                || !matches!(t.role, ParameterRole::Fader | ParameterRole::Pan)
-        })
+    project
+        .baked_automation
+        .keys()
+        .copied()
+        .find(|&target| !is_direct_strip_baked_target(project, target))
+}
+
+// A Project-owned generic has no direct audio port. Admit only the finite
+// depth-only use whose consumers all enter the actual musical StripProcessor.
+// Other generic authorities and the isolated Freeze pre-cut remain refused.
+fn certified_baked_depth(project: &Project, id: synvelis_project::ParameterTargetId) -> bool {
+    use synvelis_project::{AutomationTimeScope, LfoShape, SourceKind, ValueKind};
+
+    let Some(target) = project.control.targets.get(&id) else {
+        return false;
+    };
+    if target.owner != ControlOwner::Project
+        || target.role != ParameterRole::Generic
+        || target.kind != ValueKind::Continuous
+        || target.time_scope != AutomationTimeScope::ProjectMusical
+        || target.capability.is_some()
+    {
+        return false;
+    }
+    let source_ok = |link: &synvelis_project::ModulationAssignment| {
+        project
+            .control
+            .sources
+            .get(&link.source)
+            .is_some_and(|source| {
+                source.owner == ControlOwner::Project
+                    && matches!(
+                        source.kind,
+                        SourceKind::Macro { .. }
+                            | SourceKind::StepSeq { .. }
+                            | SourceKind::Lfo {
+                                shape: LfoShape::Square,
+                                ..
+                            }
+                    )
+            })
+    };
+    let direct_input = |link: &synvelis_project::ModulationAssignment| {
+        link.target == id && link.depth_source.is_none() && source_ok(link)
+    };
+    let Some(region) = project.baked_automation.get(&id) else {
+        return false;
+    };
+    if !project
+        .control
+        .assignments
+        .get(&region.assignment())
+        .is_some_and(&direct_input)
+        || !project
+            .control
+            .assignments
+            .values()
+            .filter(|link| link.enabled && link.target == id)
+            .all(direct_input)
+    {
+        return false;
+    }
+    let mut has_consumer = false;
+    for link in project
+        .control
+        .assignments
+        .values()
+        .filter(|link| link.enabled && link.depth_source == Some(id))
+    {
+        let valid = project.control.targets.get(&link.target).is_some_and(|consumer| {
+            matches!(consumer.owner, ControlOwner::Strip(strip) if project.routing.strips.contains_key(&strip))
+                && matches!(consumer.role, ParameterRole::Fader | ParameterRole::Pan)
+                && consumer.kind == ValueKind::Continuous
+                && consumer.time_scope == AutomationTimeScope::ProjectMusical
+                && consumer.capability.is_none()
+        });
+        if !valid || !source_ok(link) {
+            return false;
+        }
+        has_consumer = true;
+    }
+    has_consumer
+}
+
+fn unsupported_ordinary_baked_target(
+    project: &Project,
+) -> Option<synvelis_project::ParameterTargetId> {
+    project.baked_automation.keys().copied().find(|&target| {
+        !is_direct_strip_baked_target(project, target) && !certified_baked_depth(project, target)
     })
 }
 
@@ -1646,7 +1740,7 @@ fn lower_semantic_inner(
     device_nonfinite_output: bool,
     tap_strips: &[StripId],
 ) -> Result<(SemanticLowered, Vec<PortId>), SemanticLowerError> {
-    if let Some(target) = unsupported_baked_target(project) {
+    if let Some(target) = unsupported_ordinary_baked_target(project) {
         return Err(SemanticLowerError::BakedAutomationUnavailable { target });
     }
     if let Some(format) = output.format {

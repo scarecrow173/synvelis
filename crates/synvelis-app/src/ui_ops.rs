@@ -3074,13 +3074,13 @@ impl SynvelisApp {
         // and every tick's fresh automation entries would shadow the
         // `Reported` stage the observation feed projects (PC-C4).
         self.drain_control_param_notices();
+        self.pump_controller_inputs();
         self.pump_control();
         self.drain_control_reports();
         // TIM-02: live MIDI input の pump は non-RT cadenceでのみ行う。
         // owner は現在の control generation から handle を毎回引き直し、
         // RT callback / engine run loop からは呼ばない。
         self.pump_live_midi_inputs();
-        self.pump_controller_inputs();
         let _ = self.drain_control_observations();
         self.drain_probe();
         self.pump_plugin_dock_sessions();

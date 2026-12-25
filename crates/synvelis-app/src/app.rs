@@ -1375,7 +1375,8 @@ impl SynvelisApp {
     pub fn attach_routing_engine(&mut self, engine: SessionRoutingEngine) {
         engine.bind_smpte_playback(self.smpte_playback_binding());
         self.routing_engine = Some(engine.clone());
-        self.controller_input.attach_legacy(engine.clone());
+        self.controller_input
+            .attach_legacy(self.workspace.session_mut(), engine.clone());
         self.live_midi_inputs.clear();
         self.external_clock.clear();
         self.control_report_drain = None;
@@ -1397,7 +1398,8 @@ impl SynvelisApp {
     pub fn attach_split_routing_control(&mut self, control: SessionRoutingControl) {
         control.bind_smpte_playback(self.smpte_playback_binding());
         self.routing_engine = None;
-        self.controller_input.attach_split(control.clone());
+        self.controller_input
+            .attach_split(self.workspace.session_mut(), control.clone());
         self.live_midi_inputs.clear();
         self.external_clock.clear();
         self.control_report_drain = None;
@@ -1416,7 +1418,8 @@ impl SynvelisApp {
             self.external_clock.clear();
         }
         if !owner.is_empty() {
-            self.controller_input.clear_grants();
+            self.controller_input
+                .clear_grants(self.workspace.session_mut());
         }
         self.live_midi_inputs = owner;
     }
@@ -1970,7 +1973,7 @@ impl SynvelisApp {
         self.bundle_path = Some(path.to_string());
         self.library_import = imports;
         self.routing_engine = None;
-        self.controller_input.clear();
+        self.controller_input.clear(self.workspace.session_mut());
         self.live_midi_inputs.clear();
         self.external_clock.clear();
         self.control_report_drain = None;
@@ -2070,7 +2073,7 @@ impl SynvelisApp {
         self.bundle_path = Some(path.to_string());
         self.library_import = imports;
         self.routing_engine = None;
-        self.controller_input.clear();
+        self.controller_input.clear(self.workspace.session_mut());
         self.live_midi_inputs.clear();
         self.external_clock.clear();
         self.control_report_drain = None;
