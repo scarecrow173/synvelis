@@ -1,4 +1,5 @@
-//! Explicit new-identity Save As for the ordinary no-retirement profile.
+//! Explicit new-identity Save As for ordinary and verified native SMF media,
+//! without recording retirement or other project-bound opaque roots.
 //! Copy/revalidation workers never hold live App authority. Only the
 //! existing owner-thread project switch may adopt a verified independent copy.
 

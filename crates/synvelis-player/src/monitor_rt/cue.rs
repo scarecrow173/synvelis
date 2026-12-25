@@ -183,20 +183,49 @@ impl CuePlan {
         revision: u64,
         output_rate: Option<u32>,
     ) -> Result<CuePlayback, CueError> {
+        let repeat_start = repeat.then_some(self.window.start);
+        self.start_with_repeat(start, repeat_start, revision, output_rate)
+    }
+
+    /// Start with one continuous approach and then repeat from the declared
+    /// loop origin. The approach and first loop pass share one cue epoch;
+    /// pulses from before the repeat origin never replay on later laps.
+    ///
+    /// # Errors
+    /// As in [`Self::start`], including an origin outside the prepared window.
+    pub fn start_repeating_from(
+        self,
+        start: i64,
+        repeat_start: i64,
+        revision: u64,
+        output_rate: Option<u32>,
+    ) -> Result<CuePlayback, CueError> {
+        self.start_with_repeat(start, Some(repeat_start), revision, output_rate)
+    }
+
+    fn start_with_repeat(
+        self,
+        start: i64,
+        repeat_start: Option<i64>,
+        revision: u64,
+        output_rate: Option<u32>,
+    ) -> Result<CuePlayback, CueError> {
         if output_rate != Some(self.rate) {
             return Err(CueError::Output);
         }
         if revision != self.tempo_revision {
             return Err(CueError::Epoch);
         }
-        if !self.window.contains(&start) {
+        if !self.window.contains(&start)
+            || repeat_start.is_some_and(|frame| !self.window.contains(&frame))
+        {
             return Err(CueError::Timing);
         }
         Ok(CuePlayback {
             plan: self,
             next: start,
             first: start,
-            repeat,
+            repeat_start,
         })
     }
 }
@@ -283,7 +312,7 @@ pub struct CuePlayback {
     plan: CuePlan,
     next: i64,
     first: i64,
-    repeat: bool,
+    repeat_start: Option<i64>,
 }
 
 impl CuePlayback {
@@ -293,17 +322,22 @@ impl CuePlayback {
             ..CueBlock::default()
         };
         let (mut start, mut first, mut offset) = (self.next, self.first, 0_u32);
-        // Only audible pulse slices spend packet slots. With events in the
-        // plan each whole lap appends at least one slice, so append bounds the
-        // loop; an empty partial lap before or after it costs no voice.
+        // Only audible pulse slices spend packet slots. Each whole repeat
+        // lap with events inside the repeat region appends at least one
+        // slice; intro-only events do not prevent constant-time silent laps.
         while offset < frames {
             if start == self.plan.window.end {
-                if !self.repeat {
+                let Some(repeat_start) = self.repeat_start else {
                     break;
-                }
-                start = self.plan.window.start;
+                };
+                start = repeat_start;
                 first = start;
-                if self.plan.events.is_empty() {
+                if self
+                    .plan
+                    .events
+                    .last()
+                    .is_none_or(|event| event.frame < start)
+                {
                     // Skip complete silent laps in O(1). At an exact boundary,
                     // retain window.end for adjacent-plan continuation.
                     let width = self.plan.window.end.abs_diff(start);
