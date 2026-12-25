@@ -1,11 +1,16 @@
 //! Finite stopped multiowner preset adoption. The old control surface is
 //! kept out of the candidate until graph + history have committed together.
-use super::*;
+use super::{
+    Arc, BTreeMap, ControlGraph, ControlOwner, GenerationSurface, PluginBindingSession,
+    ProcessOutcomeProvenance, ProcessOutcomeSubstitution, ProcessStatus, ProcessorId, Project,
+    ProjectRevision, QuiescentPresetControlEvidence, ReadbackOwner, RoutingControlDispatch,
+    SurfaceReport, TraceContext, port_capability_generation,
+};
 use crate::routing_engine::{
     RoutingEngine, RoutingPrecommitError,
     targeted_preset::{ReusePublishError, VendedAttachment, exact_pair, project_scope},
 };
-use ruviform_plugin_host::PluginHost;
+use ruviform_plugin_host::{PluginHost, QuiescedStateCapture};
 use std::{cell::RefCell, path::Path, rc::Rc};
 use synvelis_project::{RoutingActivationReceipt, RoutingCompileRequest, RoutingFault};
 
@@ -149,6 +154,7 @@ impl RoutingControlDispatch {
         target: ProcessorId,
         media_root: &Path,
         host: &Rc<RefCell<PluginHost>>,
+        captured: &QuiescedStateCapture,
         precommit: impl FnOnce() -> Result<(), E>,
     ) -> Result<RoutingActivationReceipt, RoutingPrecommitError<E>> {
         let refuse = || RoutingPrecommitError::Routing(RoutingFault::SpeculativeMismatch);
@@ -190,6 +196,7 @@ impl RoutingControlDispatch {
                 media_root,
                 host,
                 Some(&prior_controls),
+                Some(captured),
             )
             .map_err(|reason| RoutingPrecommitError::Routing(reason.fault()))?;
         let map = prepared.source_map();
@@ -247,6 +254,7 @@ impl RoutingControlDispatch {
                 host,
                 Some(&controls),
                 Some(&new_proof),
+                Some(captured),
                 precommit,
             )
             .map_err(|error| match error {

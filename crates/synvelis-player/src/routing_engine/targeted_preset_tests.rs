@@ -1,10 +1,13 @@
 //! Exact locked real fixture qualification of the private stopped Player path.
 use super::*;
+use crate::driver::PumpPolicy;
 use crate::fixture::{fixture_sample_f32, wav_pcm16};
 use crate::host::PluginHostProcessors;
 use crate::import::{ImportRequest, import_local};
+use crate::lowering::EngineConfig;
 use crate::lowering::plan_playbacks;
 use crate::resolver;
+use crate::routing_engine::{RoutingDeps, RoutingPrepare};
 use ruviform_plugin_core::ProcessStatus;
 use ruviform_plugin_core::{AdapterIdentity, ArtifactSha256, L1ArtifactLaunch, PluginDescriptor};
 use ruviform_plugin_host::{

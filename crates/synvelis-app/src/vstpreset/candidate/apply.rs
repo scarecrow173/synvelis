@@ -544,6 +544,9 @@ impl SynvelisApp {
                 candidate,
                 revision,
                 &old.host,
+                old.capture
+                    .as_ref()
+                    .ok_or(ApplyError::UnsupportedBoundary)?,
                 precommit,
             )
         } else {

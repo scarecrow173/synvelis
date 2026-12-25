@@ -3,7 +3,16 @@
 //! This private path is not exposed by App until its retained control rebind
 //! and one-Undo transaction have separately qualified.
 
-use super::*;
+use super::{
+    ActivationError, Arc, AudioFormat, BTreeMap, BTreeSet, BuildMode, CompiledPlan, DriverState,
+    FactoryError, GraphSpec, InstalledInfo, NodeContent, NodeId, NodeSpec, Ordering,
+    PendingActivation, PlaybackBinding, PrecommitPublishError, PrepareOutcome, ProcessorBinding,
+    ProcessorConnectRequest, ProcessorControl, ProcessorId, Project, ProjectRevision, Rc,
+    RetainedConnection, RoutingActivationReceipt, RoutingActivationState, RoutingBuildKey,
+    RoutingBuildRequestId, RoutingCompileRequest, RoutingEngine, RoutingFault, RoutingSourceMap,
+    TimeBase, engine_format, lower_semantic_with_inputs, port_capability_generation,
+    routing_fingerprint,
+};
 use crate::host::PluginReportDrain;
 use ruviform_audio::typed::PreparedPlan;
 use ruviform_audio_plugin_bridge::{
@@ -12,7 +21,9 @@ use ruviform_audio_plugin_bridge::{
 use ruviform_plugin_core::{
     LifecycleState, ParameterEnumerationStatus, ParameterSnapshot, PluginProvenance,
 };
-use ruviform_plugin_host::{HostCommand, HostReply, PluginHandle, PluginHost, RunnerSharing};
+use ruviform_plugin_host::{
+    HostCommand, HostReply, PluginHandle, PluginHost, QuiescedStateCapture, RunnerSharing,
+};
 use std::{
     cell::RefCell,
     path::{Path, PathBuf},
@@ -128,7 +139,7 @@ struct AttachmentWitness {
     node: NodeId,
     handle: PluginHandle,
     endpoint: EndpointDetachToken,
-    provenance: Box<PluginProvenance>,
+    provenance: Option<Box<PluginProvenance>>,
     parameters: ParameterSnapshot,
     status: NodeStatusSnapshot,
 }
@@ -427,7 +438,7 @@ impl RoutingEngine {
         revision: ProjectRevision,
         host: &Rc<RefCell<PluginHost>>,
     ) -> Result<PriorWitness, ReuseRefusal> {
-        self.prior_targeted_witness_with(current, revision, host, None)
+        self.prior_targeted_witness_with(current, revision, host, None, None)
     }
 
     fn prior_targeted_witness_with(
@@ -436,6 +447,7 @@ impl RoutingEngine {
         revision: ProjectRevision,
         host: &Rc<RefCell<PluginHost>>,
         vended: Option<&BTreeMap<ProcessorId, VendedAttachment>>,
+        captured: Option<(ProcessorId, &QuiescedStateCapture)>,
     ) -> Result<PriorWitness, ReuseRefusal> {
         let generation = self.graph.generation();
         let Some(map) = &self.source_map else {
@@ -483,7 +495,14 @@ impl RoutingEngine {
         let attachments = old
             .iter()
             .map(|c| {
-                self.attachment_witness(c, host, vended.and_then(|owners| owners.get(&c.processor)))
+                self.attachment_witness(
+                    c,
+                    host,
+                    vended.and_then(|owners| owners.get(&c.processor)),
+                    captured
+                        .filter(|(processor, _)| *processor == c.processor)
+                        .map(|(_, capture)| capture),
+                )
             })
             .collect::<Result<Vec<_>, _>>()?;
         Ok(PriorWitness {
@@ -499,6 +518,7 @@ impl RoutingEngine {
         connection: &RetainedConnection,
         host: &Rc<RefCell<PluginHost>>,
         vended: Option<&VendedAttachment>,
+        captured: Option<&QuiescedStateCapture>,
     ) -> Result<AttachmentWitness, ReuseRefusal> {
         let source = PluginReportDrain::new(Rc::clone(host));
         let handle = connection.state_handle.ok_or(ReuseRefusal::ActualHost)?;
@@ -524,19 +544,35 @@ impl RoutingEngine {
         {
             return Err(ReuseRefusal::ActualHost);
         }
-        let HostReply::Provenance { provenance } = host
-            .execute(HostCommand::QueryProvenance { handle })
-            .map_err(|_| ReuseRefusal::ActualHost)?
-        else {
-            return Err(ReuseRefusal::ActualHost);
-        };
-        let HostReply::ParameterSnapshot {
-            status: ParameterEnumerationStatus::Current(parameters),
-        } = host
-            .execute(HostCommand::GetParameterSnapshot { handle })
-            .map_err(|_| ReuseRefusal::ActualHost)?
-        else {
-            return Err(ReuseRefusal::ActualHost);
+        // The opaque HostQuiesced capture invalidates on *any* ordinary
+        // target command, even a registry/provenance query. Revalidate only
+        // that actual current capture for the selected predecessor. The
+        // unvended private foundation never claimed such a capture.
+        let (provenance, parameters) = if let Some(capture) = captured {
+            if capture.proof().endpoint() != endpoint
+                || !host
+                    .revalidate_quiesced_capture(handle, capture.proof())
+                    .map_err(|_| ReuseRefusal::ActualHost)?
+            {
+                return Err(ReuseRefusal::ActualHost);
+            }
+            (None, capture.parameters().clone())
+        } else {
+            let HostReply::Provenance { provenance } = host
+                .execute(HostCommand::QueryProvenance { handle })
+                .map_err(|_| ReuseRefusal::ActualHost)?
+            else {
+                return Err(ReuseRefusal::ActualHost);
+            };
+            let HostReply::ParameterSnapshot {
+                status: ParameterEnumerationStatus::Current(parameters),
+            } = host
+                .execute(HostCommand::GetParameterSnapshot { handle })
+                .map_err(|_| ReuseRefusal::ActualHost)?
+            else {
+                return Err(ReuseRefusal::ActualHost);
+            };
+            (Some(provenance), parameters)
         };
         Ok(AttachmentWitness {
             processor: connection.processor,
@@ -570,6 +606,7 @@ impl RoutingEngine {
             media_root,
             host,
             None,
+            None,
         )
     }
 
@@ -584,8 +621,10 @@ impl RoutingEngine {
         media_root: &Path,
         host: &Rc<RefCell<PluginHost>>,
         vended: Option<&BTreeMap<ProcessorId, VendedAttachment>>,
+        captured: Option<&QuiescedStateCapture>,
     ) -> Result<TargetedPrepared, ReuseRefusal> {
-        if request.mode != BuildMode::Realtime
+        if vended.is_some() != captured.is_some()
+            || request.mode != BuildMode::Realtime
             || previous_revision.0.checked_add(1) != Some(request.expected_project_revision.0)
             || request.runtime_instance != self.instance
             || request.device_clock_epoch != self.epoch
@@ -594,7 +633,13 @@ impl RoutingEngine {
         {
             return Err(ReuseRefusal::Boundary);
         }
-        let prior = self.prior_targeted_witness_with(current, previous_revision, host, vended)?;
+        let prior = self.prior_targeted_witness_with(
+            current,
+            previous_revision,
+            host,
+            vended,
+            captured.map(|capture| (target, capture)),
+        )?;
         let old_map = self.source_map.as_ref().ok_or(ReuseRefusal::Boundary)?;
         let mut key = old_map.build_key.clone();
         key.project_revision = request.expected_project_revision;
@@ -846,7 +891,7 @@ impl RoutingEngine {
         precommit: impl FnOnce() -> Result<(), E>,
     ) -> Result<RoutingActivationReceipt, ReusePublishError<E>> {
         self.publish_targeted_preset_with(
-            prepared, current, revision, candidate, host, None, None, precommit,
+            prepared, current, revision, candidate, host, None, None, None, precommit,
         )
     }
 
@@ -860,9 +905,12 @@ impl RoutingEngine {
         host: &Rc<RefCell<PluginHost>>,
         old_controls: Option<&BTreeMap<ProcessorId, VendedAttachment>>,
         new_control: Option<&VendedAttachment>,
+        captured: Option<&QuiescedStateCapture>,
         precommit: impl FnOnce() -> Result<(), E>,
     ) -> Result<RoutingActivationReceipt, ReusePublishError<E>> {
-        if *current != prepared.current
+        if old_controls.is_some() != captured.is_some()
+            || new_control.is_some() != captured.is_some()
+            || *current != prepared.current
             || *candidate != prepared.candidate
             || revision != prepared.previous_revision
             || self.host.capability_generation() != prepared.host_generation
@@ -870,7 +918,13 @@ impl RoutingEngine {
             return Err(ReusePublishError::Proof(ReuseRefusal::Boundary));
         }
         let now = self
-            .prior_targeted_witness_with(current, revision, host, old_controls)
+            .prior_targeted_witness_with(
+                current,
+                revision,
+                host,
+                old_controls,
+                captured.map(|capture| (prepared.target.processor, capture)),
+            )
             .map_err(ReusePublishError::Proof)?;
         if now.generation != prepared.prior.generation
             || now.cursor != prepared.prior.cursor
