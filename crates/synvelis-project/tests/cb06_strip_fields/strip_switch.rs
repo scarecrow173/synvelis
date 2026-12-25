@@ -1,6 +1,6 @@
-//! #1665: captured StripFields content must not silently retain the
+//! #1665: captured `StripFields` content must not silently retain the
 //! outgoing branch's scoped additions. Unsupported or unproven removal
-//! must remain a rejection, not a false Adopted/RenderPin.
+//! must remain a rejection, not a false adopted state or `RenderPin`.
 use super::*;
 use synvelis_project::render_input::RenderInputError;
 

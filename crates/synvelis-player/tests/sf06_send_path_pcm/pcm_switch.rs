@@ -1,4 +1,4 @@
-//! #1665: exercise the leak as real Stereo PCM through Main + post-fader
+//! #1665: exercise the leak as real stereo PCM through Main + post-fader
 //! Send, not only as a branch metadata mismatch.
 use super::*;
 use synvelis_project::{
