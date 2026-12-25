@@ -1,4 +1,4 @@
-//! Opt-in real Windows selected Track Freeze over the actual NativeShell.
+//! Opt-in real Windows selected Track Freeze over the actual `NativeShell`.
 
 use super::*;
 use std::{
@@ -327,8 +327,8 @@ fn capture_control(
             }
         }
     }
-    assert!(!pixels.is_empty());
-    assert!(pixels.iter().any(|pixel| pixel != &pixels[0]));
+    let first = pixels.first().expect("nonempty actual control crop");
+    assert!(pixels.iter().any(|pixel| pixel != first));
     println!("REAL control {name}: rect={rect:?} pixels={}", pixels.len());
     pixels
 }
@@ -360,11 +360,11 @@ fn preflight(gui: &mut RealOsGuiTest, window: WindowId) -> bool {
     let (target, _) = target(gui, window, "arrangement.table");
     match gui.capture_frame(&target).unwrap() {
         CaptureOutcome::Captured(image) => {
-            if image.pixel_count() == 0
-                || !image
-                    .pixels()
-                    .chunks_exact(4)
-                    .any(|pixel| pixel != &image.pixels()[..4])
+            let (pixels, tail) = image.pixels().as_chunks::<4>();
+            assert_eq!(tail, b"");
+            if pixels
+                .first()
+                .is_none_or(|first| pixels.iter().all(|pixel| pixel == first))
             {
                 eprintln!("real preflight capture is blank");
                 return false;
