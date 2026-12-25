@@ -635,18 +635,7 @@ impl<'a> Lower<'a> {
         let fader_in = fader_ports[0];
         let post_out = fader_ports[1];
         let pre_out = fader_ports[2];
-        let gains = if self
-            .routing
-            .buses
-            .get(&self.routing.master)
-            .is_some_and(|bus| bus.strip == strip.id)
-            && self.routing.has_advanced_solo_policy()
-            && self.routing.strip_muted(&self.project.control, strip.id)
-        {
-            [0.0; 2]
-        } else {
-            strip_gains(self.project, strip.id, self.engine_channels)
-        };
+        let gains = self.output_gains(strip.id);
         self.node_roles.insert(
             fader_node,
             SemanticNodeRole::StripFader {
@@ -721,6 +710,21 @@ impl<'a> Lower<'a> {
         );
         self.map_strip_ports(strip)?;
         Ok(())
+    }
+
+    fn output_gains(&self, strip: StripId) -> [f32; 2] {
+        if self
+            .routing
+            .buses
+            .get(&self.routing.master)
+            .is_some_and(|bus| bus.strip == strip)
+            && self.routing.has_advanced_solo_policy()
+            && self.routing.strip_muted(&self.project.control, strip)
+        {
+            [0.0; 2]
+        } else {
+            strip_gains(self.project, strip, self.engine_channels)
+        }
     }
 
     /// Chain processor nodes in declared order plus their semantic

@@ -1419,6 +1419,7 @@ fn assert_three_clip_pcm(report: &PlayReport, gains: [f32; 3], label: &str) {
 }
 
 #[test]
+#[allow(clippy::too_many_lines)] // compare one actual mix across consecutive policy transitions
 fn sf06_solo_safe_never_promotes_other_return_suppliers_or_overrides_mute() {
     let root = scratch("solo-safe-mix");
     let mut c = controller();
