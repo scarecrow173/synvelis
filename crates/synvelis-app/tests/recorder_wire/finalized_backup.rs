@@ -466,3 +466,18 @@ fn finalized_recording_directory_backup_refuses_actual_partially_adopted_session
         "unsupported-project-profile",
     );
 }
+
+
+#[test]
+fn finalized_recording_mono_geometry_diagnostic() {
+    let r = recorded("saved-recording-mono-diagnostic", 1);
+    let digest = &r.project.sources[&r.source_id].content_digest;
+    let (_reader, format, declared, _) =
+        synvelis_player::resolver::open_verified(&r.project, r.source_id, &r.source.join("media")).unwrap();
+    let file = fs::File::open(&r.blob).unwrap();
+    let direct = synvelis_player::resolver::verify_finalized_recording_wav(
+        file, r.wav.len() as u64, digest, &|| false,
+    );
+    eprintln!("MONO_PROFILE_DIAGNOSTIC canonical={format:?} declared={declared:?} direct={direct:?} fmt_header={:?} segments={:?} registry={:?}",
+        &r.wav[..r.wav.len().min(44)], r.project.recording.segments, r.project.recording.applied_commits);
+}
