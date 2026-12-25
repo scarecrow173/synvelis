@@ -91,8 +91,8 @@ pub enum ControllerSlotStatus {
     Blocked(ControllerInputFault),
 }
 
-/// Non-RT read evidence. Until the delivery slice is implemented, valid
-/// non-Learn samples are observed only; this is not a write receipt.
+/// Non-RT backend read evidence. A qualified domain preview or Off edit
+/// is separately observed; no sample in this counter is an RT receipt.
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
 pub struct ControllerReadObservation {
     /// Whether the current device cursor allowed an actual backend read.
@@ -606,11 +606,12 @@ impl SynvelisApp {
     pub fn controller_last_domain_status(&self, slot: ControllerSourceId) -> Option<SampleOutcome> {
         let session = self.workspace.session();
         let grant = *self.controller_input.slots.get(&slot)?;
-        if !self.controller_input.owner.active(grant)
-            || self
-                .controller_input
-                .witness(session.controller().baseline_identity())
-                .is_none()
+        let current = self
+            .controller_input
+            .witness(session.controller().baseline_identity());
+        if !current
+            .as_ref()
+            .is_some_and(|clock| self.controller_input.owner.current_grant(grant, clock))
         {
             return Some(SampleOutcome::Blocked(PlaybackBlock::StaleAuthority));
         }

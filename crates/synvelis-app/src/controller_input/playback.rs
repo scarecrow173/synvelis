@@ -36,7 +36,10 @@ pub(super) struct LiveAccess<'a> {
 
 impl LiveAccess<'_> {
     fn permits(&self, source: ControllerSourceId, grant: ControllerGrantId) -> bool {
-        self.slots.get(&source) == Some(&grant) && self.owner.active(grant)
+        self.slots.get(&source) == Some(&grant)
+            && self
+                .clock
+                .is_some_and(|clock| self.owner.current_grant(grant, clock))
     }
 }
 
@@ -348,7 +351,7 @@ impl BindingState {
     }
 }
 
-/// This preparatory finite bridge admits only stopped internal targets.
+/// Stopped internal controller domain writer.
 /// Rolling/hosted delivery remains explicitly unimplemented until a
 /// transport-span witness and the existing routing path are connected.
 #[derive(Default)]

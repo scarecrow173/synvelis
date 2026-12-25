@@ -8,7 +8,7 @@ use synvelis_project::{ControllerCcAddress, ControllerMappingId, ControllerMappi
 use synvelis_workspace::{AutomationMode, ControlSession, GestureEnd, WriterState};
 
 struct DomainFixture {
-    _root: Scratch,
+    root: Scratch,
     app: SynvelisApp,
     control: synvelis_app::SessionRoutingControl,
     callback: synvelis_app::SessionRoutingCallback,
@@ -102,7 +102,7 @@ impl DomainFixture {
             .unwrap();
         assert!(pa.is_open() && pb.is_open());
         Self {
-            _root: root,
+            root,
             app,
             control,
             callback,
@@ -380,5 +380,67 @@ fn actual_app_ui_owner_rolling_and_disabled_mapping_do_not_write() {
         ))
     );
     assert_eq!(f.reference(f.ta), 0.5_f64.to_bits());
+    assert_eq!(f.app.workspace().session().project(), &before);
+}
+
+#[test]
+fn actual_app_engine_replacement_retires_active_previews_without_off_commit() {
+    let mut f = DomainFixture::new(AutomationMode::Off);
+    let before = f.app.workspace().session().project().clone();
+    let rev = revision(&f.app);
+    f.tick(0, Some(0), Some(0));
+    f.tick(1, Some(127), Some(95));
+    assert_eq!(f.reference(f.ta), 1.0_f64.to_bits());
+    assert_eq!(f.reference(f.tb), 0.75_f64.to_bits());
+    let old_clock = anchor(&f.app, DOMAIN);
+    let old_choices = f
+        .app
+        .enumerate_controller_inputs("mock", &f.backend)
+        .unwrap();
+    drop(f.callback);
+    let split = compose_split_routing_engine(&mut f.app, config(&f.root.0, 5), Vec::new()).unwrap();
+    publish_current(&f.app, split.control.clone());
+    let mut callback = split.callback;
+    let _ = split.control.pump_prefetch();
+    callback.process(BLOCK).unwrap();
+    assert!(f.pa.is_closed() && f.pb.is_closed());
+    assert_eq!(
+        f.app.controller_slot_status(f.a),
+        ControllerSlotStatus::Unbound
+    );
+    assert_eq!(
+        f.app.controller_slot_status(f.b),
+        ControllerSlotStatus::Unbound
+    );
+    assert_eq!(f.app.controller_last_domain_status(f.a), None);
+    assert_eq!(f.app.controller_last_domain_status(f.b), None);
+    let at = synvelis_project::BeatPoint::ZERO;
+    let session = f.app.workspace().session();
+    assert_eq!(
+        session
+            .control()
+            .evaluate(session.project(), f.ta, at)
+            .unwrap()
+            .reference
+            .to_bits(),
+        0.5_f64.to_bits()
+    );
+    assert_eq!(
+        session
+            .control()
+            .evaluate(session.project(), f.tb, at)
+            .unwrap()
+            .reference
+            .to_bits(),
+        0.5_f64.to_bits()
+    );
+    assert!(
+        f.app
+            .attach_controller_input(f.a, &old_choices[0], old_clock)
+            .is_err()
+    );
+    f.app.set_ui_now(251);
+    f.app.ui_pump();
+    assert_eq!(revision(&f.app), rev);
     assert_eq!(f.app.workspace().session().project(), &before);
 }

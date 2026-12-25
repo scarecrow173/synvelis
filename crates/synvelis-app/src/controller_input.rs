@@ -11,7 +11,9 @@ pub use app::{
     ControllerAppError, ControllerLearnApplied, ControllerLearnChoice, ControllerLearnProgress,
     ControllerLearnReview, ControllerReadObservation, ControllerSlotStatus,
 };
-pub use playback::{PlaybackBlock as ControllerDomainBlock, SampleOutcome as ControllerDomainStatus};
+pub use playback::{
+    PlaybackBlock as ControllerDomainBlock, SampleOutcome as ControllerDomainStatus,
+};
 
 use std::collections::BTreeMap;
 
