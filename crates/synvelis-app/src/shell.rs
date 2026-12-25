@@ -100,6 +100,8 @@ use crate::ui_ops::{UiOutbox, WindowRequest};
 use synvelis_workspace::controls_ui::CommandIntent;
 
 #[cfg(feature = "native")]
+mod composite_dock;
+#[cfg(feature = "native")]
 mod mounted_windows;
 
 /// `"w{n}"` → [`WindowId`]; anything else → `None`.
@@ -181,6 +183,7 @@ pub struct NativeShell {
     )>,
     picture_cut_inbox: crate::picture_cut_surface::Inbox,
     random_hold_inbox: crate::random_hold_screen::Inbox,
+    track_freeze_inbox: crate::freeze_track_screen::Inbox,
     controller_learn_inbox: crate::controller_screen::learn::Inbox,
     native_branch_inbox: crate::ui_ops::native_smf_branch_surface::Inbox,
     script_editor_mounts: BTreeMap<ViewInstanceId, ScriptEditorMount>,
@@ -220,6 +223,8 @@ pub struct NativeShell {
     /// Native composition shares the actual mount table with its event loop.
     #[cfg(feature = "native")]
     runtime_mounts: Option<mounted_windows::MountedWindows>,
+    #[cfg(feature = "native")]
+    dock_port: crate::dock_screen::Port,
     /// `view_id`s the domain reported as dock-domain on their last
     /// successful `syn.view.attach` — learned from the result's
     /// `dock_domain` flag because the static `dock_view_info` table
@@ -302,11 +307,17 @@ impl NativeShell {
         let script_editor_screens = Rc::clone(&app.script_editor_screens);
         let picture_cut_inbox = Rc::clone(&app.picture_cut_inbox);
         let random_hold_inbox = Rc::clone(&app.random_hold_inbox);
+        let track_freeze_inbox = Rc::clone(&app.track_freeze_inbox);
         let controller_learn_inbox = Rc::clone(&app.controller_learn_inbox);
         let native_branch_inbox = Rc::clone(&app.native_branch_inbox);
         let initial_notify = app.app_state_notify();
         let mut rt = UiRuntime::new(data);
-        rt.register_service(AppService::new(app))?;
+        let service = AppService::new(app);
+        #[cfg(feature = "native")]
+        let dock_port = crate::dock_screen::Port::default();
+        #[cfg(feature = "native")]
+        let service = service.with_dock_port(dock_port.clone());
+        rt.register_service(service)?;
         Ok(Self {
             rt,
             displays,
@@ -323,6 +334,7 @@ impl NativeShell {
             pending_picture: None,
             picture_cut_inbox,
             random_hold_inbox,
+            track_freeze_inbox,
             controller_learn_inbox,
             native_branch_inbox,
             script_editor_mounts: BTreeMap::new(),
@@ -337,6 +349,8 @@ impl NativeShell {
             saga_windows: HashMap::new(),
             #[cfg(feature = "native")]
             runtime_mounts: None,
+            #[cfg(feature = "native")]
+            dock_port,
             dock_domain: HashSet::new(),
             library_dirty: false,
             library_retry: HashMap::new(),
@@ -354,6 +368,7 @@ impl NativeShell {
         pin: ruviform_ui_gpui::ViewMountPin,
         output: crate::ProductPictureOutput,
     ) {
+        self.install_dock_host(driver.clone(), pin);
         self.pending_picture = Some((driver, pin, output));
     }
 
@@ -1120,6 +1135,10 @@ impl NativeShell {
         intent: ruviform_ui::ipc::Intent,
         driver: &mut dyn WindowDriver,
     ) {
+        #[cfg(feature = "native")]
+        if self.reject_unwired_composite_move(window, &intent, driver) {
+            return;
+        }
         if intent.op.starts_with("syn.library.") {
             self.library_dirty = true;
         }
@@ -1438,6 +1457,10 @@ impl NativeShell {
         intent: ruviform_ui::ipc::Intent,
         driver: &mut dyn WindowDriver,
     ) {
+        #[cfg(feature = "native")]
+        let Some(intent) = self.route_composite_dock(window, intent, driver) else {
+            return;
+        };
         let cmd = match decode_view_command(&intent.params) {
             Ok(cmd) => cmd,
             Err(e) => {
@@ -1458,6 +1481,10 @@ impl NativeShell {
         if let CommandIntent::Action { target, action, .. } = &cmd.intent {
             if crate::picture_cut_surface::owns_target(target) {
                 self.dispatch_picture_cut_action(window, &view, &cmd, driver);
+                return;
+            }
+            if crate::freeze_track_screen::owns_target(target) {
+                self.dispatch_track_freeze_action(window, &view, &cmd, driver);
                 return;
             }
             if crate::random_hold_screen::owns_target(target) {
@@ -1520,22 +1547,28 @@ impl NativeShell {
                 return;
             }
         }
-        let Some(generation) = self.view_generation.get(&view).copied() else {
+        self.forward_view_control_command(window, &view, &cmd, intent.id, driver);
+    }
+
+    fn forward_view_control_command(
+        &mut self,
+        window: WindowId,
+        view: &str,
+        cmd: &ViewCommand,
+        intent_id: String,
+        driver: &mut dyn WindowDriver,
+    ) {
+        let Some(generation) = self.view_generation.get(view).copied() else {
             Self::reject_view_command(
                 driver,
                 window,
-                intent.id,
+                intent_id,
                 format!("view {view} has no attach-adopted generation"),
             );
             return;
         };
-        let dispatch = view_command_dispatch(
-            &cmd,
-            &view,
-            &window.to_string(),
-            generation,
-            self.clock.get(),
-        );
+        let dispatch =
+            view_command_dispatch(cmd, view, &window.to_string(), generation, self.clock.get());
         for re in self.rt.dispatch_window_intent(window, dispatch) {
             self.observe_result(&re);
             if matches!(&re.event, Event::Result { ok: true, .. }) {
@@ -1654,6 +1687,57 @@ impl NativeShell {
         if let Err(e) = result {
             Self::reject_view_command(driver, window, cmd.command_id.clone(), e.to_string());
         }
+    }
+
+    fn dispatch_track_freeze_action(
+        &mut self,
+        window: WindowId,
+        view: &str,
+        cmd: &ViewCommand,
+        driver: &mut dyn WindowDriver,
+    ) {
+        use crate::freeze_track_screen::{Delivery, OP, decode};
+        let CommandIntent::Action {
+            target,
+            control_id,
+            action,
+            ..
+        } = &cmd.intent
+        else {
+            return;
+        };
+        let delivery = (view == crate::screens::main_view_id()
+            && cmd.origin_view.as_deref() == Some(view)
+            && cmd.expect_receipt
+            && self.is_ready(window))
+        .then(|| self.view_generation.get(view).copied())
+        .flatten()
+        .zip(decode(
+            target,
+            control_id,
+            action,
+            cmd.action_params.as_ref(),
+        ))
+        .map(|(generation, command)| Delivery {
+            window,
+            generation,
+            command,
+        });
+        let Some(delivery) = delivery.filter(|_| self.track_freeze_inbox.borrow().is_none()) else {
+            Self::reject_view_command(
+                driver,
+                window,
+                cmd.command_id.clone(),
+                "Track Freeze requires the attached Arrangement panel.".to_owned(),
+            );
+            return;
+        };
+        self.track_freeze_inbox.replace(Some(delivery));
+        let intent = ruviform_ui::ipc::Intent::new(cmd.command_id.clone(), OP, json!({}));
+        for result in self.rt.dispatch_window_intent(window, intent) {
+            self.post_routed(&result, driver);
+        }
+        self.track_freeze_inbox.replace(None);
     }
 
     fn dispatch_random_hold_action(
@@ -2033,6 +2117,16 @@ impl NativeShell {
             _ => unreachable!("view-state branch only sees Action intents"),
         };
         if action == TAB_SELECT_ACTION {
+            #[cfg(feature = "native")]
+            if view == crate::screens::main_view_id()
+                && let Some(index) = cmd
+                    .action_params
+                    .as_ref()
+                    .and_then(|p| p["index"].as_u64())
+                    .and_then(|i| usize::try_from(i).ok())
+            {
+                self.dock_port.remember_main_tab(window, index);
+            }
             driver.post_event(window, &Event::result_ok(&cmd.command_id, json!({})));
             return;
         }
@@ -2507,6 +2601,8 @@ impl NativeShell {
 
     fn retire_window_hosts(&mut self, window: WindowId) {
         #[cfg(feature = "native")]
+        self.dock_port.retire(window);
+        #[cfg(feature = "native")]
         if let Some(runtime) = self.runtime_mounts.as_ref() {
             runtime.retire_window(window);
         }
@@ -2701,7 +2797,21 @@ impl NativeShell {
             // association is known.
             if let Some((view, translated)) = notify_to_view_event(event) {
                 match self.views.get(&view) {
-                    Some(w) => driver.post_event(*w, &translated),
+                    Some(w) => {
+                        #[cfg(feature = "native")]
+                        let translated = if view == crate::screens::main_view_id()
+                            || view == crate::screens::secondary_view_id()
+                        {
+                            self.dock_port.translate_projection(*w, &view, &translated)
+                        } else {
+                            Some(translated)
+                        };
+                        #[cfg(not(feature = "native"))]
+                        let translated = Some(translated);
+                        if let Some(translated) = translated {
+                            driver.post_event(*w, &translated);
+                        }
+                    }
                     None => self.post_unrouted(&translated, driver),
                 }
             }

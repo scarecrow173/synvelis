@@ -1,6 +1,9 @@
 //! Ordinary mounted `ViewHost` → `NativeShell` → App Learn interaction with
 //! two actual RF mock controller inputs and a real split callback.
 use super::*;
+#[cfg(feature = "gpui-test")]
+#[path = "learn/composite_gpui.rs"]
+mod composite_gpui;
 use ruviform_ui::{
     DriverEvent, WindowDriver, WindowId, WindowLifecycle, WindowSpec,
     behavior::CommandReceipt,

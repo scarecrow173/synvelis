@@ -495,6 +495,8 @@ pub struct SynvelisApp {
     pub(crate) picture_cut_inbox: crate::picture_cut_surface::Inbox,
     pub(crate) random_hold_screen: RefCell<crate::random_hold_screen::Screen>,
     pub(crate) random_hold_inbox: crate::random_hold_screen::Inbox,
+    pub(crate) track_freeze_screen: RefCell<crate::freeze_track_screen::Screen>,
+    pub(crate) track_freeze_inbox: crate::freeze_track_screen::Inbox,
     pub(crate) controller_learn_screen: RefCell<crate::controller_screen::learn::Screen>,
     pub(crate) controller_learn_inbox: crate::controller_screen::learn::Inbox,
     pub(crate) native_branch_surface: RefCell<crate::ui_ops::native_smf_branch_surface::Surface>,
@@ -771,6 +773,8 @@ impl SynvelisApp {
             picture_cut_inbox: Rc::default(),
             random_hold_screen: RefCell::default(),
             random_hold_inbox: Rc::default(),
+            track_freeze_screen: RefCell::default(),
+            track_freeze_inbox: Rc::default(),
             controller_learn_screen: RefCell::default(),
             controller_learn_inbox: Rc::default(),
             native_branch_surface: RefCell::default(),
@@ -1141,6 +1145,7 @@ impl SynvelisApp {
         screen.picture_cut_review = self.picture_cut_projection();
         screen.random_hold_entries = self.random_hold_projection();
         screen.native_smf_branches = self.native_branch_projection();
+        screen.track_freeze_panel = Some(Rc::new(self.track_freeze_projection()));
         let anchor = screen.inspector.target.clone();
         screen.controller_map = Some(Rc::new(self.controller_map_projection()));
         screen.controller_inspector = self

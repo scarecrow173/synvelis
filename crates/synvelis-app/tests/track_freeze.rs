@@ -931,3 +931,7 @@ mod baked_controls;
 
 #[path = "track_freeze/multi_clip.rs"]
 mod multi_clip;
+
+#[cfg(feature = "gpui-test")]
+#[path = "track_freeze/freeze_gpui.rs"]
+mod freeze_gpui;

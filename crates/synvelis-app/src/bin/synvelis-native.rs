@@ -826,8 +826,21 @@ fn open_windows(
             position: Some(LogicalPosition::new(80, 80)),
             resizable: true,
         };
-        let window = boot.create(&spec, host, "secondary window creation")?;
-        tracing::info!(window = %window, "secondary window reserved");
+        // Explicit test-control fixture: adopt both logical views into
+        // the same genuine mounted main window through normal Ready
+        // attachment. This does not simulate a cross-window move.
+        let dock_fixture = cfg!(feature = "uitest")
+            && std::env::var_os("RVF_TEST_CONTROL").is_some()
+            && std::env::var_os("SYNVELIS_TEST_DOCK_TABS").is_some();
+        let window = if dock_fixture {
+            drop(host);
+            tracing::info!(window = %window, "secondary view reserved in main Dock fixture");
+            window
+        } else {
+            let secondary = boot.create(&spec, host, "secondary window creation")?;
+            tracing::info!(window = %secondary, "secondary window reserved");
+            secondary
+        };
         mounts.push(PendingMount {
             window,
             view_id: secondary_view_id(),
@@ -885,6 +898,35 @@ fn open_windows(
         None
     };
     Ok((mounts, library_pin))
+}
+
+// Individual roots keep their existing spec update path; a composite
+// is refreshed once by the Dock port after all its logical mounts.
+fn push_changed_mount_specs(
+    shell: &NativeShell,
+    view_driver: &mut GpuiDriver,
+    mounts: &[PendingMount],
+    state: &MainScreenState,
+    vcs_state: &BTreeMap<ViewInstanceId, VcsScreenState>,
+    autx_state: &BTreeMap<ViewInstanceId, AutomationScreenPublish>,
+) {
+    let mut pushed = false;
+    for m in mounts.iter().filter(|m| {
+        m.attached
+            && shell.view_window(&m.view_id) == Some(m.window)
+            && !matches!(m.spec_kind, MountSpec::Library(..))
+            && !shell.is_composite_dock_mount(m.window, mounts)
+    }) {
+        if let Some(spec) = m.spec(state, vcs_state, autx_state) {
+            match view_driver.update_mounted_window(m.window, spec) {
+                Ok(()) => pushed = true,
+                Err(e) => tracing::error!(error = %e, "screen state update failed"),
+            }
+        }
+    }
+    if pushed {
+        log_screen_state_update(state);
+    }
 }
 
 /// Drives the shell through the driver's blocking event loop. Each
@@ -953,7 +995,9 @@ fn run_loop(
                 tracing::info!(view_id = %m.view_id, window = %m.window, "view attached");
                 m.window
             };
-            if matches!(mounts[i].spec_kind, MountSpec::Library(..)) {
+            if matches!(mounts[i].spec_kind, MountSpec::Library(..))
+                || shell.is_composite_dock_mount(window, &mounts)
+            {
                 continue; // one acknowledged push below, including on Ready
             }
             // A window that attached after the state cell moved must
@@ -974,27 +1018,22 @@ fn run_loop(
             .iter()
             .map(|(inst, publish)| (*inst, publish.rev))
             .collect();
-        if state != applied_state || vcs_state != applied_vcs || autx_revs != applied_autx {
+        let state_changed =
+            state != applied_state || vcs_state != applied_vcs || autx_revs != applied_autx;
+        if state_changed {
             applied_state = state.clone();
             applied_vcs = vcs_state.clone();
             applied_autx = autx_revs;
-            let mut pushed = false;
-            for m in mounts.iter().filter(|m| {
-                m.attached
-                    && shell.view_window(&m.view_id) == Some(m.window)
-                    && !matches!(m.spec_kind, MountSpec::Library(..))
-            }) {
-                if let Some(spec) = m.spec(&state, &vcs_state, &autx_state) {
-                    match view_driver.update_mounted_window(m.window, spec) {
-                        Ok(()) => pushed = true,
-                        Err(e) => tracing::error!(error = %e, "screen state update failed"),
-                    }
-                }
-            }
-            if pushed {
-                log_screen_state_update(&state);
-            }
+            push_changed_mount_specs(
+                &shell,
+                &mut view_driver,
+                &mounts,
+                &state,
+                &vcs_state,
+                &autx_state,
+            );
         }
+        shell.refresh_composite_dock_mounts(&mounts, state_changed || !ready.is_empty(), driver);
         // A `syn.library.*` op ran — mounted Asset Library specs are
         // re-read through `syn.library.view` (the sealed model owns
         // the truth; the mount record only stores what was pushed)

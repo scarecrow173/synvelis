@@ -111,7 +111,7 @@ struct Fixture {
 
 impl Fixture {
     fn new(root: &Path, subject: Subject) -> Self {
-        assert_eq!(wire::WIRE_VERSION, 20);
+        assert_eq!(wire::WIRE_VERSION, 21);
         let revision = ruviform_revision();
         assert_eq!(env::var("SV1048_RF_RUNNER_REVISION").unwrap(), revision);
         let scope = subject.scope();

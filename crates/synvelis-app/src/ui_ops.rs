@@ -3655,6 +3655,7 @@ impl SynvelisApp {
             render_runtime,
         );
         screen.viz = self.capture_viz_state();
+        screen.track_freeze_panel = Some(Rc::new(self.track_freeze_projection()));
     }
 
     /// The main view's probe subscription rows for the Signal Flow

@@ -1,4 +1,4 @@
-name: QA Mounted Controller Learn (temporary)
+name: QA Composite Controller Learn GPUI (temporary)
 on:
   pull_request:
     branches: [dot/syn1804-controller-map]
@@ -6,7 +6,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: qa-controller-learn-${{ github.event.pull_request.number }}
+  group: qa-composite-controller-learn-${{ github.event.pull_request.number }}
   cancel-in-progress: true
 env:
   MISE_ENV: ci
@@ -16,9 +16,9 @@ env:
   GIT_LFS_SKIP_SMUDGE: "1"
   GIT_TERMINAL_PROMPT: "0"
 jobs:
-  mounted-learn-headless:
+  composite-controller-learn:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 40
     steps:
       - name: Check out exact QA source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -37,24 +37,31 @@ jobs:
           tools: 'rust node sccache cargo-nextest'
           cache_save: 'false'
           mise_version: '2026.12.13'
-      - name: Verify public lock
+      - name: Verify public dependency lock
         uses: scarecrow173/actions/actions/ruviform-dep-access@d6d1f54d19dac43678409b2626738dc922953ee1
         with:
           verify_lockfile: 'true'
-      - name: Fetch locked graph
+      - name: Install native test dependencies
+        uses: scarecrow173/actions/actions/setup-gpui-linux-deps@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          profile: headless
+      - name: Install ALSA development dependency
+        run: sudo apt-get install --yes --no-install-recommends libasound2-dev
+      - name: Fetch public locked graph
         run: cargo fetch --locked --target x86_64-unknown-linux-gnu
       - name: Read-only main compiler cache
         uses: scarecrow173/actions/actions/compiler-cache@d6d1f54d19dac43678409b2626738dc922953ee1
         with:
           namespace: synvelis-v1-Linux
           mode: read-only
-      - name: Strict lint and actual mounted Learn plus existing Controller regressions
+      - name: Strict GPUI lint and actual composite Controller Learn regression
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git diff --name-only 5cf833e9d25861f128d8b0cca04e62087161fb88 HEAD)" = ".github/workflows/qa-mounted-learn.yml"
+          test "$(git diff --name-only 14998f5b96a2d2c8f2311ba621254e9a58e217a6 HEAD)" = ".github/workflows/qa-composite-controller-learn.yml"
+          echo "Product source: 14998f5b96a2d2c8f2311ba621254e9a58e217a6"
           export CARGO_NET_OFFLINE=true
-          cargo clippy --locked -p synvelis-app --test controller_learn --profile ci -- -D warnings
-          selected='playback::controller_screen::learn::mounted_learn_keeps_fixed_target_through_focus_and_explicit_replace_create_cancel'
-          cargo test --locked -p synvelis-app --profile ci --test controller_learn -- --list | grep -Fx "$selected: test"
-          node tools/run-fixture-test.mjs app ci --test controller_learn -- --nocapture
+          cargo clippy --locked -p synvelis-app --features gpui-test --test controller_learn --profile ci -- -D warnings
+          selected='playback::controller_screen::learn::composite_gpui::composite_dock_gpui_learn_preserves_logical_main_target_and_uses_actual_app_review'
+          cargo test --locked -p synvelis-app --features gpui-test --profile ci --test controller_learn -- --list | grep -Fx "$selected: test"
+          node tools/run-fixture-test.mjs app-gpui ci --test controller_learn -- --nocapture

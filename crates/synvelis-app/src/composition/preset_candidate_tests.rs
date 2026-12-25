@@ -405,8 +405,8 @@ fn real_vst3_distributed_candidate_isolated_and_stale_refused() {
     );
 }
 
-// Native split callback / normal Processing capture are deliberately not
-// inferred from this manually owned, already stable boundary (#1461).
+// Native split callback/multi-owner graph are deliberately not inferred
+// from this actual finite manual owner boundary (#1461/#1454).
 const PRESET_BLOCK: usize = 256;
 const PRESET_LOOKAHEAD: usize = 2;
 const PRESET_SOURCE_FRAMES: usize = 65_536;
@@ -615,7 +615,12 @@ fn saved_ref_digest(app: &SynvelisApp, processor: ProcessorId) -> ContentDigest 
 }
 
 #[expect(clippy::too_many_lines)] // one real ABI lifecycle and full product Apply/Undo/Redo/reopen
-fn run_preset_transaction(name: &str, layout: PresetLayout, class: PresetClassId) {
+fn run_preset_transaction(
+    name: &str,
+    layout: PresetLayout,
+    class: PresetClassId,
+    initial_processing: bool,
+) {
     struct Remove(std::path::PathBuf);
     impl Drop for Remove {
         fn drop(&mut self) {
@@ -623,8 +628,10 @@ fn run_preset_transaction(name: &str, layout: PresetLayout, class: PresetClassId
         }
     }
     let (entry, policy) = registered_policy(name);
-    let scratch =
-        synvelis_test_support::test_tmp_dir().join(format!("sv1440-{name}-{}", std::process::id()));
+    let scratch = synvelis_test_support::test_tmp_dir().join(format!(
+        "sv1473-{name}-{initial_processing}-{}",
+        std::process::id()
+    ));
     let _remove = Remove(scratch.clone());
     std::fs::create_dir_all(&scratch).unwrap();
     let bundle = scratch.join("project");
@@ -652,24 +659,86 @@ fn run_preset_transaction(name: &str, layout: PresetLayout, class: PresetClassId
     let preview = app
         .inspect_selected_vst3_preset(selected, &entry, layout, file.as_slice())
         .unwrap();
-    // Normal stop leaves ABI Processing. Reject instead of changing the
-    // old lifecycle or silently relabeling an AdHoc capture.
+    // The real graph has already delivered nonzero PCM. Normal manual
+    // Stop leaves ABI Processing; only the old compatibility lane here
+    // explicitly creates an Activated test-owner boundary.
+    let capture = app.plugin_state_capture.as_ref().unwrap();
+    let host = capture.preset_host();
+    assert_eq!(
+        host.borrow().lifecycle_state(old),
+        Some(LifecycleState::Processing)
+    );
+    let sibling = if initial_processing {
+        use ruviform_plugin_host::RunnerSharing;
+        assert_eq!(
+            host.borrow().runner_sharing(old).unwrap(),
+            RunnerSharing::Bundled { co_residents: 0 }
+        );
+        // A second actual instance in the same registered child, outside
+        // this finite single-processor Project. We do not claim its
+        // concurrent PCM here (RF separately proves same-child processing).
+        let HostReply::Instantiated { handle } = host
+            .borrow_mut()
+            .execute(HostCommand::Instantiate {
+                plugin_id: entry.descriptor.id.into(),
+            })
+            .unwrap()
+        else {
+            panic!("actual bundled sibling");
+        };
+        host.borrow_mut()
+            .execute(HostCommand::Initialize { handle })
+            .unwrap();
+        assert_eq!(
+            host.borrow().runner_sharing(old).unwrap(),
+            RunnerSharing::Bundled { co_residents: 1 }
+        );
+        assert_eq!(
+            host.borrow().runner_sharing(handle).unwrap(),
+            RunnerSharing::Bundled { co_residents: 1 }
+        );
+        let HostReply::State { bytes } = host
+            .borrow_mut()
+            .execute(HostCommand::SaveState { handle })
+            .unwrap()
+        else {
+            panic!("sibling state");
+        };
+        Some((handle, bytes))
+    } else {
+        host.borrow_mut()
+            .execute(HostCommand::StopProcessing { handle: old })
+            .unwrap();
+        assert_eq!(
+            host.borrow().lifecycle_state(old),
+            Some(LifecycleState::Activated)
+        );
+        None
+    };
+    let expected_old_lifecycle = if initial_processing {
+        LifecycleState::Processing
+    } else {
+        LifecycleState::Activated
+    };
+    // Explicit cancellation before admission cannot create a history edge
+    // or re-label an uncaptured old state. Same input, same actual owner.
     assert!(matches!(
-        app.apply_selected_vst3_preset(selected, &entry, &preview, file.as_slice()),
-        Err(crate::vstpreset::Vst3PresetApplyError::Candidate(
-            crate::vstpreset::Vst3PresetCandidateError::NotQuiescent
+        app.apply_selected_vst3_preset_with_cancel(
+            selected,
+            &entry,
+            &preview,
+            file.as_slice(),
+            &std::sync::atomic::AtomicBool::new(true)
+        ),
+        Err(crate::vstpreset::Vst3PresetApplyError::QuiescedCapture(
+            ruviform_plugin_host::QuiescedCaptureError::Cancelled
         ))
     ));
     assert_eq!(app.workspace().session().project(), &original);
     assert_eq!(active_preset_endpoint(&app, processor).1.handle, old);
-    let capture = app.plugin_state_capture.as_ref().unwrap();
-    let host = capture.preset_host();
-    host.borrow_mut()
-        .execute(HostCommand::StopProcessing { handle: old })
-        .unwrap();
     assert_eq!(
         host.borrow().lifecycle_state(old),
-        Some(LifecycleState::Activated)
+        Some(expected_old_lifecycle)
     );
     assert!(
         matches!(host.borrow_mut().execute(HostCommand::SaveState { handle: old }),
@@ -700,6 +769,21 @@ fn run_preset_transaction(name: &str, layout: PresetLayout, class: PresetClassId
     ));
     assert_eq!(receipt.previous_digest, ContentDigest::sha256(&before));
     assert_eq!(receipt.adopted_digest, ContentDigest::sha256(&after));
+    assert_eq!(
+        host.borrow().lifecycle_state(old),
+        Some(expected_old_lifecycle),
+        "precommit must never stop or restore the old owner to create evidence"
+    );
+    if let Some((sibling, bytes)) = &sibling {
+        assert_eq!(
+            host.borrow().lifecycle_state(*sibling),
+            Some(LifecycleState::Initialized)
+        );
+        assert!(matches!(
+            host.borrow_mut().execute(HostCommand::SaveState { handle: *sibling }),
+            Ok(HostReply::State { bytes: actual }) if &actual == bytes
+        ));
+    }
     assert_eq!(
         app.workspace().session().revision(),
         ProjectRevision(revision.0 + 1)
@@ -749,6 +833,19 @@ fn run_preset_transaction(name: &str, layout: PresetLayout, class: PresetClassId
         history + 1
     );
     drive_new_generation_pcm(&app, processor, 0.5);
+    if let Some((sibling, bytes)) = sibling {
+        assert_eq!(
+            host.borrow().lifecycle_state(sibling),
+            Some(LifecycleState::Initialized)
+        );
+        assert!(matches!(
+            host.borrow_mut().execute(HostCommand::SaveState { handle: sibling }),
+            Ok(HostReply::State { bytes: actual }) if actual == bytes
+        ));
+        host.borrow_mut()
+            .execute(HostCommand::Destroy { handle: sibling })
+            .unwrap();
+    }
 
     app.project_save().unwrap();
     drop(host);
@@ -774,6 +871,7 @@ fn real_vst3_single_preset_transaction_apply_undo_redo_reopen() {
             0x7a, 0x3e, 0x5c, 0x91, 0x2d, 0x4f, 0x8b, 0x36, 0xe9, 0xa1, 0x6c, 0x42, 0xb5, 0xd8,
             0x3f, 0x07,
         ]),
+        false,
     );
 }
 
@@ -787,5 +885,34 @@ fn real_vst3_distributed_preset_transaction_apply_undo_redo_reopen() {
             0x8d, 0x2f, 0x6b, 0x94, 0xa1, 0xc5, 0x3e, 0x07, 0xf4, 0xb8, 0x9d, 0x26, 0xc7, 0xe3,
             0x5a, 0x81,
         ]),
+        false,
+    );
+}
+
+#[test]
+#[ignore = "requires exact v21 generic L1 runner and real stateful_single Bundled proof"]
+fn real_vst3_single_processing_preset_transaction_apply_undo_redo_reopen() {
+    run_preset_transaction(
+        "test_stateful_single",
+        PresetLayout::Single,
+        PresetClassId([
+            0x7a, 0x3e, 0x5c, 0x91, 0x2d, 0x4f, 0x8b, 0x36, 0xe9, 0xa1, 0x6c, 0x42, 0xb5, 0xd8,
+            0x3f, 0x07,
+        ]),
+        true,
+    );
+}
+
+#[test]
+#[ignore = "requires exact v21 generic L1 runner and real stateful Bundled proof"]
+fn real_vst3_distributed_processing_preset_transaction_apply_undo_redo_reopen() {
+    run_preset_transaction(
+        "test_stateful",
+        PresetLayout::Distributed,
+        PresetClassId([
+            0x8d, 0x2f, 0x6b, 0x94, 0xa1, 0xc5, 0x3e, 0x07, 0xf4, 0xb8, 0x9d, 0x26, 0xc7, 0xe3,
+            0x5a, 0x81,
+        ]),
+        true,
     );
 }

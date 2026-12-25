@@ -46,6 +46,7 @@ pub mod engine;
 pub mod error;
 pub mod external_clock;
 pub mod freeze_track;
+mod freeze_track_screen;
 mod frozen_save;
 pub mod host;
 mod library_connection_editor;
@@ -64,6 +65,8 @@ mod picture_cut_surface;
 mod picture_preview;
 #[cfg(feature = "native")]
 pub use picture_preview::ProductPictureOutput;
+#[cfg(feature = "native")]
+mod dock_screen;
 pub mod plugin_catalog;
 pub mod plugin_dock;
 pub mod plugin_registry;
