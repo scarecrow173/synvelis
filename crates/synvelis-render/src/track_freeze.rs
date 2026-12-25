@@ -12,9 +12,9 @@ use synvelis_player::EngineConfig;
 use synvelis_player::error::ResolveError;
 use synvelis_player::lowering::{NodeContent, plan_playbacks};
 use synvelis_project::{
-    ClipId, ConnectionKind, PlaybackMapping, PortDirection, PortOwner, PortRole, Project,
-    ProjectController, ProjectRevision, RoutingConnectionId, SourceId, StripId, TrackId,
-    controller::ProjectBaselineIdentity,
+    AutomationTimeScope, ClipId, ConnectionKind, ControlOwner, ParameterRole, PlaybackMapping,
+    PortDirection, PortOwner, PortRole, Project, ProjectController, ProjectRevision,
+    RoutingConnectionId, SourceId, StripId, TrackId, controller::ProjectBaselineIdentity,
 };
 
 use crate::prepare::open_source;
@@ -42,7 +42,7 @@ pub enum FreezeError {
     OpenRouting,
     /// Nonempty insert chains require verified offline state and tail evidence.
     ProcessorEvidenceRequired,
-    /// A separate bake result exists with no verified dependency projection.
+    /// A bake outside the certified selected-strip zero-delay post-cut domain.
     BakedControlEvidenceRequired,
     /// The track has an authored live-input/recording declaration.
     LiveInputDeclaration,
@@ -110,7 +110,7 @@ impl FreezeIntent {
         checkpoint(cancel)?;
         let snapshot = RenderSnapshot::freeze(controller, media_root);
         let project = &snapshot.project;
-        if !project.baked_automation.is_empty() {
+        if !certified_post_cut_bake(project, track) {
             return Err(FreezeError::BakedControlEvidenceRequired);
         }
         if project.frozen_tracks.contains_key(&track) {
@@ -231,6 +231,28 @@ fn checkpoint(cancel: &CancellationToken) -> Result<(), FreezeError> {
     } else {
         Ok(())
     }
+}
+
+// The isolated renderer only publishes the raw pre-tap output. The ordinary
+// player/export paths independently apply these two internal post-cut controls.
+// Keep the existing refusal for all other baked authorities, and for graphs
+// with processors until their latency/dependency boundary is certified here.
+fn certified_post_cut_bake(project: &Project, track: TrackId) -> bool {
+    if project.baked_automation.is_empty() {
+        return true;
+    }
+    let Some(strip) = project.routing.strip_of_track(track) else {
+        return false;
+    };
+    project.routing.processors.is_empty()
+        && project.baked_automation.keys().all(|id| {
+            project.control.targets.get(id).is_some_and(|target| {
+                target.owner == ControlOwner::Strip(strip.id)
+                    && target.time_scope == AutomationTimeScope::ProjectMusical
+                    && matches!(target.role, ParameterRole::Fader | ParameterRole::Pan)
+                    && target.capability.is_none()
+            })
+        })
 }
 
 fn closed_route(

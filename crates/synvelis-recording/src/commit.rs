@@ -719,6 +719,18 @@ fn merge_spans(spans: &[FinalizedSpan]) -> Vec<FinalizedSpan> {
     merged
 }
 
+fn require_ordinary_stage(area: &StagingArea, native_reason: &str) -> Result<(), CommitError> {
+    if area.manifest.punch_handles.is_some() {
+        return Err(CommitError::Manifest(
+            "punch handles require explicit body-only adoption; ordinary aligned commit is unavailable".into(),
+        ));
+    }
+    if area.manifest.native_clock.is_some() {
+        return Err(CommitError::Manifest(native_reason.into()));
+    }
+    Ok(())
+}
+
 /// payload が要求する新規 ID 数（pass + segment + take + clip +
 /// asset + source）。
 fn count_new_ids(payload: &CommitPayload) -> usize {
@@ -746,11 +758,10 @@ pub fn build_payload(
     session_id: RecordingSessionId,
     draw: &mut dyn FnMut() -> u128,
 ) -> Result<(CommitPayload, Vec<RecoverableStream>), CommitError> {
-    if area.manifest.native_clock.is_some() {
-        return Err(CommitError::Manifest(
-            "NativeOnly capture cannot enter aligned recording commit".into(),
-        ));
-    }
+    require_ordinary_stage(
+        area,
+        "NativeOnly capture cannot enter aligned recording commit",
+    )?;
     let fins = load_finalized(area);
     let cans = load_canonical(area);
     // session スコープの capture fault marker（RT/engine 側 fault の
@@ -1044,11 +1055,7 @@ fn prepare_manifest_checked(
     area: &StagingArea,
     check_media: impl Fn(&CommitPayload) -> Result<(), CommitError>,
 ) -> Result<PreparedCommit, CommitError> {
-    if area.manifest.native_clock.is_some() {
-        return Err(CommitError::Manifest(
-            "NativeOnly capture cannot reserve an aligned commit".into(),
-        ));
-    }
+    require_ordinary_stage(area, "NativeOnly capture cannot reserve an aligned commit")?;
     let session_id = RecordingSessionId::from_tagged(&area.manifest.session_id)
         .map_err(|_| CommitError::Manifest("bad session_id tag".into()))?;
 

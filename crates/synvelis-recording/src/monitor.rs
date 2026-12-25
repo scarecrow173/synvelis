@@ -341,6 +341,26 @@ impl<'a> MonitorProbe<'a> {
         }
     }
 
+    /// Initialize a non-loop probe at an exact recording-relative frame for
+    /// a driver route tile. A wrapped loop timeline position does not identify
+    /// which pass to observe, so repeating plans are not accepted here.
+    #[must_use]
+    pub fn new_nonloop_at(
+        plan: &'a PreparedRecordingPlan,
+        ctx: TrackMonitorContext,
+        position: SessionFrame,
+    ) -> Option<Self> {
+        let mut probe = Self::new(plan, ctx);
+        if !probe
+            .scheduler
+            .seek_nonrepeating(&mut probe.schedule, position)
+        {
+            return None;
+        }
+        probe.cursor = position;
+        Some(probe)
+    }
+
     /// Select the explicit monitoring mix for subsequent blocks. This never
     /// changes record arm, capture gate, playback clips, or the raw writer.
     pub const fn set_mix_mode(&mut self, mix: MonitorMixMode) {
