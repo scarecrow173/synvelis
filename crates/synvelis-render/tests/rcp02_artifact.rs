@@ -2413,3 +2413,151 @@ fn rcp_store_05_gc_saturated_clock_cannot_manufacture_elapsed_grace() {
         "saturation must not shorten the three-tick grace to two"
     );
 }
+
+fn resolved_recipe_at_sample_rate(rate: u32) -> RecipeResolution {
+    let mut current = resolved(recipe_key(0xD5));
+    let RecipeResolution::Resolved { recipe, key, .. } = &mut current else {
+        panic!("current recipe fixture must resolve");
+    };
+    recipe.target = two_mono_port_draft(*key).target;
+    recipe.temporal.sample_rate_hz = rate;
+    recipe.temporal_digest = ContentDigest::sha256(&serde_json::to_vec(&recipe.temporal).unwrap());
+    recipe.renderer_digest = ContentDigest::sha256(&serde_json::to_vec(&renderer(0x51)).unwrap());
+    recipe.output_contract = OutputContract {
+        ports: vec![
+            OutputPortContract {
+                port: port(),
+                channels: 1,
+                format: PcmFormat::F32,
+            },
+            OutputPortContract {
+                port: SemanticPortId::new(0xA12),
+                channels: 1,
+                format: PcmFormat::F32,
+            },
+        ],
+    };
+    // The fixture declares a canonical recipe key, not an arbitrary
+    // digest reused across two physical sample rates.
+    *key = recipe.key().unwrap();
+    current
+}
+
+fn publish_at_real_sample_rate(
+    store: &mut InMemoryArtifactStore,
+    key: RecipeKey,
+    rate: u32,
+) -> RenderArtifactId {
+    let mut blob = sine_blob();
+    // WAV sample-rate and byte-rate fields; unchanged independent
+    // stereo PCM payload remains FRAMES long at the new physical rate.
+    blob[24..28].copy_from_slice(&rate.to_le_bytes());
+    blob[28..32].copy_from_slice(&(rate * CHANNELS * 2).to_le_bytes());
+    let measured = decode_blob(&blob).unwrap();
+    assert_eq!(measured.sample_rate_hz, rate);
+    assert_eq!(measured.frames, FRAMES);
+    assert_eq!(measured.channels, CHANNELS);
+
+    let mut draft = two_mono_port_draft(key);
+    draft.temporal.sample_rate_hz = rate;
+    let expected = PublishExpectation {
+        sample_rate_hz: rate,
+        ..expect(FRAMES)
+    };
+    let PublishOutcome::Published { artifact, manifest } =
+        publish_artifact(store, &draft, &blob, &expected, None, None, None)
+    else {
+        panic!("actual independently decoded PCM at {rate} Hz must publish");
+    };
+    assert_eq!(manifest.recipe_key, key);
+    assert_eq!(manifest.temporal.sample_rate_hz, rate);
+    assert_eq!(manifest.verification.decode.sample_rate_hz, rate);
+    assert_eq!(manifest.verification.decode.frames, FRAMES);
+    assert!(manifest.verification.whole_digest_verified);
+    assert_eq!(
+        store.read_blob(&manifest.content_digest).unwrap().unwrap(),
+        blob
+    );
+    artifact
+}
+
+#[test]
+fn rcp_store_04_current_recipe_sample_rate_is_authoritative_for_lookup() {
+    let mut observed = Vec::new();
+    let mut expected = Vec::new();
+    for (recipe_rate, payload_rate) in [(48_000, 44_100), (44_100, 48_000)] {
+        let current = resolved_recipe_at_sample_rate(recipe_rate);
+        let stale = resolved_recipe_at_sample_rate(payload_rate);
+        let RecipeResolution::Resolved { key, recipe, .. } = &current else {
+            panic!("fixture current recipe must resolve");
+        };
+        let RecipeResolution::Resolved { key: stale_key, .. } = &stale else {
+            panic!("fixture stale recipe must resolve");
+        };
+        assert_eq!(recipe.temporal.sample_rate_hz, recipe_rate);
+        assert_eq!(recipe.key().unwrap(), *key);
+        assert_ne!(key, stale_key);
+
+        let mut wrong = InMemoryArtifactStore::new();
+        // A physically correct 44.1k/48k artifact can still carry a
+        // contradictory 48k/44.1k recipe key: publication independently
+        // verifies bytes against its supplied draft, not current input.
+        let bad = publish_at_real_sample_rate(&mut wrong, *key, payload_rate);
+        let mut right = InMemoryArtifactStore::new();
+        let good = publish_at_real_sample_rate(&mut right, *key, recipe_rate);
+        let mut request = query(*key);
+        // A legitimate one-port subset and partial half-open span must
+        // remain usable at the correct sample rate.
+        request.required_ports = vec![OutputPortContract {
+            port: port(),
+            channels: 1,
+            format: PcmFormat::F32,
+        }];
+        request.requested_span = FrameInterval::new(1, FRAMES - 1).unwrap();
+        for usage in [IntendedUse::Exact, IntendedUse::Preview] {
+            request.intended_use = usage;
+            let correct = lookup(&right, &request, &current).unwrap();
+            let selected = match (usage, correct.outcome) {
+                (IntendedUse::Exact, LookupOutcome::EligibleExact { artifact })
+                | (IntendedUse::Preview, LookupOutcome::EligiblePreview { artifact }) => artifact,
+                (_, other) => panic!("correct-rate partial subset must qualify: {other:?}"),
+            };
+            assert_eq!(selected, good);
+
+            let wrong_rate = lookup(&wrong, &request, &current).unwrap();
+            let [candidate] = &wrong_rate.candidates[..] else {
+                panic!("one wrong-rate indexed artifact expected");
+            };
+            assert_eq!(candidate.artifact, bad);
+            observed.push((
+                recipe_rate,
+                payload_rate,
+                usage,
+                candidate.eligibility,
+                matches!(
+                    wrong_rate.outcome,
+                    LookupOutcome::EligibleExact { .. } | LookupOutcome::EligiblePreview { .. }
+                ),
+            ));
+            expected.push((
+                recipe_rate,
+                payload_rate,
+                usage,
+                ArtifactEligibility::Corrupt,
+                false,
+            ));
+
+            // A different currently resolved key is Stale regardless
+            // of its physical rate. Do not reclassify against unrelated
+            // current conditions before the existing currency guard.
+            assert!(matches!(
+                lookup(&wrong, &request, &stale).unwrap().outcome,
+                LookupOutcome::Stale
+            ));
+        }
+    }
+    assert_eq!(
+        observed, expected,
+        "actual verified PCM at a contradictory recipe sample rate cannot qualify"
+    );
+}
