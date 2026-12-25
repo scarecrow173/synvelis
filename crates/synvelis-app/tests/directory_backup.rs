@@ -4,6 +4,8 @@
 mod common;
 #[path = "directory_backup/save_as.rs"]
 mod save_as;
+#[path = "directory_backup/smpte_backup.rs"]
+mod smpte_backup;
 
 use std::{
     cell::RefCell,
