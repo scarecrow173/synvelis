@@ -185,6 +185,15 @@ function executeRows(rows) {
   };
 }
 
+const FIXTURE_ENV = Object.freeze({
+  SYNVELIS_TIM03_REAL_ABI_VST3: "locked-vst3",
+  SYNVELIS_TIM03_REAL_ABI_CLAP: "locked-clap",
+  RUVIFORM_PLUGIN_DOCK_TEST_VST3: "locked-vst3",
+  RUVIFORM_PLUGIN_DOCK_TEST_CLAP: "locked-clap",
+  SYNVELIS_TIM03_L1_VST3_RUNNER: "locked-vst3-runner",
+  SYNVELIS_TIM03_L1_CLAP_RUNNER: "locked-clap-runner",
+});
+
 function withGate(rows, options, body) {
   if (typeof options === "function") {
     body = options;
@@ -195,20 +204,79 @@ function withGate(rows, options, body) {
     const workDir = path.join(root, "work");
     options.prepareWorkDir?.(workDir);
     const outDir = path.join(root, "out");
+    const calls = [];
+    let scopes = 0;
+    let fixtureActive = false;
     const result = runPdNativeDockGate({
       root,
       outDir,
       workDir,
       identity: IDENTITY,
-      executeStep: executeRows(rows),
+      withFixtureEnvironment(profile, execute) {
+        scopes += 1;
+        assert.equal(profile, undefined);
+        if (options.fixtureFailure) throw new Error("locked fixture unavailable");
+        fixtureActive = true;
+        try {
+          return execute(FIXTURE_ENV);
+        } finally {
+          fixtureActive = false;
+        }
+      },
+      executeStep(step) {
+        assert.equal(fixtureActive, true, "ABI leg ran outside the fixture lifetime");
+        calls.push(step);
+        return executeRows(rows)(step);
+      },
     });
-    body({ root, workDir, outDir, result });
+    body({ root, workDir, outDir, result, calls, scopes, fixtureActive });
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
 }
 
 describe("PD native-dock blocker gate hardening", () => {
+  it("both locked ABI legs share one fixture lifetime and keep the exact test args", () => {
+    withGate(currentRows(), ({ result, calls, scopes, fixtureActive, workDir }) => {
+      assert.equal(result.exitCode, 0);
+      assert.equal(scopes, 1);
+      assert.equal(fixtureActive, false);
+      assert.deepEqual(calls.map(({ name, command, args }) => ({ name, command, args })), [
+        {
+          name: "production-l0-boundary",
+          command: "cargo",
+          args: ["test", "--locked", "-p", "synvelis-app", "--test", "tim03_real_abi_process_oracle",
+            "--", "--test-threads=1", "--nocapture"],
+        },
+        {
+          name: "production-l1-same-instance",
+          command: "cargo",
+          args: ["test", "--locked", "-p", "synvelis-app", "--test", "plugin_dock_probe",
+            "production_registry_", "--", "--test-threads=1", "--nocapture"],
+        },
+      ]);
+      assert.deepEqual(calls[0].extraEnv, {
+        ...FIXTURE_ENV,
+        SYNVELIS_TIM03_REAL_ABI_JSONL_DIR: path.join(workDir, "l0"),
+      });
+      assert.deepEqual(calls[1].extraEnv, {
+        ...FIXTURE_ENV,
+        SYNVELIS_PLUGIN_DOCK_PROBE_DIR: path.join(workDir, "l1"),
+      });
+    });
+  });
+
+  it("failed fixture resolution returns a failed gate without starting either ABI leg", () => {
+    withGate(currentRows(), { fixtureFailure: true }, ({ result, calls, scopes, fixtureActive }) => {
+      assert.equal(result.exitCode, 1);
+      assert.equal(result.summary.execution, "fail");
+      assert.equal(scopes, 1);
+      assert.equal(fixtureActive, false);
+      assert.deepEqual(calls, []);
+      assert.ok(result.summary.problems.some((problem) => problem.includes("locked fixture unavailable")));
+    });
+  });
+
   it("positive control accepts the current unsupported blocker shape without claiming a Native Dock pass", () => {
     withGate(currentRows(), ({ outDir, result }) => {
       assert.equal(result.exitCode, 0, JSON.stringify(result.summary.problems));
