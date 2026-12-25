@@ -235,12 +235,18 @@ fn named_raw_reference_refuses_foreign_lane_generic_depth_and_unqualified_direct
     let target = authored[0].0;
     let accepted = sealed(&c, &root, bus, 2);
     let proof = accepted.evidence();
-    for mode in ["pdc", "branch", "other-renderer"] {
+    for mode in ["pdc", "branch"] {
         assert!(matches!(
             current_resolution(&c, proof, mode),
             RecipeResolution::Unknown { .. }
         ));
     }
+    // An unbaked raw lane was already resolvable by the generic RCP
+    // path. Named-only qualification must not newly deny that recipe.
+    assert!(matches!(
+        current_resolution(&c, proof, "other-renderer"),
+        RecipeResolution::Resolved { .. }
+    ));
     add_generic_depth(&mut c, target);
     assert_unqualified(&c, &root, bus, proof);
     assert!(c.undo().unwrap());
@@ -251,6 +257,17 @@ fn named_raw_reference_refuses_foreign_lane_generic_depth_and_unqualified_direct
             rate: BeatPoint::new(1, 3000).unwrap(),
             shape: LfoShape::Sine,
             bipolar: false,
+        },
+    );
+    assert_unqualified(&c, &root, bus, proof);
+    assert!(c.undo().unwrap());
+    assign(
+        &mut c,
+        target,
+        SourceKind::RandomHoldV1 {
+            seed: 0,
+            hold_frames: 7_u64.try_into().unwrap(),
+            frames_per_second: 48_000_u32.try_into().unwrap(),
         },
     );
     assert_unqualified(&c, &root, bus, proof);

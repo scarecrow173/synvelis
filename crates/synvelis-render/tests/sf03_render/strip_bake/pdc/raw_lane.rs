@@ -128,7 +128,8 @@ fn expected_reference(frame: usize, edited: bool) -> (f64, f64) {
     if frame < 96 {
         return (0.5, 0.5);
     }
-    let use_edit = edited && !(80..155).contains(&frame);
+    // Explicit Replace restores the pre-edit chase at the cut end.
+    let use_edit = edited && frame < 192 && !(80..155).contains(&frame);
     let [low, high] = if use_edit { [0.125, 0.5] } else { [0.25, 0.75] };
     let fader = if frame < 128 {
         low + (high - low) * f64::from(u32::try_from(frame - 96).unwrap()) / 32.0

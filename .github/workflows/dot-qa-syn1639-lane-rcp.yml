@@ -25,11 +25,11 @@ jobs:
       - name: Checkout exact stacked product candidate
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: 4f7c46703015d3eed32811483a8f85d0d653060c
+          ref: f9f04ebb11885dd77f56aa4358eb16e1fe2ce425
           persist-credentials: false
       - name: Check exact revision
         shell: bash
-        run: test "$(git rev-parse HEAD)" = '4f7c46703015d3eed32811483a8f85d0d653060c'
+        run: test "$(git rev-parse HEAD)" = 'f9f04ebb11885dd77f56aa4358eb16e1fe2ce425'
       - name: Set up locked CI tools
         uses: scarecrow173/actions/actions/setup-ci-toolchain@d6d1f54d19dac43678409b2626738dc922953ee1
         with:
@@ -58,4 +58,4 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          cargo nextest run --locked --no-fail-fast --no-tests=fail --cargo-profile ci -p synvelis-project -p synvelis-player -p synvelis-render --lib --test aut_f05_bake_preview --test bake_audio_unavailable --test sf03_l1 --test sf03_render --test stem_delivery --test rcp01_recipe --test tim04_offline_export --test pc_c4_07_transport_observe
+          cargo nextest run --locked --no-fail-fast --no-tests=fail --cargo-profile ci -p synvelis-project -p synvelis-player -p synvelis-render --lib --test aut_f05_bake_preview --test bake_audio_unavailable --test sf03_l1 --test sf03_render --test stem_delivery --test rcp01_recipe --test tim04_offline_export --test pc_c4_07_transport_observe --test aut_02
