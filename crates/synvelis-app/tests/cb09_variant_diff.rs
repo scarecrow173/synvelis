@@ -728,3 +728,6 @@ mod monitor_output_lifetime;
 
 #[path = "cb09_variant_diff/artifact_audition.rs"]
 mod artifact_audition;
+
+#[path = "cb09_variant_diff/arrangement_pcm.rs"]
+mod arrangement_pcm;

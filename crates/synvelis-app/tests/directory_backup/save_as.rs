@@ -25,7 +25,7 @@ fn call(f: &mut Fixture, op: &str, params: Value) -> Result<Value, ErrorBody> {
         .expect("actual service result")
 }
 
-fn pending_params(f: &mut Fixture, dest: &Path) -> Value {
+pub(super) fn pending_params(f: &mut Fixture, dest: &Path) -> Value {
     let scope = call(f, "syn.project.save_as.status", json!({})).unwrap();
     json!({
         "project_id":scope["project_id"],
@@ -38,14 +38,14 @@ fn pending_params(f: &mut Fixture, dest: &Path) -> Value {
     })
 }
 
-fn begin(f: &mut Fixture, dest: &Path) -> u64 {
+pub(super) fn begin(f: &mut Fixture, dest: &Path) -> u64 {
     let params = pending_params(f, dest);
     let ack = call(f, "syn.project.save_as.begin", params).unwrap();
     assert_eq!(ack["state"], "copying", "{ack}");
     ack["job"].as_u64().unwrap()
 }
 
-fn wait_state(f: &mut Fixture, job: u64, expected: &str) -> Value {
+pub(super) fn wait_state(f: &mut Fixture, job: u64, expected: &str) -> Value {
     let deadline = Instant::now() + Duration::from_secs(30);
     while Instant::now() < deadline {
         f.service.borrow_mut().app_mut().ui_pump();
@@ -269,4 +269,43 @@ fn save_as_never_overwrites_existing_directory_and_cancel_keeps_copy_unswitched(
     assert!(dest.join("HEAD").is_file());
     assert_eq!(f.service.borrow().app().project_info(), original);
     assert_eq!(files(&f.source), original_files);
+}
+
+#[test]
+fn save_as_refuses_late_opaque_state_roots_even_when_saved_head_and_owner_are_unchanged() {
+    use synvelis_project::plugin_state::{DirectoryPluginStateStore, PluginStateStore};
+    for (source_root, with_blob) in [(true, false), (false, false), (true, true), (false, true)] {
+        let mut f = Fixture::new(false);
+        let destination = f.root.0.join("opaque-state-appears");
+        let original = f.service.borrow().app().project_info();
+        let old_head = fs::read(f.source.join("HEAD")).unwrap();
+        let job = begin(&mut f, &destination);
+        assert_eq!(wait_state(&mut f, job, "verified-copy")["switched"], false);
+        let base = if source_root { &f.source } else { &destination };
+        let opaque = base.join("plugin-state");
+        let raw = b"synthetic partial opaque state";
+        let digest = synvelis_project::ContentDigest::sha256(raw);
+        let mut pending = DirectoryPluginStateStore::create(&opaque).unwrap();
+        if with_blob {
+            pending.put_blob(&digest, raw).unwrap();
+            assert_eq!(pending.read_blob(&digest).unwrap(), raw);
+        }
+        assert_eq!(pending.head().unwrap(), None);
+        let source_after_injection = files(&f.source);
+        let destination_after_injection = files(&destination);
+        assert_eq!(fs::read(f.source.join("HEAD")).unwrap(), old_head);
+        let started = call(&mut f, "syn.project.save_as.adopt", json!({"job":job})).unwrap();
+        assert_eq!(started["state"], "adopting");
+        let refused = wait_state(&mut f, job, "not-switched");
+        assert_eq!(refused["reason"], "unsupported-opaque-profile");
+        assert_eq!(refused["switched"], false);
+        assert_eq!(f.service.borrow().app().project_info(), original);
+        assert_eq!(files(&f.source), source_after_injection);
+        assert_eq!(files(&destination), destination_after_injection);
+        if with_blob {
+            assert_eq!(pending.read_blob(&digest).unwrap(), raw);
+        }
+        assert!(destination.join("HEAD").is_file());
+        assert!(opaque.is_dir());
+    }
 }
