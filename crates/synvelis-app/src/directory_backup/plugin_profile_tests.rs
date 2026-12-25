@@ -416,7 +416,8 @@ fn opaque_backup_keeps_current_and_historical_verified_state() {
     let revision = f.controller.live_revision();
     let history = f.controller.history_states().cloned().collect::<Vec<_>>();
     let target = root.0.join("copied");
-    let receipt = backup(&f.source, &target, f.id, &f.current, &|| false).unwrap();
+    let receipt = backup(&f.source, &target, f.id, &f.current, &|| false)
+        .unwrap_or_else(|error| panic!("{error:?}; synthetic fixture entries: {:?}", original.keys().collect::<Vec<_>>()));
     assert_eq!(receipt["state"], "verified");
     assert_eq!(receipt["profile"], "opaque-saved-directory/1");
     assert_eq!(receipt["switched"], false);
@@ -442,4 +443,20 @@ fn opaque_backup_keeps_current_and_historical_verified_state() {
             .unwrap(),
         OLD
     );
+}
+
+#[test]
+fn repeated_opaque_put_preserves_only_the_owned_blob_fixture() {
+    let root = Temp::new();
+    let store = DirectoryBundleStore::create(root.0.join("source")).unwrap();
+    let mut state = store.plugin_state_store().unwrap();
+    let digest = ContentDigest::sha256(OLD);
+    state.put_blob(&digest, OLD).unwrap();
+    state.put_blob(&digest, OLD).unwrap();
+    assert_eq!(state.read_blob(&digest).unwrap(), OLD);
+    let names: Vec<_> = fs::read_dir(root.0.join("source/plugin-state/blobs"))
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect();
+    assert_eq!(names, vec![digest_hex(&digest)]);
 }

@@ -21,11 +21,11 @@ jobs:
       - name: Checkout exact baseline test-only candidate
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: 857759b274c70e4a8b31666b173e1a14d8838119
+          ref: cef99a944f21c5156c6d752357d7ea9e18237992
           persist-credentials: false
       - name: Check exact revision
         shell: bash
-        run: test "$(git rev-parse HEAD)" = '857759b274c70e4a8b31666b173e1a14d8838119'
+        run: test "$(git rev-parse HEAD)" = 'cef99a944f21c5156c6d752357d7ea9e18237992'
       - name: Set up locked CI tools
         uses: scarecrow173/actions/actions/setup-ci-toolchain@d6d1f54d19dac43678409b2626738dc922953ee1
         with:
@@ -48,4 +48,4 @@ jobs:
           sudo apt-get -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- update
           sudo apt-get -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- install --yes --no-install-recommends libasound2-dev
       - name: Actual unchanged-product opaque saved backup baseline
-        run: cargo nextest run --locked --no-tests=fail --no-fail-fast --cargo-profile ci -p synvelis-app --lib -E 'test(opaque_backup_keeps_current_and_historical_verified_state)'
+        run: cargo nextest run --locked --no-tests=fail --no-fail-fast --cargo-profile ci -p synvelis-app --lib -E 'test(opaque_backup_keeps_current_and_historical_verified_state) | test(repeated_opaque_put_preserves_only_the_owned_blob_fixture)'
