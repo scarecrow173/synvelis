@@ -22,11 +22,11 @@ jobs:
       - name: Checkout exact product source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: 7a17681495bd46028668d9e89a8c16bbea770d34
+          ref: 07198b2984ee3a1622321f29e4142c85e972b755
           persist-credentials: false
       - name: Verify exact checkout
         shell: bash
-        run: test "$(git rev-parse HEAD)" = '7a17681495bd46028668d9e89a8c16bbea770d34'
+        run: test "$(git rev-parse HEAD)" = '07198b2984ee3a1622321f29e4142c85e972b755'
       - name: Set up locked CI tools
         uses: scarecrow173/actions/actions/setup-ci-toolchain@d6d1f54d19dac43678409b2626738dc922953ee1
         with:
@@ -47,8 +47,8 @@ jobs:
         run: |
           set -euo pipefail
           mise run fmt-check
-          cargo clippy --locked -p synvelis-app --features real-os-scenario --test track_freeze --profile ci -- -D warnings
-      - name: Bounded actual Windows selected Freeze case
+          cargo clippy --locked -p synvelis-app --features real-os-scenario --test track_freeze --test controller_learn --profile ci -- -D warnings
+      - name: Bounded actual Windows selected Freeze and Controller Learn cases
         shell: bash
         run: |
           set -euo pipefail
@@ -68,6 +68,12 @@ jobs:
             echo 'Missing explicit native verdict' >&2
             exit 1
           fi
+          cshared=(--locked -p synvelis-app --features real-os-scenario --profile ci --test controller_learn)
+          cargo test "${cshared[@]}" -- --list | tee "$evidence/controller-selection.log"
+          grep -Fx 'playback::controller_screen::learn::real_window::real_windows_foreground_learn_retains_fixed_target_and_one_undo: test' "$evidence/controller-selection.log"
+          cargo test "${cshared[@]}" 'playback::controller_screen::learn::real_window::real_windows_foreground_learn_retains_fixed_target_and_one_undo' -- --ignored --exact --nocapture 2>&1 | tee "$evidence/controller-run.log"
+          grep -F 'CONTROLLER_LEARN_REAL_WINDOW: PASS real Windows HWND focus; semantic UI, RF mock MIDI' "$evidence/controller-run.log"
+          grep -Fxq 'SV-FREEZE-REAL verdict=PASS' "$evidence/run.log"
           git diff --exit-code -- Cargo.lock
       - name: Preserve actual native evidence if available
         if: always()

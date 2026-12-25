@@ -376,6 +376,14 @@ impl SynvelisApp {
             decode_pinned_input(preview, input.as_slice()).map_err(ApplyError::Candidate)?;
         let endpoint = target.endpoint();
         let generation = target.binding.graph_generation;
+        if synvelis_player::RoutingControlDispatch::supports_stopped_targeted_preset(
+            self.workspace.session().project(),
+            target.processor,
+        ) {
+            for endpoint in engine.plugin_state_handles(generation) {
+                self.preset_editor_closed(endpoint.handle)?;
+            }
+        }
         let lifecycle = self
             .plugin_state_capture
             .as_ref()
@@ -515,8 +523,19 @@ impl SynvelisApp {
         let current = session.project().clone();
         let base_revision = session.revision();
         let owner = session.controller().baseline_identity();
-        let graph = engine
-            .publish_prepared_preset(
+        let precommit = || {
+            if cancel.load(Ordering::Acquire) {
+                return Err(ProjectError::Validation(
+                    "preset transaction cancelled".into(),
+                ));
+            }
+            old.unchanged()?;
+            commit(session)
+        };
+        let graph = if synvelis_player::RoutingControlDispatch::supports_stopped_targeted_preset(
+            &current, processor,
+        ) {
+            engine.publish_prepared_targeted_preset(
                 &current,
                 base_revision,
                 &owner,
@@ -524,17 +543,25 @@ impl SynvelisApp {
                 processor,
                 candidate,
                 revision,
-                || {
-                    if cancel.load(Ordering::Acquire) {
-                        return Err(ProjectError::Validation(
-                            "preset transaction cancelled".into(),
-                        ));
-                    }
-                    old.unchanged()?;
-                    commit(session)
-                },
+                &old.host,
+                old.capture
+                    .as_ref()
+                    .ok_or(ApplyError::UnsupportedBoundary)?,
+                precommit,
             )
-            .map_err(|error| ApplyError::Publication(format!("{error:?}")))?;
+        } else {
+            engine.publish_prepared_preset(
+                &current,
+                base_revision,
+                &owner,
+                generation,
+                processor,
+                candidate,
+                revision,
+                precommit,
+            )
+        }
+        .map_err(|error| ApplyError::Publication(format!("{error:?}")))?;
         session.notify_preset_publication();
         self.ui.controls.resync(session);
         // Do not run generic post-Undo manifest restoration over the
@@ -626,14 +653,30 @@ impl SynvelisApp {
         let binding = composition
             .bind_for_project(current)
             .ok_or(ApplyError::SelectionChanged)?;
-        if !binding.coverage_issues.is_empty() || binding.endpoints.len() != 1 {
+        let targeted = synvelis_player::RoutingControlDispatch::supports_stopped_targeted_preset(
+            current,
+            state.target().processor,
+        );
+        if !binding.coverage_issues.is_empty()
+            || binding.endpoints.len() != if targeted { 2 } else { 1 }
+        {
             return Err(ApplyError::UnsupportedBoundary);
         }
-        let endpoint = binding.endpoints[0];
-        if endpoint.processor != state.target().processor {
+        let mut endpoints = binding
+            .endpoints
+            .iter()
+            .filter(|endpoint| endpoint.processor == state.target().processor);
+        let endpoint = *endpoints.next().ok_or(ApplyError::SelectionChanged)?;
+        if endpoints.next().is_some() {
             return Err(ApplyError::SelectionChanged);
         }
-        self.preset_editor_closed(endpoint.handle)?;
+        if targeted {
+            for endpoint in &binding.endpoints {
+                self.preset_editor_closed(endpoint.handle)?;
+            }
+        } else {
+            self.preset_editor_closed(endpoint.handle)?;
+        }
         let generation = binding.generation;
         let provenance = composition
             .preset_target_provenance(generation, endpoint)

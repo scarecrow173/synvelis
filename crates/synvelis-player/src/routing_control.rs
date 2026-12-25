@@ -406,6 +406,8 @@ pub enum ClockRestartError {
     },
     /// The surface has no vended plugin control nodes to restart.
     NoControlNodes,
+    /// A retained local node cursor has not qualified device-clock restart.
+    RetainedCursorRequiresRebuild,
     /// A node's bounded control queue refused `DeviceRestart`. `diverged`
     /// reports whether earlier nodes in this surface had already accepted
     /// a restart; when true the surface is fail-closed until a later
@@ -429,6 +431,10 @@ impl fmt::Display for ClockRestartError {
                 )
             }
             Self::NoControlNodes => write!(f, "surface has no plugin control nodes"),
+            Self::RetainedCursorRequiresRebuild => write!(
+                f,
+                "retained cursor needs a fresh graph for device-clock restart"
+            ),
             Self::QueueFull {
                 processor,
                 diverged,
@@ -888,6 +894,9 @@ struct GenerationSurface {
     /// [`RoutingControlDispatch::restart_clock`] call restarts only the
     /// lagging nodes and clears the flag once their mirror epochs realign.
     clock_epoch_diverged: bool,
+    // A retained local node's generation-relative window must be proven by
+    // its first actual physical receipt before any new control authority.
+    targeted_window_invalid: bool,
     /// Source-map-backed trace key context for this exact routing
     /// generation. Every adapter evidence write refreshes from this
     /// pin; it is never caller-fabricated.
@@ -931,12 +940,22 @@ struct PresetOutcomeLedger {
     observed: u64,
     latency_warmup: u64,
     invalid: bool,
+    physical_end: u64,
+    physical_discontinuous: bool,
 }
 
 impl PresetOutcomeLedger {
     fn observe(&mut self, batch: &ProcessOutcomeBatch) {
         self.invalid |= batch.outcome_overflows_before != 0 || batch.outcome_overflows_after != 0;
         for outcome in &batch.outcomes {
+            if outcome.start != self.physical_end || outcome.frames == 0 {
+                self.physical_discontinuous = true;
+            }
+            if let Some(end) = outcome.start.checked_add(u64::from(outcome.frames)) {
+                self.physical_end = end;
+            } else {
+                self.physical_discontinuous = true;
+            }
             let counter = match outcome.provenance {
                 ProcessOutcomeProvenance::Observed
                     if outcome.result.status != ProcessStatus::Error && outcome.frames > 0 =>
@@ -1065,6 +1084,9 @@ struct NodeSurface {
     /// Evidence consumed by the ordinary outcome drain, tied to this
     /// unique node/control attachment. Never reset on a clock refresh.
     preset_outcomes: PresetOutcomeLedger,
+    targeted_offset: Option<u64>,
+    targeted_first: bool,
+    targeted_first_outcome: Option<ProcessOutcomeBatch>,
 }
 
 /// A batch entry staged for one node — automation evaluations and
@@ -1331,6 +1353,9 @@ pub struct RoutingControlDispatch {
     /// declaring the probe clock-epoch cut is the caller's
     /// responsibility ([`RoutingEngine::declare_probe_discontinuity`]).
     last_observed_loop_discontinuity: bool,
+    // Old target control is kept through the new RT-observed activation;
+    // it is never a source of commands for the newly attached surface.
+    retiring_target: Option<(u64, NodeSurface)>,
 }
 
 impl RoutingControlDispatch {
@@ -1361,6 +1386,7 @@ impl RoutingControlDispatch {
             queue: VecDeque::new(),
             last_block: None,
             last_observed_loop_discontinuity: false,
+            retiring_target: None,
         };
         dispatcher.sync(engine, generation, project, catalogs)?;
         Ok(dispatcher)
@@ -1537,6 +1563,13 @@ impl RoutingControlDispatch {
         active_generation: Option<u64>,
     ) -> Result<ClockRestartReport, ClockRestartError> {
         let surface = self.surface.as_mut().ok_or(ClockRestartError::NoSurface)?;
+        if surface
+            .nodes
+            .values()
+            .any(|node| node.targeted_offset.is_some())
+        {
+            return Err(ClockRestartError::RetainedCursorRequiresRebuild);
+        }
         if active_generation != Some(surface.generation) {
             return Err(ClockRestartError::InactiveGeneration {
                 surface: surface.generation,
@@ -1617,6 +1650,15 @@ impl RoutingControlDispatch {
         let Some(mut surface) = self.surface.take() else {
             return MusicalTransportSyncReport::default();
         };
+        if Self::targeted_window_unverified(&surface) {
+            let report = MusicalTransportSyncReport {
+                attached: true,
+                source: surface.report.musical_transport.clone(),
+                ..MusicalTransportSyncReport::default()
+            };
+            self.surface = Some(surface);
+            return report;
+        }
         let mut report = Self::sync_surface_musical_transport(&mut surface, project, true);
         report.attached = true;
         self.surface = Some(surface);
@@ -1704,6 +1746,12 @@ impl RoutingControlDispatch {
         };
         if active_generation != Some(surface.generation) {
             return Ok(None);
+        }
+        if Self::targeted_window_unverified(surface) {
+            return Err(BindingError::WriteRejected {
+                means: "targeted retention".into(),
+                rejection: "physical window not verified".into(),
+            });
         }
         if surface.clock_epoch_diverged {
             return Err(BindingError::WriteRejected {
@@ -1806,6 +1854,9 @@ impl RoutingControlDispatch {
         if let Some(surface) = self.surface.as_mut()
             && surface.generation == generation
         {
+            if Self::targeted_window_unverified(surface) {
+                return Ok(SyncOutcome::Current(surface.report.clone()));
+            }
             surface.trace_context = trace_context;
             for (processor, node) in &mut surface.nodes {
                 node.dispatch.update_context(trace_context);
@@ -1823,6 +1874,7 @@ impl RoutingControlDispatch {
             current_owner: Arc::new(()),
             capability_generation: port_capability_generation(project),
             clock_epoch_diverged: false,
+            targeted_window_invalid: false,
             trace_context,
             nodes: BTreeMap::new(),
             catalogs: catalogs.clone(),
@@ -1836,6 +1888,7 @@ impl RoutingControlDispatch {
         Self::vend_nodes(engine, &mut surface, project);
         Self::sync_surface_musical_transport(&mut surface, project, false);
         let report = surface.report.clone();
+        self.retiring_target = None;
         self.surface = Some(surface);
         Ok(SyncOutcome::Swapped(report))
     }
@@ -2119,7 +2172,14 @@ impl RoutingControlDispatch {
                 let graph_node = node.dispatch.node();
                 let control = node.dispatch.control();
                 let endpoint_detach_token = control.endpoint_detach_token();
-                let batch = control.drain_process_outcomes_with_loss();
+                let mut batch = control.drain_process_outcomes_with_loss();
+                if let Some(mut first) = node.targeted_first_outcome.take() {
+                    first.outcomes.append(&mut batch.outcomes);
+                    first.outcome_overflows_after = batch
+                        .outcome_overflows_after
+                        .max(first.outcome_overflows_after);
+                    batch = first;
+                }
                 node.preset_outcomes.observe(&batch);
                 let previous_high_water = node.outcome_overflow_high_water;
                 let loss_since_previous_drain = previous_high_water
@@ -2210,6 +2270,7 @@ impl RoutingControlDispatch {
             report.inactive_gated = true;
         } else {
             let mut out = Vec::new();
+            let targeted_unverified = Self::targeted_window_unverified(&surface);
             for endpoint in endpoints {
                 let Some(node) = surface.nodes.get_mut(&endpoint.processor) else {
                     report.unrouted += 1;
@@ -2221,7 +2282,7 @@ impl RoutingControlDispatch {
                     endpoint.handle,
                     surface.generation,
                     surface.trace_context.project_revision,
-                    surface.clock_epoch_diverged,
+                    surface.clock_epoch_diverged || targeted_unverified,
                 );
                 out.clear();
                 match drain(endpoint.handle, &mut out) {
@@ -2412,6 +2473,7 @@ impl RoutingControlDispatch {
             report.inactive_gated = true;
         } else {
             let mut notices = Vec::new();
+            let targeted_unverified = Self::targeted_window_unverified(&surface);
             let mut authority_changed = false;
             for endpoint in endpoints {
                 let Some(node) = surface.nodes.get_mut(&endpoint.processor) else {
@@ -2424,7 +2486,7 @@ impl RoutingControlDispatch {
                     endpoint.handle,
                     surface.generation,
                     surface.trace_context.project_revision,
-                    surface.clock_epoch_diverged,
+                    surface.clock_epoch_diverged || targeted_unverified,
                 );
                 notices.clear();
                 match drain(endpoint.handle, &mut notices) {
@@ -2444,7 +2506,7 @@ impl RoutingControlDispatch {
                                     endpoint.handle,
                                     surface.generation,
                                     surface.trace_context.project_revision,
-                                    surface.clock_epoch_diverged,
+                                    surface.clock_epoch_diverged || targeted_unverified,
                                 )
                                 .is_some()
                             {
@@ -2683,10 +2745,16 @@ impl RoutingControlDispatch {
         call_frames: u32,
     ) -> Option<DispatchCycle> {
         let surface = self.surface.as_mut()?;
-        if surface.generation != generation || surface.clock_epoch_diverged {
+        if surface.generation != generation
+            || surface.clock_epoch_diverged
+            || Self::targeted_window_unverified(surface)
+        {
             return None;
         }
         let node = surface.nodes.get_mut(&processor)?;
+        if node.targeted_offset.is_some() {
+            return None;
+        }
         Some(
             node.dispatch
                 .observe_cycle(span, call_start, call_frames, &surface.trace_context),
@@ -2765,14 +2833,27 @@ impl RoutingControlDispatch {
     ) -> Option<BTreeMap<ProcessorId, DispatchCycle>> {
         self.last_observed_loop_discontinuity = false;
         let surface = self.surface.as_mut()?;
-        if surface.generation != generation || surface.clock_epoch_diverged {
+        if surface.generation != generation
+            || surface.clock_epoch_diverged
+            || surface.targeted_window_invalid
+        {
             return None;
         }
-        let start_frame = call_start_frame;
-        let end_frame = start_frame.saturating_add(u64::from(call_frames));
+        if self
+            .retiring_target
+            .as_ref()
+            .is_some_and(|(expected, _)| *expected == generation)
+        {
+            self.retiring_target = None;
+        }
+        if !Self::verify_targeted_first_window(surface, call_start_frame, call_frames) {
+            return None;
+        }
         let mut out = BTreeMap::new();
         let mut discontinuity = false;
         for (processor, node) in &mut surface.nodes {
+            let start_frame = call_start_frame + node.targeted_offset.unwrap_or(0);
+            let end_frame = start_frame.saturating_add(u64::from(call_frames));
             let (cycle, node_discontinuity) =
                 Self::observe_node_block(node, start_frame, end_frame, &surface.trace_context);
             node.observed_end = start_frame
@@ -4080,119 +4161,132 @@ impl RoutingControlDispatch {
                 surface.report.without_control.push(*processor);
                 continue;
             };
-            // PC-C4-02: a control that cannot vouch for the instance's
-            // authored plugin identity never backs a binding session —
-            // typed `without_control` evidence, not a silent skip.
-            let Some(plugin) = control.plugin else {
-                surface.report.without_control.push(*processor);
-                continue;
-            };
-            // PC-C4-05: hydrate the persisted plugin-instance identity —
-            // `Project::plugin_instances` is the sole allocator, so the
-            // same authored processor/plugin pair carries the same
-            // `StablePluginInstanceId` across save→reload and engine
-            // restart. A missing entry, plugin drift (incl.
-            // `capability_revision`) or out-of-range id all resolve to
-            // `None` → typed `without_control` evidence, never a
-            // freshly minted runtime id.
-            let Some(instance) = project.plugin_instances.resolve(*processor, &plugin) else {
-                surface.report.without_control.push(*processor);
-                continue;
-            };
-            let instance = StablePluginInstanceId::new(instance.get());
-            // TIM-03: a vended boundary spec opens the node's
-            // per-generation session pinned to this surface's
-            // capability/graph generations and the same instance id
-            // the binding session mints — one identity per surface.
-            // `connect` already projected the identical
-            // `attach_delivery`, so an open refusal is unreachable in
-            // practice; it still fails closed into typed
-            // `without_control` evidence rather than a silent skip.
-            let boundary = match control.boundary {
-                Some(spec) => {
-                    let provenance = PrecisionProvenance::new(
-                        instance,
-                        control.node,
-                        surface.capability_generation,
-                        surface.generation,
-                    );
-                    if let Ok(session) = ProcessBoundarySession::open(
-                        &control.control,
-                        spec.capability,
-                        spec.mode,
-                        spec.consent,
-                        spec.budget,
-                        provenance,
-                    ) {
-                        Some(session)
-                    } else {
-                        surface.report.without_control.push(*processor);
-                        continue;
-                    }
-                }
-                None => None,
-            };
-            let session = PluginBindingSession::attach(
-                &control.control,
-                control.node,
-                *processor,
-                plugin,
-                surface.generation,
-                surface.capability_generation,
-                instance,
-            );
-            let Ok(dispatch) =
-                ParamDispatch::new(control.control, control.node, control.frame_base)
-            else {
-                surface.report.without_control.push(*processor);
-                continue;
-            };
-            let dispatch = DispatchTraceAdapter::new(
-                dispatch,
-                control.frame_base,
-                TraceAdapterConfig::default(),
-                surface.trace_context,
-            );
-            let mut node = NodeSurface {
-                session,
-                parameter_snapshot: control.parameter_snapshot,
-                readback: ReadbackOwner::new(surface.trace_context.project_revision, None, false),
-                write_rejections: BTreeMap::new(),
-                report_targets: BTreeSet::new(),
-                wrap_sim: WrapSim::new(control.frame_base),
-                next_schedule_correlation: 1,
-                dispatch,
-                boundary,
-                transport: TransportMirror::new(),
-                staged_transport: Vec::new(),
-                scheduled_transport: Vec::new(),
-                last_span: None,
-                observed_end: None,
-                receipt_axes: None,
-                outcome_overflow_high_water: Some(0),
-                preset_outcomes: PresetOutcomeLedger::default(),
-            };
-            Self::query_node_parameter_status(&mut node);
-            let fresh = node
-                .parameter_snapshot
-                .as_ref()
-                .and_then(|endpoint| endpoint.fresh_report_bound(surface.generation))
-                .is_some();
-            node.readback = ReadbackOwner::new(
-                surface.trace_context.project_revision,
-                node.dispatch.boundary_dispatch_mut().parameter_status(),
-                fresh,
-            );
-            Self::bind_node(
-                &mut node,
-                &surface.catalogs,
-                &mut surface.report,
-                project,
-                *processor,
-            );
-            surface.report.controlled_processors.push(*processor);
-            surface.nodes.insert(*processor, node);
+            if let Some(node) = Self::make_node(surface, project, *processor, control) {
+                surface.report.controlled_processors.push(*processor);
+                surface.nodes.insert(*processor, node);
+            }
         }
+    }
+
+    fn make_node(
+        surface: &mut GenerationSurface,
+        project: &Project,
+        processor: ProcessorId,
+        control: crate::ProcessorControl,
+    ) -> Option<NodeSurface> {
+        // PC-C4-02: a control that cannot vouch for the instance's
+        // authored plugin identity never backs a binding session —
+        // typed `without_control` evidence, not a silent skip.
+        let Some(plugin) = control.plugin else {
+            surface.report.without_control.push(processor);
+            return None;
+        };
+        // PC-C4-05: hydrate the persisted plugin-instance identity —
+        // `Project::plugin_instances` is the sole allocator, so the
+        // same authored processor/plugin pair carries the same
+        // `StablePluginInstanceId` across save→reload and engine
+        // restart. A missing entry, plugin drift (incl.
+        // `capability_revision`) or out-of-range id all resolve to
+        // `None` → typed `without_control` evidence, never a
+        // freshly minted runtime id.
+        let Some(instance) = project.plugin_instances.resolve(processor, &plugin) else {
+            surface.report.without_control.push(processor);
+            return None;
+        };
+        let instance = StablePluginInstanceId::new(instance.get());
+        // TIM-03: a vended boundary spec opens the node's
+        // per-generation session pinned to this surface's
+        // capability/graph generations and the same instance id
+        // the binding session mints — one identity per surface.
+        // `connect` already projected the identical
+        // `attach_delivery`, so an open refusal is unreachable in
+        // practice; it still fails closed into typed
+        // `without_control` evidence rather than a silent skip.
+        let boundary = match control.boundary {
+            Some(spec) => {
+                let provenance = PrecisionProvenance::new(
+                    instance,
+                    control.node,
+                    surface.capability_generation,
+                    surface.generation,
+                );
+                if let Ok(session) = ProcessBoundarySession::open(
+                    &control.control,
+                    spec.capability,
+                    spec.mode,
+                    spec.consent,
+                    spec.budget,
+                    provenance,
+                ) {
+                    Some(session)
+                } else {
+                    surface.report.without_control.push(processor);
+                    return None;
+                }
+            }
+            None => None,
+        };
+        let session = PluginBindingSession::attach(
+            &control.control,
+            control.node,
+            processor,
+            plugin,
+            surface.generation,
+            surface.capability_generation,
+            instance,
+        );
+        let Ok(dispatch) = ParamDispatch::new(control.control, control.node, control.frame_base)
+        else {
+            surface.report.without_control.push(processor);
+            return None;
+        };
+        let dispatch = DispatchTraceAdapter::new(
+            dispatch,
+            control.frame_base,
+            TraceAdapterConfig::default(),
+            surface.trace_context,
+        );
+        let mut node = NodeSurface {
+            session,
+            parameter_snapshot: control.parameter_snapshot,
+            readback: ReadbackOwner::new(surface.trace_context.project_revision, None, false),
+            write_rejections: BTreeMap::new(),
+            report_targets: BTreeSet::new(),
+            wrap_sim: WrapSim::new(control.frame_base),
+            next_schedule_correlation: 1,
+            dispatch,
+            boundary,
+            transport: TransportMirror::new(),
+            staged_transport: Vec::new(),
+            scheduled_transport: Vec::new(),
+            last_span: None,
+            observed_end: None,
+            receipt_axes: None,
+            outcome_overflow_high_water: Some(0),
+            preset_outcomes: PresetOutcomeLedger::default(),
+            targeted_offset: None,
+            targeted_first: false,
+            targeted_first_outcome: None,
+        };
+        Self::query_node_parameter_status(&mut node);
+        let fresh = node
+            .parameter_snapshot
+            .as_ref()
+            .and_then(|endpoint| endpoint.fresh_report_bound(surface.generation))
+            .is_some();
+        node.readback = ReadbackOwner::new(
+            surface.trace_context.project_revision,
+            node.dispatch.boundary_dispatch_mut().parameter_status(),
+            fresh,
+        );
+        Self::bind_node(
+            &mut node,
+            &surface.catalogs,
+            &mut surface.report,
+            project,
+            processor,
+        );
+        Some(node)
     }
 
     fn query_node_parameter_status(node: &mut NodeSurface) -> bool {
@@ -4387,10 +4481,11 @@ impl RoutingControlDispatch {
     /// generation (`sync`), not a refresh.
     fn surface_is_current(surface: &GenerationSurface, project: &Project) -> bool {
         let capability = port_capability_generation(project);
-        surface
-            .nodes
-            .values()
-            .all(|node| node.session.is_current(capability, surface.generation))
+        !Self::targeted_window_unverified(surface)
+            && surface
+                .nodes
+                .values()
+                .all(|node| node.session.is_current(capability, surface.generation))
     }
 
     /// Drains the bounded fast-control queue into per-node batches —
@@ -4777,3 +4872,6 @@ mod preset_outcome_ledger_tests {
         );
     }
 }
+
+#[path = "routing_control/targeted_preset.rs"]
+mod targeted_preset;

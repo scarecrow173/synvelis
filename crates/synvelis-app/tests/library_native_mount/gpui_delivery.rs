@@ -1,5 +1,8 @@
 //! Product shell + actual GPUI `TestAppContext`. No real OS or pixels.
 
+#[path = "gpui_delivery/import_flow.rs"]
+mod import_flow;
+
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
@@ -301,9 +304,61 @@ fn library_label(gui: &GpuiGuiTest, window: WindowId, key: &str) -> String {
     text.clone()
 }
 
+fn select_independent_library_providers(
+    gui: &mut GpuiGuiTest,
+    product: &Rc<RefCell<MultiProduct>>,
+    first: WindowId,
+    view: &str,
+    second: WindowId,
+    second_view: &str,
+) {
+    for (window, view, provider, locator) in [
+        (first, view, PROVIDER_TAG, "loc-a"),
+        (second, second_view, super::PROVIDER_TAG_B, "loc-b"),
+    ] {
+        for mut params in [
+            json!({"action":"provider.select","provider":provider}),
+            json!({"action":"browse.refresh"}),
+            json!({"action":"entry.select","locator":locator}),
+            json!({"action":"entry.pin","locator":locator}),
+        ] {
+            params["view_id"] = json!(view);
+            product.borrow_mut().event(
+                DriverEvent::Windowed {
+                    window,
+                    event: WindowLifecycle::Action(Intent::new(
+                        format!("{view}-{}", params["action"]),
+                        "syn.library.action",
+                        params,
+                    )),
+                },
+                gui.observer_mut().driver_mut(),
+            );
+            settle_multi(gui, product);
+        }
+    }
+    assert!(drawn_has(gui, first, "a.wav"));
+    assert!(!drawn_has(gui, first, "b.wav"));
+    assert!(drawn_has(gui, second, "b.wav"));
+    assert!(!drawn_has(gui, second, "a.wav"));
+    assert_eq!(
+        library_label(gui, first, "library.detail.selected"),
+        "selected: loc-a"
+    );
+    assert_eq!(
+        library_label(gui, second, "library.detail.selected"),
+        "selected: loc-b"
+    );
+    for window in [first, second] {
+        assert!(
+            library_label(gui, window, "library.detail.pin").starts_with("pin: immutable-object")
+        );
+    }
+}
+
 #[test]
 fn gpui_library_button_opens_second_mounted_host_and_independent_provider() {
-    use super::{FakeProvider, Gate, PROVIDER_TAG_B, app_with_import_gate, entry, page};
+    use super::{FakeProvider, Gate, app_with_import_gate, entry, page};
     let (mut app, dir) = app_with_import_gate(
         "gpui-two-mounted-libraries",
         Gate::new(),
@@ -367,48 +422,7 @@ fn gpui_library_button_opens_second_mounted_host_and_independent_provider() {
         product.borrow().shell.view_window(&second_view),
         Some(second)
     );
-    for (window, view, provider, locator) in [
-        (first, view.as_str(), PROVIDER_TAG, "loc-a"),
-        (second, second_view.as_str(), PROVIDER_TAG_B, "loc-b"),
-    ] {
-        for mut params in [
-            json!({"action":"provider.select","provider":provider}),
-            json!({"action":"browse.refresh"}),
-            json!({"action":"entry.select","locator":locator}),
-            json!({"action":"entry.pin","locator":locator}),
-        ] {
-            params["view_id"] = json!(view);
-            product.borrow_mut().event(
-                DriverEvent::Windowed {
-                    window,
-                    event: WindowLifecycle::Action(Intent::new(
-                        format!("{view}-{}", params["action"]),
-                        "syn.library.action",
-                        params,
-                    )),
-                },
-                gui.observer_mut().driver_mut(),
-            );
-            settle_multi(&mut gui, &product);
-        }
-    }
-    assert!(drawn_has(&gui, first, "a.wav"));
-    assert!(!drawn_has(&gui, first, "b.wav"));
-    assert!(drawn_has(&gui, second, "b.wav"));
-    assert!(!drawn_has(&gui, second, "a.wav"));
-    assert_eq!(
-        library_label(&gui, first, "library.detail.selected"),
-        "selected: loc-a"
-    );
-    assert_eq!(
-        library_label(&gui, second, "library.detail.selected"),
-        "selected: loc-b"
-    );
-    for window in [first, second] {
-        assert!(
-            library_label(&gui, window, "library.detail.pin").starts_with("pin: immutable-object")
-        );
-    }
+    select_independent_library_providers(&mut gui, &product, first, &view, second, &second_view);
     product.borrow_mut().event(
         DriverEvent::Windowed {
             window: first,
