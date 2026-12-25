@@ -122,6 +122,18 @@ fn rt(fixture: &Fixture, root: &Path, rate: u32, latency: u32, block: usize) -> 
         block_frames: block,
     };
     let mut engine = RoutingEngine::new(config, RuntimeInstanceId(1), RuntimeClockEpochRef(1));
+    publish_latency(&mut engine, fixture, root, rate, latency, 1);
+    engine
+}
+
+fn publish_latency(
+    engine: &mut RoutingEngine,
+    fixture: &Fixture,
+    root: &Path,
+    rate: u32,
+    latency: u32,
+    request_id: u64,
+) {
     engine.set_processor_host(Box::new(host(fixture.processor, latency)));
     let c = &fixture.controller;
     let canonical = |_: SourceId| {
@@ -147,12 +159,13 @@ fn rt(fixture: &Fixture, root: &Path, rate: u32, latency: u32, block: usize) -> 
         source_format_generation: 1,
     };
     let revision = c.live_revision();
+    let mut request = realtime_request(revision);
+    request.request_id = synvelis_project::RoutingBuildRequestId(request_id);
     let plan = engine
-        .prepare(&realtime_request(revision), c.live(), revision, deps)
+        .prepare(&request, c.live(), revision, deps)
         .unwrap()
         .expect_built();
     engine.publish(plan, c.live(), revision).unwrap();
-    engine
 }
 
 fn bake_both(fixture: &mut Fixture, rate: u32) {
@@ -274,4 +287,32 @@ fn distinct_fader_node_times_align_under_real_pdc_and_bake_at_two_rates() {
         );
         fs::remove_dir_all(root).unwrap();
     }
+}
+
+#[test]
+fn explicit_rebuild_with_changed_processing_latency_binds_the_new_generation() {
+    let root = scratch("strip-pdc-generation");
+    let rate = 48_000;
+    let f = fixture(&root, rate);
+    let mut engine = rt(&f, &root, rate, 2, 32);
+    let initial = engine.run(4, PumpPolicy::Every(1)).unwrap().pcm;
+    assert_compensated(&initial, rate, 0, 2, true);
+    let initial_gen = engine.rt_status().active_generation;
+    assert_eq!(engine.strip_control_unqualified_frames(), 0);
+
+    // Same project revision's explicit rebuild is the established
+    // host reprepare path; the compiled plan now reports real latency 37.
+    publish_latency(&mut engine, &f, &root, rate, 37, 2);
+    engine.seek(73);
+    let unqualified_before = engine.strip_control_unqualified_frames();
+    let faults_before = engine.strip_control_faults();
+    let settled = engine.run(16, PumpPolicy::Every(1)).unwrap().pcm;
+    assert_compensated(&settled, rate, 73, 37, false);
+    assert!(engine.rt_status().active_generation > initial_gen);
+    assert_eq!(
+        engine.strip_control_unqualified_frames() - unqualified_before,
+        37
+    );
+    assert_eq!(engine.strip_control_faults() - faults_before, 2);
+    fs::remove_dir_all(root).unwrap();
 }

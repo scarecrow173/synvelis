@@ -323,10 +323,10 @@ impl DynamicStrip {
             .live_timing
             .as_ref()
             .map(|timing| timing.epoch.load(Ordering::Acquire));
-        let discontinuity = self
-            .expected_head
-            .map_or(head != 0, |expected| expected != head)
-            || self.last_epoch.is_some_and(|last| Some(last) != epoch);
+        let discontinuity = self.expected_head.map_or(
+            head != 0 || epoch.is_some_and(|epoch| epoch != 0),
+            |expected| expected != head,
+        ) || self.last_epoch.is_some_and(|last| Some(last) != epoch);
         if discontinuity {
             self.qualified_at = head.checked_add(latency)?;
         }
@@ -545,6 +545,17 @@ mod tests {
         );
         assert_eq!(unqualified.load(Ordering::Relaxed), 6);
         assert_eq!(faults.load(Ordering::Relaxed), 3);
+        // A prior discontinuity back to frame zero is not a cold start.
+        clock.store(0, Ordering::Relaxed);
+        let mut reanchored = graph
+            .stage(strip, StripClock::Live(Arc::clone(&clock)))
+            .unwrap();
+        assert_eq!(
+            reanchored.fill(4).unwrap(),
+            &[[0.0; 2], [0.0; 2], [0.0; 2], [0.75; 2]]
+        );
+        assert_eq!(unqualified.load(Ordering::Relaxed), 9);
+        assert_eq!(faults.load(Ordering::Relaxed), 4);
     }
 
     #[test]
