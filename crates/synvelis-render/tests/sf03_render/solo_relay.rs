@@ -19,7 +19,7 @@ struct Relay {
     strips: [StripId; 4],
     clips: [ClipId; 4],
     b_main: RoutingConnectionId,
-    main_relay: RoutingConnectionId,
+    main_feed: RoutingConnectionId,
     send: SendId,
     send_edge: RoutingConnectionId,
 }
@@ -106,7 +106,7 @@ fn fixture(name: &str) -> Relay {
             channel_map: None,
         },
     );
-    let main_relay = *c.live().routing.connections.keys().next_back().unwrap();
+    let main_feed = *c.live().routing.connections.keys().next_back().unwrap();
     let b_out = policy_port(c.live(), b, PortDirection::Output);
     let d_in = policy_port(c.live(), d, PortDirection::Input);
     apply(
@@ -127,7 +127,7 @@ fn fixture(name: &str) -> Relay {
         strips,
         clips: clips.try_into().unwrap(),
         b_main,
-        main_relay,
+        main_feed,
         send,
         send_edge,
     }
@@ -154,7 +154,7 @@ fn assert_wav(path: &Path, mask: [bool; 4]) {
         if &rest[..4] == b"data" {
             assert_eq!(length, FRAMES * 2 * 4);
             let (samples, tail) = rest[8..8 + length].as_chunks::<4>();
-            assert!(tail.is_empty());
+            assert_eq!(tail, b"");
             for (index, sample) in samples.iter().enumerate() {
                 assert_eq!(
                     u32::from_le_bytes(*sample),
@@ -227,7 +227,7 @@ fn assert_mix(f: &Relay, name: &str, mask: [bool; 4], isolated: [bool; 4], relay
     }
     if relays_pass {
         for map in [&candidate.source_map, &receipt.source_map] {
-            for edge in [f.main_relay, f.send_edge] {
+            for edge in [f.main_feed, f.send_edge] {
                 assert!(matches!(
                     map.connections[&edge],
                     MappingResolution::Resolved(_)
