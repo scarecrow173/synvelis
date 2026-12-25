@@ -34,6 +34,9 @@ use crate::library_jobs::LibraryJobsSidecar;
 
 #[path = "directory_backup/save_as.rs"]
 pub(crate) mod save_as;
+#[cfg(test)]
+#[path = "directory_backup/picture_profile_tests.rs"]
+mod picture_profile_tests;
 
 const MAX_ENTRIES: usize = 100_000;
 const SMALL_LIMIT: u64 = 16 * 1024 * 1024;
