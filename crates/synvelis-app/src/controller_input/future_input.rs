@@ -20,6 +20,7 @@ pub(super) enum Purpose {
 pub(super) struct ReadContext<'a> {
     pub grant: ControllerGrantId,
     pub revision: ProjectRevision,
+    pub generation: u64,
     pub witness: &'a ControllerClockWitness,
     pub anchor: ClockAnchor,
     pub purpose: Purpose,
@@ -58,6 +59,7 @@ pub(super) struct ReadCandidates {
 struct Basis {
     grant: ControllerGrantId,
     revision: ProjectRevision,
+    generation: u64,
     witness: ControllerClockWitness,
     anchor: ClockAnchor,
     purpose: Purpose,
@@ -68,6 +70,7 @@ impl From<ReadContext<'_>> for Basis {
         Self {
             grant: context.grant,
             revision: context.revision,
+            generation: context.generation,
             witness: context.witness.clone(),
             anchor: context.anchor,
             purpose: context.purpose,
@@ -108,7 +111,7 @@ impl PendingCc {
     }
 
     /// Recheck every candidate against the exact current source anchor
-    /// and real reservation witness. Previous revision/phase/watermark
+    /// and real reservation witness. Previous revision/generation/phase/watermark
     /// and current echo reservations are not a reusable authority.
     /// No current or deferred sample is delivered to an engine here.
     pub fn observe(
@@ -159,9 +162,10 @@ impl PendingCc {
         if !advanced && !samples.is_empty() {
             return Err(FutureFault::UnadvancedWitness);
         }
-        let same_purpose =
-            self.basis.revision == context.revision && self.basis.purpose == context.purpose;
-        let previous = if same_purpose {
+        let same_intent = self.basis.revision == context.revision
+            && self.basis.generation == context.generation
+            && self.basis.purpose == context.purpose;
+        let previous = if same_intent {
             self.pending.as_slice()
         } else {
             &[]
