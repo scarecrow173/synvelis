@@ -181,3 +181,45 @@ fn contiguous_cue_regions_keep_the_original_pulse_across_each_join() {
         CueError::Timing
     );
 }
+
+#[test]
+fn repeat_origin_keeps_intro_only_on_the_first_continuous_pass() {
+    let prepare = || {
+        CuePlan::prepare(
+            7,
+            &TempoMapData::default(),
+            48_000,
+            MusicalTick::ZERO..MusicalTick::new(2),
+        )
+        .unwrap()
+    };
+    // First window [0,50); the exclusive repeat region [25,50)
+    // contains no event. Even many silent laps must not spend voice
+    // slots or replay the intro's beat. Repartitioning preserves PCM.
+    let cursor = || {
+        prepare()
+            .start_repeating_from(0, 25, 0, Some(48_000))
+            .unwrap()
+    };
+    let expected = render(stream(0, false), 50, 50);
+    let one = render(cursor(), 96_001, 96_001);
+    let split = render(cursor(), 96_001, 31);
+    assert_eq!(one, split);
+    assert_eq!(one[..50], expected);
+    assert!(one[50..].iter().all(|value| *value == 0.0));
+
+    // A direct start/seek inside the region has never played the
+    // intro, so the same prepared plan is silent from that origin.
+    let seek = prepare()
+        .start_repeating_from(25, 25, 0, Some(48_000))
+        .unwrap();
+    assert!(render(seek, 1_024, 127).iter().all(|value| *value == 0.0));
+    for invalid in [-1, 50] {
+        assert_eq!(
+            prepare()
+                .start_repeating_from(0, invalid, 0, Some(48_000))
+                .unwrap_err(),
+            CueError::Timing
+        );
+    }
+}
