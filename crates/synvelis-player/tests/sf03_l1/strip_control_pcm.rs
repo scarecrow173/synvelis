@@ -152,6 +152,28 @@ fn dynamic_fader_changes_post_send_but_never_pre_send_signal() {
             .id;
         add_step(&mut c, target);
         wire_group_send_tap(&mut c, track, tap, 0.5);
+        // A group is not implicitly routed to Master. Connect its real
+        // output so the audible send contribution is independently observed.
+        let master = c.live().routing.buses[&c.live().routing.master].strip;
+        let group = c
+            .live()
+            .routing
+            .buses
+            .values()
+            .find(|bus| bus.strip != master)
+            .unwrap()
+            .strip;
+        let source = strip_port(c.live(), group, PortDirection::Output, PortRole::Main);
+        let destination = strip_port(c.live(), master, PortDirection::Input, PortRole::Main);
+        apply(
+            &mut c,
+            ProjectOp::AddConnection {
+                source,
+                destination,
+                kind: synvelis_project::ConnectionKind::Main,
+                channel_map: None,
+            },
+        );
         let mut engine = loop_engine();
         let rev = c.live_revision();
         let prepared = engine
@@ -197,7 +219,7 @@ fn edited_strip_assignment_rebuilds_and_rejects_previous_prepared_plan() {
         .unwrap()
         .expect_built();
     engine.publish(prepared, c.live(), rev).unwrap();
-    let pcm_before = engine.run(2, PumpPolicy::Every(0)).unwrap().pcm;
+    let pcm_before = engine.run(8, PumpPolicy::Every(0)).unwrap().pcm;
     let active = engine.rt_status().active_generation;
 
     let obsolete = engine
@@ -219,7 +241,7 @@ fn edited_strip_assignment_rebuilds_and_rejects_previous_prepared_plan() {
         RoutingFault::StaleProjectSnapshot,
     );
     engine.seek(0);
-    assert_eq!(engine.run(2, PumpPolicy::Every(0)).unwrap().pcm, pcm_before,);
+    assert_eq!(engine.run(8, PumpPolicy::Every(0)).unwrap().pcm, pcm_before,);
     assert_eq!(engine.rt_status().active_generation, active);
 
     let fresh = engine
@@ -228,7 +250,7 @@ fn edited_strip_assignment_rebuilds_and_rejects_previous_prepared_plan() {
         .expect_built();
     engine.publish(fresh, c.live(), new_rev).unwrap();
     engine.seek(0);
-    let pcm_after = engine.run(2, PumpPolicy::Every(0)).unwrap().pcm;
+    let pcm_after = engine.run(8, PumpPolicy::Every(0)).unwrap().pcm;
     assert_ne!(pcm_before, pcm_after);
     assert!(engine.rt_status().active_generation > active);
     for (channel, plane) in pcm_after.iter().enumerate() {
