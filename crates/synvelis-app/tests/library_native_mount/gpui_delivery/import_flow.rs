@@ -10,7 +10,8 @@ use ruviform_ui::BackendReport;
 use sha2::{Digest as _, Sha256};
 use synvelis_app::{main_view_id, main_view_targets, mount_main_view};
 use synvelis_library::{
-    AssetProvider, LocalFolderProvider, PrincipalId, ProviderDescriptor, ProviderId, ProviderRegistry,
+    AssetProvider, LocalFolderProvider, PrincipalId, ProviderDescriptor, ProviderId,
+    ProviderRegistry,
 };
 use synvelis_project::{DirectoryBundleStore, Project, ProjectStore, SnapshotEnvelope};
 use synvelis_workspace::{
@@ -89,7 +90,10 @@ impl Drop for Fixture {
 }
 
 fn table(gui: &GpuiGuiTest, window: WindowId, key: &str) -> Vec<Vec<Option<String>>> {
-    let drawn = gui.observer().drawn(window).expect("actual mounted GPUI draw");
+    let drawn = gui
+        .observer()
+        .drawn(window)
+        .expect("actual mounted GPUI draw");
     let plan = &drawn
         .components
         .iter()
@@ -323,7 +327,10 @@ fn gpui_local_import_from_widgets_shares_one_job_and_saved_blob_between_windows(
         library_label(&mounted.gui, second, "library.detail.pin"),
         "pin: idle"
     );
-    assert_eq!(fs::read(fixture.project.join("HEAD")).unwrap(), initial_head);
+    assert_eq!(
+        fs::read(fixture.project.join("HEAD")).unwrap(),
+        initial_head
+    );
 
     mounted.invoke(first, "library.import.submit");
     let first_job = mounted.committed(second);
@@ -334,7 +341,10 @@ fn gpui_local_import_from_widgets_shares_one_job_and_saved_blob_between_windows(
         Some(LibraryJobTerminal::CommittedLive { revision, reused: false, .. })
             if *revision == before + 1
     ));
-    assert_eq!(fs::read(fixture.project.join("HEAD")).unwrap(), initial_head);
+    assert_eq!(
+        fs::read(fixture.project.join("HEAD")).unwrap(),
+        initial_head
+    );
     assert_eq!(
         library_label(&mounted.gui, second, "library.detail.selected"),
         "selected: other.wav"
@@ -353,7 +363,10 @@ fn gpui_local_import_from_widgets_shares_one_job_and_saved_blob_between_windows(
     ));
 
     mounted.invoke(main, "project.save");
-    assert_ne!(fs::read(fixture.project.join("HEAD")).unwrap(), initial_head);
+    assert_ne!(
+        fs::read(fixture.project.join("HEAD")).unwrap(),
+        initial_head
+    );
     assert_saved(&fixture.project, &first_job, before + 1, &digest);
     drop(mounted);
 
