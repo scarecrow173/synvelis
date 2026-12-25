@@ -6,13 +6,15 @@ use std::fs;
 use synvelis_player::fixture::{fixture_sample_f32, wav_pcm16};
 use synvelis_project::{
     ClipId, CompCandidateRef, CompOp, CompRegionId, CounterIdGenerator, LaneId, MusicalRange,
-    Project, ProjectController, ProjectRange, RecordingOp, RenderBranchTarget, SessionFrame,
-    SessionRange, SourceId, SourceState, SynvelisOp, TakeGroupId, TakeId, resolve_render_project,
+    Project, ProjectController, ProjectRange, RenderBranchTarget, SessionFrame, SessionRange,
+    SourceId, SourceState, TakeGroupId, TakeId, resolve_render_project,
     variant::{
         BranchEditOp, BranchEditOpIntent, DomainAdapter, TakeUsageAdapter, TakeUsageTarget,
         edit_branch_op,
     },
 };
+
+use synvelis_recording::{RecordingOp, SynvelisOp};
 
 const END: usize = 150;
 const LIVE_FRAMES: usize = 192;
