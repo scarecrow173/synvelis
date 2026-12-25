@@ -434,7 +434,7 @@ pub struct RebaseLaneReport {
     /// `(first, last)` recorded position, when the lane is non-empty.
     pub recorded_range: Option<(BeatPoint, BeatPoint)>,
     /// Existing regions on any lane of `fixed_target` overlapping the
-    /// recorded range — what a `Replace` write would overwrite.
+    /// actual half-open write extent (including authorized held coverage).
     pub overlapping_regions: usize,
 }
 
@@ -2850,40 +2850,7 @@ impl ControlSession {
                     continue;
                 };
                 let (start, last_pos) = (first.pos, last.pos);
-                // The write range's exclusive end (issue #133): the
-                // lane's `coverage_end` — recorded in project beats at
-                // the boundary and resolved here against the fixed
-                // scope — covers a held write's continuous tail. It
-                // only applies when it actually extends the recorded
-                // points (`> last_pos`); a scope the bound cannot be
-                // expressed in falls back to the last-point increment.
-                let coverage = tx
-                    .coverage_end
-                    .get(lane)
-                    .and_then(|bound| {
-                        let fixed_target = tx
-                            .fixed_lanes
-                            .iter()
-                            .find_map(|(t, l)| (*l == *lane).then_some(*t))?;
-                        let (owner, scope) = tx.fixed_scopes.get(&fixed_target).copied()?;
-                        synvelis_project::resolve_scope_pos(project, owner, scope, *bound).ok()
-                    })
-                    .filter(|end| *end > last_pos);
-                // Cover the last point: extend the half-open range by
-                // the smallest representable increment (2^-32 beats —
-                // below any meaningful user point, documented).
-                let fallback_end = || {
-                    last_pos
-                        .checked_add(
-                            BeatPoint::new(1, u32::MAX)
-                                .map_err(|e| RecordCommitError::Invalid(e.to_string()))?,
-                        )
-                        .map_err(|e| RecordCommitError::Invalid(e.to_string()))
-                };
-                let end = match coverage {
-                    Some(end) => end,
-                    None => fallback_end()?,
-                };
+                let end = recorded_write_end(tx, project, *lane, last_pos)?;
                 let range = BeatRange::try_new(start, end)
                     .map_err(|e| RecordCommitError::Invalid(e.to_string()))?;
                 ops.push(ProjectOp::WriteAutomationRegion {
@@ -3072,7 +3039,8 @@ impl ControlSession {
     /// reports what approval would write.
     ///
     /// # Errors
-    /// [`RecordCommitError::NoTransaction`].
+    /// [`RecordCommitError::NoTransaction`] or [`RecordCommitError::Invalid`]
+    /// when a nonempty recorded range has no representable exclusive end.
     pub fn rebase_preview(
         &self,
         project: &Project,
@@ -3090,25 +3058,25 @@ impl ControlSession {
                 continue;
             };
             let recorded_range = points
-                .first()
-                .and_then(|first| points.last().map(|last| (first.pos, last.pos)));
-            let overlapping_regions = recorded_range.map_or(0, |(start, last)| {
-                // The written extent covers the last point by the same
-                // smallest increment `prepare` uses.
-                let end = last
-                    .checked_add(BeatPoint::new(1, u32::MAX).unwrap_or(last))
-                    .unwrap_or(last);
-                BeatRange::try_new(start, end).map_or(0, |rec_range| {
-                    project
-                        .control
-                        .lanes
-                        .values()
-                        .filter(|l| l.target == *target)
-                        .flat_map(|l| l.regions.iter())
-                        .filter(|r| r.range.overlaps(&rec_range))
-                        .count()
-                })
-            });
+                .iter()
+                .map(|point| point.pos)
+                .min()
+                .zip(points.iter().map(|point| point.pos).max());
+            let overlapping_regions = if let Some((start, last)) = recorded_range {
+                let end = recorded_write_end(tx, project, *lane, last)?;
+                let rec_range = BeatRange::try_new(start, end)
+                    .map_err(|e| RecordCommitError::Invalid(e.to_string()))?;
+                project
+                    .control
+                    .lanes
+                    .values()
+                    .filter(|l| l.target == *target)
+                    .flat_map(|l| l.regions.iter())
+                    .filter(|r| r.range.overlaps(&rec_range))
+                    .count()
+            } else {
+                0
+            };
             lanes.push(RebaseLaneReport {
                 lane: *lane,
                 fixed_target: *target,
@@ -3506,6 +3474,34 @@ impl ControlSession {
         let t = Self::target(project, target)?;
         Ok((t.owner, t.time_scope))
     }
+}
+
+/// The exclusive end of the write extent, shared by the actual
+/// prepare and non-mutating rebase preview. A held writer's captured
+/// coverage may extend beyond the final explicit point (#133).
+fn recorded_write_end(
+    tx: &RecordingTransaction,
+    project: &Project,
+    lane: AutomationLaneId,
+    last: BeatPoint,
+) -> Result<BeatPoint, RecordCommitError> {
+    let coverage = tx
+        .coverage_end
+        .get(&lane)
+        .and_then(|bound| {
+            let fixed_target = tx
+                .fixed_lanes
+                .iter()
+                .find_map(|(target, fixed_lane)| (*fixed_lane == lane).then_some(*target))?;
+            let (owner, scope) = tx.fixed_scopes.get(&fixed_target).copied()?;
+            synvelis_project::resolve_scope_pos(project, owner, scope, *bound).ok()
+        })
+        .filter(|end| *end > last);
+    if let Some(end) = coverage {
+        return Ok(end);
+    }
+    last.checked_successor()
+        .map_err(|e| RecordCommitError::Invalid(e.to_string()))
 }
 
 /// Deterministic fingerprint of a transaction's canonical payload —

@@ -158,6 +158,45 @@ impl BeatPoint {
             .map_err(|_| Error::Overflow)
     }
 
+    /// Returns a strictly later representable beat for a half-open
+    /// extent including this point. Prefers the historical increment
+    /// `1/u32::MAX` when representable; otherwise selects a positive
+    /// increment on a compatible exact lattice. This is not the
+    /// globally closest rational successor and never rounds this point.
+    ///
+    /// # Errors
+    /// [`Error::Overflow`] when no later representable beat exists.
+    pub fn checked_successor(self) -> Result<Self, Error> {
+        if let Ok(end) = self.checked_add(Self::new(1, u32::MAX)?) {
+            return Ok(end);
+        }
+        // Use the finest lattice compatible with the reduced denominator
+        // and signed numerator. Both products fit i128; the chosen factor
+        // bounds the eventual i64/u32 conversion without rounding `pos`.
+        let num = i128::from(self.num());
+        let den = i128::from(self.den());
+        let den_factor = i128::from(u32::MAX) / den;
+        let num_factor = match num.cmp(&0) {
+            std::cmp::Ordering::Greater => (i128::from(i64::MAX) - 1) / num,
+            std::cmp::Ordering::Less => (1 - i128::from(i64::MIN)) / -num,
+            std::cmp::Ordering::Equal => den_factor,
+        };
+        let factor = den_factor.min(num_factor);
+        if factor > 0 {
+            let n = i64::try_from(num * factor + 1).map_err(|_| Error::Overflow)?;
+            let d = u32::try_from(den * factor).map_err(|_| Error::Overflow)?;
+            return Self::new(n, d);
+        }
+        // At the maximum positive numerator, a lower denominator can still
+        // represent a larger beat. The next lattice point is exact. Only
+        // the maximum integral beat has no representable right endpoint.
+        if let Some(d) = self.den().checked_sub(1).filter(|d| *d > 0) {
+            let n = (num * i128::from(d)).div_euclid(den) + 1;
+            return Self::new(i64::try_from(n).map_err(|_| Error::Overflow)?, d);
+        }
+        Err(Error::Overflow)
+    }
+
     /// Lossy `f64` projection — evaluation/display only, never the
     /// canonical comparison path.
     #[must_use]
@@ -1439,11 +1478,6 @@ pub fn cut_range_points(regions: &mut Vec<AutomationRegion>, cut: &BeatRange) {
 // cut boundary preservation (issue #132, AUT-02)
 // ---------------------------------------------------------------------------
 
-/// Smallest representable sentinel-region extent: `1/u32::MAX` beats —
-/// the same half-open extension `prepare_record_commit` uses.
-const SENTINEL_EPS_NUM: i64 = 1;
-const SENTINEL_EPS_DEN: u32 = u32::MAX;
-
 /// A synthesized boundary point carrying the pre-edit merged-series
 /// value at a cut boundary — the right-side resume anchor that keeps
 /// the curve outside `[cut.start, cut.end)` identical (issue #132).
@@ -1617,7 +1651,7 @@ fn stitch_into_host(
     // split the host at `pos` so the anchor lives in a sentinel
     // region with `anchor.interp`.
     let end_bound = match first_right_pos {
-        Some(p) => std::cmp::min(p, sentinel_eps_end(anchor.pos)?),
+        Some(p) => std::cmp::min(p, anchor.pos.checked_successor()?),
         None => sentinel_end(project, target, anchor.pos)?,
     };
     let lane = project
@@ -1654,9 +1688,38 @@ fn stitch_into_host(
     Ok(())
 }
 
-/// `pos + 1/u32::MAX` beats — the default sentinel-region extent.
-fn sentinel_eps_end(pos: BeatPoint) -> Result<BeatPoint, Error> {
-    pos.checked_add(BeatPoint::new(SENTINEL_EPS_NUM, SENTINEL_EPS_DEN)?)
+#[cfg(test)]
+mod sentinel_end_tests {
+    use super::*;
+
+    #[test]
+    fn sentinel_preserves_exact_old_extent_and_uses_strict_compatible_grid() {
+        let integer = BeatPoint::new(8, 1).unwrap();
+        let eps = BeatPoint::new(1, u32::MAX).unwrap();
+        assert_eq!(integer.checked_successor(), integer.checked_add(eps));
+        for position in [
+            BeatPoint::new(1, 125).unwrap(),
+            BeatPoint::new(-3, 8000).unwrap(),
+        ] {
+            assert_eq!(position.checked_add(eps), Err(Error::Overflow));
+            let end = position.checked_successor().unwrap();
+            let denominator = (u32::MAX / position.den()) * position.den();
+            assert!(end > position);
+            assert_eq!(
+                end.checked_sub(position).unwrap(),
+                BeatPoint::new(1, denominator).unwrap()
+            );
+        }
+        let near_limit = BeatPoint::new(i64::MAX, 2).unwrap();
+        assert_eq!(
+            near_limit.checked_successor().unwrap(),
+            BeatPoint::new(i64::MAX / 2 + 1, 1).unwrap()
+        );
+        assert_eq!(
+            BeatPoint::new(i64::MAX, 1).unwrap().checked_successor(),
+            Err(Error::Overflow)
+        );
+    }
 }
 
 /// Sentinel-region end when the anchor is not followed by a known
@@ -1676,8 +1739,8 @@ fn sentinel_end(
         .filter(|s| *s > pos)
         .min();
     Ok(match next_start {
-        Some(s) => std::cmp::min(s, sentinel_eps_end(pos)?),
-        None => sentinel_eps_end(pos)?,
+        Some(s) => std::cmp::min(s, pos.checked_successor()?),
+        None => pos.checked_successor()?,
     })
 }
 

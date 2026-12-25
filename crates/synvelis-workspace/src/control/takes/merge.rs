@@ -548,8 +548,8 @@ fn covered_spans<'a>(
         {
             return Err(refused);
         }
-        let end = BeatPoint::new(1, u32::MAX)
-            .and_then(|epsilon| last.checked_add(epsilon))
+        let end = last
+            .checked_successor()
             .map_err(|_| AutomationMergeError::UnsupportedCoverage)?;
         if end > loop_end {
             return Err(refused);

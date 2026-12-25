@@ -47,7 +47,7 @@ use synvelis_project::{
     PortOwner, PortRole, Processor, ProcessorBinding, ProcessorId, Project, RoutingBuildKey,
     RoutingConnection, RoutingConnectionId, RoutingFault, RoutingModel, RoutingPlaybackRef,
     RoutingSourceMap, SemanticNodeRef, SemanticPortId, SendConfig, SendId, SendTap, SignalDomain,
-    SourceId, StripId, UnsupportedReason,
+    SourceId, StripId, StripOwner, UnsupportedReason,
 };
 
 use crate::lowering::{
@@ -190,10 +190,11 @@ pub enum SemanticNodeRole {
 /// strip whose main-input resolution (chain head input or fader
 /// input) the source feeds — the same fan-in point clip playbacks
 /// and routing connections use, so a live input sums with recorded
-/// material exactly like any other strip input.
+/// material exactly like any other strip input. Qualified Solo Safe relay
+/// isolation retains the boundary but omits its local feed to the strip.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SemanticInput {
-    /// Strip the input feeds.
+    /// Declared strip input owner.
     pub strip: StripId,
 }
 
@@ -210,7 +211,8 @@ pub struct LiveInputBinding {
     /// the driver feeds. Runtime IDs are scoped to the published
     /// generation; re-vend after every publish.
     pub out_port: PortId,
-    /// Strip the input feeds (declaration echo for evidence).
+    /// Declared strip owner. A qualified Solo Safe relay may isolate its
+    /// local input from the mix while retaining this boundary for capture.
     pub strip: StripId,
 }
 
@@ -222,7 +224,8 @@ pub struct SemanticLowered {
     pub spec: GraphSpec,
     /// Semantic→runtime map for this build generation.
     pub source_map: RoutingSourceMap,
-    /// Playback bindings in plan order — `prepared` input lists and
+    /// Playback bindings in plan order — even locally isolated playback
+    /// nodes retain their index. `prepared` input lists and
     /// `node_roles::Playback(i)` index into this.
     pub playbacks: Vec<PlaybackBinding>,
     /// Live-input boundary bindings in declaration order — one per
@@ -659,6 +662,45 @@ impl<'a> Lower<'a> {
         }
     }
 
+    // A local-source gate can isolate audio input edges, not an
+    // independently generating insert or an ambiguous explicit/key path.
+    // Keep those, frozen substitution and MIDI outside this slice.
+    fn qualify_safe_relays(&self) -> Result<(), SemanticLowerError> {
+        for strip in self.audible.safe_relay_candidates() {
+            if !self.audible.relay_local_sources_excluded(strip) || !self.is_audio_only_relay(strip)
+            {
+                return Err(SemanticLowerError::UnsupportedSoloSafeRelay { strip });
+            }
+        }
+        Ok(())
+    }
+
+    fn is_audio_only_relay(&self, id: StripId) -> bool {
+        let Some(strip) = self.routing.strips.get(&id) else {
+            return false;
+        };
+        let StripOwner::Track(track_id) = strip.owner else {
+            return false;
+        };
+        let Some(track) = self.project.tracks.get(&track_id) else {
+            return false;
+        };
+        self.routing
+            .chains
+            .get(&strip.chain)
+            .is_some_and(|chain| chain.processors.is_empty())
+            && !self.project.frozen_tracks.contains_key(&track_id)
+            && !self.project.clips.values().any(|clip| {
+                track.lane_ids.contains(&clip.lane_id)
+                    && self.project.midi_sources.contains_key(&clip.source_id)
+            })
+            && !self
+                .project
+                .smpte_smf_clips
+                .values()
+                .any(|clip| track.lane_ids.contains(&clip.lane_id))
+    }
+
     /// Every strip: fader node, chain nodes, intra-strip wiring and
     /// semantic port resolutions.
     fn emit_strips(&mut self) -> Result<(), SemanticLowerError> {
@@ -1003,7 +1045,8 @@ impl<'a> Lower<'a> {
     /// Live-input boundary sources — one processor-less
     /// [`NodeKind::Source`] per declared [`SemanticInput`], its audio
     /// output wired to the owning strip's main-input resolution (the
-    /// same fan-in point playbacks use). No `node_roles` entry is
+    /// same fan-in point playbacks use), unless local-source isolation
+    /// excludes that feed. No `node_roles` entry is
     /// recorded: the compile factory installs no processor, so the
     /// boundary collector files the output port under
     /// `PreparedPlan::inputs` for the callback driver to feed.
@@ -1039,14 +1082,16 @@ impl<'a> Lower<'a> {
                 )],
             });
             let out_port = out_ports[0];
-            self.connect(
-                GraphPortRef {
-                    node: node_id,
-                    port: out_port,
-                },
-                wiring.entry,
-                None,
-            );
+            if !self.audible.relay_local_sources_excluded(input.strip) {
+                self.connect(
+                    GraphPortRef {
+                        node: node_id,
+                        port: out_port,
+                    },
+                    wiring.entry,
+                    None,
+                );
+            }
             bindings.push(LiveInputBinding {
                 node_id,
                 out_port,
@@ -1385,7 +1430,8 @@ impl<'a> Lower<'a> {
     /// Emits one playback node and connects it to its owning strip's
     /// main-input resolution. The playback's `PlaybackBinding` is
     /// returned for the engine's clip-player wiring; the semantic-side
-    /// record lands in `playback_bindings`.
+    /// destination record lands in `playback_bindings` when its feed edge
+    /// is admitted.
     fn emit_playback(
         &mut self,
         plan: &PlaybackPlan,
@@ -1447,26 +1493,32 @@ impl<'a> Lower<'a> {
             }],
         });
         let out_port = out_ports[0];
-        self.connect(
-            GraphPortRef {
-                node: node_id,
-                port: out_port,
-            },
-            if matches!(plan.content, NodeContent::FrozenTrack(_)) {
-                wiring.fader_input
-            } else {
-                wiring.entry
-            },
-            channel_map,
-        );
+        // Keep the prepared source and node ordinal; only the feed edge
+        // is intentionally absent for an isolated local source. A
+        // RoutingPlaybackRef represents an actual destination, so do
+        // not manufacture one for the disconnected playback.
+        if !self.audible.relay_local_sources_excluded(strip_id) {
+            self.connect(
+                GraphPortRef {
+                    node: node_id,
+                    port: out_port,
+                },
+                if matches!(plan.content, NodeContent::FrozenTrack(_)) {
+                    wiring.fader_input
+                } else {
+                    wiring.entry
+                },
+                channel_map,
+            );
+            self.playback_bindings.push(RoutingPlaybackRef {
+                content: playback_content_ref(plan.content),
+                node_id,
+                out_port,
+                destination,
+            });
+        }
         self.node_roles
             .insert(node_id, SemanticNodeRole::Playback(ordinal));
-        self.playback_bindings.push(RoutingPlaybackRef {
-            content: playback_content_ref(plan.content),
-            node_id,
-            out_port,
-            destination,
-        });
         Ok(PlaybackBinding {
             content: plan.content,
             source_id: plan.source_id,
@@ -1754,9 +1806,7 @@ fn lower_semantic_inner(
         }
     }
     let mut lower = Lower::new(project, engine, output);
-    if let Some(strip) = lower.audible.unsupported_safe_relay() {
-        return Err(SemanticLowerError::UnsupportedSoloSafeRelay { strip });
-    }
+    lower.qualify_safe_relays()?;
 
     lower.emit_device_sink();
     lower.emit_strips()?;

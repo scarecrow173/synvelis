@@ -49,6 +49,11 @@ use synvelis_project::{
 };
 use synvelis_recording::{MockPcm, RecordingOp, SynvelisOp};
 
+#[path = "recorder_wire/grouped_comp_wire.rs"]
+mod grouped_comp_wire;
+#[path = "recorder_wire/ordinary_publication_wire.rs"]
+mod ordinary_publication_wire;
+
 // ---------- test-local fake device port ----------
 
 const RATE: u32 = 48_000;

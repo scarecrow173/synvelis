@@ -448,6 +448,10 @@ pub const OPS: &[OpInfo] = &[
         summary: "explicit independent native input selection — no alignment or automatic clip placement",
     },
     OpInfo {
+        name: "syn.comp.group.activate",
+        summary: "atomic activation of explicitly selected corresponding recorded comps",
+    },
+    OpInfo {
         name: "syn.recorder.native.derive",
         summary: "explicit measured Native derivative with supplied epochs, paired observations and absolute placement",
     },
@@ -737,6 +741,7 @@ impl AppService {
             "syn.monitoring.session" => self.app.op_monitoring_session(params),
             "syn.monitoring.latency" => self.app.op_monitoring_latency(params),
             "syn.monitoring.state" => Ok(self.app.op_monitoring_state()),
+            "syn.comp.group.activate" => self.app.op_grouped_comp_activate(params),
             name if name.starts_with("syn.recorder.") => self.dispatch_recorder(name, params),
             _ => Err(ErrorBody::new(
                 codes::UNKNOWN_OP,

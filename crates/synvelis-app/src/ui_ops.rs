@@ -104,7 +104,7 @@ use synvelis_workspace::{
 };
 
 use crate::app::{LibraryImportBinding, SynvelisApp};
-use crate::engine::SessionRoutingEngine;
+use crate::control_route::AppControlRoute;
 use crate::monitoring::{MonitorSessionParams, MonitorTransportAction, MonitorUxState, TrackPatch};
 use crate::plugin_dock::{
     NativeSlotProjection, NativeSlotProjectionQueue, PLUGIN_DOCK_SLOT_KEY, PluginDock,
@@ -1230,11 +1230,11 @@ fn transport_span_json(span: &ruviform_media_core::TransportSpan) -> Value {
 /// last projected (`last_observed_span`) and that span's plan
 /// generation. Both are `null` for a processor never observed —
 /// nothing is fabricated. No engine/surface yields empty maps.
-fn observe_status_json(engine: Option<&SessionRoutingEngine>) -> Value {
+fn observe_status_json(engine: Option<AppControlRoute<'_>>) -> Value {
     let mut last_observed_span = serde_json::Map::new();
     let mut plan_generation = serde_json::Map::new();
     if let Some(spans) = engine.and_then(|engine| {
-        engine.with_control_dispatch(|dispatch| {
+        engine.with_dispatch(|dispatch| {
             let processors = dispatch
                 .report()
                 .map_or_default(|report| report.controlled_processors.clone());
@@ -3103,7 +3103,7 @@ impl SynvelisApp {
     /// surface means nothing runs and `last_control_tick` stays
     /// `None`; no position is ever fabricated.
     fn pump_control(&mut self) {
-        let Some(engine) = self.routing_engine.clone() else {
+        let Some(engine) = self.control_route() else {
             self.ui.last_control_tick = None;
             return;
         };
@@ -3112,7 +3112,8 @@ impl SynvelisApp {
         let pos = control.playback().position;
         let position = control.clock_now();
         let project = session.project();
-        self.ui.last_control_tick = engine.control_tick(project, pos, position);
+        let report = engine.tick(project, pos, position);
+        self.ui.last_control_tick = report;
     }
 
     /// PC-C4 drain slice — one output-report and process-outcome pass
@@ -3135,13 +3136,11 @@ impl SynvelisApp {
     /// fabricated. `pub` so deterministic drivers/fixtures can run
     /// one pass outside the pump.
     pub fn drain_control_reports(&mut self) {
-        let (Some(engine), Some(drain)) = (
-            self.routing_engine.clone(),
-            self.control_report_drain.clone(),
-        ) else {
+        let (Some(engine), Some(drain)) = (self.control_route(), self.control_report_drain.clone())
+        else {
             return;
         };
-        let report = engine.control_drain_reports(&drain);
+        let report = engine.drain_reports(&drain);
         if let Some(report) = report {
             self.note_control_drain(report);
         }
@@ -3165,15 +3164,13 @@ impl SynvelisApp {
     /// report is fabricated. `pub` so deterministic
     /// drivers/fixtures can run one pass outside the pump.
     pub fn drain_control_param_notices(&mut self) {
-        let (Some(engine), Some(drain)) = (
-            self.routing_engine.clone(),
-            self.control_report_drain.clone(),
-        ) else {
+        let (Some(engine), Some(drain)) = (self.control_route(), self.control_report_drain.clone())
+        else {
             return;
         };
         let report = {
             let project = self.workspace.session().project();
-            engine.control_drain_param_notices(&drain, project)
+            engine.drain_notices(&drain, project)
         };
         if let Some(report) = report {
             self.ui.last_control_notice_drain = Some(report);
@@ -3182,7 +3179,7 @@ impl SynvelisApp {
 
     /// PC-C4 observe-engine-wiring — drains the per-block
     /// [`synvelis_player::RoutingControlDispatch::observe_block`]
-    /// cycles [`SessionRoutingEngine::run`] buffered (one merged
+    /// cycles [`crate::SessionRoutingEngine::run`] buffered (one merged
     /// [`DispatchCycle`] per processed block, in order) and feeds
     /// each through [`Self::feed_control_cycle`]. Returns the number
     /// of `Reported`-stage observations that crossed into the
@@ -3195,11 +3192,12 @@ impl SynvelisApp {
     /// pass outside the pump.
     #[must_use]
     pub fn drain_control_observations(&mut self) -> usize {
-        let Some(engine) = self.routing_engine.clone() else {
+        let Some(engine) = self.control_route() else {
             return 0;
         };
+        let cycles = engine.drain_observations();
         let mut fed = 0usize;
-        for cycle in engine.control_drain_observations() {
+        for cycle in cycles {
             fed += self.feed_control_cycle(&cycle);
         }
         fed
@@ -3229,9 +3227,9 @@ impl SynvelisApp {
     /// engine or surface is attached. Non-RT only.
     #[must_use]
     pub fn control_fast_control(&self, write: FastControlWrite) -> Option<FastControlOutcome> {
-        let engine = self.routing_engine.as_ref()?;
+        let engine = self.control_route()?;
         let project = self.workspace.session().project();
-        engine.control_fast_control(project, write)
+        engine.fast_control(project, write)
     }
 
     /// PC-C4-04 observation bridge — feeds `Reported`-stage dispatch
@@ -3714,14 +3712,11 @@ impl SynvelisApp {
     /// Current generation pins for control-delivery display. `None`
     /// means no surface exists, so display evidence must be cleared.
     fn control_delivery_pins(&self) -> Option<(u64, Option<u64>, Option<u64>)> {
-        let engine = self.routing_engine.as_ref()?;
-        let surface_generation = engine.control_generation()?;
-        let source_map_generation = engine.source_map().map(|map| map.generation);
-        let active = engine.rt_status().active_generation;
+        let engine = self.control_route()?;
         Some((
-            surface_generation,
-            source_map_generation,
-            (active != 0).then_some(active),
+            engine.generation()?,
+            engine.source_map_generation(),
+            engine.active_generation(),
         ))
     }
 
@@ -3789,9 +3784,9 @@ impl SynvelisApp {
             return ControlDeliveryStatus::default();
         };
         let project = self.workspace.session().project();
-        let host = self.routing_engine.as_ref().and_then(|engine| {
+        let host = self.control_route().and_then(|engine| {
             engine
-                .with_control_dispatch(|dispatch| {
+                .with_dispatch(|dispatch| {
                     binding_evidence(
                         project,
                         dispatch,
@@ -3852,9 +3847,8 @@ impl SynvelisApp {
             }
         }
         status.trace_key = self
-            .routing_engine
-            .as_ref()
-            .and_then(|engine| engine.control_trace_key(target));
+            .control_route()
+            .and_then(|engine| engine.trace_key(target));
         status
     }
 
@@ -8487,9 +8481,8 @@ impl SynvelisApp {
         let position_frames = i64_param(params, "position_frames")?;
         let project_revision = ProjectRevision(u64_param(params, "project_revision")?);
         let frame_base = self
-            .routing_engine
-            .as_ref()
-            .and_then(SessionRoutingEngine::control_frame_base)
+            .control_route()
+            .and_then(AppControlRoute::frame_base)
             .ok_or_else(|| internal("no control surface attached"))?;
         let write = FastControlWrite {
             target,
@@ -8504,9 +8497,7 @@ impl SynvelisApp {
             .control_fast_control(write)
             .ok_or_else(|| internal("no control surface attached"))?;
         let block_detail = if matches!(outcome, FastControlOutcome::Blocked(_)) {
-            self.routing_engine
-                .as_ref()
-                .and_then(SessionRoutingEngine::control_last_block)
+            self.control_route().and_then(AppControlRoute::last_block)
         } else {
             None
         };
@@ -8514,16 +8505,19 @@ impl SynvelisApp {
         if let Some(detail) = &block_detail {
             row["block_detail"] = json!(detail);
         }
-        if let Some(engine) = self.routing_engine.as_ref()
-            && let Some(surface_generation) = engine.control_generation()
-        {
+        let pins = self.control_route().and_then(|engine| {
+            engine
+                .generation()
+                .map(|generation| (generation, engine.source_map_generation()))
+        });
+        if let Some((surface_generation, source_map_generation)) = pins {
             self.ui.control_delivery_writes.insert(
                 target,
                 ControlDeliveryWriteEvidence {
                     outcome,
                     block_detail,
                     surface_generation,
-                    source_map_generation: engine.source_map().map(|map| map.generation),
+                    source_map_generation,
                     project_revision,
                 },
             );
@@ -8542,15 +8536,12 @@ impl SynvelisApp {
     /// engine/surface exists — nothing is fabricated.
     #[must_use]
     pub fn op_control_status(&self) -> Value {
-        let engine = self.routing_engine.as_ref();
-        let surface = engine.and_then(SessionRoutingEngine::control_report);
-        let generation = engine.and_then(SessionRoutingEngine::control_generation);
-        let frame_base = engine.and_then(SessionRoutingEngine::control_frame_base);
-        let active_generation = engine.and_then(|e| {
-            let status = e.rt_status();
-            (status.active_generation != 0).then_some(status.active_generation)
-        });
-        let last_error = engine.and_then(SessionRoutingEngine::last_control_error);
+        let engine = self.control_route();
+        let surface = engine.and_then(AppControlRoute::report);
+        let generation = engine.and_then(AppControlRoute::generation);
+        let frame_base = engine.and_then(AppControlRoute::frame_base);
+        let active_generation = engine.and_then(AppControlRoute::active_generation);
+        let last_error = engine.and_then(AppControlRoute::last_error);
         json!({
             "engine": engine.is_some(),
             "generation": generation,
@@ -8606,6 +8597,12 @@ impl SynvelisApp {
     /// surface, a generation mismatch, or a processor with no control
     /// node on the surface.
     pub fn op_control_observe(&mut self, params: &Value) -> Result<Value, ErrorBody> {
+        if matches!(self.control_route(), Some(AppControlRoute::Split(_))) {
+            return Err(ErrorBody::new(
+                codes::UNAVAILABLE,
+                "split explicit observation requires verified physical node-call window",
+            ));
+        }
         let request: ObserveParams =
             serde_json::from_value(params.clone()).map_err(|e| invalid(format!("params: {e}")))?;
         let processor = ProcessorId::from_tagged(&request.processor)

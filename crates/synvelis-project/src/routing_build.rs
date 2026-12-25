@@ -284,7 +284,9 @@ pub struct RoutingSourceMap {
     /// out), recorded separately because one semantic port resolves
     /// to two runtime ports depending on the send's tap.
     pub send_taps: BTreeMap<SendId, PortRef>,
-    /// Playback node provenance bindings.
+    /// Playback node provenance for actual feed edges. A qualified
+    /// Solo Safe relay may keep a local playback prepared but isolated;
+    /// such a node has no destination binding here.
     pub playback_bindings: Vec<RoutingPlaybackRef>,
 }
 

@@ -38,8 +38,12 @@ pub struct AudibleRoutes {
     // reachability is an intermediate computation, never a send grant.
     connections: Option<BTreeMap<RoutingConnectionId, (StripId, StripId)>>,
     // An audio relay that would open an unselected track's own independent
-    // sources. The V1 graph must refuse rather than mix an unqualified route.
+    // sources. Consumers must qualify isolation rather than mix that route.
     unsupported_safe_relay: Option<StripId>,
+    // Keep every candidate, not just the compatibility marker above.
+    safe_relay_candidates: BTreeSet<StripId>,
+    // No separate explicit-solo or key authority for the local source.
+    relay_local_sources_excluded: BTreeSet<StripId>,
 }
 
 impl AudibleRoutes {
@@ -62,11 +66,27 @@ impl AudibleRoutes {
     }
 
     /// A non-selected track whose new safe-only audio route would mix
-    /// independent local sources with relayed signal. Until source admission
-    /// is separated from relay participation, execution must refuse this plan.
+    /// independent local sources with relayed signal. Consumers unable to
+    /// separate those sources (including conservative render recipes) must
+    /// still refuse this plan.
     #[must_use]
     pub const fn unsupported_safe_relay(&self) -> Option<StripId> {
         self.unsupported_safe_relay
+    }
+
+    /// Every track with a new safe-only relay edge. The audio lowerer
+    /// must qualify each candidate; the historical first-candidate
+    /// marker remains available to conservative recipe consumers.
+    pub fn safe_relay_candidates(&self) -> impl Iterator<Item = StripId> + '_ {
+        self.safe_relay_candidates.iter().copied()
+    }
+
+    /// Solo excludes the independent local sources of this relay.
+    /// This is a policy decision, not permission to execute unknown
+    /// generators or an otherwise unqualified relay topology.
+    #[must_use]
+    pub fn relay_local_sources_excluded(&self, strip: StripId) -> bool {
+        self.relay_local_sources_excluded.contains(&strip)
     }
 
     /// The authority for a specific enabled connection. Legacy/default
@@ -91,6 +111,8 @@ impl RoutingModel {
                 paths: None,
                 connections: None,
                 unsupported_safe_relay: None,
+                safe_relay_candidates: BTreeSet::new(),
+                relay_local_sources_excluded: BTreeSet::new(),
             };
         }
         if self.has_advanced_solo_policy() {
@@ -114,6 +136,8 @@ impl RoutingModel {
                 paths: None,
                 connections: None,
                 unsupported_safe_relay: None,
+                safe_relay_candidates: BTreeSet::new(),
+                relay_local_sources_excluded: BTreeSet::new(),
             };
         }
         let mut graph: BTreeMap<_, _> = self.enabled_strip_edges();
@@ -149,6 +173,8 @@ impl RoutingModel {
             paths: Some(paths),
             connections: None,
             unsupported_safe_relay: None,
+            safe_relay_candidates: BTreeSet::new(),
+            relay_local_sources_excluded: BTreeSet::new(),
         }
     }
 
@@ -178,7 +204,7 @@ impl RoutingModel {
         let relay = reach_reverse(&edge_graph(edges.iter()), &live);
         edges.retain(|edge| relay.contains(&edge.to));
         if soloed.is_empty() {
-            return advanced_result(&edges, relay, None);
+            return advanced_result(&edges, relay, BTreeSet::new(), BTreeSet::new());
         }
 
         let graph = edge_graph(edges.iter());
@@ -232,8 +258,19 @@ impl RoutingModel {
                 && safe_path.contains(&edge.from)
                 && audio_to_master.contains(&edge.to)
         };
-        let unsupported_safe_relay =
-            self.unqualified_safe_relay(&edges, &safe, &explicit_edge, &safe_audio_edge);
+        let safe_relay_candidates =
+            self.unqualified_safe_relays(&edges, &safe, &explicit_edge, &safe_audio_edge);
+        // A relay may simultaneously have authority to supply a separate
+        // explicit-solo path or a necessary key. A strip-local gate cannot
+        // preserve that independent authority while removing it from the
+        // new safe-only edge. Keep such mixes unsupported.
+        let mut relay_local_sources_excluded = safe_relay_candidates.clone();
+        relay_local_sources_excluded.retain(|strip| !key_inputs.contains(strip));
+        for edge in &edges {
+            if explicit_edge(edge) {
+                relay_local_sources_excluded.remove(&edge.from);
+            }
+        }
         edges.retain(|edge| {
             edge.from != edge.to
                 && (explicit_edge(edge)
@@ -243,20 +280,24 @@ impl RoutingModel {
         });
         let mut participants = explicit;
         participants.extend(safe);
-        advanced_result(&edges, participants, unsupported_safe_relay)
+        advanced_result(
+            &edges,
+            participants,
+            safe_relay_candidates,
+            relay_local_sources_excluded,
+        )
     }
 
-    // Existing explicit-solo routes remain qualified. A distinct safe-only
-    // outgoing edge from a non-safe track relay cannot be certified: the
-    // current lowerer combines its own clips/live input/generators with
-    // incoming signal. Do not silently open that independent source.
-    fn unqualified_safe_relay(
+    // Existing explicit-solo routes remain qualified. Every distinct
+    // safe-only outgoing edge from a non-safe Track requires local-source
+    // admission separate from its incoming relay signal.
+    fn unqualified_safe_relays(
         &self,
         edges: &[AudibleEdge],
         safe: &BTreeSet<StripId>,
         explicit_edge: &impl Fn(&AudibleEdge) -> bool,
         safe_audio_edge: &impl Fn(&AudibleEdge) -> bool,
-    ) -> Option<StripId> {
+    ) -> BTreeSet<StripId> {
         edges
             .iter()
             .filter(|edge| {
@@ -270,7 +311,7 @@ impl RoutingModel {
                         .is_some_and(|strip| matches!(strip.owner, StripOwner::Track(_)))
             })
             .map(|edge| edge.from)
-            .min()
+            .collect()
     }
 
     fn source_eligible_edges(&self, live: &BTreeSet<StripId>) -> Vec<AudibleEdge> {
@@ -323,7 +364,8 @@ fn edge_graph<'a>(
 fn advanced_result(
     edges: &[AudibleEdge],
     mut strips: BTreeSet<StripId>,
-    unsupported_safe_relay: Option<StripId>,
+    safe_relay_candidates: BTreeSet<StripId>,
+    relay_local_sources_excluded: BTreeSet<StripId>,
 ) -> AudibleRoutes {
     for edge in edges {
         strips.extend([edge.from, edge.to]);
@@ -337,6 +379,8 @@ fn advanced_result(
                 .map(|edge| (edge.id, (edge.from, edge.to)))
                 .collect(),
         ),
-        unsupported_safe_relay,
+        unsupported_safe_relay: safe_relay_candidates.iter().next().copied(),
+        safe_relay_candidates,
+        relay_local_sources_excluded,
     }
 }
