@@ -3774,3 +3774,6 @@ fn cb_strip_1516_adopt_and_render_keep_live_non_mask_solo_safe_policy() {
         1.0
     );
 }
+
+#[path = "cb06_strip_fields/strip_switch.rs"]
+mod strip_switch;
