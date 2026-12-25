@@ -456,23 +456,50 @@ impl Screen {
                 &target,
             ),
         ];
-        let ready = self.source.is_some_and(|id| {
-            matches!(
-                app.controller_slot_status(id),
-                ControllerSlotStatus::Connected { .. }
-            )
-        }) && self
-            .target
-            .and_then(|id| control.targets.get(&id))
-            .is_some_and(|parameter| !parameter.is_readonly())
-            && app.controller_observed_clock().is_some()
-            && active_id(&app.controller_learn_progress()).is_none();
-        if ready {
+        let blockers = self.begin_blockers(app);
+        if blockers.is_empty() {
             controls.push(button("begin", "Begin MIDI Learn", &target));
         } else {
-            controls.push(label("controller.learn.unavailable", "Choose a writable parameter and an open input with a current device clock. Finish any previous Learn first.".into()));
+            controls.push(label("controller.learn.unavailable", blockers.join(" ")));
         }
         controls
+    }
+
+    // Only project current App facts. A missing open handle is not proof
+    // of a permission denial or an available device.
+    fn begin_blockers(&self, app: &SynvelisApp) -> Vec<String> {
+        let mut reasons = Vec::new();
+        match self.source.map(|id| app.controller_slot_status(id)) {
+            None => reasons.push("Select a source slot.".into()),
+            Some(ControllerSlotStatus::Unknown) => {
+                reasons.push("Selected source no longer exists.".into());
+            }
+            Some(ControllerSlotStatus::Unbound) => {
+                reasons.push("Selected source has no open input handle.".into());
+            }
+            Some(ControllerSlotStatus::Blocked(reason)) => {
+                reasons.push(format!("Selected input blocked: {reason:?}."));
+            }
+            Some(ControllerSlotStatus::Connected { .. }) => {}
+        }
+        let control = &app.workspace().session().project().control;
+        match self.target {
+            None => reasons.push("Select a fixed parameter.".into()),
+            Some(id) => match control.targets.get(&id) {
+                None => reasons.push("Selected target no longer exists.".into()),
+                Some(target) if target.is_readonly() => {
+                    reasons.push("Selected parameter is read-only.".into());
+                }
+                Some(_) => {}
+            },
+        }
+        if app.controller_observed_clock().is_none() {
+            reasons.push("No observed device clock.".into());
+        }
+        if active_id(&app.controller_learn_progress()).is_some() {
+            reasons.push("Another Learn is active; finish it before beginning a new one.".into());
+        }
+        reasons
     }
 
     fn pending_controls(&self, pending: &Pending) -> Vec<ComponentSpec> {
