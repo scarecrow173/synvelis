@@ -1,4 +1,4 @@
-//! Existing AppService same-ID backup with real independent AVI and Freeze V1 proofs.
+//! Existing `AppService` same-ID backup with real independent AVI and Freeze V1 proofs.
 use super::*;
 
 use synvelis_player::picture::PictureFollower;
