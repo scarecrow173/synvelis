@@ -558,6 +558,8 @@ struct TestSlotAuthority {
     /// registry but does not expose specs, and the product seam
     /// requires them.
     specs: HashMap<SurfaceSlotId, SlotSpec>,
+    // A fake token is never a valid cross-process native parent.
+    refuse_native_redeem: bool,
 }
 
 impl TestSlotAuthority {
@@ -565,6 +567,7 @@ impl TestSlotAuthority {
         Self {
             inner: FakeNativeSlot::new(),
             specs: HashMap::new(),
+            refuse_native_redeem: false,
         }
     }
 }
@@ -672,6 +675,9 @@ impl NativeSlotAuthority for TestSlotAuthority {
         // test-only value `test_parent_token`, never an OS handle.
         let lease = SlotLease::new(payload);
         self.inner.validate_lease(lease)?;
+        if self.refuse_native_redeem {
+            return Err(SlotError::Unsupported);
+        }
         Ok(test_parent_token(lease.seq()))
     }
 }
@@ -1254,7 +1260,11 @@ fn exercise_registry_same_instance(format: &str, plugin_name: &str) {
         "production routing did not activate the real L1 endpoint"
     );
 
-    app.set_native_slot_authority(test_authority());
+    // Actual Hello may advertise direct Docked now; never transmit this
+    // headless fake's synthetic token as a real child-process HWND.
+    let mut authority = TestSlotAuthority::new();
+    authority.refuse_native_redeem = true;
+    app.set_native_slot_authority(Rc::new(RefCell::new(authority)));
     app.op_window_lifecycle(&serde_json::json!({
         "window_id": "w1",
         "event": "created",
@@ -1268,16 +1278,22 @@ fn exercise_registry_same_instance(format: &str, plugin_name: &str) {
             "instance": instance,
             "mode": "docked",
         }))
-        .expect_err("L1 docked attach is upstream-unsupported by design");
+        .expect_err("no native parent can be redeemed by the headless fixture");
     let message = error.message.clone();
     assert_ne!(
         message, "live host endpoint is unavailable",
         "same-instance resolution did not reach the composition-owned host endpoint"
     );
     assert!(
-        message.contains("editor adapter") && message.contains("unsupported"),
-        "expected typed Unsupported after same-instance resolution, got: {message}"
+        message.contains("editor adapter")
+            && (message.contains("unsupported") || message.contains("parent lease rejected")),
+        "expected Unsupported or issuer rejection after same-instance resolution: {message}"
     );
+    let verdict = if message.contains("parent lease rejected") {
+        "lease_rejected"
+    } else {
+        "unsupported"
+    };
 
     let mut evidence = serde_json::json!({
         "artifact": input.artifact,
@@ -1302,7 +1318,7 @@ fn exercise_registry_same_instance(format: &str, plugin_name: &str) {
             "production_load": "pass",
             "same_instance_routing": "pass",
             "mixer_operation": "notrun",
-            "docked_open": "unsupported",
+            "docked_open": verdict,
             "child_hwnd": "notrun",
             "pixels": "notrun",
             "focus_input": "notrun",
@@ -1313,8 +1329,12 @@ fn exercise_registry_same_instance(format: &str, plugin_name: &str) {
     record_leg(
         &input.case,
         "synvelis-app+production-l1",
-        "unsupported",
-        "explicit registry descriptor reached the same composition host endpoint; docked open stopped at upstream Unsupported",
+        if verdict == "lease_rejected" {
+            "not_run"
+        } else {
+            verdict
+        },
+        "same composition endpoint reached; no OS parent in headless fixture, native Dock not run",
         &evidence,
     );
 }
