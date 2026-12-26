@@ -1081,6 +1081,12 @@ pub fn decode_view_command(params: &Value) -> Result<ViewCommand, WireTranslateE
             // library params the strict `LibraryAction` serde tag —
             // admission here is not acceptance.
             let listing = listing_target(&w.target);
+            let vcs_mounted = crate::vcs_mounted_screen::owns_target(&w.target);
+            if vcs_mounted && crate::vcs_mounted_screen::decode(
+                &w.target, &w.control_id, &w.action, w.params.as_ref()
+            ).is_none() {
+                return Err(werr("invalid mounted VCS History command"));
+            }
             if w.target.starts_with("synvelis.library.entries.")
                 && !(listing
                     && w.control_id == "library.entries"
@@ -1098,6 +1104,7 @@ pub fn decode_view_command(params: &Value) -> Result<ViewCommand, WireTranslateE
             let native_smf_branch = validate_native_smf_branch_action(&w)?;
             if w.params.is_some()
                 && !listing
+                && !vcs_mounted
                 && !picture_cut
                 && !random_hold
                 && !controller_learn

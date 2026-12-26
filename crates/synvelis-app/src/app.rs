@@ -501,6 +501,8 @@ pub struct SynvelisApp {
     pub(crate) controller_learn_inbox: crate::controller_screen::learn::Inbox,
     pub(crate) native_branch_surface: RefCell<crate::ui_ops::native_smf_branch_surface::Surface>,
     pub(crate) native_branch_inbox: crate::ui_ops::native_smf_branch_surface::Inbox,
+    /// Private mounted VCS History action, never a separate IPC operation.
+    pub(crate) vcs_mounted_inbox: crate::vcs_mounted_screen::Inbox,
     pub(crate) script_editor_authority:
         Option<synvelis_workspace::script_editor::ScriptEditorAuthority>,
     pub(crate) script_editor_documents:
@@ -779,6 +781,7 @@ impl SynvelisApp {
             controller_learn_inbox: Rc::default(),
             native_branch_surface: RefCell::default(),
             native_branch_inbox: Rc::default(),
+            vcs_mounted_inbox: Rc::default(),
             store: None,
             frozen_saves: crate::frozen_save::FrozenSaves::default(),
             directory_save_as: directory_backup::save_as::DirectorySaveAs::default(),
@@ -1340,7 +1343,9 @@ impl SynvelisApp {
         screens.retain(|inst, _| vcs_ids.contains(inst));
         for inst in vcs_ids {
             let view = vcs_history_view(self.workspace.vcs(), inst, &ctx);
-            screens.insert(inst, VcsScreenState::from_view(view));
+            let mounted = self.workspace.vcs().get(inst)
+                .and_then(|state| crate::vcs_mounted_screen::MountedHistory::project(state, &ctx));
+            screens.insert(inst, VcsScreenState::from_mounted(view, mounted));
         }
     }
 

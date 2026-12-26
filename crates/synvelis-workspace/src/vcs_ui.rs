@@ -19,7 +19,7 @@ use std::sync::Arc;
 use ruviform_ui::dock::ViewInstanceId;
 use synvelis_project::diff::{
     ChangeSet, ChangeSetCache, ChangeSetSummary, ComparisonCompleteness, ComparisonEquality,
-    ComparisonSpec, DiffError, SemanticChange,
+    ComparisonKey, ComparisonSpec, DiffError, SemanticChange,
 };
 use synvelis_project::snapshot::{
     BlobProbe, FixedSnapshotLocator, ImmutableSnapshot, IndexGeneration, SnapshotCancel,
@@ -397,6 +397,102 @@ impl VcsHistoryViews {
                 return Err(err);
             }
         };
+        self.apply_pin_outcome(view, ctx, side, outcome, ParentMetadata::Existing)
+    }
+
+    /// Selects exactly one loaded fixed commit by full OID. The
+    /// mounted surface validates the current ordered-list token first;
+    /// this method never gives stored selection positional identity.
+    ///
+    /// # Errors
+    /// Missing or ambiguous commit OID.
+    pub fn select_history_oid(
+        &mut self,
+        view: ViewInstanceId,
+        oid: &str,
+    ) -> Result<(), VcsUiError> {
+        let state = self.states.entry(view).or_default();
+        unique_history_node(state, oid)?;
+        state.selected = Some(oid.to_owned());
+        Ok(())
+    }
+
+    /// Pins the exact selected loaded revision, or a verified parent
+    /// of the selected merge which is already pinned as After.
+    /// The fixed provider context is preserved: no expression or
+    /// moving ref is resolved and no row index crosses this API.
+    ///
+    /// # Errors
+    /// Missing, ambiguous, stale selection/parent, provider or diff errors.
+    pub fn pin_history_endpoint(
+        &mut self,
+        view: ViewInstanceId,
+        ctx: &VcsSession<'_>,
+        side: PinSide,
+        oid: &str,
+        parent_of: Option<&str>,
+        cancel: &VcsCancel,
+    ) -> Result<(), VcsUiError> {
+        let backend = ctx.backend.ok_or(VcsUiError::NoBackend)?;
+        let resolved = (|| {
+            let state = self.states.get(&view).ok_or_else(invalid_history_pin)?;
+            let result = if let Some(merge_oid) = parent_of {
+                if side != PinSide::Before || state.selected.as_deref() != Some(merge_oid) {
+                    return Err(invalid_history_pin());
+                }
+                let merge = unique_history_node(state, merge_oid)?;
+                if merge.parents.len() < 2
+                    || !state.after.as_ref().is_some_and(|after| {
+                        matches!(&after.pin, EndpointPin::Committed { revision } if *revision == merge.revision)
+                    })
+                {
+                    return Err(invalid_history_pin());
+                }
+                let mut parents = merge.parents.iter().filter(|p| p.commit_oid == oid);
+                let parent = parents.next().ok_or_else(invalid_history_pin)?;
+                if parents.next().is_some() {
+                    return Err(invalid_history_pin());
+                }
+                (parent.clone(), Some(parent.clone()))
+            } else {
+                if state.selected.as_deref() != Some(oid) {
+                    return Err(invalid_history_pin());
+                }
+                (unique_history_node(state, oid)?.revision.clone(), None)
+            };
+            if result.0.repository_id != backend.repository_id()
+                || result.0.object_format != backend.object_format()
+                || !result.0.oid_matches_format(oid)
+            {
+                return Err(invalid_history_pin());
+            }
+            Ok(result)
+        })();
+        let (fixed, parent) = match resolved {
+            Ok(value) => value,
+            Err(err) => {
+                self.states.entry(view).or_default().last_error = Some(err.clone());
+                return Err(err);
+            }
+        };
+        let outcome = match committed_pin(backend, fixed, None, cancel) {
+            Ok(outcome) => outcome,
+            Err(err) => {
+                self.states.entry(view).or_default().last_error = Some(err.clone());
+                return Err(err);
+            }
+        };
+        self.apply_pin_outcome(view, ctx, side, outcome, ParentMetadata::Mounted(parent))
+    }
+
+    fn apply_pin_outcome(
+        &mut self,
+        view: ViewInstanceId,
+        ctx: &VcsSession<'_>,
+        side: PinSide,
+        outcome: PinOutcome,
+        parent_override: ParentMetadata,
+    ) -> Result<(), VcsUiError> {
         let state = self.states.entry(view).or_default();
         match side {
             PinSide::Before => state.before = Some(outcome.endpoint),
@@ -405,6 +501,12 @@ impl VcsHistoryViews {
                 state.chosen_parent = outcome.chosen_parent;
             }
         }
+        if let ParentMetadata::Mounted(parent) = parent_override {
+            state.chosen_parent = parent;
+        }
+        // A newly resolved pair owns no old ChangeSet. If comparison
+        // fails below, no stale diff can be presented as the new pair.
+        state.current_diff = None;
         state.observed_live_revision = Some(ctx.controller.live_revision());
         // Both endpoints pinned → refresh the shared ChangeSet.
         if let (Some(before_pin), Some(after_pin)) = (&state.before, &state.after) {
@@ -606,6 +708,29 @@ impl From<DiffError> for VcsUiError {
     fn from(err: DiffError) -> Self {
         Self::Diff(err)
     }
+}
+
+fn invalid_history_pin() -> VcsUiError {
+    VcsUiError::InvalidRequest {
+        detail: "selected fixed history commit or merge parent is unavailable".into(),
+    }
+}
+
+fn unique_history_node<'a>(
+    state: &'a VcsHistoryState,
+    oid: &str,
+) -> Result<&'a HistoryNode, VcsUiError> {
+    let mut nodes = state.nodes.iter().filter(|node| node.revision.commit_oid == oid);
+    let node = nodes.next().ok_or_else(invalid_history_pin)?;
+    if nodes.next().is_some() || !node.revision.oid_matches_format(oid) {
+        return Err(invalid_history_pin());
+    }
+    Ok(node)
+}
+
+enum ParentMetadata {
+    Existing,
+    Mounted(Option<FixedVcsRevision>),
 }
 
 /// A resolved pin plus merge-parent metadata.
@@ -1069,6 +1194,13 @@ fn endpoint_view(
     }
 }
 
+/// Projects an individual immutable pin for mounted A/B cards without
+/// waiting for both sides; the existing wire projection is unchanged.
+#[must_use]
+pub fn vcs_endpoint_view(endpoint: &PinnedEndpoint, ctx: &VcsSession<'_>) -> VcsEndpointView {
+    endpoint_view(&endpoint.pin, &endpoint.snapshot, ctx)
+}
+
 fn issue_kind(issue: &synvelis_project::diff::ComparisonIssue) -> &'static str {
     use synvelis_project::diff::ComparisonIssue as I;
     match issue {
@@ -1156,6 +1288,11 @@ fn diff_view(diff: &ChangeSet) -> VcsDiffView {
 
 fn selection_view(state: &VcsHistoryState, ctx: &VcsSession<'_>) -> Option<VcsSelectionView> {
     let selection = state.selection()?;
+    let spec = ComparisonSpec::new(
+        selection.before.identity().clone(),
+        selection.after.identity().clone(),
+    );
+    let key = ComparisonKey::new(selection.before.identity(), selection.after.identity(), &spec);
     Some(VcsSelectionView {
         before: endpoint_view(&selection.before.pin, &selection.before.snapshot, ctx),
         after: endpoint_view(&selection.after.pin, &selection.after.snapshot, ctx),
@@ -1164,7 +1301,7 @@ fn selection_view(state: &VcsHistoryState, ctx: &VcsSession<'_>) -> Option<VcsSe
             .as_ref()
             .map(|r| short_oid(&r.commit_oid)),
         view_mode: state.view_mode,
-        diff: state.current_diff.as_deref().map(diff_view),
+        diff: state.current_diff.as_deref().filter(|diff| diff.key == key).map(diff_view),
     })
 }
 
