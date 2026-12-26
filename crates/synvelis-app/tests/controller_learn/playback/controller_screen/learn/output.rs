@@ -323,7 +323,7 @@ fn mounted_feedback_rejects_stale_foreign_and_input_shaped_commands_and_refresh_
     assert_eq!(sinks.calls.load(Ordering::Relaxed), 3);
     assert!(sinks.a.is_closed());
     assert!(!sinks.b.is_open());
-    assert!(output_rows(&f.current()).is_empty());
+    assert_eq!(output_rows(&f.current()), Vec::<Vec<String>>::new());
     assert!(component(&f.current().root, "controller.output.connect").is_none());
     tick(&mut f);
     assert_eq!(sinks.a.sent_events(), vec![expected()]);
