@@ -204,6 +204,34 @@ pub(super) fn verify_owned_point(hwnd: u64, point: (i32, i32)) -> Result<(), Str
     Ok(())
 }
 
+// The native AccessKit tree can lag the rendered frame at initial
+// mount. Wait only for the read-only exact header observation, never
+// retry an input or relax the owner/receipt oracle.
+fn wait_tab_rect(
+    gui: &mut RealOsGuiTest,
+    window: WindowId,
+    hwnd: u64,
+    pid: u32,
+    page: Page,
+) -> Result<NativeRect, String> {
+    let deadline = Instant::now() + Duration::from_secs(4);
+    loop {
+        let foreground = gui.os_foreground_state(window).unwrap();
+        if !foreground.is_target
+            || foreground.target_os_handle != Some(hwnd)
+            || foreground.foreground_process_id != Some(pid)
+        {
+            return Err("owned native tab foreground changed during read-only wait".into());
+        }
+        match tab_rect(hwnd, pid, page) {
+            Ok(rect) => return Ok(rect),
+            Err(detail) if Instant::now() >= deadline => return Err(detail),
+            Err(detail) => eprintln!("ALIB-real bounded UIA header readiness: {detail}"),
+        }
+        gui.settle().unwrap();
+    }
+}
+
 fn move_and_read(gui: &mut RealOsGuiTest, point: (i32, i32)) -> Result<(i32, i32), String> {
     move_to(point.0, point.1).map_err(|e| e.to_string())?;
     let deadline = Instant::now() + Duration::from_secs(2);
@@ -262,7 +290,7 @@ pub(super) fn select_page(
         return Err("owned native tab foreground lost".into());
     }
     let hwnd = foreground.target_os_handle.ok_or("missing owned HWND")?;
-    let rect = tab_rect(hwnd, pid, page)?;
+    let rect = wait_tab_rect(gui, window, hwnd, pid, page)?;
     let point = rect.center(gui.window_geometry(window).unwrap())?;
     let cursor = move_and_read(gui, point)?;
     verify_owned_point(hwnd, cursor)?;

@@ -198,7 +198,10 @@ fn component<'a>(root: &'a ComponentSpec, key: &str) -> Option<&'a ComponentSpec
             .children
             .iter()
             .find_map(|child| component(child, key)),
-        ComponentSpec::Split(split) => split.children.iter().find_map(|child| component(child, key)),
+        ComponentSpec::Split(split) => split
+            .children
+            .iter()
+            .find_map(|child| component(child, key)),
         ComponentSpec::Tabs(tabs) => tabs.tabs.iter().find_map(|tab| component(&tab.child, key)),
         _ => None,
     }
