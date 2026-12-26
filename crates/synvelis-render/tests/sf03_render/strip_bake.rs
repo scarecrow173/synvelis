@@ -468,3 +468,6 @@ fn authored_delay_effect_is_not_mistaken_for_pdc_and_keeps_its_audible_tail() {
 
 #[path = "strip_bake/pdc.rs"]
 mod pdc;
+
+#[path = "strip_bake/clip_gain.rs"]
+mod clip_gain;
