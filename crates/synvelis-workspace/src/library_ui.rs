@@ -31,11 +31,13 @@
 //! Real GUI mount, real providers, network, credentials, and real data
 //! are out of scope (synvelis#91/#114/#86 gates).
 
+use std::fmt::Write as _;
 use std::sync::Arc;
 
 use ruviform_ui::view::{
     A11yRole, A11ySpec, ButtonSpec, CellValue, ComponentKey, ComponentSpec, ComponentVisualState,
-    LabelSpec, PanelSpec, TableSelectionSpec, TableSpec, ViewSpec,
+    LabelSpec, PanelSpec, TabSpec, TableSelectionSpec, TableSpec, TabsSelectionSpec, TabsSpec,
+    ViewSpec,
 };
 use serde::{Deserialize, Serialize};
 use synvelis_library::{
@@ -2696,13 +2698,7 @@ pub fn library_spec(model: &LibraryViewModel, jobs: &[LibraryJobWire]) -> ViewSp
             "window.open",
             serde_json::json!({}),
         ),
-        providers_panel(model),
-        browse_panel(model),
-        detail_panel(state),
-        preview_panel(state),
-        import_panel(state),
-        jobs_panel(jobs),
-        drag_panel(state),
+        label("library.jobs.summary", &job_summary(jobs)),
     ];
     if let Some(fault) = &state.fault {
         children.push(panel(
@@ -2714,9 +2710,92 @@ pub fn library_spec(model: &LibraryViewModel, jobs: &[LibraryJobWire]) -> ViewSp
             )],
         ));
     }
+    children.push(ComponentSpec::Tabs(TabsSpec {
+        key: key("library.tabs"),
+        active: 0,
+        // The existing shell view-state tab action acknowledges the
+        // host-local selection. No provider/Project action or saved state.
+        selection: Some(TabsSelectionSpec {
+            target: "view".to_string(),
+        }),
+        tabs: vec![
+            TabSpec {
+                key: key("library.tab.browse"),
+                title: "Browse".to_string(),
+                child: Box::new(panel(
+                    "library.page.browse",
+                    "Browse",
+                    vec![providers_panel(model), browse_panel(model)],
+                )),
+            },
+            TabSpec {
+                key: key("library.tab.details"),
+                title: "Details / Import".to_string(),
+                child: Box::new(panel(
+                    "library.page.details",
+                    "Details / Import",
+                    vec![
+                        detail_panel(state),
+                        import_panel(state),
+                        preview_panel(state),
+                        drag_panel(state),
+                    ],
+                )),
+            },
+            TabSpec {
+                key: key("library.tab.jobs"),
+                title: "Jobs".to_string(),
+                child: Box::new(jobs_panel(jobs)),
+            },
+        ],
+        visual: ComponentVisualState::default(),
+        a11y: a11y(A11yRole::TabList, "Asset Library pages"),
+    }));
     ViewSpec {
         root: panel("library", "Asset Library", children),
     }
+}
+
+/// Compact, shared ledger truth on every page. Prefer a live import
+/// over a preview; otherwise report the newest epoch of the relevant
+/// kind. The full job identity, rows and actions remain on Jobs.
+/// A commit receipt deliberately says nothing about a subsequent Save.
+fn job_summary(jobs: &[LibraryJobWire]) -> String {
+    let active = jobs
+        .iter()
+        .filter(|job| job.state != LibraryJobState::Done)
+        .count();
+    let mut text = format!("Jobs: {active} active / {} total", jobs.len());
+    let Some(job) = jobs.iter().max_by_key(|job| {
+        (
+            job.state != LibraryJobState::Done,
+            job.kind != LibraryJobKind::PreviewFetch,
+            job.epoch,
+        )
+    }) else {
+        return text;
+    };
+    let _ = write!(
+        text,
+        " · {} {} #{}: {}",
+        job_tag(&job.kind),
+        job.view,
+        job.epoch,
+        job_tag(&job.state)
+    );
+    if let Some(stage) = &job.stage {
+        let _ = write!(text, " · {stage}");
+    }
+    if let Some(progress) = &job.progress {
+        let _ = write!(text, " {}/{}", progress.done, progress.total);
+    }
+    if let Some(terminal) = &job.terminal {
+        let _ = write!(text, " · {}", job_terminal_label(Some(terminal)));
+        if matches!(terminal, LibraryJobTerminal::CommittedLive { .. }) {
+            text.push_str(" (live receipt; Save is separate)");
+        }
+    }
+    text
 }
 
 fn providers_panel(model: &LibraryViewModel) -> ComponentSpec {
@@ -5410,6 +5489,84 @@ mod tests {
             serde_json::to_string(&s1).unwrap(),
             serde_json::to_string(&s2).unwrap()
         );
+    }
+
+    #[test]
+    fn library_pages_preserve_shared_jobs_and_local_import_actions() {
+        let mut m = model_with(FakeProvider::new(1, true, true, true));
+        select(&mut m);
+        m.entry_select("loc-a");
+        let view = ruviform_ui::dock::ViewInstanceId::new(7).unwrap();
+        let other = ruviform_ui::dock::ViewInstanceId::new(8).unwrap();
+        let mut ledger = LibraryJobLedger::default();
+        let _ = ledger.begin(
+            "import:test".into(),
+            LibraryJobKind::ImportSubmit,
+            view,
+            Some("test".into()),
+            None,
+        );
+        ledger.report("import:test", 3, 9, "verifying");
+        let _ = ledger.begin(
+            "preview:other".into(),
+            LibraryJobKind::PreviewFetch,
+            other,
+            None,
+            None,
+        );
+        let jobs = ledger.snapshot();
+        let spec = library_spec(&m, &jobs);
+        let ComponentSpec::Panel(root) = spec.root else {
+            panic!("Library root panel");
+        };
+        let ComponentSpec::Label(summary) = &root.children[1] else {
+            panic!("always-visible shared summary");
+        };
+        assert_eq!(summary.key.0, "library.jobs.summary");
+        assert_eq!(
+            summary.text,
+            format!("Jobs: 2 active / 2 total · import-submit {view} #1: running · verifying 3/9")
+        );
+        let Some(ComponentSpec::Tabs(tabs)) = root.children.last() else {
+            panic!("Library pages");
+        };
+        assert_eq!(tabs.key.0, "library.tabs");
+        assert_eq!(tabs.active, 0);
+        assert_eq!(tabs.selection.as_ref().unwrap().target, "view");
+        assert_eq!(
+            tabs.tabs.iter().map(|tab| tab.title.as_str()).collect::<Vec<_>>(),
+            ["Browse", "Details / Import", "Jobs"]
+        );
+        let ComponentSpec::Panel(details) = tabs.tabs[1].child.as_ref() else {
+            panic!("Details page");
+        };
+        assert_eq!(
+            details.children.iter().map(|child| child.key().0.as_str()).collect::<Vec<_>>(),
+            ["library.detail", "library.import", "library.preview", "library.drag"]
+        );
+        assert_eq!(tabs.tabs[2].child.as_ref(), &jobs_panel(&jobs));
+
+        ledger.finish(
+            "import:test",
+            LibraryJobTerminal::CommittedLive {
+                import_id: "test".into(),
+                asset_id: "asset".into(),
+                source_id: "source".into(),
+                clip_id: None,
+                revision: 41,
+                content_digest: "digest".into(),
+                byte_len: 9,
+                reused: false,
+            },
+        );
+        ledger.finish(
+            "preview:other",
+            LibraryJobTerminal::PreviewReady { byte_len: 3 },
+        );
+        let summary = job_summary(&ledger.snapshot());
+        assert!(summary.contains("Jobs: 0 active / 2 total"));
+        assert!(summary.contains("committed-live rev=41 reused=false (live receipt; Save is separate)"));
+        assert_eq!(job_summary(&[]), "Jobs: 0 active / 0 total");
     }
 
     #[test]

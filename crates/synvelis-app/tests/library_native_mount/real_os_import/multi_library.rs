@@ -13,12 +13,13 @@ use ruviform_ui_test::{SemanticGuiTest, TargetQuery, settle_until};
 use synvelis_workspace::LibraryJobWire;
 
 use super::{
-    Applied, Completion, Startup, browse_select, capture, click, committed, component, focus,
-    label, pin_selected, run_case, save_actual, wait_applied,
+    Applied, Completion, Startup, browse_select, capture, click, committed, component,
+    label, pin_selected, require_client, run_case, save_actual, wait_applied,
 };
+use super::uia_tabs::{Page, select_page, selected};
 use crate::local_widget_fixture::Fixture;
 
-fn open_second(
+pub(super) fn open_second(
     gui: &mut RealOsGuiTest,
     startup: &Startup,
     observation: &Mutex<Applied>,
@@ -61,19 +62,19 @@ fn open_second(
     Ok((second, second_view))
 }
 
-fn first_selected_and_pinned(spec: &ViewSpec) -> bool {
+pub(super) fn first_selected_and_pinned(spec: &ViewSpec) -> bool {
     label(spec, "library.detail.selected") == Some("selected: selected.wav")
         && label(spec, "library.detail.pin")
             .is_some_and(|s| s.starts_with("pin: conditional-strong "))
 }
 
-fn second_selected_only(spec: &ViewSpec) -> bool {
+pub(super) fn second_selected_only(spec: &ViewSpec) -> bool {
     label(spec, "library.detail.selected") == Some("selected: other.wav")
         && label(spec, "library.detail.pin") == Some("pin: idle")
         && label(spec, "library.import.state") == Some("import: idle")
 }
 
-fn job_table(spec: &ViewSpec) -> Option<&TableSpec> {
+pub(super) fn job_table(spec: &ViewSpec) -> Option<&TableSpec> {
     let ComponentSpec::Table(table) = component(&spec.root, "library.jobs.table")? else {
         return None;
     };
@@ -84,7 +85,7 @@ fn text_at(row: &[Option<CellValue>], index: usize) -> Option<String> {
     row.get(index)?.as_ref().map(ToString::to_string)
 }
 
-fn one_committed_row(spec: &ViewSpec, job: &LibraryJobWire) -> bool {
+pub(super) fn one_committed_row(spec: &ViewSpec, job: &LibraryJobWire) -> bool {
     let Some(table) = job_table(spec) else {
         return false;
     };
@@ -97,7 +98,7 @@ fn one_committed_row(spec: &ViewSpec, job: &LibraryJobWire) -> bool {
         && text_at(row, 6).is_some_and(|terminal| terminal.starts_with("committed-live "))
 }
 
-fn identical_job_rows(observation: &Mutex<Applied>, first: WindowId, second: WindowId) {
+pub(super) fn identical_job_rows(observation: &Mutex<Applied>, first: WindowId, second: WindowId) {
     let view = observation.lock().unwrap();
     let first = job_table(&view.libraries[&first].spec).unwrap();
     let second = job_table(&view.libraries[&second].spec).unwrap();
@@ -189,16 +190,36 @@ fn changed_table_pixels(
     Ok(changed)
 }
 
-fn visual_job_delta(
+pub(super) fn visual_job_delta(
     gui: &mut RealOsGuiTest,
     window: WindowId,
     view: ViewInstanceId,
     before: &RgbaImage,
 ) -> Result<usize, String> {
-    focus(gui, window)?;
+    select_page(gui, window, view, Page::Jobs)?;
     let after = capture(gui, window, view)?;
     let rect = table_rect(gui, window, view)?;
     changed_table_pixels(before, &after, rect, window)
+}
+
+pub(super) fn before_jobs(
+    gui: &mut RealOsGuiTest,
+    window: WindowId,
+    view: ViewInstanceId,
+) -> Result<RgbaImage, String> {
+    select_page(gui, window, view, Page::Jobs)?;
+    let image = capture(gui, window, view)?;
+    let rect = table_rect(gui, window, view)?;
+    if rect.x < 0.0
+        || rect.y < 0.0
+        || rect.width <= 0.0
+        || rect.height <= 0.0
+        || rect.x + rect.width > f64::from(image.width())
+        || rect.y + rect.height > f64::from(image.height())
+    {
+        return Err(format!("empty Jobs table is clipped in {window}: {rect:?}"));
+    }
+    Ok(image)
 }
 
 fn visual_summary(
@@ -231,6 +252,7 @@ fn actual_multi_flow(
         ));
     }
     wait_applied(gui, startup.library, observation, |_| true);
+    require_client(gui, startup.library, (1000, 749))?;
     let initial_head = fs::read(fixture.project.join("HEAD")).unwrap();
     browse_select(
         gui,
@@ -242,12 +264,15 @@ fn actual_multi_flow(
     )?;
     pin_selected(gui, startup.library, startup.view, observation)?;
     let (second, second_view) = open_second(gui, startup, observation)?;
+    require_client(gui, second, (1028, 720))?;
     browse_select(gui, second, second_view, observation, "other.wav", 2)?;
     wait_applied(gui, startup.library, observation, first_selected_and_pinned);
     wait_applied(gui, second, observation, second_selected_only);
-    let second_before = capture(gui, second, second_view)?;
-    focus(gui, startup.library)?;
-    let first_before = capture(gui, startup.library, startup.view)?;
+    let second_before = before_jobs(gui, second, second_view)?;
+    assert_eq!(selected(gui, startup.library, startup.view), 1);
+    let first_before = before_jobs(gui, startup.library, startup.view)?;
+    select_page(gui, startup.library, startup.view, Page::Details)?;
+    assert_eq!(selected(gui, second, second_view), 2);
     click(
         gui,
         startup.library,
@@ -266,9 +291,20 @@ fn actual_multi_flow(
         second_selected_only(spec) && one_committed_row(spec, &job)
     });
     identical_job_rows(observation, startup.library, second);
+    {
+        let state = observation.lock().unwrap();
+        let first = label(&state.libraries[&startup.library].spec, "library.jobs.summary").unwrap();
+        let sibling = label(&state.libraries[&second].spec, "library.jobs.summary").unwrap();
+        assert_eq!(first, sibling);
+        assert!(first.contains("committed-live ") && first.contains("Save is separate"));
+    }
     let first_delta = visual_job_delta(gui, startup.library, startup.view, &first_before);
     let second_delta = visual_job_delta(gui, second, second_view, &second_before);
     let (changed_pixels, visual_detail) = visual_summary(first_delta, second_delta);
+    select_page(gui, second, second_view, Page::Details)?;
+    assert_eq!(selected(gui, startup.library, startup.view), 2);
+    wait_applied(gui, second, observation, second_selected_only);
+    select_page(gui, second, second_view, Page::Jobs)?;
     save_actual(gui, startup, fixture, &initial_head, &job, digest)?;
     Ok(Completion {
         job,

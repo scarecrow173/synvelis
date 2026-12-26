@@ -10,12 +10,14 @@ use sha2::{Digest as _, Sha256};
 use synvelis_app::{main_view_id, main_view_targets, mount_main_view};
 use synvelis_workspace::{LibraryJobKind, LibraryJobState, LibraryJobTerminal, LibraryJobWire};
 
+use crate::common::library::{Gate, GatePublisher};
 use crate::local_widget_fixture::{Fixture, SELECTED, assert_saved, imported_project};
 
 use super::{
     DrawnPlan, Duration, GpuiGuiTest, MountSpec, MultiProduct, NativeShell, PROVIDER_TAG,
     PendingMount, Rc, RefCell, ViewMountPin, ViewSpec, WindowDriver, WindowId, WindowSpec,
-    instance_of, library_label, mount_library_view, open_view, proj, settle_multi,
+    instance_of, library_label, mount_library_view, open_view, page_selected, proj, select_page,
+    settle_multi,
 };
 
 fn table(gui: &GpuiGuiTest, window: WindowId, key: &str) -> Vec<Vec<Option<String>>> {
@@ -130,7 +132,12 @@ impl Mounted {
         second.window
     }
 
+    fn page(&mut self, window: WindowId, index: usize) {
+        select_page(&mut self.gui, &self.product, window, index);
+    }
+
     fn browse_select(&mut self, window: WindowId, name: &str) {
+        self.page(window, 0);
         self.invoke(window, &format!("library.provider.{PROVIDER_TAG}"));
         self.invoke(window, "library.browse.refresh");
         let rows = table(&self.gui, window, "library.entries");
@@ -143,13 +150,42 @@ impl Mounted {
             .try_select_row(window, &"library.entries".into(), row)
             .unwrap();
         settle_multi(&mut self.gui, &self.product);
+        self.page(window, 1);
         assert_eq!(
             library_label(&self.gui, window, "library.detail.selected"),
             format!("selected: {name}")
         );
     }
 
+    fn wait_display(&mut self, predicate: impl Fn(&Self) -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(12);
+        loop {
+            settle_multi(&mut self.gui, &self.product);
+            if predicate(self) {
+                return;
+            }
+            assert!(Instant::now() < deadline, "actual mounted projection timed out");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    fn wait_job(&mut self, predicate: impl Fn(&LibraryJobWire) -> bool) -> LibraryJobWire {
+        let deadline = Instant::now() + Duration::from_secs(12);
+        loop {
+            settle_multi(&mut self.gui, &self.product);
+            let jobs = self.ledger.lock().unwrap().snapshot();
+            assert!(jobs.len() <= 1);
+            if let Some(job) = jobs.into_iter().next().filter(|job| predicate(job)) {
+                return job;
+            }
+            assert!(Instant::now() < deadline, "actual job transition timed out");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
     fn committed(&mut self, second: WindowId, after_epoch: u64) -> LibraryJobWire {
+        self.page(self.first, 2);
+        self.page(second, 2);
         let deadline = Instant::now() + Duration::from_secs(12);
         loop {
             settle_multi(&mut self.gui, &self.product);
@@ -170,7 +206,12 @@ impl Mounted {
                 );
                 let first_rows = table(&self.gui, self.first, "library.jobs.table");
                 let second_rows = table(&self.gui, second, "library.jobs.table");
+                let first_summary = library_label(&self.gui, self.first, "library.jobs.summary");
+                let second_summary = library_label(&self.gui, second, "library.jobs.summary");
                 if first_rows == second_rows
+                    && first_summary == second_summary
+                    && first_summary.contains("committed-live ")
+                    && first_summary.contains("Save is separate")
                     && first_rows.len() == 1
                     && first_rows[0][0].as_deref() == Some(job.job_key.as_str())
                     && first_rows[0][3].as_deref() == Some("done")
@@ -230,6 +271,8 @@ fn gpui_local_import_from_widgets_shares_one_job_and_saved_blob_between_windows(
         fs::read(fixture.project.join("HEAD")).unwrap(),
         initial_head
     );
+    mounted.page(second, 1);
+    assert_eq!(page_selected(&mounted.gui, first), Some(2));
     assert_eq!(
         library_label(&mounted.gui, second, "library.detail.selected"),
         "selected: other.wav"
@@ -238,7 +281,12 @@ fn gpui_local_import_from_widgets_shares_one_job_and_saved_blob_between_windows(
         library_label(&mounted.gui, second, "library.import.state"),
         "import: idle"
     );
+    assert_eq!(
+        library_label(&mounted.gui, first, "library.jobs.summary"),
+        library_label(&mounted.gui, second, "library.jobs.summary")
+    );
 
+    mounted.page(first, 1);
     mounted.invoke(first, "library.import.submit");
     let replay = mounted.committed(second, first_job.epoch);
     assert_eq!(first_job.job_key, replay.job_key);
@@ -270,4 +318,67 @@ fn gpui_local_import_from_widgets_shares_one_job_and_saved_blob_between_windows(
         &digest,
     );
     assert_saved(&fixture.project, &first_job, before + 1, &digest);
+}
+
+struct ReleaseGate(Arc<Gate>);
+
+impl Drop for ReleaseGate {
+    fn drop(&mut self) {
+        self.0.open();
+    }
+}
+
+#[test]
+fn gpui_jobs_tab_shares_visible_cancel_and_owner_retry() {
+    let fixture = Fixture::new();
+    let gate = Gate::new();
+    let _release = ReleaseGate(Arc::clone(&gate));
+    let app = fixture.app_with_publisher(Arc::new(GatePublisher::new(Arc::clone(&gate))));
+    let initial_head = fs::read(fixture.project.join("HEAD")).unwrap();
+    let revision = app.workspace().session().revision().0;
+    let digest = format!("{:x}", Sha256::digest(SELECTED));
+    let mut mounted = Mounted::new(app);
+    let first = mounted.first;
+    let second = mounted.second();
+    mounted.browse_select(first, "selected.wav");
+    mounted.invoke(first, "library.detail.pin.button");
+    mounted.browse_select(second, "other.wav");
+    mounted.page(second, 2);
+    mounted.invoke(first, "library.import.submit");
+    let running = mounted.wait_job(|job| {
+        job.state == LibraryJobState::Running && job.stage.as_deref() == Some("materializing")
+    });
+    mounted.wait_display(|m| {
+        let summary = library_label(&m.gui, first, "library.jobs.summary");
+        summary.contains("materializing")
+            && summary == library_label(&m.gui, second, "library.jobs.summary")
+            && table(&m.gui, second, "library.jobs.table").len() == 1
+    });
+    assert_eq!(page_selected(&mounted.gui, first), Some(1));
+    assert_eq!(page_selected(&mounted.gui, second), Some(2));
+    let first_summary = library_label(&mounted.gui, first, "library.jobs.summary");
+    assert_eq!(first_summary, library_label(&mounted.gui, second, "library.jobs.summary"));
+    assert!(first_summary.contains("1 active / 1 total") && first_summary.contains("materializing"));
+    let rows = table(&mounted.gui, second, "library.jobs.table");
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0][0].as_deref(), Some(running.job_key.as_str()));
+    mounted.invoke(second, &format!("library.job.cancel.{}", running.job_key));
+    let cancelled = mounted.wait_job(|job| job.state == LibraryJobState::Done);
+    assert_eq!(cancelled.epoch, running.epoch);
+    assert!(matches!(
+        cancelled.terminal.as_ref(),
+        Some(LibraryJobTerminal::Cancelled { resumable: true, .. })
+    ));
+    assert_eq!(fs::read(fixture.project.join("HEAD")).unwrap(), initial_head);
+    mounted.wait_display(|m| library_label(&m.gui, first, "library.import.state") == "import: cancelled");
+    gate.open();
+    mounted.invoke(first, "library.import.retry");
+    let job = mounted.committed(second, cancelled.epoch);
+    assert_eq!(job.kind, LibraryJobKind::ImportRetry);
+    assert_eq!(job.job_key, running.job_key);
+    mounted.page(second, 1);
+    assert_eq!(library_label(&mounted.gui, second, "library.detail.selected"), "selected: other.wav");
+    assert_eq!(library_label(&mounted.gui, second, "library.detail.pin"), "pin: idle");
+    mounted.invoke(mounted.main, "project.save");
+    assert_saved(&fixture.project, &job, revision + 1, &digest);
 }

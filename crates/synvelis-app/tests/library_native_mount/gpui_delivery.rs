@@ -290,6 +290,31 @@ fn settle_multi(gui: &mut GpuiGuiTest, product: &Rc<RefCell<MultiProduct>>) {
     }
 }
 
+fn page_selected(gui: &GpuiGuiTest, window: WindowId) -> Option<usize> {
+    gui.observer()
+        .observe(window)?
+        .components
+        .iter()
+        .find(|component| component.key.0 == "library.tabs")?
+        .snapshot
+        .selected
+}
+
+fn select_page(
+    gui: &mut GpuiGuiTest,
+    product: &Rc<RefCell<MultiProduct>>,
+    window: WindowId,
+    index: usize,
+) {
+    if page_selected(gui, window) != Some(index) {
+        gui.observer()
+            .try_select_tab(window, &"library.tabs".into(), index)
+            .unwrap();
+        settle_multi(gui, product);
+    }
+    assert_eq!(page_selected(gui, window), Some(index));
+}
+
 fn library_label(gui: &GpuiGuiTest, window: WindowId, key: &str) -> String {
     let draw = gui.observer().drawn(window).expect("actual GPUI draw");
     let plan = &draw
@@ -341,6 +366,10 @@ fn select_independent_library_providers(
     assert!(!drawn_has(gui, first, "b.wav"));
     assert!(drawn_has(gui, second, "b.wav"));
     assert!(!drawn_has(gui, second, "a.wav"));
+    select_page(gui, product, first, 1);
+    assert_eq!(page_selected(gui, second), Some(0));
+    assert!(drawn_has(gui, second, "b.wav"));
+    select_page(gui, product, second, 1);
     assert_eq!(
         library_label(gui, first, "library.detail.selected"),
         "selected: loc-a"

@@ -37,6 +37,12 @@ use crate::local_widget_fixture::{Fixture, SELECTED, assert_saved, imported_proj
 
 #[path = "real_os_import/multi_library.rs"]
 mod multi_library;
+#[path = "real_os_import/uia_tabs.rs"]
+mod uia_tabs;
+#[path = "real_os_import/cancel_retry.rs"]
+mod cancel_retry;
+
+use uia_tabs::{Page, select_page};
 
 struct LibraryApplied {
     view: ViewInstanceId,
@@ -93,11 +99,10 @@ fn observe_applied(mounts: &[PendingMount], shell: &NativeShell, applied: &Mutex
 
 fn setup(
     driver: &mut GpuiDriver,
-    fixture: &Fixture,
+    mut app: synvelis_app::SynvelisApp,
     applied: Arc<Mutex<Applied>>,
     startup: &mpsc::Sender<Startup>,
 ) -> Result<RealHandler, UiError> {
-    let mut app = fixture.app();
     let revision = app.workspace().session().revision().0;
     let name = open_view(&mut app);
     let view = instance_of(&name);
@@ -188,13 +193,11 @@ fn component<'a>(root: &'a ComponentSpec, key: &str) -> Option<&'a ComponentSpec
     if root.key().0 == key {
         return Some(root);
     }
-    let ComponentSpec::Panel(panel) = root else {
-        return None;
-    };
-    panel
-        .children
-        .iter()
-        .find_map(|child| component(child, key))
+    match root {
+        ComponentSpec::Panel(panel) => panel.children.iter().find_map(|child| component(child, key)),
+        ComponentSpec::Tabs(tabs) => tabs.tabs.iter().find_map(|tab| component(&tab.child, key)),
+        _ => None,
+    }
 }
 
 fn label<'a>(spec: &'a ViewSpec, key: &str) -> Option<&'a str> {
@@ -287,6 +290,17 @@ fn click(
         PaintedComponentStatus::Ready,
         "actual input target {name}: {painted:?}"
     );
+    let rect = painted.bounds.expect("actual painted input bounds").capture_physical;
+    let geometry = gui.window_geometry(window).unwrap();
+    assert!(
+        rect.x >= 0.0
+            && rect.y >= 0.0
+            && rect.width > 0.0
+            && rect.height > 0.0
+            && rect.x + rect.width <= f64::from(geometry.width)
+            && rect.y + rect.height <= f64::from(geometry.height),
+        "actual input target {name} clips in {geometry:?}: {rect:?}"
+    );
     let motion = gui.os_pointer_move_to(&target, &key, frac).unwrap();
     if let OsInputOutcome::Injected {
         commanded: Some(commanded),
@@ -348,7 +362,7 @@ fn browse_select(
     name: &str,
     count: usize,
 ) -> Result<(), String> {
-    focus(gui, window)?;
+    select_page(gui, window, view, Page::Browse)?;
     click(
         gui,
         window,
@@ -379,6 +393,7 @@ fn browse_select(
     wait_applied(gui, window, observation, |spec| {
         label(spec, "library.detail.selected") == Some(selected_label.as_str())
     });
+    select_page(gui, window, view, Page::Details)?;
     Ok(())
 }
 
@@ -388,6 +403,7 @@ fn pin_selected(
     view: ViewInstanceId,
     observation: &Mutex<Applied>,
 ) -> Result<(), String> {
+    select_page(gui, window, view, Page::Details)?;
     click(gui, window, view, "library.detail.pin.button", (0.5, 0.5))?;
     wait_applied(gui, window, observation, |spec| {
         label(spec, "library.detail.pin").is_some_and(|s| s.starts_with("pin: conditional-strong "))
@@ -478,6 +494,20 @@ fn save_actual(
     Ok(())
 }
 
+fn require_client(
+    gui: &RealOsGuiTest,
+    window: WindowId,
+    expected: (u32, u32),
+) -> Result<(), String> {
+    let geometry = gui.window_geometry(window).unwrap();
+    if (geometry.width, geometry.height) != expected
+        || geometry.scale_factor.to_bits() != 1.0_f64.to_bits()
+    {
+        return Err(format!("actual original client {window} differs from {expected:?}@1.0: {geometry:?}"));
+    }
+    Ok(())
+}
+
 fn actual_flow(
     gui: &mut RealOsGuiTest,
     startup: &Startup,
@@ -492,8 +522,11 @@ fn actual_flow(
         ));
     }
     wait_applied(gui, startup.library, observation, |_| true);
+    require_client(gui, startup.library, (1000, 749))?;
     let initial_head = fs::read(fixture.project.join("HEAD")).unwrap();
     browse_pin(gui, startup, observation)?;
+    let jobs_before = multi_library::before_jobs(gui, startup.library, startup.view)?;
+    select_page(gui, startup.library, startup.view, Page::Details)?;
     let before = capture(gui, startup.library, startup.view)?;
     click(
         gui,
@@ -526,20 +559,38 @@ fn actual_flow(
         .filter(|(a, b)| a[..3] != b[..3])
         .count();
     assert!(changed_pixels > 0, "actual Library OS pixels must change");
+    wait_applied(gui, startup.library, observation, |spec| {
+        label(spec, "library.jobs.summary").is_some_and(|s| {
+            s.contains("committed-live ") && s.contains("Save is separate")
+        })
+    });
+    let jobs_changed = multi_library::visual_job_delta(
+        gui, startup.library, startup.view, &jobs_before,
+    )?;
     save_actual(gui, startup, fixture, &initial_head, &job, digest)?;
     let revision = startup.revision + 1;
     Ok(Completion {
         job,
         revision,
-        changed_pixels,
+        changed_pixels: changed_pixels + jobs_changed,
         visual_detail: None,
     })
 }
 
-type LocalCase =
-    fn(&mut RealOsGuiTest, &Startup, &Mutex<Applied>, &Fixture, &str) -> Result<Completion, String>;
+fn run_case(
+    fixture: Fixture,
+    case: impl FnOnce(&mut RealOsGuiTest, &Startup, &Mutex<Applied>, &Fixture, &str) -> Result<Completion, String>,
+    marker: &str,
+) {
+    run_case_with_publisher(fixture, None, case, marker);
+}
 
-fn run_case(fixture: Fixture, case: LocalCase, marker: &str) {
+fn run_case_with_publisher(
+    fixture: Fixture,
+    publisher: Option<Arc<dyn synvelis_library::BlobPublisher>>,
+    case: impl FnOnce(&mut RealOsGuiTest, &Startup, &Mutex<Applied>, &Fixture, &str) -> Result<Completion, String>,
+    marker: &str,
+) {
     let fixture = Arc::new(fixture);
     let digest = format!("{:x}", Sha256::digest(SELECTED));
     let observation = Arc::new(Mutex::new(Applied::default()));
@@ -552,7 +603,13 @@ fn run_case(fixture: Fixture, case: LocalCase, marker: &str) {
             startup_settle_ticks: 30,
             ..RealWindowOptions::default()
         },
-        move |driver| setup(driver, &setup_fixture, setup_observation, &tx),
+        move |driver| {
+            let app = publisher.map_or_else(
+                || setup_fixture.app(),
+                |publisher| setup_fixture.app_with_publisher(publisher),
+            );
+            setup(driver, app, setup_observation, &tx)
+        },
         |gui, ids| {
             body_ran = true;
             let startup = rx.recv_timeout(Duration::from_secs(15)).unwrap();

@@ -57,9 +57,34 @@ impl Fixture {
     }
 
     pub(crate) fn app(&self) -> synvelis_app::SynvelisApp {
-        let mut app = synvelis_app::SynvelisApp::new_with_local_bundle_imports(
+        self.configure(synvelis_app::SynvelisApp::new_with_local_bundle_imports(
             BackendReport::available("gpui", "local-import-fixture".to_owned()),
+        ))
+    }
+
+    pub(crate) fn app_with_publisher(
+        &self,
+        publisher: Arc<dyn synvelis_library::BlobPublisher>,
+    ) -> synvelis_app::SynvelisApp {
+        // This explicit test port uses the real local provider, selected
+        // bundle, and normal importer; only publication timing is gated.
+        let mut app = self.configure(synvelis_app::SynvelisApp::new(
+            BackendReport::available("gpui", "local-import-gated-fixture".to_owned()),
+        ));
+        let store = synvelis_library::ImportStore::new(
+            self.project.join("staging"),
+            self.project.join("media"),
         );
+        let blobs = Arc::new(synvelis_library::LocalBlobDir::new(store.blob_dir()));
+        app.set_library_import(synvelis_app::LibraryImportServices {
+            store,
+            blobs,
+            publisher,
+        });
+        app
+    }
+
+    fn configure(&self, mut app: synvelis_app::SynvelisApp) -> synvelis_app::SynvelisApp {
         let provider = LocalFolderProvider::new(ProviderId::new(1), &self.library).unwrap();
         let mut registry = ProviderRegistry::new();
         registry
