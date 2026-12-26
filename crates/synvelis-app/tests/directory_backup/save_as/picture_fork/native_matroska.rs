@@ -359,3 +359,211 @@ fn save_as_native_matroska_only_fixed_live_history_and_actual_pcm_reopen() {
     assert_native(c, &dest, new.1, false);
     assert_ordinary_pcm(&fresh, &dest, f.root.0.join("ordinary.wav"));
 }
+
+#[test]
+fn save_as_native_matroska_only_refuses_live_unqualified_reference_or_bytes_before_create() {
+    for facts in [
+        NativeFacts::WrongOrdinal,
+        NativeFacts::WrongClock,
+        NativeFacts::WrongEnd,
+        NativeFacts::Vfr,
+        NativeFacts::WrongDefaultDuration,
+        NativeFacts::WrongCodec,
+        NativeFacts::GappedPts,
+    ] {
+        let NativeFixture { mut f, .. } = setup_native(facts);
+        let before = files(&f.source);
+        let info = f.service.borrow().app().project_info();
+        let dest = f.root.0.join("refuse-native-live");
+        let job = begin(&mut f, &dest);
+        let result = wait_state(&mut f, job, "incomplete");
+        assert_eq!(result["reason"], "unqualified-picture-original", "{result}");
+        assert_eq!(result["destination_created"], false);
+        assert!(!dest.exists());
+        assert_eq!(f.service.borrow().app().project_info(), info);
+        assert_eq!(files(&f.source), before);
+    }
+}
+
+#[test]
+fn save_as_native_matroska_only_refuses_missing_or_corrupt_live_and_historic_originals() {
+    for historical in [true, false] {
+        for missing in [true, false] {
+            let NativeFixture {
+                mut f, old, new, ..
+            } = setup_native(NativeFacts::Exact);
+            let original = blob(&f.source, if historical { old.1 } else { new.1 });
+            let reason = if missing {
+                fs::remove_file(original).unwrap();
+                "missing-or-nonregular-file"
+            } else {
+                let mut bytes = fs::read(&original).unwrap();
+                bytes[0] ^= 1;
+                fs::write(original, bytes).unwrap();
+                "unqualified-picture-original"
+            };
+            let before = files(&f.source);
+            let info = f.service.borrow().app().project_info();
+            let head = fs::read(f.source.join("HEAD")).unwrap();
+            let dest = f.root.0.join("refuse-native-file");
+            let job = begin(&mut f, &dest);
+            let result = wait_state(&mut f, job, "incomplete");
+            assert_eq!(result["reason"], reason, "{historical}/{missing}: {result}");
+            assert_eq!(result["destination_created"], false);
+            assert!(!dest.exists());
+            assert_eq!(f.service.borrow().app().project_info(), info);
+            assert_eq!(fs::read(f.source.join("HEAD")).unwrap(), head);
+            assert_eq!(files(&f.source), before);
+        }
+    }
+}
+
+#[test]
+fn save_as_native_matroska_only_refuses_late_historical_media_or_snapshot_change_at_same_head() {
+    for snapshot in [false, true] {
+        let NativeFixture {
+            mut f,
+            old,
+            old_head,
+            ..
+        } = setup_native(NativeFacts::Exact);
+        let info = f.service.borrow().app().project_info();
+        let head = fs::read(f.source.join("HEAD")).unwrap();
+        let dest = f.root.0.join("late-native-history");
+        let job = begin(&mut f, &dest);
+        wait_state(&mut f, job, "verified-copy");
+        let dst_before = files(&dest);
+        let changed = if snapshot {
+            f.source.join("snapshots").join(old_head)
+        } else {
+            blob(&f.source, old.1)
+        };
+        let mut corrupt = fs::read(&changed).unwrap();
+        corrupt[0] ^= 1;
+        fs::write(&changed, &corrupt).unwrap();
+        let src_after = files(&f.source);
+        assert_eq!(fs::read(f.source.join("HEAD")).unwrap(), head);
+        assert_eq!(f.service.borrow().app().project_info(), info);
+        call(&mut f, "syn.project.save_as.adopt", json!({"job":job})).unwrap();
+        let result = wait_state(&mut f, job, "not-switched");
+        assert_eq!(result["reason"], "source-basis-changed", "{result}");
+        assert_eq!(result["switched"], false);
+        assert_eq!(f.service.borrow().app().project_info(), info);
+        assert_eq!(fs::read(f.source.join("HEAD")).unwrap(), head);
+        assert_eq!(files(&f.source), src_after);
+        assert_eq!(files(&dest), dst_before);
+    }
+}
+
+fn assert_mixed_refusal(f: &mut Fixture) {
+    let before = files(&f.source);
+    let info = f.service.borrow().app().project_info();
+    let dest = f.root.0.join("mixed-refusal");
+    let job = begin(f, &dest);
+    let result = wait_state(f, job, "incomplete");
+    assert_eq!(result["reason"], "unsupported-project-profile", "{result}");
+    assert_eq!(result["destination_created"], false);
+    assert!(!dest.exists());
+    assert_eq!(f.service.borrow().app().project_info(), info);
+    assert_eq!(files(&f.source), before);
+}
+
+#[test]
+fn save_as_native_matroska_only_rejects_both_classic_native_history_orders() {
+    // Genuine historical-only native picture and a current classical AVI.
+    let NativeFixture { mut f, .. } = setup_native(NativeFacts::Exact);
+    let classic = register(&f, &video_avi(1, 25, 4, 40_000, [0; 4]));
+    edit(&f, edition(classic, 4, 0, 4, 1000));
+    assert_mixed_refusal(&mut f);
+
+    // Genuine historical classic AVI and a current independently
+    // verifiable native picture cannot qualify the other exclusive kind.
+    let (mut f, _, _) = setup();
+    let native = register(&f, &original(false, NativeFacts::Exact));
+    edit(&f, native_edition(native, false, NativeFacts::Exact));
+    assert_mixed_refusal(&mut f);
+}
+
+#[test]
+fn save_as_native_matroska_only_rejects_real_smpte_mixture_in_live_or_saved() {
+    let NativeFixture { mut f, .. } = setup_native(NativeFacts::Exact);
+    import_smpte(&mut f);
+    let before = files(&f.source);
+    let info = f.service.borrow().app().project_info();
+    let dest = f.root.0.join("native-smpte-live");
+    let params = pending_params(&mut f, &dest);
+    let rejected = call(&mut f, "syn.project.save_as.begin", params).unwrap_err();
+    assert_eq!(
+        rejected.details.unwrap()["reason"],
+        "unsupported-project-profile"
+    );
+    assert!(!dest.exists());
+    assert_eq!(f.service.borrow().app().project_info(), info);
+    assert_eq!(files(&f.source), before);
+
+    let mut f = Fixture::new(false);
+    import_smpte(&mut f);
+    {
+        let mut service = f.service.borrow_mut();
+        let app = service.app_mut();
+        app.project_save().unwrap();
+        let session = app.workspace_mut().session_mut();
+        assert!(session.undo().unwrap());
+        assert_eq!(session.project().smpte_smf_imports.len(), 0);
+    }
+    let native = register(&f, &original(false, NativeFacts::Exact));
+    edit(&f, native_edition(native, false, NativeFacts::Exact));
+    establish_source_guard(&f);
+    assert_mixed_refusal(&mut f);
+}
+
+#[test]
+fn save_as_native_matroska_only_preserves_no_overwrite_cancel_and_stale_fences() {
+    let NativeFixture { mut f, new, .. } = setup_native(NativeFacts::Exact);
+    let before = files(&f.source);
+    let info = f.service.borrow().app().project_info();
+    let occupied = f.root.0.join("occupied");
+    fs::create_dir(&occupied).unwrap();
+    fs::write(occupied.join("keep"), b"existing unrelated").unwrap();
+    let job = begin(&mut f, &occupied);
+    let refusal = wait_state(&mut f, job, "incomplete");
+    assert_eq!(refusal["reason"], "destination-exists");
+    assert_eq!(refusal["destination_created"], false);
+    assert_eq!(
+        files(&occupied),
+        BTreeMap::from([("keep".into(), b"existing unrelated".to_vec())])
+    );
+
+    let dest = f.root.0.join("cancel-native");
+    let job = begin(&mut f, &dest);
+    wait_state(&mut f, job, "verified-copy");
+    let cancelled = call(&mut f, "syn.project.save_as.cancel", json!({"job":job})).unwrap();
+    assert_eq!(cancelled["reason"], "cancelled");
+    assert_eq!(cancelled["switched"], false);
+    assert!(dest.join("HEAD").is_file());
+
+    let dest = f.root.0.join("corrupt-native-dest");
+    let job = begin(&mut f, &dest);
+    wait_state(&mut f, job, "verified-copy");
+    let mut wrong = fs::read(blob(&dest, new.1)).unwrap();
+    wrong[0] ^= 1;
+    fs::write(blob(&dest, new.1), &wrong).unwrap();
+    call(&mut f, "syn.project.save_as.adopt", json!({"job":job})).unwrap();
+    let refusal = wait_state(&mut f, job, "not-switched");
+    assert_eq!(refusal["reason"], "destination-content-changed");
+    assert_eq!(fs::read(blob(&dest, new.1)).unwrap(), wrong);
+    assert_eq!(files(&f.source), before);
+    assert_eq!(f.service.borrow().app().project_info(), info);
+
+    let dest = f.root.0.join("stale-native-owner");
+    let job = begin(&mut f, &dest);
+    wait_state(&mut f, job, "verified-copy");
+    rename(
+        f.service.borrow_mut().app_mut(),
+        "source revised after native proof",
+    );
+    let changed = f.service.borrow().app().project_info();
+    assert!(call(&mut f, "syn.project.save_as.adopt", json!({"job":job})).is_err());
+    assert_eq!(f.service.borrow().app().project_info(), changed);
+    assert_eq!(files(&f.source), before);
+}

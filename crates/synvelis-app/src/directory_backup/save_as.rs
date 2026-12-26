@@ -1,5 +1,5 @@
 //! Explicit new-identity Save As for ordinary media, verified native SMF
-//! originals, and the separately qualified classic CFR AVI picture profile,
+//! originals, and independently qualified exclusive picture profiles,
 //! without recording retirement or other project-bound opaque roots.
 //! Copy/revalidation workers never hold live App authority. Only the
 //! existing owner-thread project switch may adopt a verified independent copy.
@@ -21,11 +21,12 @@ use synvelis_project::{
 use super::{
     BTreeMap, DirectoryBundleStore, ErrorBody, Failure, FileErrorKind, FileProof, FollowMode,
     Inventory, NodeKind, Path, PathBuf, Project, ProjectId, ProjectRevision,
-    RECORDING_RETIREMENTS_SIDECAR, RecordingRegistry, Result, RootedDir, Roots, SavedProfile,
-    SavedState, SnapshotCancel, SnapshotResolver, SynvelisApp, Value, check_proof, codes,
-    copy_file, destination, ensure_destination_parent, file_proof, fs, interrupted, inventory,
-    json, open_backup_source, picture_profile::PictureProof, plan, relative, rooted,
-    same_directory,
+    RECORDING_RETIREMENTS_SIDECAR, RecordingRegistry, Result, RootedDir, Roots, SavedState,
+    SnapshotCancel, SnapshotResolver, SynvelisApp, Value, check_proof, codes, copy_file,
+    destination, ensure_destination_parent, file_proof, fs, interrupted, inventory, json,
+    open_backup_source,
+    picture_profile::{ForkPictureKind, PictureProof},
+    plan, relative, rooted, same_directory,
 };
 
 #[path = "save_as/picture_source.rs"]
@@ -128,7 +129,7 @@ struct PreparedFork {
     source_saved_name: String,
     source_saved_proof: FileProof,
     source_saved_stamp: Option<FileStamp>,
-    picture_source: Option<PictureSourceProof>,
+    picture_source: Option<(PictureSourceProof, ForkPictureKind)>,
     destination: RootedDir,
     destination_path: PathBuf,
     project: Project,
@@ -165,7 +166,7 @@ impl PreparedFork {
         // appearing with an unchanged HEAD retires this adoption.
         require_no_retirement(&self.source)?;
         require_no_project_bound_roots(&self.source)?;
-        if let Some(picture) = &mut self.picture_source {
+        if let Some((picture, _)) = &mut self.picture_source {
             picture.verify(&self.source, cancelled)?;
         }
         Ok(())
@@ -208,10 +209,12 @@ impl PreparedFork {
         {
             return Err(Failure::new("reopen-mismatch"));
         }
-        if self.picture_source.is_some() && controller.live().picture.is_some() {
+        if let Some((_, kind)) = &self.picture_source
+            && controller.live().picture.is_some()
+        {
             let mut picture = PictureProof::default();
-            picture.verify_classic(&self.destination, controller.live(), cancelled)?;
-            if !picture.classic_avi_only() {
+            picture.verify(&self.destination, controller.live(), cancelled)?;
+            if picture.fork_kind() != Some(*kind) {
                 return Err(Failure::new("unsupported-project-profile"));
             }
         }
@@ -263,7 +266,7 @@ impl PreparedFork {
         }
         require_no_retirement(&self.source)?;
         require_no_project_bound_roots(&self.source)?;
-        if let Some(picture) = &self.picture_source {
+        if let Some((picture, _)) = &self.picture_source {
             picture.check_stamps(&self.source)?;
         }
         require_no_project_bound_roots(&self.destination)?;
@@ -368,11 +371,14 @@ fn prepare_fork(
     if plan.retirement.is_some() {
         return Err(Failure::new("unsupported-retirement-profile"));
     }
-    // A classic AVI fork independently certifies source Saved history
-    // and the captured Live roots, without copying the historical-only
-    // bytes. Retain that exact source evidence across copy and Adopt.
-    let mut picture_source = (plan.profile == SavedProfile::Picture)
-        .then(|| PictureSourceProof::capture(&source, &plan, cancelled))
+    // An exclusive picture fork independently certifies source Saved and
+    // captured Live, without copying the historical-only bytes. Retain
+    // that exact source evidence and actual container kind through Adopt.
+    let mut picture_source = plan
+        .picture_fork_kind
+        .map(|kind| {
+            PictureSourceProof::capture(&source, &plan, cancelled).map(|proof| (proof, kind))
+        })
         .transpose()?;
     let source_head = plan
         .metadata
@@ -438,7 +444,7 @@ fn prepare_fork(
         require_no_retirement(&source)?;
         require_no_project_bound_roots(&source)?;
         require_no_project_bound_roots(&dest)?;
-        if let Some(picture) = &mut picture_source {
+        if let Some((picture, _)) = &mut picture_source {
             picture.verify(&source, cancelled)?;
         }
         interrupted(cancelled)?;

@@ -1,4 +1,4 @@
-//! Source-only proof for the newly admitted classic AVI fork. The
+//! Source-only proof for either separately qualified picture fork. The
 //! existing ordinary/native-only copy contract is unchanged.
 
 use super::super::Plan;
