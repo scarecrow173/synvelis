@@ -14,7 +14,7 @@ const SAFE_OFFSET: u64 = 3;
 const SHARED_DRY: u64 = 29;
 const LOCAL_DRY: u64 = 43;
 
-struct Relay {
+struct NamedFixture {
     root: PathBuf,
     c: ProjectController,
     bus: BusId,
@@ -94,7 +94,7 @@ fn add_lane(c: &mut ProjectController, track_id: TrackId) -> LaneId {
     *c.live().tracks[&track_id].lane_ids.last().unwrap()
 }
 
-fn fixture(label: &str) -> Relay {
+fn fixture(label: &str) -> NamedFixture {
     let (root, mut c, bus, _) = bounce_input(label);
     let safe_track = track_named(&c, "track-3");
     let explicit_track = track_named(&c, "track-17");
@@ -162,7 +162,7 @@ fn fixture(label: &str) -> Relay {
         vec![relay]
     );
     assert!(audible.relay_local_sources_excluded(relay));
-    Relay {
+    NamedFixture {
         root,
         c,
         bus,
@@ -180,7 +180,7 @@ fn fixture(label: &str) -> Relay {
     }
 }
 
-impl Relay {
+impl NamedFixture {
     fn seal(&self) -> SealedBounceAudio {
         let snapshot = freeze(&self.c, &self.root);
         let request = bounce_request(&self.c, self.bus);
@@ -260,7 +260,7 @@ fn has_node(audio: &SealedBounceAudio, kind: ObjectKind, stable_id: &str) -> boo
         .any(|node| node.object.kind == kind && node.object.stable_id == stable_id)
 }
 
-fn assert_isolated_closure(f: &Relay, audio: &SealedBounceAudio) {
+fn assert_isolated_closure(f: &NamedFixture, audio: &SealedBounceAudio) {
     for (kind, id) in [
         (ObjectKind::Track, f.relay_track.to_tagged()),
         (ObjectKind::Strip, f.relay.to_tagged()),
@@ -299,7 +299,7 @@ fn assert_isolated_closure(f: &Relay, audio: &SealedBounceAudio) {
     );
 }
 
-fn assert_local_replacement(f: &mut Relay, baseline: &SealedBounceAudio) {
+fn assert_local_replacement(f: &mut NamedFixture, baseline: &SealedBounceAudio) {
     let replacement_file = f.root.join("different-dry.wav");
     write_fixture(&replacement_file, 2, RATE, 112).unwrap();
     let replacement = import(&mut f.c, &f.root, &replacement_file)
@@ -472,10 +472,10 @@ fn resolution(
     })
 }
 
-fn assert_unqualified(result: RecipeResolution) {
+fn assert_unqualified(result: &RecipeResolution) {
     assert!(
         matches!(
-            &result,
+            result,
             RecipeResolution::Unsupported { reason: UnsupportedReason::InputRejected { detail } }
                 if detail.contains("unqualified solo-safe mixed track relay")
         ),
@@ -483,8 +483,8 @@ fn assert_unqualified(result: RecipeResolution) {
     );
 }
 
-fn assert_current_unqualified(f: &Relay, baseline: &SealedBounceAudio) {
-    assert_unqualified(resolution(
+fn assert_current_unqualified(f: &NamedFixture, baseline: &SealedBounceAudio) {
+    assert_unqualified(&resolution(
         f.c.live(),
         baseline,
         baseline.evidence().port,
@@ -505,7 +505,7 @@ fn named_safe_relay_keeps_generic_master_and_nonstatic_refusal() {
         seed: 0,
         denormal_mode: DenormalMode::Preserve,
     };
-    assert_unqualified(resolution(
+    assert_unqualified(&resolution(
         f.c.live(),
         &baseline,
         baseline.evidence().port,
@@ -526,7 +526,7 @@ fn named_safe_relay_keeps_generic_master_and_nonstatic_refusal() {
     assert_eq!(key, baseline.evidence().recipe_key);
     let master = f.c.live().routing.buses[&f.c.live().routing.master].strip;
     let port = bounce_port(&f.c, master, PortDirection::Output);
-    assert_unqualified(resolution(f.c.live(), &baseline, port, named.clone()));
+    assert_unqualified(&resolution(f.c.live(), &baseline, port, named.clone()));
 
     let clip_id = f.local_dry;
     let mut looped = natural_playback(LOCAL_DRY, 16);
@@ -563,7 +563,7 @@ fn named_safe_relay_keeps_generic_master_and_nonstatic_refusal() {
     fs::remove_dir_all(f.root).unwrap();
 }
 
-fn assert_clip_gain_guard(f: &mut Relay, baseline: &SealedBounceAudio) {
+fn assert_clip_gain_guard(f: &mut NamedFixture, baseline: &SealedBounceAudio) {
     // New v34 local gain is a real model entity on an ordinary musical
     // clip, not an invalid snapshot manufactured to trigger validation.
     let lane = f.c.live().clips[&f.local_dry].lane_id;
@@ -607,7 +607,7 @@ fn assert_clip_gain_guard(f: &mut Relay, baseline: &SealedBounceAudio) {
     assert!(f.c.undo().unwrap());
 }
 
-fn assert_imported_source_guard(f: &mut Relay, baseline: &SealedBounceAudio) {
+fn assert_imported_source_guard(f: &mut NamedFixture, baseline: &SealedBounceAudio) {
     // A syntactically strong hash is not a verified source. Even a
     // disconnected local playback cannot widen the current gate.
     let digest = f.c.live().sources[&f.local_source].content_digest.clone();
