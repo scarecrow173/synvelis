@@ -1,0 +1,129 @@
+name: QA Controller current RF e233 pin compatibility (temporary)
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, reopened, synchronize, ready_for_review]
+permissions:
+  contents: read
+concurrency:
+  group: qa-controller-e233-pin-compat-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+env:
+  MISE_ENV: ci
+  CARGO_INCREMENTAL: "0"
+  CARGO_BUILD_JOBS: "2"
+  CARGO_NET_GIT_FETCH_WITH_CLI: "true"
+  GIT_LFS_SKIP_SMUDGE: "1"
+  GIT_TERMINAL_PROMPT: "0"
+jobs:
+  mounted-controller-persistence:
+    if: github.event.pull_request.head.ref == 'dot-qa/syn-controller-e233-pin-compat' && github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: Check out exact QA source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+          lfs: false
+      - name: Verify exact checkout
+        uses: scarecrow173/actions/actions/verify-checkout@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          event-sha: ${{ github.event.pull_request.head.sha }}
+      - name: Setup locked CI tools
+        uses: scarecrow173/actions/actions/setup-ci-toolchain@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          tools: 'rust node sccache cargo-nextest'
+          cache_save: 'false'
+          mise_version: '2026.12.13'
+      - name: Verify public dependency lock
+        uses: scarecrow173/actions/actions/ruviform-dep-access@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          verify_lockfile: 'true'
+      - name: Install native test dependencies
+        uses: scarecrow173/actions/actions/setup-gpui-linux-deps@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          profile: headless
+      - name: Install ALSA development dependency
+        run: sudo apt-get install --yes --no-install-recommends libasound2-dev
+      - name: Fetch public locked graph
+        run: cargo fetch --locked --target x86_64-unknown-linux-gnu
+      - name: Read-only main compiler cache
+        uses: scarecrow173/actions/actions/compiler-cache@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          namespace: synvelis-v1-Linux
+          mode: read-only
+      - name: Strict GPUI lint and actual mounted Save/reopen
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git diff --name-only 9b29d236302ba8c10e452753a17b4d509a1f69d7 HEAD)" = ".github/workflows/dot-qa-syn-controller-e233-pin-compat.yml"
+          echo "Product source: 9b29d236302ba8c10e452753a17b4d509a1f69d7"
+          export CARGO_NET_OFFLINE=true
+          cargo clippy --locked -p synvelis-app --features gpui-test --test controller_learn --test view_mount --profile ci -- -D warnings
+          cargo test --locked -p synvelis-app --features gpui-test --profile ci --test controller_learn -- --list | tee selection.log
+          grep -Fx 'playback::controller_screen::learn::persistence::mounted_save_reopen_and_unlearn_preserve_authored_mapping_but_never_runtime_grants: test' selection.log
+          node tools/run-fixture-test.mjs app-gpui ci --test controller_learn -- --nocapture
+          cargo test --locked -p synvelis-app --features gpui-test --profile ci --test view_mount arrangement_rows_follow_project_open_and_state_push -- --exact --nocapture
+  actual-controller-windows:
+    if: github.event.pull_request.head.ref == 'dot-qa/syn-controller-e233-pin-compat' && github.event.pull_request.draft
+    runs-on: windows-latest
+    timeout-minutes: 45
+    env:
+      MISE_ENV: ci
+      CARGO_INCREMENTAL: '0'
+      CARGO_BUILD_JOBS: '2'
+      CARGO_NET_GIT_FETCH_WITH_CLI: 'true'
+      GIT_LFS_SKIP_SMUDGE: '1'
+      GIT_TERMINAL_PROMPT: '0'
+      SYNVELIS_TEST_TMP: 'C:/t/svcontrollere233'
+    steps:
+      - name: Checkout exact product test source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 9b29d236302ba8c10e452753a17b4d509a1f69d7
+          persist-credentials: false
+      - name: Verify exact checkout
+        shell: bash
+        run: test "$(git rev-parse HEAD)" = '9b29d236302ba8c10e452753a17b4d509a1f69d7'
+      - name: Set up locked CI tools
+        uses: scarecrow173/actions/actions/setup-ci-toolchain@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          tools: rust sccache git-lfs node
+          mise_version: 2026.12.13
+          cache_save: false
+      - name: Verify locked dependency contract
+        uses: scarecrow173/actions/actions/ruviform-dep-access@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          verify_lockfile: 'true'
+      - name: Restore compiler cache only
+        uses: scarecrow173/actions/actions/compiler-cache@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          namespace: synvelis-v1-${{ runner.os }}
+          mode: read-only
+      - name: Strict Windows real scenario test
+        shell: bash
+        run: |
+          set -euo pipefail
+          mise run fmt-check
+          cargo clippy --locked -p synvelis-app --features real-os-scenario --test controller_learn --profile ci -- -D warnings
+      - name: Bounded actual Windows foreground and mock Learn case
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p /c/t/svcontrollere233
+          shared=(--locked -p synvelis-app --features real-os-scenario --profile ci --test controller_learn)
+          cargo test "${shared[@]}" -- --list | tee selected.log
+          grep -Fx 'playback::controller_screen::learn::real_window::real_windows_foreground_learn_retains_fixed_target_and_one_undo: test' selected.log
+          cargo test "${shared[@]}" 'playback::controller_screen::learn::real_window::real_windows_foreground_learn_retains_fixed_target_and_one_undo' -- --exact --ignored --nocapture 2>&1 | tee result.log
+          if grep -Fxq 'CONTROLLER_LEARN_REAL_WINDOW: PASS real Windows HWND focus; semantic UI, RF mock MIDI' result.log; then
+            echo 'Observed actual Windows foreground transitions; semantic control / RF mock only.'
+          elif grep -Fq 'CONTROLLER_LEARN_REAL_WINDOW: NOT_RUN ' result.log; then
+            echo '::notice::Native desktop/focus unavailable, NotRun not acceptance.'
+          else
+            echo 'Missing explicit native verdict' >&2
+            exit 1
+          fi
+          git diff --exit-code -- Cargo.lock
