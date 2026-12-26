@@ -1,0 +1,74 @@
+name: dot-qa-syn1917-media-manifest-cache
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened]
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.event.pull_request.head.ref == 'dot-qa/syn1917-media-manifest-cache' && github.event.pull_request.draft
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            profile: strict
+            sha: 6f94b3a9972af9a50a4e295f58a415f2c91fdb97
+          - os: ubuntu-latest
+            profile: combined
+            sha: 6f94b3a9972af9a50a4e295f58a415f2c91fdb97
+          - os: windows-latest
+            profile: combined
+            sha: 6f94b3a9972af9a50a4e295f58a415f2c91fdb97
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      MISE_ENV: ci
+      CARGO_INCREMENTAL: "0"
+      CARGO_BUILD_JOBS: "2"
+      CARGO_NET_GIT_FETCH_WITH_CLI: "true"
+      GIT_LFS_SKIP_SMUDGE: "1"
+      GIT_TERMINAL_PROMPT: "0"
+    steps:
+      - name: Checkout exact product or test-only baseline
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ matrix.sha }}
+          persist-credentials: false
+      - name: Verify exact checkout SHA
+        shell: bash
+        run: test "$(git rev-parse HEAD)" = '${{ matrix.sha }}'
+      - name: Set up locked CI tools
+        uses: scarecrow173/actions/actions/setup-ci-toolchain@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          tools: rust sccache git-lfs node
+          mise_version: 2026.12.13
+          cache_save: false
+      - name: Verify locked dependency contract
+        uses: scarecrow173/actions/actions/ruviform-dep-access@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          verify_lockfile: 'true'
+      - name: Restore compiler cache only
+        uses: scarecrow173/actions/actions/compiler-cache@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          namespace: synvelis-v1-${{ runner.os }}
+          mode: read-only
+      - name: Strict exact product and directly related comparison tests
+        if: matrix.profile == 'strict'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo fmt --all -- --check
+          cargo clippy --locked -p synvelis-project --lib --test vcs01_snapshot --test vcs02_diff --test cb08_compare_orchestrator --profile ci -- -D warnings
+      - name: Actual media availability, semantic diff and compare coordinator
+        if: matrix.profile == 'combined'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --locked --profile ci -p synvelis-project --test vcs01_snapshot --test vcs02_diff --test cb08_compare_orchestrator -- --nocapture 2>&1 | tee cache.log
+          grep -F 'media_cache_observes_actual_missing_unknown_and_restored_blob_without_new_canonical_key ... ok' cache.log
+          grep -F 'media_cache_with_only_missing_entry_does_not_reuse_partial_after_restore ... ok' cache.log
+          grep -F 'missing_asset_blocks_equal_promotion ... ok' cache.log
+          grep -F 'unknown_asset_status_is_unresolved_source ... ok' cache.log
+          git diff --exit-code -- Cargo.lock
