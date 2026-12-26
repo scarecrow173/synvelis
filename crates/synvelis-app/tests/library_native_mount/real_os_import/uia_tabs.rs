@@ -175,6 +175,14 @@ pub(super) fn select_page(
     let target = gui
         .resolve_target(&TargetQuery::new(window, view).component(key.clone()))
         .unwrap();
+    // Record the actual independent bounds, readback and pre-click state
+    // even on a failed command; distinguish input failure from receipt failure.
+    let before = gui.observe(&target, &key).unwrap();
+    let _previous_intents = gui.drain_intents();
+    eprintln!(
+        "ALIB-real pre-tab {} HWND {hwnd} bounds {rect:?} point {point:?} cursor {cursor:?} snapshot {before:?}",
+        page.name()
+    );
     let down = gui.os_mouse_down(&target).unwrap();
     let up = gui.os_mouse_up(&target).unwrap();
     if !matches!(down, OsInputOutcome::Injected { .. })
@@ -182,17 +190,24 @@ pub(super) fn select_page(
     {
         return Err(format!("native tab click unavailable: {down:?}, {up:?}"));
     }
+    let settled = settle_until(
+        gui,
+        |g| {
+            let state = g.observe(&target, &key).unwrap();
+            state.selected == Some(page.index()) && state.phase == CommandPhase::Applied
+        },
+        90,
+    )
+    .unwrap();
+    let snapshot = gui.observe(&target, &key).unwrap();
+    let intents = gui.drain_intents();
+    eprintln!(
+        "ALIB-real post-tab {} snapshot {snapshot:?}, actual input {down:?} {up:?}, minted {intents:?}",
+        page.name()
+    );
     assert!(
-        settle_until(
-            gui,
-            |g| {
-                let state = g.observe(&target, &key).unwrap();
-                state.selected == Some(page.index()) && state.phase == CommandPhase::Applied
-            },
-            90
-        )
-        .unwrap(),
-        "actual tab selection and receipt did not settle to {}",
+        settled,
+        "actual tab selection and receipt did not settle to {}: {snapshot:?}",
         page.name()
     );
     eprintln!(

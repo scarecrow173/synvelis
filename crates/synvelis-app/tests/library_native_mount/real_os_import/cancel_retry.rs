@@ -49,47 +49,13 @@ fn wait_job(
     }
 }
 
-fn cancel_retry_flow(
+fn cancel_from_sibling(
     gui: &mut RealOsGuiTest,
     startup: &Startup,
     observation: &Mutex<Applied>,
-    fixture: &Fixture,
-    digest: &str,
-    gate: Arc<Gate>,
-) -> Result<Completion, String> {
-    let _release = ReleaseOnDrop(Arc::clone(&gate));
-    let preflight = gui.os_input_preflight(PreflightScope::Pointer);
-    if !preflight.effective {
-        return Err(format!(
-            "real OS pointer preflight ineffective: {preflight:?}"
-        ));
-    }
-    wait_applied(gui, startup.library, observation, |_| true);
-    require_client(gui, startup.library, (1000, 749))?;
-    let initial_head = fs::read(fixture.project.join("HEAD")).unwrap();
-    browse_select(
-        gui,
-        startup.library,
-        startup.view,
-        observation,
-        "selected.wav",
-        2,
-    )?;
-    pin_selected(gui, startup.library, startup.view, observation)?;
-    let (second, second_view) = open_second(gui, startup, observation)?;
-    require_client(gui, second, (1028, 720))?;
-    browse_select(gui, second, second_view, observation, "other.wav", 2)?;
-    let second_before = before_jobs(gui, second, second_view)?;
-    let first_before = before_jobs(gui, startup.library, startup.view)?;
-    select_page(gui, startup.library, startup.view, Page::Details)?;
-    click(
-        gui,
-        startup.library,
-        startup.view,
-        "library.import.submit",
-        (0.5, 0.5),
-    )?;
-
+    second: ruviform_ui::WindowId,
+    second_view: ruviform_ui::dock::ViewInstanceId,
+) -> Result<LibraryJobWire, String> {
     let running = wait_job(gui, startup, |job| {
         job.state == LibraryJobState::Running && job.stage.as_deref() == Some("materializing")
     });
@@ -126,16 +92,62 @@ fn cancel_retry_flow(
     wait_applied(gui, second, observation, |spec| {
         second_selected_only(spec) && component(&spec.root, &cancel_key).is_none()
     });
-    assert_eq!(
-        fs::read(fixture.project.join("HEAD")).unwrap(),
-        initial_head
-    );
     eprintln!(
         "ALIB-real cross-window actual Cancel receipt: {:?}",
         cancelled.terminal
     );
 
-    gate.open();
+    Ok(cancelled)
+}
+
+fn cancel_retry_flow(
+    gui: &mut RealOsGuiTest,
+    startup: &Startup,
+    observation: &Mutex<Applied>,
+    fixture: &Fixture,
+    digest: &str,
+    gate: Arc<Gate>,
+) -> Result<Completion, String> {
+    let release = ReleaseOnDrop(gate);
+    let preflight = gui.os_input_preflight(PreflightScope::Pointer);
+    if !preflight.effective {
+        return Err(format!(
+            "real OS pointer preflight ineffective: {preflight:?}"
+        ));
+    }
+    wait_applied(gui, startup.library, observation, |_| true);
+    require_client(gui, startup.library, (1000, 749))?;
+    let initial_head = fs::read(fixture.project.join("HEAD")).unwrap();
+    browse_select(
+        gui,
+        startup.library,
+        startup.view,
+        observation,
+        "selected.wav",
+        2,
+    )?;
+    pin_selected(gui, startup.library, startup.view, observation)?;
+    let (second, second_view) = open_second(gui, startup, observation)?;
+    require_client(gui, second, (1028, 720))?;
+    browse_select(gui, second, second_view, observation, "other.wav", 2)?;
+    let second_before = before_jobs(gui, second, second_view)?;
+    let first_before = before_jobs(gui, startup.library, startup.view)?;
+    select_page(gui, startup.library, startup.view, Page::Details)?;
+    click(
+        gui,
+        startup.library,
+        startup.view,
+        "library.import.submit",
+        (0.5, 0.5),
+    )?;
+
+    let cancelled = cancel_from_sibling(gui, startup, observation, second, second_view)?;
+    assert_eq!(
+        fs::read(fixture.project.join("HEAD")).unwrap(),
+        initial_head
+    );
+
+    release.0.open();
     select_page(gui, startup.library, startup.view, Page::Details)?;
     click(
         gui,
