@@ -11,6 +11,10 @@
 
 mod common;
 
+#[cfg(target_os = "linux")]
+#[path = "sv_os_real/two_window_product.rs"]
+mod two_window_product;
+
 use std::collections::BTreeSet;
 use std::fs::OpenOptions;
 use std::io::Write;
@@ -707,6 +711,54 @@ fn blocked_reports(error: &str) -> Vec<ScenarioReport> {
     reports
 }
 
+fn measure_real_windows(gui: &RealOsGuiTest, windows: [WindowId; 2]) -> Vec<Value> {
+    windows
+        .iter()
+        .map(|window| {
+            json!({
+                "window": window.get(),
+                "focused": gui.window_focused(*window),
+                "geometry": gui.window_geometry(*window).ok().map(|geometry| json!({
+                    "x": geometry.origin_x,
+                    "y": geometry.origin_y,
+                    "width": geometry.width,
+                    "height": geometry.height,
+                    "scale_factor": geometry.scale_factor,
+                })),
+                "events": gui.window_events(*window).len(),
+            })
+        })
+        .collect()
+}
+
+fn append_sv_os_06(reports: &mut Vec<ScenarioReport>, focus: &Value) {
+    if !reports.iter().any(|report| {
+        report
+            .case
+            .as_ref()
+            .is_some_and(|case| case.as_str() == "SV-OS-06")
+    }) {
+        let mut report = ScenarioReport::new(
+            sv_os_run_id(),
+            ScenarioId::new("sv-os.catalog"),
+            Some(CaseId::new("SV-OS-06")),
+            ScenarioDriver::RealOs,
+        );
+        report.verdict = ScenarioVerdict::NotRun;
+        report.detail = Some(
+            "not_run: SV-OS-06 theme/density/DPI/pixel case is defined in the acceptance matrix but has no real-lane catalog entry; no theme, density, DPI, or pixel pass is claimed".to_string(),
+        );
+        report.environment = Some(json!({
+            "lane": "real-os",
+            "os": std::env::consts::OS,
+            "arch": std::env::consts::ARCH,
+            "environment_kind": "real-window",
+            "focus": focus,
+        }));
+        reports.push(report);
+    }
+}
+
 fn run_real_catalog_session(
     gui: &mut RealOsGuiTest,
     main_window: WindowId,
@@ -737,25 +789,15 @@ fn run_real_catalog_session(
     let secondary_focus_requested = gui.request_focus(secondary_window, true).is_ok();
     let secondary_focused = secondary_focus_requested
         && settle_until(gui, |gui| gui.window_focused(secondary_window), 30).unwrap_or(false);
-    let geometry = [main_window, secondary_window]
-        .iter()
-        .map(|window| {
-            json!({
-                "window": window.get(),
-                "focused": gui.window_focused(*window),
-                "geometry": gui.window_geometry(*window).ok().map(|geometry| json!({
-                    "x": geometry.origin_x,
-                    "y": geometry.origin_y,
-                    "width": geometry.width,
-                    "height": geometry.height,
-                    "scale_factor": geometry.scale_factor,
-                })),
-                "events": gui.window_events(*window).len(),
-            })
-        })
-        .collect::<Vec<_>>();
+    let focus = json!({
+        "main_requested": main_focus_requested,
+        "main_observed": main_focused,
+        "secondary_requested": secondary_focus_requested,
+        "secondary_observed": secondary_focused,
+    });
+    let geometry = measure_real_windows(gui, [main_window, secondary_window]);
     for report in &mut reports {
-        let case = report.case.as_ref().map(CaseId::as_str).unwrap_or_default();
+        let case = report.case.as_ref().map_or("", CaseId::as_str);
         let is_two_window_case = case == "SV-OS-05";
         if is_two_window_case && !(main_focused && secondary_focused) {
             report.verdict = ScenarioVerdict::NotRun;
@@ -801,47 +843,13 @@ fn run_real_catalog_session(
             "backend": "gpui/real-os",
             "environment_kind": "real-window",
             "gpu": "not_observed",
-            "focus": {
-                "main_requested": main_focus_requested,
-                "main_observed": main_focused,
-                "secondary_requested": secondary_focus_requested,
-                "secondary_observed": secondary_focused,
-            },
+            "focus": focus,
             "windows": geometry,
         }));
         report.evidence.push(format!("env:{REAL_EVIDENCE_ENV}"));
     }
 
-    if !reports.iter().any(|report| {
-        report
-            .case
-            .as_ref()
-            .is_some_and(|case| case.as_str() == "SV-OS-06")
-    }) {
-        let mut report = ScenarioReport::new(
-            sv_os_run_id(),
-            ScenarioId::new("sv-os.catalog"),
-            Some(CaseId::new("SV-OS-06")),
-            ScenarioDriver::RealOs,
-        );
-        report.verdict = ScenarioVerdict::NotRun;
-        report.detail = Some(
-            "not_run: SV-OS-06 theme/density/DPI/pixel case is defined in the acceptance matrix but has no real-lane catalog entry; no theme, density, DPI, or pixel pass is claimed".to_string(),
-        );
-        report.environment = Some(json!({
-            "lane": "real-os",
-            "os": std::env::consts::OS,
-            "arch": std::env::consts::ARCH,
-            "environment_kind": "real-window",
-            "focus": {
-                "main_requested": main_focus_requested,
-                "main_observed": main_focused,
-                "secondary_requested": secondary_focus_requested,
-                "secondary_observed": secondary_focused,
-            },
-        }));
-        reports.push(report);
-    }
+    append_sv_os_06(&mut reports, &focus);
     reports
 }
 
