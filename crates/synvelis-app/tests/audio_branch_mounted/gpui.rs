@@ -89,6 +89,8 @@ fn gpui_arrangement_audio_branch_compare_renders_canonical_readonly_evidence() {
     mounted.invoke("audio-branches.compare");
     assert!(mounted.drawn_label("audio-branches.result").contains("Signal not measured"));
     assert!(mounted.drawn_label("audio-branches.variant-diff.semantic.equality").contains("different"));
+    let field = mounted.drawn_label("audio-branches.first-change");
+    assert!(field.contains("false") && field.contains("true"), "{field}");
     assert!(mounted.drawn_label("audio-branches.variant-diff.signal.state").contains("unavailable"));
     assert!(!mounted.gui.observer().drawn(mounted.window).unwrap().components.iter().any(|entry|
         entry.key.0.starts_with("audio-branches.variant-diff.action.")));

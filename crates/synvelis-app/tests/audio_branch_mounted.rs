@@ -17,6 +17,9 @@ mod headless;
 #[cfg(feature = "gpui-test")]
 #[path = "audio_branch_mounted/gpui.rs"]
 mod gpui;
+#[cfg(all(windows, feature = "real-os-scenario"))]
+#[path = "audio_branch_mounted/real.rs"]
+mod real;
 
 fn apply_op(app: &mut SynvelisApp, op: ProjectOp) {
     let session = app.workspace_mut().session_mut();

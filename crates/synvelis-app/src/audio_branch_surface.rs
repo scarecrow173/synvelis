@@ -161,6 +161,15 @@ fn label(id: &str, text: impl Into<String>) -> ComponentSpec {
     })
 }
 
+fn compact(text: &str) -> String {
+    let mut chars = text.chars();
+    let mut bounded: String = chars.by_ref().take(64).collect();
+    if chars.next().is_some() {
+        bounded.push('…');
+    }
+    bounded
+}
+
 // Namespace the canonical projection so an independently open SMF
 // comparison has no shared keys. Only known read-only components survive.
 fn readonly(mut component: ComponentSpec) -> Option<ComponentSpec> {
@@ -279,6 +288,16 @@ impl Surface {
             _ => "Comparison evidence unavailable. Signal not measured.".into(),
         };
         entries.push(label("audio-branches.result", status));
+        // Keep an actual configured field visible close to the Compare
+        // control even on the bounded Arrangement viewport. The full
+        // canonical tables below retain all projected rows and issues.
+        if let Some(row) = view.semantic.rows.first() {
+            let detail = row.fields.first().map_or_else(
+                || format!("{} {}", row.object_kind_label, row.change_label),
+                |field| format!("{}: {} → {}", compact(&field.field), compact(&field.before), compact(&field.after)),
+            );
+            entries.push(label("audio-branches.first-change", detail));
+        }
         entries.extend(readonly(variant_diff_spec(&view, &state).root));
     }
 

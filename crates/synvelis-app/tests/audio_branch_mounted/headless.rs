@@ -118,6 +118,8 @@ fn mounted_audio_branch_compare_fixed_pins_readonly_and_stale_refusal() {
     let state = mounted.screen.borrow();
     assert!(label(&state, "audio-branches.result").unwrap().contains("Signal not measured"));
     assert!(label(&state, "audio-branches.variant-diff.semantic.equality").unwrap().contains("different"));
+    let field = label(&state, "audio-branches.first-change").unwrap();
+    assert!(field.contains("false") && field.contains("true"), "{field}");
     assert!(label(&state, "audio-branches.variant-diff.signal.state").unwrap().contains("unavailable"));
     assert!(button(&state, "variant-diff.action.adopt").is_none());
     drop(state);
@@ -154,6 +156,17 @@ fn mounted_audio_branch_compare_fixed_pins_readonly_and_stale_refusal() {
     assert!(label(&mounted.screen.borrow(), "audio-branches.result").is_none());
     assert!(label(&mounted.screen.borrow(), "audio-branches.feedback").unwrap().contains("Stale comparison"));
     assert!(button(&mounted.screen.borrow(), "audio-branches.compare").is_none());
+    assert!(mounted.invoke(&pin_key).0);
+    let (_, _, pre_branch_undo) = mounted.invoke("audio-branches.compare");
+    let prior_candidate = button(&mounted.screen.borrow(), &pin_key).unwrap().label;
+    assert!(mounted.deliver(Intent::new("undo-branch", "syn.project.undo", json!({}))).0);
+    assert!(label(&mounted.screen.borrow(), "audio-branches.result").is_none());
+    let revised_candidate = button(&mounted.screen.borrow(), &pin_key).unwrap().label;
+    assert_ne!(revised_candidate, prior_candidate);
+    let mut delayed = pre_branch_undo.params.clone();
+    delayed["command_id"] = json!("old-branch-revision");
+    assert!(!mounted.deliver(Intent::new("old-branch-revision", "rvf.ui.command.v1", delayed)).0);
+    assert!(mounted.deliver(Intent::new("redo-branch", "syn.project.redo", json!({}))).0);
     assert!(mounted.deliver(Intent::new("redo-inspect", "syn.project.redo", json!({}))).0);
     assert_eq!(mounted.info("redone")["name"], "sealed audio branches");
 }
