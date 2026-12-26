@@ -2,6 +2,7 @@
 //! All samples come from deterministic synthetic fixtures, independently
 //! evaluated here; no new transport/input/processor behavior is claimed.
 use super::*;
+use std::path::Path;
 use synvelis_project::{
     AssetId, AutomationTimeScope, ClipExtent, ClipId, ClipPlacement, LaneId, MusicalDuration,
     MusicalTick, ParamMapping, ParameterTargetId, Project, SourceId, TimeAnchor, TrackId,
@@ -94,6 +95,44 @@ fn add_lane(c: &mut ProjectController, track_id: TrackId) -> LaneId {
     *c.live().tracks[&track_id].lane_ids.last().unwrap()
 }
 
+fn strong_fixture(
+    c: &mut ProjectController,
+    root: &Path,
+    name: &str,
+    frames: usize,
+) -> (SourceId, AssetId, PathBuf) {
+    let bytes = write_fixture(&root.join(name), 2, RATE, frames).unwrap();
+    let digest = ContentDigest::sha256(&bytes).to_string();
+    let blob = root
+        .join("media/blobs/sha256")
+        .join(digest.strip_prefix("sha256:").unwrap());
+    fs::create_dir_all(blob.parent().unwrap()).unwrap();
+    fs::write(&blob, &bytes).unwrap();
+    apply(
+        c,
+        ProjectOp::RegisterAsset {
+            digest: digest.clone(),
+        },
+    );
+    let asset_id = *c.live().assets.keys().next_back().unwrap();
+    apply(
+        c,
+        ProjectOp::RegisterSource {
+            asset_id,
+            content_digest: digest,
+        },
+    );
+    let source_id = *c.live().sources.keys().next_back().unwrap();
+    apply(
+        c,
+        ProjectOp::SetSourceState {
+            source_id,
+            state: SourceState::Verified,
+        },
+    );
+    (source_id, asset_id, blob)
+}
+
 fn fixture(label: &str) -> NamedFixture {
     let (root, mut c, bus, _) = bounce_input(label);
     let safe_track = track_named(&c, "track-3");
@@ -122,15 +161,8 @@ fn fixture(label: &str) -> NamedFixture {
     let shared_dry = add_clip(&mut c, shared_lane, shared_source, 0, 16, RATE, SHARED_DRY);
     // Different valid content identity (distinct WAV frame count) from
     // the already shared 64-frame upstream fixture.
-    let file = root.join("dry.wav");
-    write_fixture(&file, 2, RATE, 96).unwrap();
-    let local_source = import(&mut c, &root, &file).commit.source_id;
+    let (local_source, local_asset, local_blob) = strong_fixture(&mut c, &root, "dry.wav", 96);
     assert_ne!(local_source, shared_source);
-    let row = &c.live().sources[&local_source];
-    let local_asset = row.asset_id;
-    let local_blob = root
-        .join("media/blobs/sha256")
-        .join(row.content_digest.strip_prefix("sha256:").unwrap());
     assert!(local_blob.is_file());
     let local_dry = add_clip(&mut c, local_lane, local_source, 0, 16, RATE, LOCAL_DRY);
 
@@ -300,12 +332,7 @@ fn assert_isolated_closure(f: &NamedFixture, audio: &SealedBounceAudio) {
 }
 
 fn assert_local_replacement(f: &mut NamedFixture, baseline: &SealedBounceAudio) {
-    let replacement_file = f.root.join("different-dry.wav");
-    write_fixture(&replacement_file, 2, RATE, 112).unwrap();
-    let replacement = import(&mut f.c, &f.root, &replacement_file)
-        .commit
-        .source_id;
-    let asset = f.c.live().sources[&replacement].asset_id;
+    let (replacement, asset, _) = strong_fixture(&mut f.c, &f.root, "different-dry.wav", 112);
     assert_ne!(asset, f.local_asset);
     let lane = f.c.live().clips[&f.local_dry].lane_id;
     apply(
