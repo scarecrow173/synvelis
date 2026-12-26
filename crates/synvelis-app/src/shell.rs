@@ -2227,7 +2227,7 @@ impl NativeShell {
         }
         // Fake/headless shell still uses its ordinary ready/attached
         // owner-generation contract, checked by the caller.
-        let _ = (window, view);
+        let _ = (self, window, view);
         true
     }
 
