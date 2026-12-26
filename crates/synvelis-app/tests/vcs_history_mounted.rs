@@ -12,6 +12,8 @@ mod product;
 #[cfg(all(windows, feature = "real-os-scenario"))]
 #[path = "vcs_history_mounted/real.rs"]
 mod real;
+#[path = "vcs_history_mounted/two_windows_headless.rs"]
+mod two_windows_headless;
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
