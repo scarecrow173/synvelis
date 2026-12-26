@@ -1,0 +1,78 @@
+name: Actual Synvelis X11 measured desktop qualification
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, reopened, synchronize]
+permissions:
+  contents: read
+concurrency:
+  group: syn1859-x11-desktop-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+env:
+  MISE_ENV: ci
+  CARGO_INCREMENTAL: "0"
+  CARGO_BUILD_JOBS: "2"
+  CARGO_NET_GIT_FETCH_WITH_CLI: "true"
+  GIT_LFS_SKIP_SMUDGE: "1"
+  GIT_TERMINAL_PROMPT: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
+jobs:
+  x11-measured-desktop:
+    if: ${{ github.event.pull_request.draft && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'dot-qa/syn1859-x11-desktop' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: a8b2970a24bf672ab0eefac74892f3f7076dee17
+          persist-credentials: false
+      - run: test "$(git rev-parse HEAD)" = 'a8b2970a24bf672ab0eefac74892f3f7076dee17'
+      - uses: scarecrow173/actions/actions/setup-ci-toolchain@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          tools: rust node sccache
+          cache_save: 'false'
+          mise_version: '2026.12.13'
+      - uses: scarecrow173/actions/actions/ruviform-dep-access@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          verify_lockfile: 'true'
+      - uses: scarecrow173/actions/actions/setup-gpui-linux-deps@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          profile: headless
+      - name: Existing actual X11 test prerequisites (Syn #1803, RF #2032)
+        run: sudo apt-get install --yes --no-install-recommends libasound2-dev dbus-x11 xvfb xauth xdotool x11-utils imagemagick openbox
+      - uses: scarecrow173/actions/actions/compiler-cache@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          namespace: synvelis-v1-Linux
+          mode: read-only
+      - name: Workspace format
+        run: cargo fmt --all -- --check
+      - name: Build exact real and simulated Dock tests
+        id: compile
+        if: ${{ !cancelled() }}
+        run: cargo test --locked -p synvelis-app --features real-os-scenario,gpui-test --test dock_ops --no-run
+      - name: Actual newpin X11 measurement, independent client pixels and overlap recovery
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          export XDG_RUNTIME_DIR="$RUNNER_TEMP/syn-runtime"; mkdir -m 700 "$XDG_RUNTIME_DIR"
+          export XDG_SESSION_TYPE=x11 LIBGL_ALWAYS_SOFTWARE=1
+          export VK_ICD_FILENAMES="$(find /usr/share/vulkan/icd.d -name '*lvp*.json' -print -quit)"
+          test -f "$VK_ICD_FILENAMES"
+          for tool in openbox xprop xwininfo import xdotool; do command -v "$tool"; done
+          dbus-run-session -- xvfb-run -a -s '-screen 0 1920x1080x24' bash -c 'openbox >/dev/null 2>&1 & sleep 0.5; timeout 180 cargo test --locked -p synvelis-app --features real-os-scenario,gpui-test --test dock_ops x11_desktop::actual_product_x11_desktop_measures_distinct_clients_and_recovers_after_overlap -- --exact --ignored --nocapture' 2>&1 | tee "$RUNNER_TEMP/actual-x11.log"
+          grep -F 'SYN_X11_DOCK_DESKTOP PASS:' "$RUNNER_TEMP/actual-x11.log"
+          grep -F '1 passed; 0 failed; 0 ignored' "$RUNNER_TEMP/actual-x11.log"
+      - name: Current-pin ordinary and GPUI Dock regressions
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          export XDG_RUNTIME_DIR="$RUNNER_TEMP/syn-runtime" XDG_SESSION_TYPE=x11 LIBGL_ALWAYS_SOFTWARE=1
+          export VK_ICD_FILENAMES="$(find /usr/share/vulkan/icd.d -name '*lvp*.json' -print -quit)"
+          dbus-run-session -- xvfb-run -a -s '-screen 0 1920x1080x24' timeout 240 cargo test --locked -p synvelis-app --features real-os-scenario,gpui-test --test dock_ops -- --test-threads=1 --nocapture
+      - name: Strict newpin actual and simulated Dock target
+        if: ${{ !cancelled() }}
+        run: cargo clippy --locked -p synvelis-app --features real-os-scenario,gpui-test --test dock_ops -- -D warnings
+      - run: git diff --exit-code -- Cargo.lock
