@@ -1,0 +1,138 @@
+name: Clip Gain and Audio Branch combined native layout
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, reopened, synchronize]
+permissions:
+  contents: read
+concurrency:
+  group: syn1929-native-clip-gain-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+env:
+  MISE_ENV: ci
+  CARGO_INCREMENTAL: "0"
+  CARGO_BUILD_JOBS: "2"
+  CARGO_NET_GIT_FETCH_WITH_CLI: "true"
+  GIT_LFS_SKIP_SMUDGE: "1"
+  GIT_TERMINAL_PROMPT: "0"
+jobs:
+  actual-windows-clip-gain:
+    if: ${{ github.event.pull_request.draft && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'dot-qa/syn1929-clip-gain-real' }}
+    runs-on: windows-latest
+    timeout-minutes: 50
+    env:
+      SYNVELIS_TEST_TMP: 'C:/t/sv1929'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: b05ff53ef148efbad44cdaebd7d8ecc7870ec0ae
+          persist-credentials: false
+      - shell: bash
+        run: test "$(git rev-parse HEAD)" = 'b05ff53ef148efbad44cdaebd7d8ecc7870ec0ae'
+      - uses: scarecrow173/actions/actions/setup-ci-toolchain@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          tools: rust sccache git-lfs node
+          mise_version: '2026.12.13'
+          cache_save: false
+      - uses: scarecrow173/actions/actions/ruviform-dep-access@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          verify_lockfile: 'true'
+      - uses: scarecrow173/actions/actions/compiler-cache@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          namespace: synvelis-v1-Windows
+          mode: read-only
+      - name: Exact changed Rust files format (Windows command length bounded)
+        shell: bash
+        run: |
+          set -euo pipefail
+          for file in crates/synvelis-app/src/screens.rs crates/synvelis-app/tests/track_freeze.rs crates/synvelis-app/tests/track_freeze/clip_gain_fixture.rs crates/synvelis-app/tests/track_freeze/clip_gain_gpui.rs crates/synvelis-app/tests/track_freeze/clip_gain_real.rs crates/synvelis-app/tests/track_freeze/freeze_real.rs crates/synvelis-app/tests/audio_branch_mounted/real.rs; do
+            rustfmt --edition 2024 --config skip_children=true --check "$file"
+          done
+      - name: Strict native Clip Gain target
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: cargo clippy --locked -p synvelis-app --features real-os-scenario --test track_freeze --test audio_branch_mounted --profile ci -- -D warnings
+      - name: Independent actual Windows Clip Gain, Freeze and Audio Branch operators
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p /c/t/sv1929
+          evidence="$(cygpath -u "$RUNNER_TEMP")/clip-gain1929"
+          mkdir -p "$evidence"
+          export SYNVELIS_CLIP_GAIN_REAL_EVIDENCE="$(cygpath -w "$evidence")"
+          shared=(--locked -p synvelis-app --features real-os-scenario --profile ci)
+          failed=0
+          run_case() {
+            local target="$1" case="$2" marker="$3" log="$4"
+            if ! cargo test "${shared[@]}" --test "$target" "$case" -- --exact --ignored --nocapture 2>&1 | tee "$evidence/$log.log"; then
+              failed=1
+              return
+            fi
+            if ! grep -Fq "$marker verdict=PASS" "$evidence/$log.log" || ! grep -Fq "1 passed; 0 failed; 0 ignored" "$evidence/$log.log"; then
+              echo "::notice::$case no actual named full pass"
+              failed=1
+            fi
+          }
+          if ! cargo test "${shared[@]}" --test audio_branch_mounted -- --test-threads=1 --nocapture 2>&1 | tee "$evidence/branch-headless.log"; then
+            failed=1
+          fi
+          run_case audio_branch_mounted real::real_windows_selected_audio_clip_compare_is_read_only AUDIO_BRANCH_REAL branch-compare
+          run_case audio_branch_mounted real::adopt::real_windows_selected_audio_clip_preview_cancel_confirm_adopt AUDIO_BRANCH_ADOPT_REAL branch-adopt
+          run_case audio_branch_mounted real::create::real_windows_audio_create_add_edit_candidate_and_explicit_confirm AUDIO_BRANCH_AUTHOR_REAL branch-author
+          run_case track_freeze clip_gain_real::selected_clip_gain_bake_uses_real_windows_pointer_keyboard_and_pcm CLIP_GAIN_REAL clip-gain
+          run_case track_freeze freeze_real::selected_track_freeze_uses_real_windows_pointer_and_pixels SV-FREEZE-REAL freeze
+          git diff --exit-code -- Cargo.lock
+          test "$failed" -eq 0
+      - name: Retain actual synthetic native evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: syn1929-clip-gain-real
+          path: ${{ runner.temp }}/clip-gain1929
+          if-no-files-found: warn
+  gpui-previous-fixtures:
+    if: ${{ github.event.pull_request.draft && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'dot-qa/syn1929-clip-gain-real' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: b05ff53ef148efbad44cdaebd7d8ecc7870ec0ae
+          persist-credentials: false
+      - run: test "$(git rev-parse HEAD)" = 'b05ff53ef148efbad44cdaebd7d8ecc7870ec0ae'
+      - uses: scarecrow173/actions/actions/setup-ci-toolchain@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          tools: rust node sccache
+          cache_save: 'false'
+          mise_version: '2026.12.13'
+      - uses: scarecrow173/actions/actions/ruviform-dep-access@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          verify_lockfile: 'true'
+      - uses: scarecrow173/actions/actions/setup-gpui-linux-deps@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          profile: headless
+      - run: sudo apt-get install --yes --no-install-recommends libasound2-dev dbus-x11 xvfb xauth
+      - uses: scarecrow173/actions/actions/compiler-cache@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          namespace: synvelis-v1-Linux
+          mode: read-only
+      - name: Exact workspace format
+        run: cargo fmt --all -- --check
+      - name: Actual retained selected Clip Gain and Audio Branch simulated tests
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          export XDG_RUNTIME_DIR="$RUNNER_TEMP/syn-runtime"; mkdir -m 700 "$XDG_RUNTIME_DIR"
+          export XDG_SESSION_TYPE=x11 LIBGL_ALWAYS_SOFTWARE=1
+          export VK_ICD_FILENAMES="$(find /usr/share/vulkan/icd.d -name '*lvp*.json' -print -quit)"
+          test -f "$VK_ICD_FILENAMES"
+          dbus-run-session -- xvfb-run -a -s '-screen 0 3000x1800x24' timeout 300 cargo test --locked -p synvelis-app --features gpui-test,uitest --profile ci --test track_freeze clip_gain_gpui -- --nocapture --test-threads=1 2>&1 | tee "$RUNNER_TEMP/clip-gain-sim.log"
+          grep -Fq "2 passed; 0 failed; 0 ignored" "$RUNNER_TEMP/clip-gain-sim.log"
+          dbus-run-session -- xvfb-run -a -s '-screen 0 3000x1800x24' timeout 300 cargo test --locked -p synvelis-app --features gpui-test,uitest --profile ci --test audio_branch_mounted -- --nocapture --test-threads=1 2>&1 | tee "$RUNNER_TEMP/branch-sim.log"
+          grep -Fq "13 passed; 0 failed; 0 ignored" "$RUNNER_TEMP/branch-sim.log"
+      - name: Strict previous GPUI target
+        if: ${{ !cancelled() }}
+        run: cargo clippy --locked -p synvelis-app --features gpui-test,uitest --profile ci --test track_freeze --test audio_branch_mounted -- -D warnings
+      - run: git diff --exit-code -- Cargo.lock
