@@ -21,7 +21,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest]
+        os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 50
     steps:
@@ -37,8 +37,8 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = '${{ github.event.pull_request.head.sha }}'
-          test "$(git diff --name-only 163f0c1740ab00e4fba1ee95ca57db4c55365614 HEAD)" = '.github/workflows/dot-qa-syn1915-output-pointer.yml'
-          echo "Product source: 163f0c1740ab00e4fba1ee95ca57db4c55365614"
+          test "$(git diff --name-only 98aeb24c9f00e8e4738901a34c639cdd40095594 HEAD)" = '.github/workflows/dot-qa-syn1915-output-pointer.yml'
+          echo "Product source: 98aeb24c9f00e8e4738901a34c639cdd40095594"
       - name: Set up locked CI tools
         uses: scarecrow173/actions/actions/setup-ci-toolchain@d6d1f54d19dac43678409b2626738dc922953ee1
         with:
@@ -49,11 +49,34 @@ jobs:
         uses: scarecrow173/actions/actions/ruviform-dep-access@d6d1f54d19dac43678409b2626738dc922953ee1
         with:
           verify_lockfile: 'true'
+      - name: Install native GPUI dependencies
+        if: runner.os == 'Linux'
+        uses: scarecrow173/actions/actions/setup-gpui-linux-deps@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          profile: headless
+      - name: Install ALSA
+        if: runner.os == 'Linux'
+        run: sudo apt-get install --yes --no-install-recommends libasound2-dev
       - name: Restore compiler cache read only
         uses: scarecrow173/actions/actions/compiler-cache@d6d1f54d19dac43678409b2626738dc922953ee1
         with:
           namespace: synvelis-v1-${{ runner.os }}
           mode: read-only
+      - name: Linux actual controller and native composition strict
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          mise run fmt-check
+          cargo clippy --locked -p synvelis-app --features gpui-test --test controller_learn --test view_mount --bin synvelis-native --profile ci -- -D warnings
+          cargo test --locked -p synvelis-app --features gpui-test --profile ci --test controller_learn -- --list | tee selection.log
+          grep -Fx 'playback::controller_screen::learn::output::mounted_feedback_output_explicit_consent_opens_only_selected_sink_and_never_persists_grants: test' selection.log
+          grep -Fx 'playback::controller_screen::learn::output::mounted_feedback_rejects_stale_foreign_and_input_shaped_commands_and_refresh_failure_is_truthful: test' selection.log
+          grep -Fx 'playback::controller_screen::learn::output::mounted_feedback_without_observed_stopped_clock_cannot_invoke_connect: test' selection.log
+          grep -Fx 'playback::controller_screen::learn::composite_gpui::composite_gpui_feedback_output_uses_real_mounted_consent_and_only_selected_mock_sink: test' selection.log
+          node tools/run-fixture-test.mjs app-gpui ci --test controller_learn -- --nocapture
+          cargo test --locked -p synvelis-app --features gpui-test --profile ci --test view_mount arrangement_rows_follow_project_open_and_state_push -- --exact --nocapture
+          git diff --exit-code -- Cargo.lock
       - name: Windows actual native selector with only mock MIDI endpoints
         if: runner.os == 'Windows'
         shell: bash
@@ -66,12 +89,16 @@ jobs:
           cargo clippy --locked -p synvelis-app --features real-os-scenario --test controller_learn --bin synvelis-native --profile ci -- -D warnings
           shared=(--locked -p synvelis-app --features real-os-scenario --profile ci --test controller_learn)
           selected='playback::controller_screen::learn::output::real_window::real_windows_feedback_output_selector_uses_current_mounted_consent_and_mock_sink'
+          old='playback::controller_screen::learn::real_window::real_windows_foreground_learn_retains_fixed_target_and_one_undo'
           pointer='playback::controller_screen::learn::output::real_window::pointer::real_windows_feedback_output_pointer_requires_explicit_permission_and_refresh_confirmation'
           cargo test "${shared[@]}" -- --list | tee selection.log
           grep -Fx "$selected: test" selection.log
+          grep -Fx "$old: test" selection.log
           grep -Fx "$pointer: test" selection.log
           cargo test "${shared[@]}" "$selected" -- --exact --ignored --nocapture 2>&1 | tee result.log
           grep -F 'CONTROLLER_OUTPUT_REAL_WINDOW: PASS ' result.log
+          cargo test "${shared[@]}" "$old" -- --exact --ignored --nocapture 2>&1 | tee old.log
+          grep -E '^CONTROLLER_LEARN_REAL_WINDOW: (PASS |NOT_RUN )' old.log
           cargo test "${shared[@]}" "$pointer" -- --exact --ignored --nocapture 2>&1 | tee pointer.log
           grep -F 'CONTROLLER_OUTPUT_POINTER: PASS ' pointer.log
           git diff --exit-code -- Cargo.lock

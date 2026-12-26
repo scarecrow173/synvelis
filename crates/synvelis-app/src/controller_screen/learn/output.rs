@@ -3,7 +3,9 @@
 //! the explicitly confirmed current opaque choice reaches the App owner.
 
 use ruviform_audio_core::midi_output::MidiOutputEnumerator;
-use ruviform_ui::view::{A11ySpec, ButtonSpec, ComponentKey, ComponentSpec, ComponentVisualState};
+use ruviform_ui::view::{
+    A11ySpec, ButtonSpec, ComponentKey, ComponentSpec, ComponentVisualState, SplitSpec,
+};
 use serde_json::Value;
 use synvelis_project::ControllerSourceId;
 
@@ -346,7 +348,11 @@ impl Screen {
         if !self.page {
             return None;
         }
-        let mut children = vec![
+        // Use a single static horizontal split, not a vertical stack of
+        // full-width tables and controls. Both the endpoint and its
+        // explicit consent remain in the same mounted page and action
+        // namespace as the authored logical slot.
+        let mut left = vec![
             label(
                 "controller.map.status",
                 format!(
@@ -357,24 +363,43 @@ impl Screen {
             label("controller.output.notice", self.notice.clone()),
             button("back", "Back to controller mappings", target),
         ];
+        let mut right = Vec::new();
         if self.refresh.is_some() {
             let count = self.grants.iter().filter(|stamp| is_system(stamp)).count();
-            children.extend([
+            right.extend([
                 label("controller.output.refresh-review", format!("Refreshing disconnects {count} existing output grant(s) from this backend, even if listing fails. Input handles are not disconnected.")),
                 button("confirm-refresh", "Disconnect output grants and refresh", target),
                 button("cancel-refresh", "Cancel refresh", target),
             ]);
         } else {
-            children.extend(self.selection_controls(app, sources, target));
+            left.extend(self.slot_controls(app, sources, target));
+            right.extend(self.endpoint_controls(app, target));
         }
-        Some(panel(
-            "controller.output",
-            Some("MIDI feedback output — runtime permission"),
-            children,
-        ))
+        Some(ComponentSpec::Split(SplitSpec {
+            key: ComponentKey("controller.output".into()),
+            axis: ruviform_ui::dock::Axis::Horizontal,
+            ratio: 0.45,
+            children: vec![
+                panel(
+                    "controller.output.slot-region",
+                    Some("Logical source"),
+                    left,
+                ),
+                panel(
+                    "controller.output.endpoint-region",
+                    Some("Output endpoint and consent"),
+                    right,
+                ),
+            ],
+            visual: ComponentVisualState::default(),
+            a11y: A11ySpec {
+                label: Some("MIDI feedback output — runtime permission".into()),
+                ..A11ySpec::default()
+            },
+        }))
     }
 
-    fn selection_controls(
+    fn slot_controls(
         &self,
         app: &SynvelisApp,
         sources: &[ControllerSourceId],
@@ -390,6 +415,19 @@ impl Screen {
             ),
             button("list", "List / refresh MIDI output endpoints", target),
         ];
+        if let Some(source) = self.source
+            && self
+                .grants
+                .iter()
+                .any(|stamp| is_system(stamp) && stamp.slot == source)
+        {
+            result.push(button("disconnect", "Disconnect selected output", target));
+        }
+        result
+    }
+
+    fn endpoint_controls(&self, app: &SynvelisApp, target: &str) -> Vec<ComponentSpec> {
+        let mut result = Vec::new();
         if let Some(total) = self.listed {
             result.push(label(
                 "controller.output.listed",
@@ -412,14 +450,6 @@ impl Screen {
                 PORT_COLUMNS,
                 Vec::new(),
             ));
-        }
-        if let Some(source) = self.source
-            && self
-                .grants
-                .iter()
-                .any(|stamp| is_system(stamp) && stamp.slot == source)
-        {
-            result.push(button("disconnect", "Disconnect selected output", target));
         }
         if let Some(selected) = &self.selected {
             result.extend(self.review_controls(app, selected, target));
