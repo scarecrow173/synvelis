@@ -404,3 +404,6 @@ fn selected_clip_gain_bake_mounted_authoring_preview_undo_and_pcm_reopen() {
     fresh_after_mounted_save(&bundle, &media, &root.0, clip, other, source);
     assert_eq!(fs::read(original).unwrap(), bytes);
 }
+
+#[path = "clip_gain_gpui/composite.rs"]
+mod composite;
