@@ -1973,8 +1973,9 @@ impl<B: SessionRoutingBackend + ProbeTracePort> PluginEditorHost
 }
 
 /// `EditorSessionOps` over the composition-owned shared `PluginHost`.
-/// L0 slots accept docked opens/reattach; L1 slots are floating-only
-/// and refuse dock/reparent before a lease is redeemed.
+/// L0 keeps its docked/reattach route; L1 attaches only through the
+/// child's negotiated Hello mechanism and the canonical lease redeemer.
+/// The L1 adapter continues to refuse reattach.
 struct SharedHostEditorOps<'a> {
     host: Rc<RefCell<PluginHost>>,
     instance: PluginHandle,
@@ -1991,6 +1992,7 @@ impl SharedHostEditorOps<'_> {
         {
             Ok(mask) => Ok(EditorRoute::OutOfProcess {
                 floating_advertised: mask & wire::WIRE_CAPABILITY_GUI_FLOATING != 0,
+                docked_advertised: mask & wire::WIRE_CAPABILITY_GUI_DOCKED != 0,
             }),
             Err(HostError::Unsupported) => Ok(EditorRoute::InProcess),
             Err(error) => Err(map_host_error(error)),
@@ -2015,7 +2017,10 @@ impl SharedHostEditorOps<'_> {
 #[derive(Copy, Clone)]
 enum EditorRoute {
     InProcess,
-    OutOfProcess { floating_advertised: bool },
+    OutOfProcess {
+        floating_advertised: bool,
+        docked_advertised: bool,
+    },
 }
 
 impl EditorSessionOps for SharedHostEditorOps<'_> {
@@ -2037,12 +2042,21 @@ impl EditorSessionOps for SharedHostEditorOps<'_> {
             EditorRoute::InProcess => Ok(self.opened_capabilities.unwrap_or_default()),
             EditorRoute::OutOfProcess {
                 floating_advertised,
+                docked_advertised,
             } => {
-                if !floating_advertised {
+                if !floating_advertised && !docked_advertised {
                     return Err(EditorOpError::Unsupported);
                 }
+                let support = |advertised| {
+                    if advertised {
+                        EditorSupport::Supported
+                    } else {
+                        EditorSupport::Unsupported
+                    }
+                };
                 Ok(self.opened_capabilities.unwrap_or(EditorCapabilities {
-                    float: EditorSupport::Supported,
+                    dock: support(docked_advertised),
+                    float: support(floating_advertised),
                     close: EditorSupport::Supported,
                     ..EditorCapabilities::default()
                 }))
@@ -2052,7 +2066,7 @@ impl EditorSessionOps for SharedHostEditorOps<'_> {
 
     fn open(
         &mut self,
-        _session: PluginEditorSessionId,
+        session: PluginEditorSessionId,
         lease: &ParentSlotLease,
         size: EditorSize,
         mode: AttachMode,
@@ -2063,22 +2077,33 @@ impl EditorSessionOps for SharedHostEditorOps<'_> {
                     return Err(EditorOpError::Unsupported);
                 }
             }
-            EditorRoute::OutOfProcess {
-                floating_advertised,
-            } => {
-                if mode != AttachMode::Floating || !floating_advertised {
-                    return Err(EditorOpError::Unsupported);
-                }
+            EditorRoute::OutOfProcess { .. } => {
+                let capabilities = {
+                    let mut host = self.host.borrow_mut();
+                    let redeem = &mut self.redeem;
+                    // The SDK gates the requested mode on the actual child
+                    // Hello before invoking this issuer. Floating retains
+                    // the old ownerless behavior; Docked must use the real
+                    // token from the same canonical slot authority.
+                    let mut ops = L1EditorOps::with_redeemer(
+                        &mut host,
+                        self.instance,
+                        Box::new(move |lease| {
+                            let parent = redeem(lease)?;
+                            Ok(if mode == AttachMode::Floating {
+                                ruviform_plugin_core::ParentLease::new(0, 0)
+                            } else {
+                                parent
+                            })
+                        }),
+                    );
+                    ops.open(session, lease, size, mode)?
+                };
+                self.opened_capabilities = Some(capabilities);
+                return Ok(capabilities);
             }
         }
         let parent = (self.redeem)(lease)?;
-        // Float is an unowned L1 window. Validate the logical slot lease,
-        // but never transmit its native parent as a floating owner.
-        let parent = if mode == AttachMode::Floating {
-            ruviform_plugin_core::ParentLease::new(0, 0)
-        } else {
-            parent
-        };
         match self.execute(HostCommand::OpenGui {
             handle: self.instance,
             parent,

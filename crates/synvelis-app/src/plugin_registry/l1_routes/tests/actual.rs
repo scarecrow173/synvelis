@@ -32,6 +32,9 @@ use synvelis_project::{
 
 use super::super::{ProductL1RouteError, ProductL1Routes};
 
+#[cfg(all(windows, feature = "real-os-scenario"))]
+mod native_dock;
+
 const BLOCK: usize = 256;
 const LOOKAHEAD: usize = 2;
 const SOURCE_FRAMES: usize = 16_384;
@@ -79,9 +82,17 @@ fn pinned_file(key: &str) -> (PathBuf, String) {
 
 impl Fixture {
     fn new(format: PluginArtifactFormat) -> Self {
-        let (prefix, name) = match format {
-            PluginArtifactFormat::Vst3 => ("VST3", "test_stateful_single"),
-            PluginArtifactFormat::Clap => ("CLAP", "test_stateful"),
+        let name = match format {
+            PluginArtifactFormat::Vst3 => "test_stateful_single",
+            PluginArtifactFormat::Clap => "test_stateful",
+        };
+        Self::new_named(format, name)
+    }
+
+    fn new_named(format: PluginArtifactFormat, name: &str) -> Self {
+        let prefix = match format {
+            PluginArtifactFormat::Vst3 => "VST3",
+            PluginArtifactFormat::Clap => "CLAP",
         };
         let (path, digest) = pinned_file(&format!("SYNVELIS_L1_PROVISION_{prefix}_ARTIFACT"));
         let (runner, runner_digest) =

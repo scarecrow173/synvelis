@@ -1,5 +1,6 @@
 // Exact-lock runtime L1 provisioning acceptance (#1869). This is a
 // TEST-only builder, never a source of product runner authority.
+import { spawnSync } from "node:child_process";
 import { readFileSync, rmSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -7,6 +8,9 @@ import { build, copyArtifactsPrivate, fixturePath, lockedRevision, run, sha256Fi
 import { runnerPath } from "./run-l1-fixture-test.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
+const nativeDock = process.argv.slice(2).length === 1 && process.argv[2] === "--native-dock";
+if (process.argv.length !== 2 && !nativeDock) throw new Error("expected no arguments or --native-dock");
+if (nativeDock && process.platform !== "win32") throw new Error("native dock lane requires Windows");
 const revision = lockedRevision(readFileSync(resolve(root, "Cargo.lock"), "utf8"));
 const messages = build([
   "-p", "synvelis-plugin-test-l1-runner",
@@ -46,15 +50,37 @@ try {
     env[name + "_SHA256"] = digest;
     console.error("[sv1869] " + name + "=" + path + " sha256=" + digest);
   }
-  const output = run([
+  const prefix = [
     "test", "--locked", "--profile", "ci", "-p", "synvelis-app", "--lib",
-    "plugin_registry::l1_routes::tests::actual::real_",
-    "--", "--ignored", "--test-threads=1", "--nocapture",
-  ], env, true);
-  process.stdout.write(output);
-  const summaries = [...output.matchAll(/test result: ok\. (\d+) passed;/gu)];
-  if (summaries.length !== 1 || Number(summaries[0][1]) !== 2) {
-    throw new Error("expected exactly two actual product L1 fixture cases");
+  ];
+  if (nativeDock) {
+    // One actual GPUI app loop per process/format. Do not share a
+    // process-global GPUI/Win32 fixture between the two native cases.
+    const failed = [];
+    for (const format of ["vst3", "clap"]) {
+      const result = spawnSync("cargo", [
+        ...prefix, "--features", "real-os-scenario",
+        "plugin_registry::l1_routes::tests::actual::native_dock::real_" + format + "_selected_docked_editor",
+        "--", "--ignored", "--test-threads=1", "--nocapture",
+      ], { cwd: root, env, encoding: "utf8", stdio: ["ignore", "pipe", "inherit"], maxBuffer: 32 * 1024 * 1024 });
+      if (result.stdout) process.stdout.write(result.stdout);
+      if (result.error) throw result.error;
+      if (result.status !== 0 || !/test result: ok\. 1 passed;/u.test(result.stdout) ||
+          !result.stdout.includes("SV1877_NATIVE_DOCK: PASS " + format)) {
+        failed.push(format);
+      }
+    }
+    if (failed.length > 0) throw new Error("actual Native Dock not accepted: " + failed.join(", ") + " (see PASS/NOT_RUN evidence)");
+  } else {
+    const output = run([
+      ...prefix, "plugin_registry::l1_routes::tests::actual::real_",
+      "--", "--ignored", "--test-threads=1", "--nocapture",
+    ], env, true);
+    process.stdout.write(output);
+    const summaries = [...output.matchAll(/test result: ok\. (\d+) passed;/gu)];
+    if (summaries.length !== 1 || Number(summaries[0][1]) !== 2) {
+      throw new Error("expected exactly two actual product L1 fixture cases");
+    }
   }
 } finally {
   rmSync(staged.dir, { recursive: true, force: true });
