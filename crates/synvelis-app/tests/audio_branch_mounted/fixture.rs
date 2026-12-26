@@ -271,8 +271,13 @@ pub(super) fn fixture_with_unedited(name: &str) -> (Fixture, BranchPin) {
             .content
             .revision(),
     };
-    // Re-stage the ordinary live graph via the normal session owner,
-    // then seal the complete three-branch fixture before any UI input.
+    // The existing engine correctly reused its earlier render graph for
+    // non-render metadata changes. Build the fixture's new initial
+    // engine after all branch authoring (before mounting), as fixture()
+    // does, so its observed graph is pinned to the sealed project.
+    let actual = engine(f.bundle.join("media"));
+    f.app.attach_routing_engine(actual.clone());
+    f.engine = actual;
     apply_op(
         &mut f.app,
         ProjectOp::SetProjectName {
