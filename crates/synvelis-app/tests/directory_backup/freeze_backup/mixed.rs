@@ -196,7 +196,11 @@ fn assert_save_as_refused(f: &mut Fixture) {
     assert!(!target.exists());
 }
 
-fn verified_copy(mut f: Fixture) -> (OwnedRoot, PathBuf, SynvelisApp) {
+fn verified_copy(f: Fixture) -> (OwnedRoot, PathBuf, SynvelisApp) {
+    verified_copy_as(f, "picture-freeze-saved-directory/1")
+}
+
+fn verified_copy_as(mut f: Fixture, expected_profile: &str) -> (OwnedRoot, PathBuf, SynvelisApp) {
     let dest = f.root.0.join("mixed-copy");
     // Unsaved Live edits must never enter the fixed Saved copy.
     rename(f.service.borrow_mut().app_mut(), "unsaved mixed backup");
@@ -223,7 +227,7 @@ fn verified_copy(mut f: Fixture) -> (OwnedRoot, PathBuf, SynvelisApp) {
     let params = f.params(&dest);
     let receipt = f.backup(params.clone()).unwrap();
     assert_eq!(receipt["state"], "verified");
-    assert_eq!(receipt["profile"], "picture-freeze-saved-directory/1");
+    assert_eq!(receipt["profile"], expected_profile);
     assert_eq!(receipt["project_id"], params["project_id"]);
     assert_eq!(receipt["head"], params["expected_head"]);
     assert_eq!(receipt["saved_revision"], params["expected_saved_revision"]);
@@ -238,6 +242,7 @@ fn verified_copy(mut f: Fixture) -> (OwnedRoot, PathBuf, SynvelisApp) {
     );
     assert_eq!(files(&dest), expected);
     assert_save_as_refused(&mut f);
+    assert_eq!(f.params(&dest), params);
     assert_eq!(files(&f.source), before);
     assert_eq!(f.service.borrow().app().project_info(), live);
     assert_eq!(
@@ -426,6 +431,10 @@ fn mixed_refuses_wrong_historical_picture_metadata_or_known_matroska() {
 #[test]
 fn mixed_refuses_third_processor_root_even_with_exact_picture_and_freeze() {
     let (FrozenSaves { mut fixture, .. }, _, _) = paired();
+    assert_third_processor_refused(&mut fixture);
+}
+
+fn assert_third_processor_refused(fixture: &mut Fixture) {
     {
         let mut service = fixture.service.borrow_mut();
         let app = service.app_mut();
@@ -477,12 +486,16 @@ fn mixed_refuses_third_processor_root_even_with_exact_picture_and_freeze() {
         );
         app.project_save().unwrap();
     }
-    refusal(&mut fixture, "third-root", "unsupported-project-profile");
+    refusal(fixture, "third-root", "unsupported-project-profile");
 }
 
 #[test]
 fn mixed_refuses_third_actual_native_smf_original_without_new_identity() {
     let (FrozenSaves { mut fixture, .. }, _, _) = paired();
+    assert_third_native_smf_refused(&mut fixture);
+}
+
+fn assert_third_native_smf_refused(fixture: &mut Fixture) {
     let input = fixture.root.0.join("third-original.mid");
     // A non-musical text metadata event and EOT, genuine native SMPTE division.
     let bytes = b"MThd\0\0\0\x06\0\0\0\x01\xe3\x50MTrk\0\0\0\x0a\0\xff\x01\x01A\x81\x70\xff\x2f\0";
@@ -529,9 +542,8 @@ fn mixed_refuses_third_actual_native_smf_original_without_new_identity() {
         .app_mut()
         .project_save()
         .unwrap();
-    refusal(
-        &mut fixture,
-        "third-native-smf",
-        "unsupported-project-profile",
-    );
+    refusal(fixture, "third-native-smf", "unsupported-project-profile");
 }
+
+#[path = "mixed/native_matroska.rs"]
+mod native_matroska;

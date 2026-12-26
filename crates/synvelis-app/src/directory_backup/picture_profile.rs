@@ -20,13 +20,18 @@ type Original = (ContentDigest, u32, u32, u32, i64);
 pub(super) struct PictureProof {
     originals: BTreeSet<Original>,
     has_matroska: bool,
+    has_avi: bool,
 }
 
 impl PictureProof {
-    /// The combined Saved profile requires at least one real classic AVI
-    /// original and may not include a native Matroska in any saved edition.
+    /// Each named combined Saved profile needs at least one actual
+    /// verified original of its exclusive container kind.
     pub(super) fn classic_avi_only(&self) -> bool {
-        !self.originals.is_empty() && !self.has_matroska
+        self.has_avi && !self.has_matroska
+    }
+
+    pub(super) fn native_matroska_only(&self) -> bool {
+        self.has_matroska && !self.has_avi
     }
 
     pub(super) fn verify(
@@ -78,7 +83,10 @@ impl PictureProof {
             if !verified {
                 return Err(Failure::new("unqualified-picture-original"));
             }
+            // Classify only after the actual selected original verifier,
+            // never from Project metadata or the header alone.
             self.has_matroska |= matroska;
+            self.has_avi |= !matroska;
             self.originals.insert(id);
         }
         Ok(())
