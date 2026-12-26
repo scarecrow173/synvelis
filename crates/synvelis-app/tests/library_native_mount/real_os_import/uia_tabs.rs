@@ -1,6 +1,7 @@
 //! Read-only native UI Automation bounds for owned tab headers, followed
 //! by actual Win32 pointer input. Never invoke a UIA action.
 
+use std::os::windows::process::CommandExt;
 use std::process::Command;
 use std::time::{Duration, Instant};
 
@@ -103,6 +104,7 @@ impl NativeRect {
 
 fn tab_rect(hwnd: u64, pid: u32, page: Page) -> Result<NativeRect, String> {
     let result = Command::new("powershell.exe")
+        .creation_flags(CREATE_NO_WINDOW)
         .args([
             "-NoProfile",
             "-NonInteractive",
@@ -123,6 +125,83 @@ fn tab_rect(hwnd: u64, pid: u32, page: Page) -> Result<NativeRect, String> {
         ));
     }
     serde_json::from_slice(&result.stdout).map_err(|e| e.to_string())
+}
+
+// The read-only probe must not create its own console/foreground window.
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+// Query the exact current point's root HWND and the owned window's monitor.
+// No foreign window contents, names, or actions are requested.
+const OWNED_POINT: &str = r#"
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.Windows.Forms
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class SynvelisPointProbe {
+    [StructLayout(LayoutKind.Sequential)]
+    public struct Point { public int X; public int Y; }
+    [DllImport("user32.dll")]
+    public static extern IntPtr WindowFromPoint(Point p);
+    [DllImport("user32.dll")]
+    public static extern IntPtr GetAncestor(IntPtr hwnd, uint flags);
+    public static bool IsOwned(long hwnd, int x, int y) {
+        var p = new Point { X = x, Y = y };
+        var hit = WindowFromPoint(p);
+        return GetAncestor(hit, 2) == new IntPtr(hwnd);
+    }
+}
+'@
+$owned = [int64]$env:SYNVELIS_TEST_TAB_HWND
+$x = [int]$env:SYNVELIS_TEST_POINT_X
+$y = [int]$env:SYNVELIS_TEST_POINT_Y
+$area = [System.Windows.Forms.Screen]::FromHandle([IntPtr]::new($owned)).WorkingArea
+@{
+    owned = [SynvelisPointProbe]::IsOwned($owned, $x, $y)
+    work_area = @($area.X, $area.Y, $area.Width, $area.Height)
+} | ConvertTo-Json -Compress
+"#;
+
+#[derive(serde::Deserialize)]
+struct PointObservation {
+    owned: bool,
+    work_area: [i32; 4],
+}
+
+pub(super) fn verify_owned_point(hwnd: u64, point: (i32, i32)) -> Result<(), String> {
+    let output = Command::new("powershell.exe")
+        .creation_flags(CREATE_NO_WINDOW)
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-STA",
+            "-Command",
+            OWNED_POINT,
+        ])
+        .env("SYNVELIS_TEST_TAB_HWND", hwnd.to_string())
+        .env("SYNVELIS_TEST_POINT_X", point.0.to_string())
+        .env("SYNVELIS_TEST_POINT_Y", point.1.to_string())
+        .output()
+        .map_err(|e| e.to_string())?;
+    if !output.status.success() {
+        return Err(format!(
+            "actual read-only hit/work area unavailable: {}",
+            String::from_utf8_lossy(&output.stderr)
+        ));
+    }
+    let measured: PointObservation =
+        serde_json::from_slice(&output.stdout).map_err(|e| e.to_string())?;
+    eprintln!(
+        "ALIB-real owned point {point:?}, HWND {hwnd}, work area {:?}, exact root hit {}",
+        measured.work_area, measured.owned
+    );
+    if !measured.owned {
+        return Err(format!(
+            "actual target point {point:?} is not in owned HWND {hwnd}, work area {:?}",
+            measured.work_area
+        ));
+    }
+    Ok(())
 }
 
 fn move_and_read(gui: &mut RealOsGuiTest, point: (i32, i32)) -> Result<(i32, i32), String> {
@@ -186,6 +265,7 @@ pub(super) fn select_page(
     let rect = tab_rect(hwnd, pid, page)?;
     let point = rect.center(gui.window_geometry(window).unwrap())?;
     let cursor = move_and_read(gui, point)?;
+    verify_owned_point(hwnd, cursor)?;
     let foreground_again = gui.os_foreground_state(window).unwrap();
     if !foreground_again.is_target
         || foreground_again.target_os_handle != Some(hwnd)

@@ -319,6 +319,18 @@ fn click(
                 "actual cursor did not reach measured {name}: {motion:?}"
             ));
         }
+        let hwnd = foreground.target_os_handle.ok_or("missing owned HWND")?;
+        eprintln!("ALIB-real pre-click {name}: {motion:?}, client {geometry:?}");
+        uia_tabs::verify_owned_point(hwnd, *cursor)?;
+        let current = gui.os_foreground_state(window).unwrap();
+        if !current.is_target
+            || current.target_os_handle != Some(hwnd)
+            || current.foreground_process_id != Some(std::process::id())
+        {
+            return Err(format!(
+                "real owned foreground changed before {name}: {current:?}"
+            ));
+        }
     } else {
         return Err(format!(
             "pointer injection unavailable at {name}: {motion:?}"
