@@ -380,3 +380,6 @@ fn real_selected_vst3_file_exchange_single() {
 fn real_selected_vst3_file_exchange_distributed() {
     run_file_exchange("test_stateful", PresetLayout::Distributed);
 }
+
+#[path = "file_exchange/processing.rs"]
+mod processing;
