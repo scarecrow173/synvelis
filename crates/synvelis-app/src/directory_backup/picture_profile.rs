@@ -1,4 +1,4 @@
-//! Narrow bounded Saved picture verification and the classic AVI fork
+//! Narrow bounded Saved picture verification and exclusive picture fork
 //! proof; no display or playback ownership. Verified media belongs
 //! to the existing local CAS.
 use std::collections::BTreeSet;
@@ -12,11 +12,20 @@ use synvelis_project::{ContentDigest, Project, picture::PictureItem};
 use super::{Failure, Result, RootedDir, interrupted, read_small};
 
 const MAX_STEPS: usize = 65_536;
-type Original = (ContentDigest, u32, u32, u32, i64);
+type Original = (ContentDigest, u32, u32, u32, i64, i64, i64);
+
+/// Private post-verification container classification. Never infer this
+/// kind from an authored picture row or a file suffix.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum ForkPictureKind {
+    ClassicAvi,
+    NativeMatroska,
+}
 
 /// A backup can have repeated cuts and many historic snapshots. Validate
-/// each distinct selected original evidence once; a different clock or
-/// source end is a different witness, not an alias of the same digest.
+/// each distinct selected original evidence once. In particular, a
+/// native selected stream can start at a nonzero PTS: a previously
+/// verified later cut must not qualify an earlier, unavailable interval.
 #[derive(Default)]
 pub(super) struct PictureProof {
     originals: BTreeSet<Original>,
@@ -35,33 +44,21 @@ impl PictureProof {
         self.has_matroska && !self.has_avi
     }
 
+    pub(super) fn fork_kind(&self) -> Option<ForkPictureKind> {
+        if self.classic_avi_only() {
+            Some(ForkPictureKind::ClassicAvi)
+        } else if self.native_matroska_only() {
+            Some(ForkPictureKind::NativeMatroska)
+        } else {
+            None
+        }
+    }
+
     pub(super) fn verify(
         &mut self,
         root: &RootedDir,
         project: &Project,
         cancelled: &dyn Fn() -> bool,
-    ) -> Result<()> {
-        self.verify_container(root, project, cancelled, true)
-    }
-
-    pub(super) fn verify_classic(
-        &mut self,
-        root: &RootedDir,
-        project: &Project,
-        cancelled: &dyn Fn() -> bool,
-    ) -> Result<()> {
-        if self.has_matroska {
-            return Err(Failure::new("unsupported-project-profile"));
-        }
-        self.verify_container(root, project, cancelled, false)
-    }
-
-    fn verify_container(
-        &mut self,
-        root: &RootedDir,
-        project: &Project,
-        cancelled: &dyn Fn() -> bool,
-        allow_matroska: bool,
     ) -> Result<()> {
         let Some(picture) = &project.picture else {
             return Ok(());
@@ -79,6 +76,8 @@ impl PictureProof {
                 reference.stream_id,
                 reference.source_time_base.num,
                 reference.source_time_base.den,
+                reference.source_in,
+                reference.duration,
                 reference.source_end,
             );
             if self.originals.contains(&id) {
@@ -96,9 +95,6 @@ impl PictureProof {
             )?;
             let matroska = bytes.starts_with(&[0x1a, 0x45, 0xdf, 0xa3]);
             let verified = if matroska {
-                if !allow_matroska {
-                    return Err(Failure::new("unsupported-project-profile"));
-                }
                 verify_saved_cfr_matroska_reference(reference, bytes, MAX_STEPS, cancelled).is_ok()
             } else if bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"AVI ") {
                 verify_saved_cfr_avi_reference(reference, bytes, MAX_STEPS, cancelled).is_ok()

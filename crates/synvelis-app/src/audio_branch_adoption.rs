@@ -130,7 +130,7 @@ fn source_proof(root: &RootedDir, live: &Project, clip: &Clip) -> Result<u64, Er
         .digest
         .strip_prefix("sha256:")
         .filter(|hex| hex.len() == 64 && hex.bytes().all(|b| b.is_ascii_hexdigit()))
-        .ok_or_else(|| reject("Same-source adoption requires a verified SHA-256 original."))?
+        .ok_or_else(|| reject("Same-source branches require a verified SHA-256 original."))?
         .to_ascii_lowercase();
     let relative = RelativePath::new(&format!("media/blobs/sha256/{hex}"))
         .map_err(|error| reject(error.to_string()))?;
@@ -172,6 +172,58 @@ fn root(app: &SynvelisApp) -> Result<RootedDir, ErrorBody> {
     RootedDir::open(Path::new(path)).map_err(|error| reject(error.to_string()))
 }
 
+pub(super) fn verify_source(
+    app: &SynvelisApp,
+    before: &Clip,
+    after: &Clip,
+) -> Result<(RootedDir, u64), ErrorBody> {
+    let root = root(app)?;
+    let live = app.workspace.session().project();
+    if before.source_id != after.source_id
+        || before.playback.mapping != PlaybackMapping::Natural
+        || after.playback.mapping != PlaybackMapping::Natural
+    {
+        return Err(reject(
+            "Only ordinary same-source natural playback is supported.",
+        ));
+    }
+    if live
+        .frozen_tracks
+        .values()
+        .any(|binding| binding.artifact_source == before.source_id)
+    {
+        return Err(reject(
+            "Frozen artifact clips are not ordinary source branch candidates.",
+        ));
+    }
+    let source_bytes = source_proof(&root, live, before)?;
+    // Existing player resolver checks the playable media profile. Its
+    // byte verification is independent of this local rooted proof.
+    let media = Path::new(
+        app.bundle_path
+            .as_ref()
+            .ok_or_else(|| reject("No selected local bundle."))?,
+    )
+    .join("media");
+    let (_, _, frames, _) =
+        synvelis_player::resolver::open_verified(live, before.source_id, &media)
+            .map_err(|error| reject(format!("The selected original is not playable: {error}")))?;
+    let frames = frames
+        .value()
+        .ok_or_else(|| reject("The source length is not declared."))?;
+    for clip in [before, after] {
+        let range = clip.playback.source_region;
+        if range.start().value() < 0
+            || !u64::try_from(range.end().value()).is_ok_and(|end| end <= frames)
+        {
+            return Err(reject(
+                "The clip source window exceeds the verified original.",
+            ));
+        }
+    }
+    Ok((root, source_bytes))
+}
+
 fn row<T: serde::Serialize + PartialEq>(
     rows: &mut Vec<Vec<Option<CellValue>>>,
     name: &str,
@@ -198,43 +250,7 @@ impl Preview {
     ) -> Result<Self, ErrorBody> {
         project_mutation_gate(app.workspace.session(), "adopting an audio branch")?;
         let (before, after) = consequence(app, basis, input)?;
-        let root = root(app)?;
-        let live = app.workspace.session().project();
-        if live
-            .frozen_tracks
-            .values()
-            .any(|binding| binding.artifact_source == before.source_id)
-        {
-            return Err(reject(
-                "Frozen artifact clips are not ordinary source adoption candidates.",
-            ));
-        }
-        let source_bytes = source_proof(&root, live, &before)?;
-        // Existing player resolver checks the playable media profile. Its
-        // byte verification is independent of this local rooted proof.
-        let media = Path::new(
-            app.bundle_path
-                .as_ref()
-                .ok_or_else(|| reject("No selected local bundle."))?,
-        )
-        .join("media");
-        let (_, _, frames, _) =
-            synvelis_player::resolver::open_verified(live, before.source_id, &media).map_err(
-                |error| reject(format!("The selected original is not playable: {error}")),
-            )?;
-        let frames = frames
-            .value()
-            .ok_or_else(|| reject("The source length is not declared."))?;
-        for clip in [&before, &after] {
-            let range = clip.playback.source_region;
-            if range.start().value() < 0
-                || !u64::try_from(range.end().value()).is_ok_and(|end| end <= frames)
-            {
-                return Err(reject(
-                    "The preview source window exceeds the verified original.",
-                ));
-            }
-        }
+        let (root, source_bytes) = verify_source(app, &before, &after)?;
         Ok(Self {
             intent: intent(input, true)?,
             before,

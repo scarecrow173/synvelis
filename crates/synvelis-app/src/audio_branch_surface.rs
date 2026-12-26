@@ -1,6 +1,7 @@
 //! Difference Explorer for the selected Arrangement `AudioClip`.
 //! Comparison is read-only; only a distinct locally rendered confirmation
-//! may adopt the narrowly previewed existing same-source candidate.
+//! may adopt the narrowly previewed existing same-source candidate. Explicit
+//! creation and candidate mute authoring change metadata, never live playback.
 
 use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
 
@@ -36,6 +37,8 @@ use super::{variant_diff_capabilities, variant_diff_compare_err};
 #[path = "audio_branch_adoption.rs"]
 mod adoption;
 use adoption::Preview;
+#[path = "audio_branch_authoring.rs"]
+mod authoring;
 
 pub(crate) const OP: &str = "syn.arrangement.audio-branches.action";
 const PREFIX: &str = "synvelis.arrangement.audio-branches.";
@@ -43,6 +46,8 @@ const PAGE: usize = 4;
 
 #[derive(Clone)]
 enum Action {
+    Create,
+    EditMute(BranchPin, bool),
     Pin(BranchPin),
     Compare,
     Preview,
@@ -92,6 +97,9 @@ pub(crate) fn decode(
             | "audio-branches.clear"
             | "audio-branches.first"
             | "audio-branches.next"
+            | "audio-branches.create"
+            | "audio-branches.edit-muted"
+            | "audio-branches.edit-audible"
     ) || control
         .strip_prefix("audio-branches.pin.")
         .and_then(|tag| BranchId::from_tagged(tag).ok())
@@ -104,13 +112,21 @@ pub(crate) fn decode(
 
 #[derive(Clone, PartialEq, Eq)]
 struct Basis {
+    revision: ProjectRevision,
+    clip: ClipId,
+    set: VariantSetId,
+    adopted: BranchPin,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+struct Selection {
     window: String,
     generation: u32,
     baseline: ProjectBaselineIdentity,
     revision: ProjectRevision,
     clip: ClipId,
-    set: VariantSetId,
-    adopted: BranchPin,
+    existing: Option<Basis>,
+    authorable: bool,
 }
 
 fn pin(set: &VariantSet, branch: BranchId) -> Option<BranchPin> {
@@ -120,7 +136,26 @@ fn pin(set: &VariantSet, branch: BranchId) -> Option<BranchPin> {
     })
 }
 
-impl Basis {
+fn can_author(project: &Project, clip: ClipId, existing: Option<&Basis>) -> bool {
+    if !authoring::ordinary(project, clip) {
+        return false;
+    }
+    // Use the same scoped object closure as the core fork validator.
+    // Another existing scope overlapping this clip never grants a
+    // choice of arbitrary destination for create or edit.
+    let Ok(objects) =
+        synvelis_project::variant::scope_objects(project, &VariantScope::AudioClip { clip })
+    else {
+        return false;
+    };
+    project.variant_sets.iter().all(|(id, set)| {
+        existing.is_some_and(|basis| basis.set == *id)
+            || synvelis_project::variant::scope_objects(project, &set.scope)
+                .is_ok_and(|other| other.is_disjoint(&objects))
+    })
+}
+
+impl Selection {
     fn current(app: &SynvelisApp) -> Option<Self> {
         app.bundle_path.as_ref()?;
         let (window, generation, attached) = app.ui.controls.view_state(&main_view_id())?;
@@ -141,8 +176,21 @@ impl Basis {
             .iter()
             .filter(|(_, set)| set.scope == (VariantScope::AudioClip { clip: *clip }));
         // Do not choose by map order if authority is ambiguous.
-        let (id, set) = sets.next()?;
-        if sets.next().is_some() {
+        let existing = if let Some((id, set)) = sets.next() {
+            if sets.next().is_some() {
+                return None;
+            }
+            Some(Basis {
+                revision: session.revision(),
+                clip: *clip,
+                set: *id,
+                adopted: pin(set, set.adopted)?,
+            })
+        } else {
+            None
+        };
+        let authorable = can_author(project, *clip, existing.as_ref());
+        if existing.is_none() && !authorable {
             return None;
         }
         Some(Self {
@@ -151,19 +199,20 @@ impl Basis {
             baseline: session.controller().baseline_identity(),
             revision: session.revision(),
             clip: *clip,
-            set: *id,
-            adopted: pin(set, set.adopted)?,
+            existing,
+            authorable,
         })
     }
 }
 
 #[derive(Default)]
 pub(crate) struct Surface {
-    basis: Option<Basis>,
+    selection: Option<Selection>,
     epoch: u64,
     exhausted: bool,
     page: usize,
     pinned: Option<BranchPin>,
+    candidate_muted: Option<bool>,
     evidence: Option<VariantDiffInput>,
     pending: Option<Preview>,
     feedback: String,
@@ -228,20 +277,21 @@ impl Surface {
         self.rendered = None;
     }
 
-    fn synchronize(&mut self, basis: Option<Basis>) {
-        if self.basis == basis {
+    fn synchronize(&mut self, selection: Option<Selection>) {
+        if self.selection == selection {
             return;
         }
         let retired = self.pinned.take().is_some() || self.evidence.is_some();
         self.pending = None;
         self.evidence = None;
+        self.candidate_muted = None;
         self.page = 0;
         self.feedback = if retired {
             "Stale comparison: selection, project revision or mount changed. Pin again.".into()
         } else {
             String::new()
         };
-        self.basis = basis;
+        self.selection = selection;
         self.advance();
     }
 
@@ -358,57 +408,21 @@ impl Surface {
         entries.extend(readonly(variant_diff_spec(&view, &state).root));
     }
 
-    fn project(&mut self, project: &Project, basis: Option<Basis>) -> Option<Rc<ComponentSpec>> {
-        self.synchronize(basis);
+    fn project(
+        &mut self,
+        project: &Project,
+        selection: Option<Selection>,
+    ) -> Option<Rc<ComponentSpec>> {
+        self.synchronize(selection);
         if let Some(spec) = &self.rendered {
             return Some(Rc::clone(spec));
         }
-        let basis = self.basis.clone().filter(|_| !self.exhausted)?;
-        let set = project.variant_sets.get(&basis.set)?;
-        let mut entries = vec![
-            label(
-                "audio-branches.selection",
-                format!("Clip: {}", basis.clip.to_tagged()),
-            ),
-            label(
-                "audio-branches.adopted",
-                format!(
-                    "Adopted: {} rev {}",
-                    basis.adopted.branch.to_tagged(),
-                    basis.adopted.revision.raw()
-                ),
-            ),
-        ];
-        if self.pending.is_none() {
-            self.candidate_buttons(set, &mut entries);
-        }
-        if let Some(right) = self.pinned.clone() {
-            entries.push(label(
-                "audio-branches.pinned",
-                format!(
-                    "Pinned: {} rev {}",
-                    right.branch.to_tagged(),
-                    right.revision.raw()
-                ),
-            ));
-            if self.pending.is_none() {
-                entries.extend([
-                    self.button(
-                        "audio-branches.compare",
-                        "Compare fixed branches",
-                        Action::Compare,
-                    ),
-                    self.button("audio-branches.clear", "Clear comparison", Action::Clear),
-                ]);
-                if self.evidence.is_some() {
-                    entries.push(self.button(
-                        "audio-branches.preview",
-                        "Preview same-source adoption",
-                        Action::Preview,
-                    ));
-                }
-            }
-        }
+        let selection = self.selection.clone().filter(|_| !self.exhausted)?;
+        let mut entries = vec![label(
+            "audio-branches.selection",
+            format!("Clip: {}", selection.clip.to_tagged()),
+        )];
+        self.draw_selection(project, &selection, &mut entries);
         if !self.feedback.is_empty() {
             entries.push(label("audio-branches.feedback", &self.feedback));
         }
@@ -436,7 +450,126 @@ impl Surface {
         Some(result)
     }
 
+    fn draw_selection(
+        &mut self,
+        project: &Project,
+        selection: &Selection,
+        entries: &mut Vec<ComponentSpec>,
+    ) {
+        let Some(basis) = &selection.existing else {
+            if selection.authorable {
+                entries.push(self.button(
+                    "audio-branches.create",
+                    "Create alternative",
+                    Action::Create,
+                ));
+            }
+            return;
+        };
+        let Some(set) = project.variant_sets.get(&basis.set) else {
+            return;
+        };
+        entries.push(label(
+            "audio-branches.adopted",
+            format!(
+                "Adopted: {} rev {}",
+                basis.adopted.branch.to_tagged(),
+                basis.adopted.revision.raw()
+            ),
+        ));
+        if self.pending.is_none() {
+            // Keep existing comparison/preview controls compact. Add is a
+            // separate explicit action before pinning, not auto capture.
+            if selection.authorable && self.pinned.is_none() {
+                entries.push(self.button(
+                    "audio-branches.create",
+                    "Add alternative from adopted",
+                    Action::Create,
+                ));
+            }
+            self.candidate_buttons(set, entries);
+        }
+        if let Some(right) = self.pinned.clone() {
+            entries.push(label(
+                "audio-branches.pinned",
+                format!(
+                    "Pinned: {} rev {}",
+                    right.branch.to_tagged(),
+                    right.revision.raw()
+                ),
+            ));
+            if self.pending.is_none() {
+                if selection.authorable
+                    && self.evidence.is_none()
+                    && let Some(muted) = self.candidate_muted
+                {
+                    let (key, title) = if muted {
+                        ("audio-branches.edit-audible", "Set candidate audible")
+                    } else {
+                        ("audio-branches.edit-muted", "Set candidate muted")
+                    };
+                    entries.push(self.button(key, title, Action::EditMute(right, !muted)));
+                }
+                entries.extend([
+                    self.button(
+                        "audio-branches.compare",
+                        "Compare fixed branches",
+                        Action::Compare,
+                    ),
+                    self.button("audio-branches.clear", "Clear comparison", Action::Clear),
+                ]);
+                if self.evidence.is_some() {
+                    entries.push(self.button(
+                        "audio-branches.preview",
+                        "Preview same-source adoption",
+                        Action::Preview,
+                    ));
+                }
+            }
+        }
+    }
+
     fn run(
+        &mut self,
+        app: &mut SynvelisApp,
+        selection: &Selection,
+        action: Action,
+        epoch: u64,
+    ) -> Result<Value, ErrorBody> {
+        match action {
+            Action::Create | Action::EditMute(..) => {
+                if !selection.authorable {
+                    return Err(reject(
+                        "The selected ordinary audio scope cannot be authored.",
+                    ));
+                }
+                let receipt = match action {
+                    Action::Create => authoring::create(app, selection)?,
+                    Action::EditMute(ref fixed, muted) => {
+                        if self.pinned.as_ref() != Some(fixed) {
+                            return Err(reject("The offered candidate pin is stale."));
+                        }
+                        authoring::edit(app, selection, fixed, muted)?
+                    }
+                    _ => unreachable!(),
+                };
+                // Revision change retires old pins, comparisons, preview,
+                // and rendered actions. Never auto-pin or auto-adopt.
+                self.synchronize(Selection::current(app));
+                self.feedback = "Alternative metadata changed. Pin the fixed revision explicitly. Live audio unchanged.".into();
+                Ok(receipt)
+            }
+            other => {
+                let basis = selection
+                    .existing
+                    .as_ref()
+                    .ok_or_else(|| reject("Create an alternative first."))?;
+                self.run_existing(app, basis, other, epoch)
+            }
+        }
+    }
+
+    fn run_existing(
         &mut self,
         app: &mut SynvelisApp,
         basis: &Basis,
@@ -448,6 +581,9 @@ impl Surface {
             self.pending = None;
         }
         match action {
+            Action::Create | Action::EditMute(..) => {
+                Err(reject("Authoring requires the exact selected scope."))
+            }
             Action::Pin(candidate) => {
                 self.evidence = None;
                 let current = app
@@ -461,6 +597,7 @@ impl Surface {
                 {
                     return Err(reject("The offered alternative pin is stale."));
                 }
+                self.candidate_muted = authoring::candidate_muted(app, basis, &candidate);
                 self.pinned = Some(candidate.clone());
                 Ok(json!({"status":"applied","pinned":candidate}))
             }
@@ -498,10 +635,12 @@ impl Surface {
                 let receipt = pending.confirm(app, basis, input, epoch)?;
                 self.evidence = None;
                 self.pinned = None;
+                self.candidate_muted = None;
                 Ok(json!({"status":"applied","adopted":true,"receipt":receipt}))
             }
             Action::Clear => {
                 self.pinned = None;
+                self.candidate_muted = None;
                 self.evidence = None;
                 self.page = 0;
                 Ok(json!({"status":"applied","cleared":true}))
@@ -571,7 +710,7 @@ impl SynvelisApp {
     pub(crate) fn audio_branch_projection(&self) -> Option<Rc<ComponentSpec>> {
         self.audio_branch_surface
             .borrow_mut()
-            .project(self.workspace.session().project(), Basis::current(self))
+            .project(self.workspace.session().project(), Selection::current(self))
     }
 
     pub(crate) fn call_audio_branch(
@@ -584,8 +723,8 @@ impl SynvelisApp {
                 "Audio branches require the attached Arrangement panel.",
             ));
         }
-        let basis = Basis::current(self)
-            .ok_or_else(|| reject("Select one existing AudioClip variant set in Arrangement."))?;
+        let basis = Selection::current(self)
+            .ok_or_else(|| reject("Select one eligible AudioClip in Arrangement."))?;
         let Some(delivery) = self.audio_branch_inbox.borrow_mut().take_if(|delivery| {
             Some(delivery.window) == origin
                 && delivery.generation == basis.generation

@@ -7,8 +7,7 @@ use synvelis_project::picture::{
 };
 use synvelis_test_support::picture_avi::video_avi;
 
-#[path = "../../../../synvelis-test-support/fixtures/native_cut_mkv.rs"]
-mod native_cut_mkv;
+use crate::native_cut_mkv;
 
 #[derive(Clone, Copy)]
 enum PictureFacts {

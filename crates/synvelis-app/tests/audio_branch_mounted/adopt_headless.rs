@@ -363,7 +363,8 @@ fn mounted_adoption_rejects_retired_foreign_and_missing_or_changed_original() {
     foreign_window_confirm(&mut mounted, &retired);
     // Select the different actual placement while a preview is pending.
     mounted.select(1);
-    assert!(mounted.screen.borrow().audio_branches.is_none());
+    assert!(button(&mounted.screen.borrow(), "audio-branches.create").is_some());
+    assert!(button(&mounted.screen.borrow(), "audio-branches.confirm").is_none());
     delayed(&mut mounted, &retired, "foreign-selection-confirm");
     mounted.select(0);
     assert!(button(&mounted.screen.borrow(), "audio-branches.confirm").is_none());
