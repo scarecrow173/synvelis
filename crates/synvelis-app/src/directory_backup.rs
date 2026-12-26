@@ -275,7 +275,7 @@ impl Roots {
     }
 
     /// Structural pre-admission only. The worker independently verifies
-    /// every referenced original before admitting a classic picture fork.
+    /// every referenced original before admitting an exclusive picture fork.
     fn add_for_save_as(&mut self, project: &Project) -> Result<()> {
         let profile = if project.picture.is_some() {
             if !project.smpte_smf_imports.is_empty() {
@@ -592,6 +592,7 @@ impl SavedProfile {
 
 struct Plan {
     profile: SavedProfile,
+    picture_fork_kind: Option<picture_profile::ForkPictureKind>,
     entries: Inventory,
     metadata: BTreeMap<String, FileProof>,
     content: BTreeMap<String, String>,
@@ -684,11 +685,7 @@ fn plan(
         }
         if fixed.projection.project().picture.is_some() {
             profile.include(SavedProfile::Picture)?;
-            if extra_live.is_some() {
-                pictures.verify_classic(root, fixed.projection.project(), cancelled)?;
-            } else {
-                pictures.verify(root, fixed.projection.project(), cancelled)?;
-            }
+            pictures.verify(root, fixed.projection.project(), cancelled)?;
         }
         if !fixed.projection.project().frozen_tracks.is_empty() {
             if extra_live.is_some() {
@@ -751,6 +748,7 @@ fn plan(
             return Err(Failure::new("unsupported-project-profile"));
         }
     }
+    let mut picture_fork_kind = None;
     if let Some(live) = extra_live {
         if live.project_id != project_id {
             return Err(Failure::new("foreign-live-capture"));
@@ -759,16 +757,24 @@ fn plan(
         // historical-only original must be proven even when the new
         // bundle has no reference to it; Live cannot borrow a Saved
         // verifier's memoized selected-stream result.
-        if profile == SavedProfile::Picture && !pictures.classic_avi_only() {
-            return Err(Failure::new("unsupported-project-profile"));
+        if profile == SavedProfile::Picture {
+            picture_fork_kind = Some(
+                pictures
+                    .fork_kind()
+                    .ok_or(Failure::new("unsupported-project-profile"))?,
+            );
         }
         if live.picture.is_some() {
             profile.include(SavedProfile::Picture)?;
             let mut live_pictures = picture_profile::PictureProof::default();
-            live_pictures.verify_classic(root, live, cancelled)?;
-            if !live_pictures.classic_avi_only() {
+            live_pictures.verify(root, live, cancelled)?;
+            let kind = live_pictures
+                .fork_kind()
+                .ok_or(Failure::new("unsupported-project-profile"))?;
+            if picture_fork_kind.is_some_and(|saved_kind| saved_kind != kind) {
                 return Err(Failure::new("unsupported-project-profile"));
             }
+            picture_fork_kind = Some(kind);
         }
         if profile == SavedProfile::Picture && (has_smpte || !live.smpte_smf_imports.is_empty()) {
             return Err(Failure::new("unsupported-project-profile"));
@@ -863,6 +869,7 @@ fn plan(
     }
     Ok(Plan {
         profile,
+        picture_fork_kind,
         entries,
         metadata,
         content,

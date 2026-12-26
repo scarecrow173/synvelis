@@ -294,7 +294,7 @@ fn picture_backup_native_matroska_missing_corrupt_original_never_publishes() {
 }
 
 #[test]
-fn picture_save_as_refuses_actual_matroska_in_saved_or_live_before_create() {
+fn picture_save_as_refuses_mixed_classic_matroska_in_saved_or_live_before_create() {
     let root = Temp::new();
     for native_first in [false, true] {
         let f = NativeFixture::new(
@@ -312,7 +312,9 @@ fn picture_save_as_refuses_actual_matroska_in_saved_or_live_before_create() {
             Some(f.controller.live()),
             &|| false,
         ) else {
-            panic!("native Matroska must remain excluded from the new-ID profile");
+            panic!(
+                "a mixed classic AVI and native Matroska history must remain excluded from new-ID Save As"
+            );
         };
         assert_eq!(failure.reason, "unsupported-project-profile");
         assert_eq!(fs::read(f.source.join("HEAD")).unwrap(), original_head);
@@ -325,4 +327,106 @@ fn picture_save_as_refuses_actual_matroska_in_saved_or_live_before_create() {
             f.avi
         );
     }
+}
+
+#[test]
+fn picture_backup_rejects_later_historic_native_trim_before_first_actual_pts() {
+    let root = Temp::new();
+    let id = ProjectId::new(0x1931);
+    let source = root.0.join("same-original");
+    let mut store = DirectoryBundleStore::create(&source).unwrap();
+    let mut controller = ProjectController::new(
+        Project::new(id, "native selected trim witness"),
+        Box::new(CounterIdGenerator::new(1)),
+    );
+    let bytes = mixed_native_mkv();
+    let asset = add_original(&mut controller, &source, &bytes);
+    let good = matroska_edition(asset, MatroskaFacts::Exact);
+    PictureReview::prepare(&controller, Some(good.clone()))
+        .unwrap()
+        .accept(&mut controller)
+        .unwrap();
+    controller.save(&mut store).unwrap();
+
+    // Same digest, ordinal, clock and exclusive end, but this cut begins
+    // before the actual selected first frame (index 5). The authored
+    // model's bounds alone do not prove that source interval exists.
+    let mut bad = good.clone();
+    let PictureItem::Clip(reference) = &mut bad.items[0] else {
+        unreachable!()
+    };
+    reference.source_in = 4;
+    assert!(
+        synvelis_player::matroska_picture::verify_saved_cfr_matroska_reference(
+            reference,
+            bytes.clone(),
+            64,
+            &|| false
+        )
+        .is_err()
+    );
+    PictureReview::prepare(&controller, Some(bad))
+        .unwrap()
+        .accept(&mut controller)
+        .unwrap();
+    controller.save(&mut store).unwrap();
+    // Current valid picture must not hide the invalid older Saved cut.
+    PictureReview::prepare(&controller, Some(good))
+        .unwrap()
+        .accept(&mut controller)
+        .unwrap();
+    let current = controller.save(&mut store).unwrap();
+    let head = fs::read(source.join("HEAD")).unwrap();
+    let target = root.0.join("refuse");
+    let failed = backup(&source, &target, id, &current, &|| false).unwrap_err();
+    assert_eq!(failed.reason, "unqualified-picture-original");
+    assert!(!target.exists());
+    assert_eq!(fs::read(source.join("HEAD")).unwrap(), head);
+    assert_eq!(fs::read(blob(&source, asset.1)).unwrap(), bytes);
+
+    let held = super::super::open_backup_source(&source).unwrap();
+    let Err(failed) = super::super::plan(&held, id, &current, Some(controller.live()), &|| false)
+    else {
+        panic!("new identity must not inherit the invalid historical native cut");
+    };
+    assert_eq!(failed.reason, "unqualified-picture-original");
+    assert_eq!(fs::read(source.join("HEAD")).unwrap(), head);
+}
+
+#[test]
+fn picture_backup_accepts_multiple_valid_native_trims_of_same_selected_original() {
+    let root = Temp::new();
+    let id = ProjectId::new(0x1932);
+    let source = root.0.join("valid-same-original");
+    let mut store = DirectoryBundleStore::create(&source).unwrap();
+    let mut controller = ProjectController::new(
+        Project::new(id, "native valid trim witnesses"),
+        Box::new(CounterIdGenerator::new(1)),
+    );
+    let bytes = mixed_native_mkv();
+    let asset = add_original(&mut controller, &source, &bytes);
+    for first in [5, 6] {
+        let mut good = matroska_edition(asset, MatroskaFacts::Exact);
+        let PictureItem::Clip(reference) = &mut good.items[0] else {
+            unreachable!()
+        };
+        reference.source_in = first;
+        reference.duration = 1;
+        PictureReview::prepare(&controller, Some(good))
+            .unwrap()
+            .accept(&mut controller)
+            .unwrap();
+        controller.save(&mut store).unwrap();
+    }
+    let current = controller.saved().unwrap();
+    let target = root.0.join("copy");
+    let result = backup(&source, &target, id, current, &|| false).unwrap();
+    assert_eq!(result["profile"], "picture-saved-directory/1");
+    assert_eq!(fs::read(blob(&target, asset.1)).unwrap(), bytes);
+    let held = super::super::open_backup_source(&source).unwrap();
+    let fork = super::super::plan(&held, id, current, Some(controller.live()), &|| false).unwrap();
+    assert!(matches!(
+        fork.picture_fork_kind,
+        Some(super::super::picture_profile::ForkPictureKind::NativeMatroska)
+    ));
 }
