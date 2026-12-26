@@ -174,6 +174,10 @@ fn fixture(label: &str) -> NamedFixture {
     disable_outputs(&mut c, relay);
     connect(&mut c, safe, relay);
     connect(&mut c, relay, bus_strip);
+    // AddBus does not automatically route its output to Master. The
+    // detached bounce fixture needs this actual path for SoloSafe law.
+    let master_strip = c.live().routing.buses[&c.live().routing.master].strip;
+    connect(&mut c, bus_strip, master_strip);
     apply(
         &mut c,
         ProjectOp::SetStripSoloSafe {
