@@ -68,9 +68,10 @@ impl Fixture {
     ) -> synvelis_app::SynvelisApp {
         // This explicit test port uses the real local provider, selected
         // bundle, and normal importer; only publication timing is gated.
-        let mut app = self.configure(synvelis_app::SynvelisApp::new(
-            BackendReport::available("gpui", "local-import-gated-fixture".to_owned()),
-        ));
+        let mut app = self.configure(synvelis_app::SynvelisApp::new(BackendReport::available(
+            "gpui",
+            "local-import-gated-fixture".to_owned(),
+        )));
         let store = synvelis_library::ImportStore::new(
             self.project.join("staging"),
             self.project.join("media"),

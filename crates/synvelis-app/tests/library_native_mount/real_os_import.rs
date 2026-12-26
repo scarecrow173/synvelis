@@ -35,12 +35,12 @@ use synvelis_workspace::{
 use super::{PROVIDER_TAG, instance_of, open_view, proj};
 use crate::local_widget_fixture::{Fixture, SELECTED, assert_saved, imported_project};
 
+#[path = "real_os_import/cancel_retry.rs"]
+mod cancel_retry;
 #[path = "real_os_import/multi_library.rs"]
 mod multi_library;
 #[path = "real_os_import/uia_tabs.rs"]
 mod uia_tabs;
-#[path = "real_os_import/cancel_retry.rs"]
-mod cancel_retry;
 
 use uia_tabs::{Page, select_page};
 
@@ -194,7 +194,10 @@ fn component<'a>(root: &'a ComponentSpec, key: &str) -> Option<&'a ComponentSpec
         return Some(root);
     }
     match root {
-        ComponentSpec::Panel(panel) => panel.children.iter().find_map(|child| component(child, key)),
+        ComponentSpec::Panel(panel) => panel
+            .children
+            .iter()
+            .find_map(|child| component(child, key)),
         ComponentSpec::Tabs(tabs) => tabs.tabs.iter().find_map(|tab| component(&tab.child, key)),
         _ => None,
     }
@@ -290,7 +293,10 @@ fn click(
         PaintedComponentStatus::Ready,
         "actual input target {name}: {painted:?}"
     );
-    let rect = painted.bounds.expect("actual painted input bounds").capture_physical;
+    let rect = painted
+        .bounds
+        .expect("actual painted input bounds")
+        .capture_physical;
     let geometry = gui.window_geometry(window).unwrap();
     assert!(
         rect.x >= 0.0
@@ -503,7 +509,9 @@ fn require_client(
     if (geometry.width, geometry.height) != expected
         || geometry.scale_factor.to_bits() != 1.0_f64.to_bits()
     {
-        return Err(format!("actual original client {window} differs from {expected:?}@1.0: {geometry:?}"));
+        return Err(format!(
+            "actual original client {window} differs from {expected:?}@1.0: {geometry:?}"
+        ));
     }
     Ok(())
 }
@@ -560,13 +568,11 @@ fn actual_flow(
         .count();
     assert!(changed_pixels > 0, "actual Library OS pixels must change");
     wait_applied(gui, startup.library, observation, |spec| {
-        label(spec, "library.jobs.summary").is_some_and(|s| {
-            s.contains("committed-live ") && s.contains("Save is separate")
-        })
+        label(spec, "library.jobs.summary")
+            .is_some_and(|s| s.contains("committed-live ") && s.contains("Save is separate"))
     });
-    let jobs_changed = multi_library::visual_job_delta(
-        gui, startup.library, startup.view, &jobs_before,
-    )?;
+    let jobs_changed =
+        multi_library::visual_job_delta(gui, startup.library, startup.view, &jobs_before)?;
     save_actual(gui, startup, fixture, &initial_head, &job, digest)?;
     let revision = startup.revision + 1;
     Ok(Completion {
@@ -579,7 +585,13 @@ fn actual_flow(
 
 fn run_case(
     fixture: Fixture,
-    case: impl FnOnce(&mut RealOsGuiTest, &Startup, &Mutex<Applied>, &Fixture, &str) -> Result<Completion, String>,
+    case: impl FnOnce(
+        &mut RealOsGuiTest,
+        &Startup,
+        &Mutex<Applied>,
+        &Fixture,
+        &str,
+    ) -> Result<Completion, String>,
     marker: &str,
 ) {
     run_case_with_publisher(fixture, None, case, marker);
@@ -588,7 +600,13 @@ fn run_case(
 fn run_case_with_publisher(
     fixture: Fixture,
     publisher: Option<Arc<dyn synvelis_library::BlobPublisher>>,
-    case: impl FnOnce(&mut RealOsGuiTest, &Startup, &Mutex<Applied>, &Fixture, &str) -> Result<Completion, String>,
+    case: impl FnOnce(
+        &mut RealOsGuiTest,
+        &Startup,
+        &Mutex<Applied>,
+        &Fixture,
+        &str,
+    ) -> Result<Completion, String>,
     marker: &str,
 ) {
     let fixture = Arc::new(fixture);

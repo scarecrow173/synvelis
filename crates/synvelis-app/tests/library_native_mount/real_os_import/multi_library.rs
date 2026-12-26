@@ -12,11 +12,11 @@ use ruviform_ui_test::golden::RgbaImage;
 use ruviform_ui_test::{SemanticGuiTest, TargetQuery, settle_until};
 use synvelis_workspace::LibraryJobWire;
 
-use super::{
-    Applied, Completion, Startup, browse_select, capture, click, committed, component,
-    label, pin_selected, require_client, run_case, save_actual, wait_applied,
-};
 use super::uia_tabs::{Page, select_page, selected};
+use super::{
+    Applied, Completion, Startup, browse_select, capture, click, committed, component, label,
+    pin_selected, require_client, run_case, save_actual, wait_applied,
+};
 use crate::local_widget_fixture::Fixture;
 
 pub(super) fn open_second(
@@ -293,7 +293,11 @@ fn actual_multi_flow(
     identical_job_rows(observation, startup.library, second);
     {
         let state = observation.lock().unwrap();
-        let first = label(&state.libraries[&startup.library].spec, "library.jobs.summary").unwrap();
+        let first = label(
+            &state.libraries[&startup.library].spec,
+            "library.jobs.summary",
+        )
+        .unwrap();
         let sibling = label(&state.libraries[&second].spec, "library.jobs.summary").unwrap();
         assert_eq!(first, sibling);
         assert!(first.contains("committed-live ") && first.contains("Save is separate"));

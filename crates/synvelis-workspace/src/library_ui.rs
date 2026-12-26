@@ -5534,15 +5534,27 @@ mod tests {
         assert_eq!(tabs.active, 0);
         assert_eq!(tabs.selection.as_ref().unwrap().target, "view");
         assert_eq!(
-            tabs.tabs.iter().map(|tab| tab.title.as_str()).collect::<Vec<_>>(),
+            tabs.tabs
+                .iter()
+                .map(|tab| tab.title.as_str())
+                .collect::<Vec<_>>(),
             ["Browse", "Details / Import", "Jobs"]
         );
         let ComponentSpec::Panel(details) = tabs.tabs[1].child.as_ref() else {
             panic!("Details page");
         };
         assert_eq!(
-            details.children.iter().map(|child| child.key().0.as_str()).collect::<Vec<_>>(),
-            ["library.detail", "library.import", "library.preview", "library.drag"]
+            details
+                .children
+                .iter()
+                .map(|child| child.key().0.as_str())
+                .collect::<Vec<_>>(),
+            [
+                "library.detail",
+                "library.import",
+                "library.preview",
+                "library.drag"
+            ]
         );
         assert_eq!(tabs.tabs[2].child.as_ref(), &jobs_panel(&jobs));
 
@@ -5565,7 +5577,9 @@ mod tests {
         );
         let summary = job_summary(&ledger.snapshot());
         assert!(summary.contains("Jobs: 0 active / 2 total"));
-        assert!(summary.contains("committed-live rev=41 reused=false (live receipt; Save is separate)"));
+        assert!(
+            summary.contains("committed-live rev=41 reused=false (live receipt; Save is separate)")
+        );
         assert_eq!(job_summary(&[]), "Jobs: 0 active / 0 total");
     }
 
