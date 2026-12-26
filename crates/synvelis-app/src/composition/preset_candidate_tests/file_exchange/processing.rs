@@ -143,6 +143,29 @@ impl Donor {
     }
 }
 
+fn require_nonorigin_stop_refusal(
+    donor: &Donor,
+    layout: PresetLayout,
+    parent: &PublishParent,
+    leaf: &OsStr,
+) {
+    let engine = donor.app.routing_engine.as_ref().unwrap();
+    let cursor = engine.with_probe_bridge(|bridge| {
+        bridge.engine_mut().stop();
+        assert_eq!(bridge.engine().state(), DriverState::Stopped);
+        bridge.engine().cursor()
+    });
+    assert!(cursor > 0);
+    assert!(matches!(
+        donor.export(layout, parent, leaf),
+        Err(Vst3PresetExportError::NotQuiescent)
+    ));
+    engine.with_probe_bridge(|bridge| {
+        assert_eq!(bridge.engine().state(), DriverState::Stopped);
+        assert_eq!(bridge.engine().cursor(), cursor);
+    });
+}
+
 fn stopped_export(
     donor: &mut Donor,
     layout: PresetLayout,
@@ -161,6 +184,8 @@ fn stopped_export(
         Err(Vst3PresetExportError::NotQuiescent)
     ));
     donor.owner_unchanged(&original, false);
+    assert!(!path.exists());
+    require_nonorigin_stop_refusal(donor, layout, &parent, leaf);
     assert!(!path.exists());
 
     stop_at_origin(&donor.app);

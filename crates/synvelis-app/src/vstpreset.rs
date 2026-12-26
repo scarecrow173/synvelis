@@ -96,7 +96,7 @@ pub enum Vst3PresetExportError {
     Capture(PluginStateCaptureError),
     /// Capture was not exact and stable; nothing was staged.
     NotQuiescent,
-    /// The stopped Processing owner's correlated state capture refused.
+    /// The stopped `Processing` owner's correlated state capture refused.
     /// A pending read retains the SDK's actual uncertainty; no file was staged.
     QuiescedCapture(QuiescedCaptureError),
     /// The SDK refused to encode this state.
@@ -111,7 +111,7 @@ pub enum Vst3PresetExportError {
     Readback(Vst3PresetPreviewError),
     /// Staged bytes or decoded state differ from the captured evidence.
     ReadbackMismatch,
-    /// The active selection changed before the publish boundary.
+    /// The active selection or captured owner proof changed before publication.
     SelectionChanged,
     /// Publication failed. Preserve the SDK's actual effect and recovery evidence.
     Publish(Box<PublishFailure>),
@@ -182,7 +182,7 @@ impl SynvelisApp {
     /// It does not stop audio, load a module, apply a state, or replace a file.
     /// The pinned SDK supports held publication on Linux only. The proposed
     /// topology is used for lossless encoding, not inferred from empty Cont.
-    /// An ordinary stopped manual Processing owner requires a complete
+    /// An ordinary stopped manual `Processing` owner requires a complete
     /// prior production control-report/notice drain and the existing
     /// exact owner/host-quiesced capture proof. This read-only selection
     /// operation never consumes those reports or drives a transport stop.
