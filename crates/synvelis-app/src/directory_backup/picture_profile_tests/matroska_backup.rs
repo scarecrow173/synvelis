@@ -384,8 +384,11 @@ fn picture_backup_rejects_later_historic_native_trim_before_first_actual_pts() {
     assert_eq!(fs::read(source.join("HEAD")).unwrap(), head);
     assert_eq!(fs::read(blob(&source, asset.1)).unwrap(), bytes);
 
-    let held = super::super::open_backup_source(&source).unwrap();
-    let Err(failed) = super::super::plan(&held, id, &current, Some(controller.live()), &|| false)
+    let source_root = super::super::open_backup_source(&source).unwrap();
+    let Err(failed) =
+        super::super::plan(&source_root, id, &current, Some(controller.live()), &|| {
+            false
+        })
     else {
         panic!("new identity must not inherit the invalid historical native cut");
     };
@@ -423,8 +426,11 @@ fn picture_backup_accepts_multiple_valid_native_trims_of_same_selected_original(
     let result = backup(&source, &target, id, current, &|| false).unwrap();
     assert_eq!(result["profile"], "picture-saved-directory/1");
     assert_eq!(fs::read(blob(&target, asset.1)).unwrap(), bytes);
-    let held = super::super::open_backup_source(&source).unwrap();
-    let fork = super::super::plan(&held, id, current, Some(controller.live()), &|| false).unwrap();
+    let source_root = super::super::open_backup_source(&source).unwrap();
+    let fork = super::super::plan(&source_root, id, current, Some(controller.live()), &|| {
+        false
+    })
+    .unwrap();
     assert!(matches!(
         fork.picture_fork_kind,
         Some(super::super::picture_profile::ForkPictureKind::NativeMatroska)
