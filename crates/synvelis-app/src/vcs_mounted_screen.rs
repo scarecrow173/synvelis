@@ -13,8 +13,8 @@ use ruviform_ui::view::{
 };
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
-use synvelis_project::vcs::{FixedVcsRevision, VcsCancel, VcsHistoryBackend};
 use synvelis_project::ProjectStore;
+use synvelis_project::vcs::{FixedVcsRevision, VcsCancel, VcsHistoryBackend};
 use synvelis_workspace::{
     EndpointPin, PinSide, PinnedEndpoint, VcsEndpointView, VcsHistoryState, VcsHistoryViews,
     VcsSession, VcsUiError, VcsViewMode, ViewType, vcs_endpoint_view,
@@ -80,12 +80,17 @@ pub(crate) fn owns_target(target: &str) -> bool {
 }
 
 fn valid_hash(value: &str) -> bool {
-    value.len() == 64 && value.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    value.len() == 64
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
 fn valid_oid(value: &str) -> bool {
     matches!(value.len(), 40 | 64)
-        && value.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
 pub(crate) fn decode(
@@ -96,13 +101,18 @@ pub(crate) fn decode(
 ) -> Option<Command> {
     let map = params?.as_object()?;
     if let Some(fingerprint) = target.strip_prefix(ROW_TARGET) {
-        if !valid_hash(fingerprint) || control != format!("{ROW_KEY}{fingerprint}")
-            || action != "select" || map.len() != 1
+        if !valid_hash(fingerprint)
+            || control != format!("{ROW_KEY}{fingerprint}")
+            || action != "select"
+            || map.len() != 1
         {
             return None;
         }
         let row = usize::try_from(map.get("row")?.as_u64()?).ok()?;
-        return Some(Command { fingerprint: fingerprint.into(), action: Action::Row(row) });
+        return Some(Command {
+            fingerprint: fingerprint.into(),
+            action: Action::Row(row),
+        });
     }
     let fingerprint = target.strip_prefix(ACTION_TARGET)?;
     if !valid_hash(fingerprint) {
@@ -124,14 +134,21 @@ pub(crate) fn decode(
         (_, "pin_parent", 2) => {
             let merge = map.get("merge")?.as_str()?;
             let parent = map.get("parent")?.as_str()?;
-            if !valid_oid(merge) || !valid_oid(parent) || control != format!("vcs.parent.{parent}") {
+            if !valid_oid(merge) || !valid_oid(parent) || control != format!("vcs.parent.{parent}")
+            {
                 return None;
             }
-            Action::Parent { merge: merge.into(), parent: parent.into() }
+            Action::Parent {
+                merge: merge.into(),
+                parent: parent.into(),
+            }
         }
         _ => return None,
     };
-    Some(Command { fingerprint: fingerprint.into(), action: command })
+    Some(Command {
+        fingerprint: fingerprint.into(),
+        action: command,
+    })
 }
 
 fn hash(value: &impl serde::Serialize) -> Option<String> {
@@ -162,14 +179,26 @@ fn row_is_current(state: &VcsHistoryState, backend: &dyn VcsHistoryBackend) -> b
 }
 
 fn tokens(state: &VcsHistoryState, backend: &dyn VcsHistoryBackend) -> Option<(String, String)> {
-    let rows: Vec<_> = state.nodes.iter().map(|n| (&n.revision, &n.parents, n.completeness)).collect();
-    let listing = hash(&(backend.repository_id(), backend.object_format(), backend.project_path(), rows, &state.next_cursor))?;
+    let rows: Vec<_> = state
+        .nodes
+        .iter()
+        .map(|n| (&n.revision, &n.parents, n.completeness))
+        .collect();
+    let listing = hash(&(
+        backend.repository_id(),
+        backend.object_format(),
+        backend.project_path(),
+        rows,
+        &state.next_cursor,
+    ))?;
     let mode = state.view_mode == VcsViewMode::SideBySide;
     let commands = hash(&(
-        &listing, &state.selected,
+        &listing,
+        &state.selected,
         state.before.as_ref().map(PinnedEndpoint::identity),
         state.after.as_ref().map(PinnedEndpoint::identity),
-        &state.chosen_parent, mode,
+        &state.chosen_parent,
+        mode,
     ))?;
     Some((listing, commands))
 }
@@ -183,23 +212,24 @@ fn card(pin: Option<&PinnedEndpoint>, ctx: &VcsSession<'_>) -> Option<PinCard> {
 }
 
 impl MountedHistory {
-    pub(crate) fn project(
-        state: &VcsHistoryState,
-        ctx: &VcsSession<'_>,
-    ) -> Option<Self> {
+    pub(crate) fn project(state: &VcsHistoryState, ctx: &VcsSession<'_>) -> Option<Self> {
         let backend = ctx.backend?;
         let (listing, commands) = tokens(state, backend)?;
         let valid_rows = row_is_current(state, backend);
-        let selected_node = state.selected.as_ref()
+        let selected_node = state
+            .selected
+            .as_ref()
             .and_then(|oid| state.nodes.iter().find(|n| n.revision.commit_oid == *oid))
             .filter(|_| valid_rows);
         let before = fixed_pin(state.before.as_ref());
         let after = fixed_pin(state.after.as_ref());
         let can_compare = before.is_some_and(|p| fixed_for(backend, p))
             && after.is_some_and(|p| fixed_for(backend, p));
-        let parents = selected_node.filter(|n| {
-            n.parents.len() > 1 && after == Some(&n.revision)
-        }).map_or_else(Vec::new, |n| n.parents.iter().map(|p| p.commit_oid.clone()).collect());
+        let parents = selected_node
+            .filter(|n| n.parents.len() > 1 && after == Some(&n.revision))
+            .map_or_else(Vec::new, |n| {
+                n.parents.iter().map(|p| p.commit_oid.clone()).collect()
+            });
         Some(Self {
             listing: valid_rows.then_some(listing),
             commands,
@@ -214,11 +244,15 @@ impl MountedHistory {
     }
 
     pub(crate) fn row_key(&self) -> Option<ComponentKey> {
-        self.listing.as_ref().map(|token| ComponentKey(format!("{ROW_KEY}{token}")))
+        self.listing
+            .as_ref()
+            .map(|token| ComponentKey(format!("{ROW_KEY}{token}")))
     }
 
     pub(crate) fn row_target(&self) -> Option<String> {
-        self.listing.as_ref().map(|token| format!("{ROW_TARGET}{token}"))
+        self.listing
+            .as_ref()
+            .map(|token| format!("{ROW_TARGET}{token}"))
     }
 
     fn button(&self, key: &str, label: &str, action: &str, params: Value) -> ComponentSpec {
@@ -229,7 +263,10 @@ impl MountedHistory {
             action: action.into(),
             params: Some(params),
             visual: ComponentVisualState::default(),
-            a11y: A11ySpec { label: Some(label.into()), ..A11ySpec::default() },
+            a11y: A11ySpec {
+                label: Some(label.into()),
+                ..A11ySpec::default()
+            },
         })
     }
 
@@ -244,8 +281,18 @@ impl MountedHistory {
     pub(crate) fn comparison_actions(&self) -> Vec<ComponentSpec> {
         let mut entries = Vec::new();
         if let Some(oid) = &self.selected {
-            entries.push(self.button("vcs.pin.a", "Pin selected as A", "pin_before", json!({"oid":oid})));
-            entries.push(self.button("vcs.pin.b", "Pin selected as B", "pin_after", json!({"oid":oid})));
+            entries.push(self.button(
+                "vcs.pin.a",
+                "Pin selected as A",
+                "pin_before",
+                json!({"oid":oid}),
+            ));
+            entries.push(self.button(
+                "vcs.pin.b",
+                "Pin selected as B",
+                "pin_after",
+                json!({"oid":oid}),
+            ));
             for (index, parent) in self.parents.iter().enumerate() {
                 entries.push(self.button(
                     &format!("vcs.parent.{parent}"),
@@ -271,36 +318,70 @@ impl MountedHistory {
 
     pub(crate) fn endpoint_cards(&self) -> ComponentSpec {
         fn values(pin: Option<&PinCard>) -> [String; 3] {
-            pin.map_or_else(|| ["Not pinned".into(), "—".into(), "—".into()], |p| [
-                p.full_oid.clone().unwrap_or_else(|| p.view.label.clone()),
-                p.view.digest.clone(),
-                vcs_freshness_str(&p.view.freshness).into(),
-            ])
+            pin.map_or_else(
+                || ["Not pinned".into(), "—".into(), "—".into()],
+                |p| {
+                    [
+                        p.full_oid.clone().unwrap_or_else(|| p.view.label.clone()),
+                        p.view.digest.clone(),
+                        vcs_freshness_str(&p.view.freshness).into(),
+                    ]
+                },
+            )
         }
         let a = values(self.before.as_ref());
         let b = values(self.after.as_ref());
         let (columns, rows) = if self.mode == VcsViewMode::SideBySide {
-            (vec!["A / Before".into(), "B / After".into()],
-             a.into_iter().zip(b).map(|(x,y)|vec![Some(CellValue::Text(x)),Some(CellValue::Text(y))]).collect())
+            (
+                vec!["A / Before".into(), "B / After".into()],
+                a.into_iter()
+                    .zip(b)
+                    .map(|(x, y)| vec![Some(CellValue::Text(x)), Some(CellValue::Text(y))])
+                    .collect(),
+            )
         } else {
-            (vec!["Side".into(),"Fixed snapshot".into(),"Freshness".into()],
-             vec![vec![Some(CellValue::Text("A".into())),Some(CellValue::Text(a[0].clone())),Some(CellValue::Text(a[2].clone()))],
-                  vec![Some(CellValue::Text("B".into())),Some(CellValue::Text(b[0].clone())),Some(CellValue::Text(b[2].clone()))]])
+            (
+                vec!["Side".into(), "Fixed snapshot".into(), "Freshness".into()],
+                vec![
+                    vec![
+                        Some(CellValue::Text("A".into())),
+                        Some(CellValue::Text(a[0].clone())),
+                        Some(CellValue::Text(a[2].clone())),
+                    ],
+                    vec![
+                        Some(CellValue::Text("B".into())),
+                        Some(CellValue::Text(b[0].clone())),
+                        Some(CellValue::Text(b[2].clone())),
+                    ],
+                ],
+            )
         };
         ComponentSpec::Table(TableSpec {
-            key: ComponentKey::from("vcs.endpoints"), columns, rows,
-            selection: None, visual: ComponentVisualState::default(),
-            a11y: A11ySpec { label: Some("Pinned immutable snapshots".into()), ..A11ySpec::default() },
+            key: ComponentKey::from("vcs.endpoints"),
+            columns,
+            rows,
+            selection: None,
+            visual: ComponentVisualState::default(),
+            a11y: A11ySpec {
+                label: Some("Pinned immutable snapshots".into()),
+                ..A11ySpec::default()
+            },
         })
     }
 }
 
 fn invalid() -> ErrorBody {
-    ErrorBody::new(codes::INVALID_PARAMS, "VCS history selection is no longer current")
+    ErrorBody::new(
+        codes::INVALID_PARAMS,
+        "VCS history selection is no longer current",
+    )
 }
 
-fn ui_error(error: VcsUiError) -> ErrorBody {
-    let code = if matches!(&error, VcsUiError::InvalidRequest { .. } | VcsUiError::LimitExceeded { .. }) {
+fn ui_error(error: &VcsUiError) -> ErrorBody {
+    let code = if matches!(
+        error,
+        VcsUiError::InvalidRequest { .. } | VcsUiError::LimitExceeded { .. }
+    ) {
         codes::INVALID_PARAMS
     } else {
         codes::SERVICE_ERROR
@@ -322,20 +403,32 @@ fn apply(
         if cmd.fingerprint != listing || !row_is_current(state, backend) {
             return Err(invalid());
         }
-        let oid = state.nodes.get(row).ok_or_else(invalid)?.revision.commit_oid.clone();
-        return views.select_history_oid(view, &oid).map_err(ui_error);
+        let oid = state
+            .nodes
+            .get(row)
+            .ok_or_else(invalid)?
+            .revision
+            .commit_oid
+            .clone();
+        return views
+            .select_history_oid(view, &oid)
+            .map_err(|error| ui_error(&error));
     }
     if cmd.fingerprint != actions {
         return Err(invalid());
     }
     let rows_current = row_is_current(state, backend);
-    let can_compare = fixed_pin(state.before.as_ref()).is_some_and(|p|fixed_for(backend,p))
-        && fixed_pin(state.after.as_ref()).is_some_and(|p|fixed_for(backend,p));
+    let can_compare = fixed_pin(state.before.as_ref()).is_some_and(|p| fixed_for(backend, p))
+        && fixed_pin(state.after.as_ref()).is_some_and(|p| fixed_for(backend, p));
     match cmd.action {
         Action::Refresh => views.refresh_history(view, ctx, None, &cancel),
         Action::More if rows_current => views.load_more_history(view, ctx, &cancel),
-        Action::Pin(side, oid) if rows_current => views.pin_history_endpoint(view, ctx, side, &oid, None, &cancel),
-        Action::Parent { merge, parent } if rows_current => views.pin_history_endpoint(view, ctx, PinSide::Before, &parent, Some(&merge), &cancel),
+        Action::Pin(side, oid) if rows_current => {
+            views.pin_history_endpoint(view, ctx, side, &oid, None, &cancel)
+        }
+        Action::Parent { merge, parent } if rows_current => {
+            views.pin_history_endpoint(view, ctx, PinSide::Before, &parent, Some(&merge), &cancel)
+        }
         Action::Compare if can_compare => views.compare_selection(view, ctx, &cancel),
         Action::Mode(mode) if can_compare => {
             views.set_view_mode(view, mode);
@@ -346,7 +439,8 @@ fn apply(
             Ok(())
         }
         _ => return Err(invalid()),
-    }.map_err(ui_error)
+    }
+    .map_err(|error| ui_error(&error))
 }
 
 impl SynvelisApp {
@@ -358,20 +452,36 @@ impl SynvelisApp {
         if !params.as_object().is_some_and(serde_json::Map::is_empty) {
             return Err(invalid());
         }
-        let delivery = self.vcs_mounted_inbox.borrow_mut().take().ok_or_else(invalid)?;
+        let delivery = self
+            .vcs_mounted_inbox
+            .borrow_mut()
+            .take()
+            .ok_or_else(invalid)?;
         let view = parse_view_instance(&delivery.view).ok_or_else(invalid)?;
         let window = delivery.window.to_string();
         if origin != Some(delivery.window)
-            || !self.workspace.registry().descriptor(view).is_some_and(|d| d.kind == ViewType::VcsHistory)
-            || !self.ui.controls.view_state(&delivery.view).is_some_and(|(owner,generation,attached)|
-                attached && owner == Some(window.as_str()) && generation == delivery.generation)
+            || self
+                .workspace
+                .registry()
+                .descriptor(view)
+                .is_none_or(|d| d.kind != ViewType::VcsHistory)
+            || !self.ui.controls.view_state(&delivery.view).is_some_and(
+                |(owner, generation, attached)| {
+                    attached && owner == Some(window.as_str()) && generation == delivery.generation
+                },
+            )
         {
             return Err(invalid());
         }
         let backend = self.vcs_backend.as_deref();
         let store = self.store.as_ref().map(|s| -> &dyn ProjectStore { s });
         self.workspace.with_vcs(|views, session| {
-            let ctx = VcsSession { backend, controller:session.controller(), store, blobs:None };
+            let ctx = VcsSession {
+                backend,
+                controller: session.controller(),
+                store,
+                blobs: None,
+            };
             apply(views, view, &ctx, delivery.command)
         })?;
         Ok(json!({"status":"applied","view_id":delivery.view}))

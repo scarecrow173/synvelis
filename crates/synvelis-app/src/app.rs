@@ -1343,8 +1343,10 @@ impl SynvelisApp {
         screens.retain(|inst, _| vcs_ids.contains(inst));
         for inst in vcs_ids {
             let view = vcs_history_view(self.workspace.vcs(), inst, &ctx);
-            let mounted = self.workspace.vcs().get(inst)
-                .and_then(|state| crate::vcs_mounted_screen::MountedHistory::project(state, &ctx));
+            let mounted =
+                self.workspace.vcs().get(inst).and_then(|state| {
+                    crate::vcs_mounted_screen::MountedHistory::project(state, &ctx)
+                });
             screens.insert(inst, VcsScreenState::from_mounted(view, mounted));
         }
     }

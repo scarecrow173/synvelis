@@ -2325,7 +2325,13 @@ impl NativeShell {
         driver: &mut dyn WindowDriver,
     ) {
         use crate::vcs_mounted_screen::{Delivery, OP, decode};
-        let CommandIntent::Action { target, control_id, action, .. } = &cmd.intent else {
+        let CommandIntent::Action {
+            target,
+            control_id,
+            action,
+            ..
+        } = &cmd.intent
+        else {
             return;
         };
         let delivery = (cmd.origin_view.as_deref() == Some(view)
@@ -2334,12 +2340,25 @@ impl NativeShell {
             && self.view_window(view) == Some(window))
         .then(|| self.view_generation.get(view).copied())
         .flatten()
-        .zip(decode(target, control_id, action, cmd.action_params.as_ref()))
+        .zip(decode(
+            target,
+            control_id,
+            action,
+            cmd.action_params.as_ref(),
+        ))
         .map(|(generation, command)| Delivery {
-            window, generation, view: view.to_owned(), command,
+            window,
+            generation,
+            view: view.to_owned(),
+            command,
         });
         let Some(delivery) = delivery.filter(|_| self.vcs_mounted_inbox.borrow().is_none()) else {
-            Self::reject_view_command(driver, window, cmd.command_id.clone(), "VCS History requires the current mounted view.".into());
+            Self::reject_view_command(
+                driver,
+                window,
+                cmd.command_id.clone(),
+                "VCS History requires the current mounted view.".into(),
+            );
             return;
         };
         self.vcs_mounted_inbox.replace(Some(delivery));
