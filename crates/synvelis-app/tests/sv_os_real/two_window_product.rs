@@ -207,7 +207,7 @@ fn click(
     view: ViewInstanceId,
     id: &str,
     component: &str,
-    command: (&str, &str),
+    command: (&str, &str, CommandPhase),
 ) {
     focus(id);
     gui.settle().unwrap();
@@ -239,9 +239,19 @@ fn click(
     loop {
         let (target, key) = target(gui, window, view, component);
         let snapshot = gui.observe(&target, &key).unwrap();
-        if snapshot.phase == CommandPhase::Applied {
+        if snapshot.phase == command.2 {
             break;
         }
+        assert!(
+            !matches!(
+                snapshot.phase,
+                CommandPhase::Rejected
+                    | CommandPhase::Unsupported
+                    | CommandPhase::Timeout
+                    | CommandPhase::Stale
+            ),
+            "real product action failed: {snapshot:?}"
+        );
         assert!(
             Instant::now() < deadline,
             "real product receipt not delivered: {snapshot:?}"
@@ -269,7 +279,10 @@ fn click(
         if origin_view.as_deref() == Some(owner))
     );
     assert!(intent.expect_receipt);
-    println!("SV114 XTEST {component} {id} cursor={x}/{y}, product receipt Applied; {intents:?}");
+    println!(
+        "SV114 XTEST {component} {id} cursor={x}/{y}, product receipt {:?}; {intents:?}",
+        command.2
+    );
 }
 
 fn capture(
@@ -398,7 +411,7 @@ fn exercise(
         secondary_view_instance(),
         &secondary_xid,
         "transport2.play",
-        ("transport", "play"),
+        ("transport", "play", CommandPhase::Applied),
     );
     wait_status(gui, observation, "Playing");
     focus(&main_xid);
@@ -427,7 +440,7 @@ fn exercise(
         main_view_instance(),
         &main_xid,
         "transport.stop",
-        ("transport", "stop"),
+        ("transport", "stop", CommandPhase::Applied),
     );
     wait_status(gui, observation, "Stopped");
     let _ = capture(gui, *main, main_view_instance(), "main-restored");
@@ -439,13 +452,16 @@ fn exercise(
     );
     assert_eq!(snapshot(bundle).0, old_head);
 
+    // Project Save returns its actual service Result (no typed control
+    // status). RF decodes an ok without status as Accepted, not Applied;
+    // independent saved HEAD contents below are the completion oracle.
     click(
         gui,
         *main,
         main_view_instance(),
         &main_xid,
         "project.save",
-        ("project", "save"),
+        ("project", "save", CommandPhase::Accepted),
     );
     verify_saved(bundle, &old_head, &old, &old_raw, expected);
     let _ = capture(gui, *main, main_view_instance(), "main-saved");
