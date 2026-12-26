@@ -1,0 +1,67 @@
+name: Mounted equal-unprobed Unknown and fixed repin
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, reopened, synchronize]
+permissions:
+  contents: read
+concurrency:
+  group: syn1916-mounted-unknown-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+env:
+  MISE_ENV: ci
+  CARGO_INCREMENTAL: "0"
+  CARGO_BUILD_JOBS: "2"
+  CARGO_NET_GIT_FETCH_WITH_CLI: "true"
+  GIT_LFS_SKIP_SMUDGE: "1"
+  GIT_TERMINAL_PROMPT: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
+jobs:
+  gpui-mounted:
+    if: ${{ github.event.pull_request.draft && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'dot-qa/syn1916-mounted-unknown' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: a3bc0d0526c75e8d1f2ef165c4cf5fd4b9ee9858
+          persist-credentials: false
+      - run: test "$(git rev-parse HEAD)" = 'a3bc0d0526c75e8d1f2ef165c4cf5fd4b9ee9858'
+      - uses: scarecrow173/actions/actions/setup-ci-toolchain@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          tools: rust node sccache
+          cache_save: 'false'
+          mise_version: '2026.12.13'
+      - uses: scarecrow173/actions/actions/ruviform-dep-access@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          verify_lockfile: 'true'
+      - uses: scarecrow173/actions/actions/setup-gpui-linux-deps@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          profile: headless
+      - run: sudo apt-get install --yes --no-install-recommends libasound2-dev dbus-x11 xvfb xauth
+      - uses: scarecrow173/actions/actions/compiler-cache@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          namespace: synvelis-v1-Linux
+          mode: read-only
+      - name: Workspace format
+        run: cargo fmt --all -- --check
+      - name: Build exact mounted GPUI tests
+        id: compile
+        if: ${{ !cancelled() }}
+        run: cargo test --locked -p synvelis-app --features gpui-test,uitest --test audio_branch_mounted --no-run
+      - name: Actual mounted Unknown/repin and existing positive controls
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          export XDG_RUNTIME_DIR="$RUNNER_TEMP/syn-runtime"; mkdir -m 700 "$XDG_RUNTIME_DIR"
+          export XDG_SESSION_TYPE=x11 LIBGL_ALWAYS_SOFTWARE=1
+          export VK_ICD_FILENAMES="$(find /usr/share/vulkan/icd.d -name '*lvp*.json' -print -quit)"
+          test -f "$VK_ICD_FILENAMES"
+          dbus-run-session -- xvfb-run -a -s '-screen 0 3000x1800x24' timeout 300 cargo test --locked -p synvelis-app --features gpui-test,uitest --test audio_branch_mounted -- --test-threads=1 --nocapture
+      - name: Strict mounted GPUI target
+        if: ${{ !cancelled() }}
+        run: |
+          cargo clippy --locked -p synvelis-app --features gpui-test,uitest --test audio_branch_mounted -- -D warnings
+      - run: git diff --exit-code -- Cargo.lock
