@@ -147,6 +147,10 @@ const STEPS: &[MigrationStep] = &[
         from: 32,
         migrate: migrate_v32_native_derivations,
     },
+    MigrationStep {
+        from: 33,
+        migrate: migrate_v33_clip_gain,
+    },
 ];
 
 /// Runs the ordered ladder from `version` to [`SCHEMA_VERSION`].
@@ -204,6 +208,21 @@ pub(crate) fn migrate_to_current(version: u32, mut project: Project) -> Result<P
     if version < 33 && !project.recording.native_derivations.is_empty() {
         return Err(Error::Validation(
             "measured native derivatives require schema v33".into(),
+        ));
+    }
+    if version < 34
+        && (project
+            .control
+            .targets
+            .values()
+            .any(|target| target.role == crate::control::ParameterRole::ClipGain)
+            || project
+                .baked_automation
+                .values()
+                .any(|region| region.clip_owner().is_some()))
+    {
+        return Err(Error::Validation(
+            "placement-owned ClipGain bake requires schema v34".into(),
         ));
     }
     let mut version = version;
@@ -792,5 +811,12 @@ fn migrate_v31_punch_handles(project: Project) -> Result<Project, Error> {
 /// all explicit Native and Punch observations exactly.
 #[allow(clippy::unnecessary_wraps)] // uniform migration registry signature
 fn migrate_v32_native_derivations(project: Project) -> Result<Project, Error> {
+    Ok(project)
+}
+
+/// v33 → v34: old clip-local preview targets are not audible `ClipGain` and
+/// old project-musical Bake remains byte-identical. No gain is inferred.
+#[allow(clippy::unnecessary_wraps)] // uniform migration registry signature
+fn migrate_v33_clip_gain(project: Project) -> Result<Project, Error> {
     Ok(project)
 }

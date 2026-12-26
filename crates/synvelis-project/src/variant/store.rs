@@ -77,7 +77,9 @@ pub fn decode_candidate(
     // V29 may own baked automation; controller mappings are absent.
     // V30 may own controller mappings; native recording receipts are absent.
     // V31 may own native recording receipts; explicit Punch handle provenance is absent.
-    let legacy_identity_migration = matches!((*schema_version, current), (23..=32, 33));
+    // V32 may own Punch handles; V33 may own measured derivations, but
+    // neither may claim the new explicit ClipGain identity.
+    let legacy_identity_migration = matches!((*schema_version, current), (23..=33, 34));
     if *schema_version != current && !legacy_identity_migration {
         return Err(VariantError::CandidateUnavailable {
             detail: format!(

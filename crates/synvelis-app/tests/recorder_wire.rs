@@ -2790,7 +2790,7 @@ mod punch_handle_wire {
         adopted: &Project,
         session: RecordingSessionId,
     ) {
-        assert_eq!(SCHEMA_VERSION, 33);
+        assert_eq!(SCHEMA_VERSION, 34);
         let snapshot = |project: &Project, version: u32| {
             let mut store = InMemoryStore::new();
             let envelope = SnapshotEnvelope {

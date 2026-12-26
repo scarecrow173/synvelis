@@ -28,7 +28,10 @@ use ruviform_audio::typed::{GraphProcessor, NodeIo};
 use ruviform_media_reader::{FillReport, PrefetchConsumer};
 use ruviform_rt::RtContext;
 
-use crate::lowering::{ClipWindow, FadeWindow};
+use crate::{
+    lowering::{ClipWindow, FadeWindow},
+    routing_lower::PreparedClipGain,
+};
 
 /// Bound on probe fills per `process` call — larger than any prefetch
 /// ring depth, so resync always converges or stalls on underrun/EOF.
@@ -144,6 +147,7 @@ pub struct ClipSync {
 /// (transition-side nodes only) shapes the emitted gain per frame.
 pub struct ClipPlayer {
     loop_pcm: Option<crate::loop_audio::LoopPcm>,
+    clip_gain: Option<PreparedClipGain>,
     consumer: PrefetchConsumer,
     window: ClipWindow,
     fade: Option<FadeWindow>,
@@ -187,6 +191,7 @@ impl ClipPlayer {
         Self {
             consumer,
             loop_pcm: None,
+            clip_gain: None,
             window,
             fade,
             sync,
@@ -201,6 +206,36 @@ impl ClipPlayer {
     pub(crate) fn with_loop(mut self, pcm: Option<crate::loop_audio::LoopPcm>) -> Self {
         self.loop_pcm = pcm;
         self
+    }
+
+    pub(crate) fn with_clip_gain(mut self, gain: Option<PreparedClipGain>) -> Self {
+        self.clip_gain = gain;
+        self
+    }
+
+    fn apply_clip_gain(&mut self, first: u64, frames: usize) {
+        let Some(gain) = self.clip_gain.as_mut() else {
+            return;
+        };
+        if let Some(values) = i64::try_from(first)
+            .ok()
+            .and_then(|first| gain.fill(first, frames))
+        {
+            for plane in &mut self.scratch {
+                for (sample, value) in plane[..frames].iter_mut().zip(values) {
+                    *sample *= *value;
+                }
+            }
+        } else {
+            // Missing control evidence is a playback fault, not the
+            // unmodulated original or a partly applied buffer.
+            for plane in &mut self.scratch {
+                plane[..frames].fill(0.0);
+            }
+            self.stats
+                .faulted
+                .fetch_add(frames as u64, Ordering::Relaxed);
+        }
     }
 
     /// The shared stats handle the driver reports through.
@@ -411,6 +446,7 @@ impl GraphProcessor for ClipPlayer {
             self.fill_window(done, take, local, ctx);
             done += take;
         }
+        self.apply_clip_gain(base, frames);
         if let Some(mut out) = io.output(0) {
             for (index, channel) in self.scratch.iter().enumerate() {
                 if let Some(dst) = out.channel_mut(index) {

@@ -15,8 +15,8 @@ use std::sync::{
 use synvelis_player::error::ResolveError;
 use synvelis_player::lowering::{EngineConfig, NodeContent, SkippedPlayback};
 use synvelis_player::routing_lower::{
-    GainProcessor, SemanticNodeRole, SemanticOutput, StripControlGraph, StripProcessor,
-    engine_format, lower_semantic_taps,
+    ClipGainGraph, GainProcessor, SemanticNodeRole, SemanticOutput, StripControlGraph,
+    StripProcessor, engine_format, lower_semantic_taps,
 };
 use synvelis_player::{PluginHostProcessors, ProcessorConnectRequest, ProcessorHost};
 use synvelis_project::{
@@ -798,7 +798,8 @@ fn dispatch(
             | SkippedPlayback::MissingSource { clip_id, .. }
             | SkippedPlayback::MidiClip { clip_id, .. }
             | SkippedPlayback::UnsupportedSmpteSmf { clip_id }
-            | SkippedPlayback::UnsupportedMapping { clip_id } => {
+            | SkippedPlayback::UnsupportedMapping { clip_id }
+            | SkippedPlayback::ClipGainUnavailable { clip_id } => {
                 return Err(failed(
                     ExportStage::Preflight,
                     PreflightError::UnrenderableClip {
@@ -832,6 +833,25 @@ fn dispatch(
     let play_pos = request.range_start.saturating_sub(request.preroll);
     let mut pending: BTreeMap<NodeId, Box<dyn GraphProcessor>> = BTreeMap::new();
 
+    let clip_gain_faults = Arc::new(AtomicU64::new(0));
+    let clip_gains = ClipGainGraph::prepare(
+        &snapshot.project,
+        EngineConfig {
+            block_frames: usize::try_from(request.max_block.max(1)).unwrap_or(usize::MAX),
+            ..lower_engine
+        },
+        &lowered.playbacks,
+        Arc::clone(&clip_gain_faults),
+    )
+    .map_err(|error| {
+        failed(
+            ExportStage::Preflight,
+            PreflightError::RoutingLowering {
+                fault: RoutingFault::UnsupportedFormatOrTimeMap,
+                detail: format!("clip gain: {error}"),
+            },
+        )
+    })?;
     let strip_faults = Arc::new(AtomicU64::new(0));
     let strip_controls = StripControlGraph::prepare(
         &snapshot.project,
@@ -1168,7 +1188,12 @@ fn dispatch(
                     play_pos_i64,
                     request.clip_support,
                 )
-                .with_loop(binding.loop_window),
+                .with_loop(binding.loop_window)
+                .with_clip_gain(
+                    clip_gains
+                        .as_ref()
+                        .and_then(|graph| graph.stage(binding.content)),
+                ),
             ),
         );
     }
@@ -1644,6 +1669,13 @@ fn dispatch(
         if faulty_blocks != 0 {
             strip_control_failure = Some(ExportError::Graph {
                 detail: format!("unrepresentable strip control in {faulty_blocks} blocks"),
+            });
+            return Err(MediaError::from_kind(ErrorKind::InvalidData));
+        }
+        let faulty_clip_blocks = clip_gain_faults.load(Ordering::Relaxed);
+        if faulty_clip_blocks != 0 {
+            strip_control_failure = Some(ExportError::Graph {
+                detail: format!("unrepresentable clip gain in {faulty_clip_blocks} blocks"),
             });
             return Err(MediaError::from_kind(ErrorKind::InvalidData));
         }

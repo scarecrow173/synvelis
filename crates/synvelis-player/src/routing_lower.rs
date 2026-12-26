@@ -30,7 +30,9 @@ use std::{
     sync::{Arc, atomic::AtomicU64},
 };
 
+mod clip_gain;
 mod strip_control;
+pub use clip_gain::{ClipGainGraph, PreparedClipGain};
 pub use strip_control::StripControlGraph;
 
 use ruviform_audio::typed::{GraphProcessor, NodeIo, OfflineRenderSupport};
@@ -1631,7 +1633,13 @@ fn unsupported_ordinary_baked_target(
     project: &Project,
 ) -> Option<synvelis_project::ParameterTargetId> {
     project.baked_automation.keys().copied().find(|&target| {
-        !is_direct_strip_baked_target(project, target) && !certified_baked_depth(project, target)
+        !is_direct_strip_baked_target(project, target)
+            && !certified_baked_depth(project, target)
+            && !project
+                .control
+                .targets
+                .get(&target)
+                .is_some_and(|t| t.role == ParameterRole::ClipGain)
     })
 }
 
