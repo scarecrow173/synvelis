@@ -12,11 +12,12 @@ use synvelis_project::{ContentDigest, Project, picture::PictureItem};
 use super::{Failure, Result, RootedDir, interrupted, read_small};
 
 const MAX_STEPS: usize = 65_536;
-type Original = (ContentDigest, u32, u32, u32, i64);
+type Original = (ContentDigest, u32, u32, u32, i64, i64, i64);
 
 /// A backup can have repeated cuts and many historic snapshots. Validate
-/// each distinct selected original evidence once; a different clock or
-/// source end is a different witness, not an alias of the same digest.
+/// each distinct selected original evidence once. In particular, a
+/// native selected stream can start at a nonzero PTS: a previously
+/// verified later cut must not qualify an earlier, unavailable interval.
 #[derive(Default)]
 pub(super) struct PictureProof {
     originals: BTreeSet<Original>,
@@ -79,6 +80,8 @@ impl PictureProof {
                 reference.stream_id,
                 reference.source_time_base.num,
                 reference.source_time_base.den,
+                reference.source_in,
+                reference.duration,
                 reference.source_end,
             );
             if self.originals.contains(&id) {
