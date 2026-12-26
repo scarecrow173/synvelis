@@ -10,8 +10,7 @@ use synvelis_player::matroska_picture::{
 };
 use synvelis_project::ProjectController;
 
-#[path = "../../../../../synvelis-test-support/fixtures/native_cut_mkv.rs"]
-mod native_cut_mkv;
+use crate::native_cut_mkv;
 
 const NATIVE_SAMPLE: i64 = 1000;
 
