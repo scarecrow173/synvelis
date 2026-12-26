@@ -883,3 +883,6 @@ fn verify_owned_point(hwnd: u64, point: (i32, i32)) {
         "real pointer point is not inside the selected owned HWND"
     );
 }
+
+#[path = "real_adopt.rs"]
+mod adopt;

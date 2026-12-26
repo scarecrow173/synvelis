@@ -292,3 +292,6 @@ fn gpui_equal_unprobed_audio_is_unknown_and_switch_retires_drawn_evidence() {
     assert_pcm(&f.engine);
     assert_eq!(inventory(&f.bundle), before);
 }
+
+#[path = "adopt_gpui.rs"]
+mod adopt;

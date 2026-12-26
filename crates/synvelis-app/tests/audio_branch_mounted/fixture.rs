@@ -296,3 +296,119 @@ pub(super) fn fixture_with_unedited(name: &str) -> (Fixture, BranchPin) {
     assert_pcm(&f.engine);
     (f, unedited)
 }
+
+pub(super) fn adoption_oracle(edited: bool, mute: bool) -> Vec<Vec<f32>> {
+    (0..2)
+        .map(|channel| {
+            (0..128)
+                .map(|frame| {
+                    let original = if !edited && frame < 50 {
+                        0.5 * fixture_sample_f32(channel, frame)
+                    } else if edited && !mute && (100..125).contains(&frame) {
+                        0.5 * fixture_sample_f32(channel, 80 + frame - 100)
+                    } else {
+                        0.0
+                    };
+                    let foreign = if (50..100).contains(&frame) {
+                        0.5 * fixture_sample_f32(channel, 200 + frame - 50)
+                    } else {
+                        0.0
+                    };
+                    original + foreign
+                })
+                .collect()
+        })
+        .collect()
+}
+
+pub(super) fn assert_adoption_pcm(actual: &SessionRoutingEngine, edited: bool, mute: bool) {
+    actual.with_probe_bridge(|bridge| bridge.engine_mut().seek(0));
+    let got = actual.run(2, PumpPolicy::Every(1)).unwrap().pcm;
+    let want = adoption_oracle(edited, mute);
+    assert_eq!(got.len(), want.len());
+    for (got, want) in got.iter().zip(want) {
+        assert_eq!(got.len(), want.len());
+        for (a, b) in got.iter().zip(want) {
+            assert_eq!(a.to_bits(), b.to_bits());
+        }
+    }
+}
+
+// The existing AudioClip adapter authoring happens before the product
+// panel mounts; this fixture is a trim + source-window + move candidate.
+pub(super) fn fixture_trim_move(name: &str) -> Fixture {
+    let mut f = fixture(name);
+    let set = *f.project.variant_sets.keys().next().unwrap();
+    let mut store = DirectoryBranchContentStore::new(f.bundle.join("branch-content"));
+    let controller = f.app.workspace_mut().session_mut().controller_mut();
+    for op in [
+        ProjectOp::SetClipMuted {
+            clip_id: f.clip,
+            muted: false,
+        },
+        ProjectOp::SetClipExtent {
+            clip_id: f.clip,
+            extent: ClipExtent::Musical(MusicalDuration::new(1).unwrap()),
+        },
+        ProjectOp::SetClipPlayback {
+            clip_id: f.clip,
+            playback: ClipPlayback {
+                mapping: PlaybackMapping::Natural,
+                source_region: SourceRange::try_new(
+                    SourceFrame::new(80).unwrap(),
+                    SourceFrame::new(105).unwrap(),
+                )
+                .unwrap(),
+            },
+        },
+        ProjectOp::MoveClip {
+            clip_id: f.clip,
+            anchor: TimeAnchor::Musical(MusicalTick::new(4)),
+        },
+    ] {
+        let revision = controller.live().variant_sets[&set].branches[&f.candidate.branch]
+            .content
+            .revision();
+        edit_branch(
+            controller,
+            &AudioClipAdapter::new(),
+            &mut store,
+            &BranchEditIntent {
+                variant_set: set,
+                branch: f.candidate.branch,
+                expected_branch_revision: revision,
+                op,
+            },
+        )
+        .unwrap();
+    }
+    f.candidate.revision = controller.live().variant_sets[&set].branches[&f.candidate.branch]
+        .content
+        .revision();
+    let actual = engine(f.bundle.join("media"));
+    f.app.attach_routing_engine(actual.clone());
+    f.engine = actual;
+    apply_op(
+        &mut f.app,
+        ProjectOp::SetProjectName {
+            name: "sealed trim move candidate".into(),
+        },
+    );
+    f.app.project_save().unwrap();
+    f.initial_revision = f.app.workspace().session().revision();
+    f.project = f.app.workspace().session().project().clone();
+    assert_pcm(&f.engine);
+    f
+}
+
+pub(super) fn consequence(state: &MainScreenState) -> Option<TableSpec> {
+    let ComponentSpec::Panel(panel) = state.audio_branches.as_deref()? else {
+        return None;
+    };
+    panel.children.iter().find_map(|child| match child {
+        ComponentSpec::Table(table) if table.key.0 == "audio-branches.adopt-consequence" => {
+            Some(table.clone())
+        }
+        _ => None,
+    })
+}
