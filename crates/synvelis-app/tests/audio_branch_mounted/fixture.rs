@@ -2,7 +2,7 @@
 use super::*;
 use std::{collections::BTreeMap, fs};
 
-use ruviform_ui::view::{ButtonSpec, ComponentSpec};
+use ruviform_ui::view::{ButtonSpec, ComponentSpec, TableSpec};
 use synvelis_app::{MainScreenState, SessionEngineConfig, SessionRoutingEngine};
 use synvelis_player::{
     EngineConfig, PumpPolicy,
@@ -232,6 +232,18 @@ pub(super) fn button(state: &MainScreenState, id: &str) -> Option<ButtonSpec> {
     };
     panel.children.iter().find_map(|child| match child {
         ComponentSpec::Button(button) if button.key.0 == id => Some(button.clone()),
+        _ => None,
+    })
+}
+
+pub(super) fn first_change(state: &MainScreenState) -> Option<TableSpec> {
+    let ComponentSpec::Panel(panel) = state.audio_branches.as_deref()? else {
+        return None;
+    };
+    panel.children.iter().find_map(|child| match child {
+        ComponentSpec::Table(table) if table.key.0 == "audio-branches.first-change" => {
+            Some(table.clone())
+        }
         _ => None,
     })
 }

@@ -1,5 +1,5 @@
 //! `ViewHost` -> `NativeShell` -> real product service, no native claim.
-use super::fixture::{assert_pcm, button, fixture, inventory, label};
+use super::fixture::{assert_pcm, button, first_change, fixture, inventory, label};
 use ruviform_ui::{
     DriverEvent, WindowDriver, WindowId, WindowLifecycle, WindowSpec,
     behavior::{CommandReceipt, ReceiptStatus},
@@ -168,8 +168,22 @@ fn verify_canonical_result(state: &MainScreenState) {
             .unwrap()
             .contains("different")
     );
-    let field = label(state, "audio-branches.first-change").unwrap();
-    assert!(field.contains("false") && field.contains("true"), "{field}");
+    let table = first_change(state).expect("actual canonical field table");
+    assert!(table.selection.is_none());
+    assert_eq!(table.columns, ["Configured field", "Before", "After"]);
+    let [row] = table.rows.as_slice() else {
+        panic!("one configured field row")
+    };
+    let fields: Vec<_> = row
+        .iter()
+        .map(|cell| cell.as_ref().unwrap().to_string())
+        .collect();
+    assert_eq!(fields.len(), 3);
+    assert_eq!(fields[0], "muted");
+    assert!(
+        fields[1].contains("false") && fields[2].contains("true"),
+        "{fields:?}"
+    );
     assert!(
         label(state, "audio-branches.variant-diff.signal.state")
             .unwrap()

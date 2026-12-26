@@ -152,8 +152,25 @@ fn gpui_arrangement_audio_branch_compare_renders_canonical_readonly_evidence() {
             .drawn_label("audio-branches.variant-diff.semantic.equality")
             .contains("different")
     );
-    let field = mounted.drawn_label("audio-branches.first-change");
-    assert!(field.contains("false") && field.contains("true"), "{field}");
+    let drawn = mounted.gui.observer().drawn(mounted.window).unwrap();
+    let plan = &drawn
+        .components
+        .iter()
+        .find(|entry| entry.key.0 == "audio-branches.first-change")
+        .expect("actual drawn read-only field table")
+        .plan;
+    let DrawnPlan::Table { rows, .. } = plan else {
+        panic!("expected configured field table")
+    };
+    let [row] = rows.as_slice() else {
+        panic!("one configured field row")
+    };
+    assert_eq!(row.len(), 3);
+    assert_eq!(row[0].as_deref(), Some("muted"));
+    assert!(
+        row[1].as_ref().unwrap().contains("false") && row[2].as_ref().unwrap().contains("true"),
+        "{row:?}"
+    );
     assert!(
         mounted
             .drawn_label("audio-branches.variant-diff.signal.state")

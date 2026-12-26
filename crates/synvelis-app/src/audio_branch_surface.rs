@@ -6,7 +6,9 @@ use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
 use ruviform_ui::{
     WindowId,
     ipc::{ErrorBody, codes},
-    view::{A11ySpec, ButtonSpec, ComponentSpec, ComponentVisualState, LabelSpec},
+    view::{
+        A11ySpec, ButtonSpec, CellValue, ComponentSpec, ComponentVisualState, LabelSpec, TableSpec,
+    },
 };
 use serde_json::{Value, json};
 use synvelis_project::{
@@ -311,18 +313,34 @@ impl Surface {
         // control even on the bounded Arrangement viewport. The full
         // canonical tables below retain all projected rows and issues.
         if let Some(row) = view.semantic.rows.first() {
-            let detail = row.fields.first().map_or_else(
-                || format!("{} {}", row.object_kind_label, row.change_label),
+            let text = |value: String| Some(CellValue::Text(value));
+            let cells = row.fields.first().map_or_else(
+                || {
+                    vec![
+                        text(format!("{} {}", row.object_kind_label, row.change_label)),
+                        None,
+                        None,
+                    ]
+                },
                 |field| {
-                    format!(
-                        "{}: {} → {}",
-                        compact(&field.field),
-                        compact(&field.before),
-                        compact(&field.after)
-                    )
+                    vec![
+                        text(compact(&field.field)),
+                        text(compact(&field.before)),
+                        text(compact(&field.after)),
+                    ]
                 },
             );
-            entries.push(label("audio-branches.first-change", detail));
+            entries.push(ComponentSpec::Table(TableSpec {
+                key: key("audio-branches.first-change"),
+                columns: vec!["Configured field".into(), "Before".into(), "After".into()],
+                rows: vec![cells],
+                selection: None,
+                visual: ComponentVisualState::default(),
+                a11y: A11ySpec {
+                    label: Some("First confirmed configured change (read-only)".into()),
+                    ..A11ySpec::default()
+                },
+            }));
         }
         entries.extend(readonly(variant_diff_spec(&view, &state).root));
     }
