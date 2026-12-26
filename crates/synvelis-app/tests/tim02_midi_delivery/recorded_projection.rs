@@ -370,10 +370,10 @@ fn recorded_midi_take_exact_projection_creates_one_playable_clip_and_reopens_wit
 
 fn refusal_case(
     name: &str,
-    events: Vec<TimedMidiInput>,
+    events: &[TimedMidiInput],
     check: impl FnOnce(RecordedMidiMetricalError) -> bool,
 ) {
-    let c = capture(name, &events);
+    let c = capture(name, events);
     let f = open_capture(&c, name);
     let session = f.app.workspace().session();
     let original = session.project().clone();
@@ -394,23 +394,23 @@ fn refusal_case(
 #[test]
 fn recorded_midi_metrical_projection_refuses_inexact_time_unbalanced_overlap_and_non_note_events() {
     use RecordedMidiMetricalError as R;
-    refusal_case("inexact-frame", pair(26, 75), |e| {
+    refusal_case("inexact-frame", &pair(26, 75), |e| {
         matches!(e, R::InexactTime)
     });
     refusal_case(
         "unmatched-attack",
-        vec![input(25, note(MidiValue::from_u7(100)))],
+        &[input(25, note(MidiValue::from_u7(100)))],
         |e| matches!(e, R::InvalidPairing),
     );
-    refusal_case("unmatched-release", vec![input(25, note(0))], |e| {
+    refusal_case("unmatched-release", &[input(25, note(0))], |e| {
         matches!(e, R::InvalidPairing)
     });
-    refusal_case("zero-duration", pair(25, 25), |e| {
+    refusal_case("zero-duration", &pair(25, 25), |e| {
         matches!(e, R::InvalidPairing)
     });
     refusal_case(
         "same-key-overlap",
-        vec![
+        &[
             input(25, note(MidiValue::from_u7(100))),
             input(50, note(MidiValue::from_u7(80))),
             input(75, note(0)),
@@ -428,21 +428,21 @@ fn recorded_midi_metrical_projection_refuses_inexact_time_unbalanced_overlap_and
             },
         ),
     );
-    refusal_case("sustain", sustain, |e| matches!(e, R::UnsupportedMessage));
+    refusal_case("sustain", &sustain, |e| matches!(e, R::UnsupportedMessage));
     let mut bend = pair(25, 75);
     bend.insert(1, input(50, MidiKind::PitchBend { value: 0 }));
-    refusal_case("bend", bend, |e| matches!(e, R::UnsupportedMessage));
+    refusal_case("bend", &bend, |e| matches!(e, R::UnsupportedMessage));
     let mut release_velocity = pair(25, 75);
     release_velocity[1].event.kind = MidiKind::NoteOff {
         key: NoteKey::new(61).unwrap(),
         velocity: MidiValue::from_u7(1),
     };
-    refusal_case("nonzero-release", release_velocity, |e| {
+    refusal_case("nonzero-release", &release_velocity, |e| {
         matches!(e, R::UnsupportedMessage)
     });
     let mut nonexact = pair(25, 75);
     nonexact[0].event.kind = note(MidiValue::from_u7(100) + 1);
-    refusal_case("non-exact-velocity", nonexact, |e| {
+    refusal_case("non-exact-velocity", &nonexact, |e| {
         matches!(e, R::UnsupportedMessage)
     });
 }
@@ -452,12 +452,12 @@ fn recorded_midi_metrical_projection_refuses_estimated_clock_and_dropped_gate_co
     use RecordedMidiMetricalError as R;
     let mut estimated = pair(25, 75);
     estimated[0].stamp.provenance = TimestampProvenance::Estimated;
-    refusal_case("estimated-take", estimated, |e| {
+    refusal_case("estimated-take", &estimated, |e| {
         matches!(e, R::UnsupportedClock)
     });
     let mut outside = pair(25, 75);
     outside.push(input(100, note(0)));
-    refusal_case("outside-punch", outside, |e| matches!(e, R::OutsideGate));
+    refusal_case("outside-punch", &outside, |e| matches!(e, R::OutsideGate));
 }
 
 #[test]
