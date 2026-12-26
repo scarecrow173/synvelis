@@ -287,8 +287,10 @@ impl Roots {
         // dependency/owner policies are covered by the backup operation.
         if (profile != SavedProfile::Opaque && !project.routing.processors.is_empty())
             || (profile != SavedProfile::Branch && !project.variant_sets.is_empty())
-            || (profile != SavedProfile::Freeze && !project.frozen_tracks.is_empty())
-            || (profile != SavedProfile::Picture && project.picture.is_some())
+            || (!matches!(profile, SavedProfile::Freeze | SavedProfile::PictureFreeze)
+                && !project.frozen_tracks.is_empty())
+            || (!matches!(profile, SavedProfile::Picture | SavedProfile::PictureFreeze)
+                && project.picture.is_some())
         {
             return Err(Failure::new("unsupported-project-profile"));
         }
@@ -536,20 +538,24 @@ enum SavedProfile {
     Opaque,
     Picture,
     Freeze,
+    PictureFreeze,
     Recording,
     Branch,
 }
 
 impl SavedProfile {
     fn include(&mut self, next: Self) -> Result<()> {
-        if *self == Self::Ordinary || *self == next {
-            *self = next;
-            Ok(())
-        } else {
-            // Qualification of one profile does not certify a bundle
-            // containing another independently persisted root.
-            Err(Failure::new("unsupported-project-profile"))
-        }
+        *self = match (*self, next) {
+            (Self::Ordinary, next) => next,
+            (current, next) if current == next => current,
+            (Self::Picture, Self::Freeze)
+            | (Self::Freeze, Self::Picture)
+            | (Self::PictureFreeze, Self::Picture | Self::Freeze) => Self::PictureFreeze,
+            // No general union: only the separately verified classic AVI
+            // and Freeze V1 content-addressed profiles may compose.
+            _ => return Err(Failure::new("unsupported-project-profile")),
+        };
+        Ok(())
     }
 
     const fn label(self) -> &'static str {
@@ -559,6 +565,7 @@ impl SavedProfile {
             Self::Opaque => "opaque-saved-directory/1",
             Self::Picture => "picture-saved-directory/1",
             Self::Freeze => "freeze-saved-directory/1",
+            Self::PictureFreeze => "picture-freeze-saved-directory/1",
             Self::Recording => "finalized-recording-directory/1",
             Self::Branch => "branch-saved-directory/1",
         }
@@ -623,6 +630,7 @@ fn plan(
         SavedProfile::Ordinary
     };
     let mut pictures = picture_profile::PictureProof::default();
+    let mut has_smpte = false;
     let mut freezes = freeze_profile::FreezeProof::default();
     let mut recordings = recording_profile::Verifier::default();
     let mut branches = branch_profile::BranchProof::default();
@@ -693,6 +701,7 @@ fn plan(
         }
         roots.add_for_profile(fixed.projection.project(), retirement.as_ref(), profile)?;
         verify_smpte_originals(root, fixed.projection.project(), cancelled)?;
+        has_smpte |= !fixed.projection.project().smpte_smf_imports.is_empty();
         if let Some(profile) = &mut plugin_state {
             profile.add_snapshot(fixed.projection.project(), revision, name, cancelled)?;
         }
@@ -707,6 +716,12 @@ fn plan(
             actual_head = Some(proof.clone());
         }
         metadata.insert(format!("snapshots/{name}"), proof);
+    }
+    // This exact composition is based on the union of *all* Saved
+    // snapshots, not merely today's picture or the currently frozen track.
+    // Even a valid historical Matroska or a native SMF is outside this pair.
+    if profile == SavedProfile::PictureFreeze && (!pictures.classic_avi_only() || has_smpte) {
+        return Err(Failure::new("unsupported-project-profile"));
     }
     if let Some(live) = extra_live {
         if live.project_id != project_id {
