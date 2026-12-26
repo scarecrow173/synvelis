@@ -2097,22 +2097,38 @@ pub fn main_screen_spec(state: &MainScreenState) -> ViewSpec {
 }
 
 fn arrangement_panel(state: &MainScreenState) -> ComponentSpec {
-    panel(
-        "tab.arrangement.panel",
-        None,
-        state
-            .native_smf_branches
-            .as_deref()
-            .cloned()
-            .into_iter()
-            .chain(state.audio_branches.as_deref().cloned())
-            .chain([arrangement_table(&state.arrangement_rows)])
-            .chain(state.track_freeze_panel.as_deref().cloned())
-            .chain(state.clip_gain_panel.as_deref().cloned())
-            .chain([waveform_panel(&state.viz.waveform)])
-            .chain(state.picture_cut_review.as_deref().cloned())
-            .collect(),
-    )
+    // Keep branch controls above the arrangement as before. The two
+    // ordinary editing lanes then share the available vertical extent:
+    // Clip Gain must not be pushed below the track Freeze controls.
+    let mut entries: Vec<_> = state
+        .native_smf_branches
+        .as_deref()
+        .cloned()
+        .into_iter()
+        .chain(state.audio_branches.as_deref().cloned())
+        .collect();
+    let arrangement: Vec<_> = [arrangement_table(&state.arrangement_rows)]
+        .into_iter()
+        .chain(state.track_freeze_panel.as_deref().cloned())
+        .chain([waveform_panel(&state.viz.waveform)])
+        .chain(state.picture_cut_review.as_deref().cloned())
+        .collect();
+    if let Some(clip_gain) = state.clip_gain_panel.as_deref() {
+        entries.push(ComponentSpec::Split(ruviform_ui::view::SplitSpec {
+            key: key("arrangement.clip-authoring"),
+            axis: ruviform_ui::Axis::Horizontal,
+            ratio: 0.48,
+            children: vec![
+                panel("arrangement.content", None, arrangement),
+                clip_gain.clone(),
+            ],
+            visual: ComponentVisualState::default(),
+            a11y: A11ySpec::default(),
+        }));
+    } else {
+        entries.extend(arrangement);
+    }
+    panel("tab.arrangement.panel", None, entries)
 }
 
 /// The main screen's tab strip — Arrangement (table + waveform),
