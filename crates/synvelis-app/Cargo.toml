@@ -26,6 +26,8 @@ ruviform-audio-plugin-bridge.workspace = true
 ruviform-exec.workspace = true
 ruviform-media-core.workspace = true
 ruviform-media-reader.workspace = true
+# Native composition explicitly supplies the already locked OS MIDI backend.
+ruviform-midi-device = { workspace = true, optional = true }
 ruviform-video-core = { git = "https://github.com/scarecrow173/ruviform.git" }
 ruviform-plugin-core.workspace = true
 # SV176 (synvelis#176): the product PluginDock panel model drives the
@@ -77,8 +79,8 @@ ruviform-plugin-test-clap.workspace = true
 ruviform-audio-test.workspace = true
 # synvelis#126 (TIM-02) — `tests/tim02_os_endpoint_midi_input.rs` opens
 # real OS MIDI ports through the upstream production `WinMM` backend
-# for the virtual-first live-input L3 case. Test-only; the production
-# composition seam stays backend-agnostic (caller-supplied `MidiInput`).
+# for the virtual-first live-input L3 case. The ordinary App composition
+# remains backend-agnostic; native output setup is opt-in at composition.
 ruviform-midi-device.workspace = true
 
 [features]
@@ -87,6 +89,7 @@ ruviform-midi-device.workspace = true
 # --workspace` stays headless.
 native = [
   "dep:ruviform-ui-gpui",
+  "dep:ruviform-midi-device",
   "ruviform-ui-gpui/gpui",
   "dep:synvelis-theme",
 ]
