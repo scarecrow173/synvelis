@@ -582,6 +582,18 @@ pub fn routing_fingerprint(project: &Project) -> RoutingFingerprint {
     if let Some(inputs) = strip_control_inputs(project) {
         projection["strip_control"] = inputs;
     }
+    if let Some(inputs) = authored_control_inputs(
+        project,
+        project
+            .control
+            .targets
+            .values()
+            .filter(|target| target.role == ParameterRole::ClipGain)
+            .map(|target| target.id)
+            .collect(),
+    ) {
+        projection["clip_gain_control"] = inputs;
+    }
     let bytes = serde_json::to_vec(&projection).unwrap_or_default();
     let mut hash = 0xcbf2_9ce4_8422_2325u64;
     for byte in bytes {
@@ -593,7 +605,7 @@ pub fn routing_fingerprint(project: &Project) -> RoutingFingerprint {
 
 fn strip_control_inputs(project: &Project) -> Option<serde_json::Value> {
     use crate::control::{ControlOwner, has_authored_time_control};
-    let mut pending: Vec<_> = project
+    let pending: Vec<_> = project
         .control
         .targets
         .values()
@@ -604,6 +616,13 @@ fn strip_control_inputs(project: &Project) -> Option<serde_json::Value> {
         })
         .map(|target| target.id)
         .collect();
+    authored_control_inputs(project, pending)
+}
+
+fn authored_control_inputs(
+    project: &Project,
+    mut pending: Vec<crate::ParameterTargetId>,
+) -> Option<serde_json::Value> {
     if pending.is_empty() {
         return None;
     }

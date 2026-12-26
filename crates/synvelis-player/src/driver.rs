@@ -68,6 +68,8 @@ pub struct PlayReport {
 /// the previously published plan (if any) stays live.
 #[derive(Debug)]
 pub enum ActivateError {
+    /// Legacy playback cannot execute the required per-clip gain.
+    ClipGainUnavailable(ClipId),
     /// The legacy graph cannot publish an authoritative frozen track as silence.
     FrozenUnavailable {
         /// Required track omitted by this lowering.
@@ -102,6 +104,9 @@ impl fmt::Display for ActivateError {
                     f,
                     "required frozen track {track:?} cannot be activated: {reason:?}"
                 )
+            }
+            Self::ClipGainUnavailable(clip) => {
+                write!(f, "clip {clip} gain requires semantic routing")
             }
             Self::InvalidLoop(id) => write!(f, "cannot prepare loop for node {id}"),
             Self::Validation(e) => write!(f, "graph validation failed: {e}"),
@@ -655,6 +660,9 @@ pub struct HeadlessDriver {
 // Pre-staging refusals must not consume attachments or disturb the last graph.
 fn admit_activation(lowered: &Lowered, attached: &[AttachedNode]) -> Result<(), ActivateError> {
     for skip in &lowered.skipped {
+        if let crate::lowering::SkippedPlayback::ClipGainUnavailable { clip_id } = skip {
+            return Err(ActivateError::ClipGainUnavailable(*clip_id));
+        }
         if let crate::lowering::SkippedPlayback::FrozenUnavailable { track, reason, .. } = skip {
             return Err(ActivateError::FrozenUnavailable {
                 track: *track,

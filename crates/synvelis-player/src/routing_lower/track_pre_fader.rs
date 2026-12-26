@@ -105,6 +105,15 @@ pub fn lower_track_pre_fader(
     if project.frozen_tracks.contains_key(&track) {
         return Err(open("track already frozen"));
     }
+    if project.clips.values().any(|clip| {
+        project
+            .lanes
+            .get(&clip.lane_id)
+            .is_some_and(|lane| lane.track_id == track)
+            && synvelis_project::control::clip_gain::target_of(project, clip.id).is_some()
+    }) {
+        return Err(open("ClipGain is not yet qualified for the Freeze pre-cut"));
+    }
     let strip = closed_strip(project, track, u32::from(engine.channels))?;
     let mut lower = Lower::new(project, engine, SemanticOutput::default());
     if !lower.audible.contains_strip(strip.id) {

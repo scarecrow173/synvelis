@@ -283,6 +283,11 @@ pub enum CompSkipReason {
 /// explicit, never silent.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SkippedPlayback {
+    /// The legacy graph cannot execute the clip's explicit gain authority.
+    ClipGainUnavailable {
+        /// Placement whose required processing is unavailable.
+        clip_id: ClipId,
+    },
     /// The authored clip has an explicit verified replacement on its track.
     /// Its original audio or MIDI is not an unavailable active source.
     ReplacedByFreeze {
@@ -901,6 +906,13 @@ pub fn lower_with_inserts(
     }
 
     let (plans, mut skipped) = plan_playbacks(project, canonical_of, engine);
+    // The legacy graph does not bind time-varying per-placement gains.
+    // Admission refuses the whole revision rather than playing dry audio.
+    for clip in project.clips.values().filter(|clip| !clip.muted) {
+        if synvelis_project::control::clip_gain::target_of(project, clip.id).is_some() {
+            skipped.push(SkippedPlayback::ClipGainUnavailable { clip_id: clip.id });
+        }
+    }
     let mut env = LowerEnv {
         builder: &mut builder,
         fan_in,
@@ -909,6 +921,11 @@ pub fn lower_with_inserts(
     };
     let mut playbacks = Vec::with_capacity(plans.len());
     for plan in plans {
+        if matches!(plan.content, NodeContent::Clip(clip)
+            if synvelis_project::control::clip_gain::target_of(project, clip).is_some())
+        {
+            continue;
+        }
         if let NodeContent::FrozenTrack(track) = plan.content {
             skipped.push(SkippedPlayback::FrozenUnavailable {
                 track,

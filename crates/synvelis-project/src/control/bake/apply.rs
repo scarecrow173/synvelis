@@ -11,14 +11,17 @@ use serde::{Deserialize, Serialize};
 
 use super::{BakePreview, BakePreviewError, BakePreviewIntent, MAX_BAKE_PREVIEW_POINTS};
 use crate::{
-    AutomationPoint, AutomationRegion, AutomationTimeScope, BeatPoint, BeatRange, Command, Error,
-    Interpolation, ModulationAssignmentId, ParameterTargetId, Project, ProjectController,
-    ProjectOp, ProjectRevision, SessionRange, ValueKind, controller::ProjectRevisionLease,
+    AutomationPoint, AutomationRegion, AutomationTimeScope, BeatPoint, BeatRange, ClipExtent,
+    ClipId, ClipPlayback, Command, ControlOwner, Error, Interpolation, ModulationAssignmentId,
+    MusicalTick, ParameterRole, ParameterTargetId, Project, ProjectController, ProjectOp,
+    ProjectPpqn, ProjectRevision, SessionRange, SourceId, TimeAnchor, ValueKind,
+    control::clip_gain, controller::ProjectRevisionLease, tempo::TempoEventDto,
 };
 
-/// Separately authored result. Points live in project musical time, using
-/// Step hold inside the half-open range only. The sample grid is capture
-/// provenance, not a claim about unsampled times or another tempo/rate.
+/// Separately authored result. Points live in the target's project
+/// musical or explicit placement-local coordinate, Step held within
+/// its half-open range. The capture grid is not a claim about
+/// another rate, unsampled times or an unqualified retimed clip.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BakedAutomationRegion {
@@ -26,6 +29,123 @@ pub struct BakedAutomationRegion {
     frames: SessionRange,
     sample_rate: NonZeroU32,
     region: AutomationRegion,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    clip_scope: Option<ClipBakeScope>,
+}
+
+/// Authored placement identity and exact capture provenance. The
+/// current anchor may move on the same unchanged frame grid; none of
+/// these captured original facts are rewritten by such a move.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ClipBakeScope {
+    clip: ClipId,
+    source: SourceId,
+    source_digest: String,
+    extent: ClipExtent,
+    playback: ClipPlayback,
+    capture_anchor: MusicalTick,
+    ppqn: ProjectPpqn,
+    tempo: TempoEventDto,
+}
+
+impl ClipBakeScope {
+    fn capture(project: &Project, intent: BakePreviewIntent) -> Result<(Self, BeatPoint), Error> {
+        let clip = clip_gain::validate_inputs(project, intent.target)?;
+        let owner = &project.clips[&clip];
+        let TimeAnchor::Musical(capture_anchor) = owner.placement.anchor else {
+            return Err(Error::Validation(
+                "ClipGain capture lost its musical anchor".into(),
+            ));
+        };
+        let grid = clip_gain::exact_grid(project, clip, intent.sample_rate)?;
+        if intent.frames.start() < grid.frames.start() || intent.frames.end() > grid.frames.end() {
+            return Err(Error::ScopeUnavailable {
+                detail: "bake window exceeds owning clip".into(),
+            });
+        }
+        let [tempo] = project.tempo_map.tempo_events.as_slice() else {
+            return Err(Error::Validation(
+                "ClipGain capture requires constant tempo".into(),
+            ));
+        };
+        Ok((
+            Self {
+                clip,
+                source: owner.source_id,
+                source_digest: project.sources[&owner.source_id].content_digest.clone(),
+                extent: owner.placement.extent,
+                playback: owner.playback,
+                capture_anchor,
+                ppqn: project.ppqn,
+                tempo: *tempo,
+            },
+            grid.beats.start(),
+        ))
+    }
+
+    fn validate_for(
+        &self,
+        project: &Project,
+        target: ParameterTargetId,
+        baked: &BakedAutomationRegion,
+    ) -> Result<(), Error> {
+        let clip = clip_gain::validate_inputs(project, target)?;
+        let owner = &project.clips[&clip];
+        if clip != self.clip
+            || owner.source_id != self.source
+            || owner.placement.extent != self.extent
+            || owner.playback != self.playback
+            || project.sources[&self.source].content_digest != self.source_digest
+            || project.ppqn != self.ppqn
+            || project.tempo_map.tempo_events.as_slice() != [self.tempo]
+        {
+            return Err(Error::Validation(
+                "ClipGain bake provenance changed; remove and re-preview first".into(),
+            ));
+        }
+        let rate = baked.sample_rate.get();
+        let captured = clip_gain::grid_at(project, clip, self.capture_anchor, rate)?;
+        let current = clip_gain::exact_grid(project, clip, rate)?;
+        if baked.frames.start() < captured.frames.start()
+            || baked.frames.end() > captured.frames.end()
+            || current.frames.end().frames_since(current.frames.start())?
+                != captured
+                    .frames
+                    .end()
+                    .frames_since(captured.frames.start())?
+        {
+            return Err(Error::Validation(
+                "ClipGain bake grid changed; remove and re-preview first".into(),
+            ));
+        }
+        let tempo = project.tempo_map.compile()?;
+        let base = TimeBase::new(1, rate).map_err(|_| Error::Overflow)?;
+        let local = |frame| -> Result<BeatPoint, Error> {
+            let beat = tempo
+                .media_to_beat(MediaTime::new(frame, base))
+                .map(BeatPoint::from_beat)
+                .map_err(|_| Error::Overflow)?;
+            beat.checked_sub(captured.beats.start())
+        };
+        if local(baked.frames.start().value())? != baked.region.range.start()
+            || local(baked.frames.end().value())? != baked.region.range.end()
+        {
+            return Err(Error::Validation(
+                "ClipGain baked local extent differs from capture grid".into(),
+            ));
+        }
+        for (frame, point) in
+            (baked.frames.start().value()..baked.frames.end().value()).zip(&baked.region.points)
+        {
+            if local(frame)? != point.pos {
+                return Err(Error::Validation(
+                    "ClipGain baked point differs from capture grid".into(),
+                ));
+            }
+        }
+        Ok(())
+    }
 }
 
 impl BakedAutomationRegion {
@@ -51,6 +171,12 @@ impl BakedAutomationRegion {
     #[must_use]
     pub const fn region(&self) -> &AutomationRegion {
         &self.region
+    }
+
+    /// Placement owner for a persisted `ClipLocal` result, none for legacy project-musical.
+    #[must_use]
+    pub fn clip_owner(&self) -> Option<ClipId> {
+        self.clip_scope.as_ref().map(|scope| scope.clip)
     }
 
     /// No chase outside this interval; no allocation on lookup.
@@ -85,7 +211,6 @@ impl BakedAutomationRegion {
             .ok_or_else(|| Error::NotFound(format!("baked automation target {target}")))?;
         if parameter.kind != ValueKind::Continuous
             || parameter.capability.is_some()
-            || parameter.time_scope != AutomationTimeScope::ProjectMusical
             || project
                 .control
                 .assignments
@@ -98,7 +223,24 @@ impl BakedAutomationRegion {
                 "invalid baked automation target or source assignment".into(),
             ));
         }
-        Ok(())
+        match (parameter.time_scope, &self.clip_scope) {
+            (AutomationTimeScope::ProjectMusical, None)
+                if !matches!(
+                    parameter.owner,
+                    ControlOwner::Clip(_) | ControlOwner::Note(_)
+                ) =>
+            {
+                Ok(())
+            }
+            (AutomationTimeScope::ClipLocal, Some(scope))
+                if parameter.role == ParameterRole::ClipGain =>
+            {
+                scope.validate_for(project, target, self)
+            }
+            _ => Err(Error::Validation(
+                "unsupported or mismatched baked automation scope".into(),
+            )),
+        }
     }
 }
 
@@ -193,14 +335,20 @@ pub fn validate_install_baked_automation(
     let samples = intent
         .collect_project(project, None, &mut || false)
         .map_err(|error| Error::Validation(format!("baked source grid: {error}")))?;
-    if region.region.range.end()
-        != end_beat(project, intent)
-            .map_err(|error| Error::Validation(format!("baked end-grid coordinate: {error:?}")))?
+    let (scope, origin) = capture_scope(project, intent)
+        .map_err(|error| Error::Validation(format!("baked scope: {error}")))?;
+    let end = result_coordinate(
+        origin,
+        end_beat(project, intent)
+            .map_err(|error| Error::Validation(format!("baked end-grid coordinate: {error:?}")))?,
+    )?;
+    if scope != region.clip_scope
+        || region.region.range.end() != end
         || samples
             .iter()
             .zip(&region.region.points)
             .any(|(sample, point)| {
-                sample.beat != point.pos
+                result_coordinate(origin, sample.beat).ok() != Some(point.pos)
                     || sample.host_normalized.to_bits() != point.value.to_bits()
             })
     {
@@ -216,7 +364,7 @@ pub fn validate_install_baked_automation(
 pub enum BakeApplyError {
     /// No complete, supported preview.
     Preview(BakePreviewError),
-    /// V1 authoring is project-musical only.
+    /// Authoring supports project-musical and the finite direct `ClipGain` placement only.
     UnsupportedScope,
     /// This target already has a result.
     AlreadyBaked,
@@ -232,7 +380,9 @@ impl fmt::Display for BakeApplyError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Preview(error) => fmt::Display::fmt(error, f),
-            Self::UnsupportedScope => f.write_str("bake apply requires project-musical scope"),
+            Self::UnsupportedScope => {
+                f.write_str("bake apply requires project-musical or qualified ClipGain scope")
+            }
             Self::AlreadyBaked => f.write_str("target already has a baked result"),
             Self::RetiredApproval => f.write_str("bake approval is foreign or stale"),
             Self::Busy => f.write_str("pending recording must be resolved before bake apply"),
@@ -316,7 +466,7 @@ pub struct BakeApplyReceipt {
     pub target: ParameterTargetId,
     /// Preserved original assignment.
     pub assignment: ModulationAssignmentId,
-    /// Authored musical range.
+    /// Authored musical range in the named target's coordinate.
     pub range: BeatRange,
     /// Captured frame grid.
     pub frames: SessionRange,
@@ -337,6 +487,30 @@ fn end_beat(project: &Project, intent: BakePreviewIntent) -> Result<BeatPoint, B
         .media_to_beat(MediaTime::new(intent.frames.end().value(), base))
         .map(BeatPoint::from_beat)
         .map_err(|_| BakeApplyError::Project(Error::Overflow))
+}
+
+fn capture_scope(
+    project: &Project,
+    intent: BakePreviewIntent,
+) -> Result<(Option<ClipBakeScope>, Option<BeatPoint>), BakeApplyError> {
+    let parameter = project
+        .control
+        .targets
+        .get(&intent.target)
+        .ok_or(BakeApplyError::Preview(BakePreviewError::UnsupportedTarget))?;
+    match parameter.time_scope {
+        AutomationTimeScope::ProjectMusical => Ok((None, None)),
+        AutomationTimeScope::ClipLocal if parameter.role == ParameterRole::ClipGain => {
+            let (scope, origin) =
+                ClipBakeScope::capture(project, intent).map_err(BakeApplyError::Project)?;
+            Ok((Some(scope), Some(origin)))
+        }
+        _ => Err(BakeApplyError::UnsupportedScope),
+    }
+}
+
+fn result_coordinate(origin: Option<BeatPoint>, beat: BeatPoint) -> Result<BeatPoint, Error> {
+    origin.map_or(Ok(beat), |origin| beat.checked_sub(origin))
 }
 
 /// Prepare one non-destructive bake from the canonical preview law.
@@ -360,12 +534,11 @@ pub fn prepare_bake(
     let preview = intent
         .preview(controller, &mut cancelled)
         .map_err(BakeApplyError::Preview)?;
-    if project.control.targets[&intent.target].time_scope != AutomationTimeScope::ProjectMusical {
-        return Err(BakeApplyError::UnsupportedScope);
-    }
+    let (clip_scope, origin) = capture_scope(project, intent)?;
     let sample_rate = NonZeroU32::new(intent.sample_rate)
         .ok_or(BakeApplyError::Preview(BakePreviewError::UnsupportedTarget))?;
-    let end = end_beat(project, intent)?;
+    let end =
+        result_coordinate(origin, end_beat(project, intent)?).map_err(BakeApplyError::Project)?;
     let mut points = Vec::new();
     points
         .try_reserve_exact(preview.samples().len())
@@ -375,7 +548,7 @@ pub fn prepare_bake(
             return Err(BakeApplyError::Preview(BakePreviewError::Cancelled));
         }
         points.push(AutomationPoint {
-            pos: sample.beat,
+            pos: result_coordinate(origin, sample.beat).map_err(BakeApplyError::Project)?,
             value: sample.host_normalized,
         });
     }
@@ -393,6 +566,7 @@ pub fn prepare_bake(
             interpolation: Interpolation::Step,
             points,
         },
+        clip_scope,
     };
     baked
         .validate(project, intent.target)

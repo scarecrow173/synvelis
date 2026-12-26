@@ -1320,3 +1320,6 @@ mod dynamic_depth_capture;
 
 #[path = "aut_f05_bake_preview/smooth_strip_capture.rs"]
 mod smooth_strip_capture;
+
+#[path = "aut_f05_bake_preview/clip_gain_bake.rs"]
+mod clip_gain_bake;
