@@ -1,0 +1,111 @@
+name: dot-qa-syn1931-native-matroska-save-as
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened]
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.event.pull_request.head.ref == 'dot-qa/syn1931-native-matroska-save-as' && github.event.pull_request.draft
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            profile: strict
+            sha: 0b25104e5a9e1a619d7b9092a7c81a7121e398ff
+          - os: ubuntu-latest
+            profile: combined
+            sha: 0b25104e5a9e1a619d7b9092a7c81a7121e398ff
+          - os: windows-latest
+            profile: combined
+            sha: 0b25104e5a9e1a619d7b9092a7c81a7121e398ff
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    env:
+      MISE_ENV: ci
+      CARGO_INCREMENTAL: "0"
+      CARGO_BUILD_JOBS: "2"
+      CARGO_NET_GIT_FETCH_WITH_CLI: "true"
+      GIT_LFS_SKIP_SMUDGE: "1"
+      GIT_TERMINAL_PROMPT: "0"
+    steps:
+      - name: Checkout exact baseline or product candidate
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ matrix.sha }}
+          persist-credentials: false
+      - name: Verify exact checkout SHA
+        shell: bash
+        run: test "$(git rev-parse HEAD)" = '${{ matrix.sha }}'
+      - name: Set up locked CI tools
+        uses: scarecrow173/actions/actions/setup-ci-toolchain@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          tools: rust sccache git-lfs node
+          mise_version: 2026.12.13
+          cache_save: false
+      - name: Verify locked dependency contract
+        uses: scarecrow173/actions/actions/ruviform-dep-access@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          verify_lockfile: 'true'
+      - name: Install ALSA Linux build dependency
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y libasound2-dev
+      - name: Restore compiler cache only
+        uses: scarecrow173/actions/actions/compiler-cache@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          namespace: synvelis-v1-${{ runner.os }}
+          mode: read-only
+      - name: Strict exact product candidate
+        if: matrix.profile == 'strict'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo fmt --all -- --check
+          cargo clippy --locked -p synvelis-app --lib --test directory_backup --profile ci -- -D warnings
+      - name: Use short ordinary Windows test root
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force 'C:/t/syn1931' | Out-Null
+          "SYNVELIS_TEST_TMP=C:/t/syn1931" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+      - name: Actual exclusive native Matroska new-ID and all previous backup profiles
+        if: matrix.profile == 'combined'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --locked --profile ci -p synvelis-app --test directory_backup -- --nocapture 2>&1 | tee backup.log
+          grep -F 'save_as_classic_avi_fixed_live_adopts_once_and_reopens_picture_and_pcm_without_source ... ok' backup.log
+          grep -F 'save_as_classic_avi_refuses_unqualified_or_changed_live_original_before_create ... ok' backup.log
+          grep -F 'save_as_classic_avi_preserves_no_overwrite_cancel_and_stale_owner ... ok' backup.log
+          grep -F 'save_as_classic_avi_never_adopts_changed_destination_or_new_saved_head ... ok' backup.log
+          grep -F 'save_as_classic_avi_refuses_native_smf_in_live_or_saved_union ... ok' backup.log
+          grep -F 'save_as_classic_avi_validates_historical_only_original_without_copying_it ... ok' backup.log
+          grep -F 'save_as_classic_avi_refuses_missing_or_corrupt_historical_only_original_before_create ... ok' backup.log
+          grep -F 'save_as_classic_avi_refuses_late_historical_only_media_or_snapshot_change_even_with_same_head ... ok' backup.log
+          grep -F 'save_as_forks_fixed_live_and_only_explicit_verified_adoption_switches ... ok' backup.log
+          grep -F 'save_as_native_smpte_copies_fixed_live_absolute_clip_and_only_explicit_adoption_changes_owner ... ok' backup.log
+          grep -F 'directory_backup_frozen_current_and_historic_pcm_reopen_exact ... ok' backup.log
+          grep -F 'native_matroska_freeze_same_saved_edition_and_history_reopen ... ok' backup.log
+          grep -F 'mixed_avi_freeze_same_saved_edition_and_history_reopen ... ok' backup.log
+          grep -F 'save_as_native_matroska_only_fixed_live_history_and_actual_pcm_reopen ... ok' backup.log
+          grep -F 'save_as_native_matroska_only_refuses_live_unqualified_reference_or_bytes_before_create ... ok' backup.log
+          grep -F 'save_as_native_matroska_only_refuses_missing_or_corrupt_live_and_historic_originals ... ok' backup.log
+          grep -F 'save_as_native_matroska_only_refuses_late_historical_media_or_snapshot_change_at_same_head ... ok' backup.log
+          grep -F 'save_as_native_matroska_only_rejects_both_classic_native_history_orders ... ok' backup.log
+          grep -F 'save_as_native_matroska_only_rejects_real_smpte_mixture_in_live_or_saved ... ok' backup.log
+          grep -F 'save_as_native_matroska_only_preserves_no_overwrite_cancel_and_stale_fences ... ok' backup.log
+          cargo test --locked --profile ci -p synvelis-app --lib directory_backup -- --nocapture 2>&1 | tee unit-backup.log
+          grep -F 'picture_save_as_refuses_mixed_classic_matroska_in_saved_or_live_before_create ... ok' unit-backup.log
+          grep -F 'picture_backup_cancel_keeps_source_and_classic_fork_plan_is_read_only ... ok' unit-backup.log
+          grep -F 'retirement_backup_exact_same_id_reopen_retires_old_ids ... ok' unit-backup.log
+          grep -F 'picture_backup_keeps_current_historical_avi_and_actual_picture_frames ... ok' unit-backup.log
+          grep -F 'picture_backup_native_matroska_selected_current_and_historical_frames ... ok' unit-backup.log
+          grep -F 'picture_backup_rejects_later_historic_native_trim_before_first_actual_pts ... ok' unit-backup.log
+          grep -F 'picture_backup_accepts_multiple_valid_native_trims_of_same_selected_original ... ok' unit-backup.log
+          git diff --exit-code -- Cargo.lock
