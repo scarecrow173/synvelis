@@ -17,9 +17,18 @@ type Original = (ContentDigest, u32, u32, u32, i64);
 /// each distinct selected original evidence once; a different clock or
 /// source end is a different witness, not an alias of the same digest.
 #[derive(Default)]
-pub(super) struct PictureProof(BTreeSet<Original>);
+pub(super) struct PictureProof {
+    originals: BTreeSet<Original>,
+    has_matroska: bool,
+}
 
 impl PictureProof {
+    /// The combined Saved profile requires at least one real classic AVI
+    /// original and may not include a native Matroska in any saved edition.
+    pub(super) fn classic_avi_only(&self) -> bool {
+        !self.originals.is_empty() && !self.has_matroska
+    }
+
     pub(super) fn verify(
         &mut self,
         root: &RootedDir,
@@ -44,7 +53,7 @@ impl PictureProof {
                 reference.source_time_base.den,
                 reference.source_end,
             );
-            if self.0.contains(&id) {
+            if self.originals.contains(&id) {
                 continue;
             }
             let digest = reference.asset_digest.to_string();
@@ -57,7 +66,8 @@ impl PictureProof {
                 MAX_INDEXED_AVI_BYTES as u64,
                 cancelled,
             )?;
-            let verified = if bytes.starts_with(&[0x1a, 0x45, 0xdf, 0xa3]) {
+            let matroska = bytes.starts_with(&[0x1a, 0x45, 0xdf, 0xa3]);
+            let verified = if matroska {
                 verify_saved_cfr_matroska_reference(reference, bytes, MAX_STEPS, cancelled).is_ok()
             } else if bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"AVI ") {
                 verify_saved_cfr_avi_reference(reference, bytes, MAX_STEPS, cancelled).is_ok()
@@ -68,7 +78,8 @@ impl PictureProof {
             if !verified {
                 return Err(Failure::new("unqualified-picture-original"));
             }
-            self.0.insert(id);
+            self.has_matroska |= matroska;
+            self.originals.insert(id);
         }
         Ok(())
     }

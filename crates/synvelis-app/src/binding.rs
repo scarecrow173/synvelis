@@ -1013,13 +1013,8 @@ fn validate_controller_learn_action(w: &RvfActionIntent) -> Result<bool, WireTra
 fn validate_vcs_mounted_action(w: &RvfActionIntent) -> Result<bool, WireTranslateError> {
     let vcs_mounted = crate::vcs_mounted_screen::owns_target(&w.target);
     if vcs_mounted
-        && crate::vcs_mounted_screen::decode(
-            &w.target,
-            &w.control_id,
-            &w.action,
-            w.params.as_ref(),
-        )
-        .is_none()
+        && crate::vcs_mounted_screen::decode(&w.target, &w.control_id, &w.action, w.params.as_ref())
+            .is_none()
     {
         return Err(werr("invalid mounted VCS History command"));
     }

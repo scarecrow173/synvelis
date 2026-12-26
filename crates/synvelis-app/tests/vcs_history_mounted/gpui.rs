@@ -1,4 +1,4 @@
-//! Actual GPUI TestAppContext + the same mounted Product/NativeShell.
+//! Actual GPUI `TestAppContext` + the same mounted `Product`/`NativeShell`.
 
 use std::cell::RefCell;
 use std::rc::Rc;

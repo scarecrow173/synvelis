@@ -14,9 +14,9 @@ use ruviform_ui::view::ViewHost;
 use ruviform_ui::view::ViewSpec;
 #[cfg(any(feature = "gpui-test", all(windows, feature = "real-os-scenario")))]
 use ruviform_ui::{DriverEvent, WindowDriver, WindowId, WindowLifecycle};
-use synvelis_app::{SynvelisApp, VcsScreenState, mount_vcs_history_view};
 #[cfg(any(feature = "gpui-test", all(windows, feature = "real-os-scenario")))]
 use synvelis_app::{NativeShell, history_screen_spec};
+use synvelis_app::{SynvelisApp, VcsScreenState, mount_vcs_history_view};
 use synvelis_project::ProjectOp;
 use synvelis_workspace::{VcsEquality, VcsHistoryView, VcsViewMode};
 

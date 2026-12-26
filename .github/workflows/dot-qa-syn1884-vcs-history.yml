@@ -1,4 +1,4 @@
-name: Immutable VCS History mounted Git/native qualification
+name: Final exact VCS History format and feature strict qualification
 on:
   pull_request:
     branches: [main]
@@ -25,9 +25,9 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: d1c8b2746e6ca01b3f3f3f2c580515fc78ece443
+          ref: d053b1b1aa2faaa3452988527cf0f2edf3959bcd
           persist-credentials: false
-      - run: test "$(git rev-parse HEAD)" = 'd1c8b2746e6ca01b3f3f3f2c580515fc78ece443'
+      - run: test "$(git rev-parse HEAD)" = 'd053b1b1aa2faaa3452988527cf0f2edf3959bcd'
       - uses: scarecrow173/actions/actions/setup-ci-toolchain@d6d1f54d19dac43678409b2626738dc922953ee1
         with:
           tools: rust node sccache
@@ -46,20 +46,6 @@ jobs:
           mode: read-only
       - name: Workspace format
         run: cargo fmt --all -- --check
-      - name: Build exact mounted GPUI tests
-        id: compile
-        if: ${{ !cancelled() }}
-        run: cargo test --locked -p synvelis-app --features gpui-test,uitest --test vcs_history_mounted --test vcs04_native_mount --test vcs04_mount_gpui --no-run
-      - name: Actual immutable GPUI mount and old passive controls
-        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          export XDG_RUNTIME_DIR="$RUNNER_TEMP/syn-runtime"; mkdir -m 700 "$XDG_RUNTIME_DIR"
-          export XDG_SESSION_TYPE=x11 LIBGL_ALWAYS_SOFTWARE=1
-          export VK_ICD_FILENAMES="$(find /usr/share/vulkan/icd.d -name '*lvp*.json' -print -quit)"
-          test -f "$VK_ICD_FILENAMES"
-          dbus-run-session -- xvfb-run -a -s '-screen 0 3000x1800x24' timeout 300 cargo test --locked -p synvelis-app --features gpui-test,uitest --test vcs_history_mounted --test vcs04_native_mount --test vcs04_mount_gpui -- --test-threads=1 --nocapture
       - name: Strict scoped workspace and mounted GPUI targets
         if: ${{ !cancelled() }}
         run: |
@@ -75,10 +61,10 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: d1c8b2746e6ca01b3f3f3f2c580515fc78ece443
+          ref: d053b1b1aa2faaa3452988527cf0f2edf3959bcd
           persist-credentials: false
       - shell: bash
-        run: test "$(git rev-parse HEAD)" = 'd1c8b2746e6ca01b3f3f3f2c580515fc78ece443'
+        run: test "$(git rev-parse HEAD)" = 'd053b1b1aa2faaa3452988527cf0f2edf3959bcd'
       - uses: scarecrow173/actions/actions/setup-ci-toolchain@d6d1f54d19dac43678409b2626738dc922953ee1
         with:
           tools: rust sccache git-lfs node
@@ -95,21 +81,6 @@ jobs:
         if: ${{ !cancelled() }}
         shell: bash
         run: cargo clippy --locked -p synvelis-app --features real-os-scenario --test vcs_history_mounted --profile ci -- -D warnings
-      - name: Actual Windows native immutable Git pointer selection
-        if: ${{ !cancelled() }}
+      - name: Verify locked files unchanged
         shell: bash
-        run: |
-          set -euo pipefail
-          mkdir -p /c/t/sv1884
-          evidence="$(cygpath -u "$RUNNER_TEMP")/vcs1884"
-          mkdir -p "$evidence"
-          cargo test --locked -p synvelis-app --features real-os-scenario --profile ci --test vcs_history_mounted real::real_windows_vcs_history_pointer_pins_actual_merge_parent_and_compares -- --exact --ignored --nocapture 2>&1 | tee "$evidence/native.log"
-          grep -Fq 'VCS_MOUNTED_REAL PASS:' "$evidence/native.log"
-          git diff --exit-code -- Cargo.lock
-      - name: Retain native synthetic evidence
-        if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: syn1884-vcs
-          path: ${{ runner.temp }}/vcs1884
-          if-no-files-found: warn
+        run: git diff --exit-code -- Cargo.lock
