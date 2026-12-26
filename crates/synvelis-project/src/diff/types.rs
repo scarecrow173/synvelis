@@ -505,8 +505,9 @@ pub struct ChangeSetSummary {
 
 /// Deterministic identity of one comparison request. Bound to both
 /// snapshot content digests, source schema versions, projection
-/// versions, policy version, and included domains — the key under which
-/// a [`ChangeSet`] (or its cache entry) is stored and reused.
+/// versions, policy version, and included domains — the canonical identity
+/// of a [`ChangeSet`]. Derived cache reuse also checks relevant observed
+/// Media availability; these observations do not alter the canonical key.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ComparisonKey {
     /// Before snapshot content digest.
@@ -543,8 +544,8 @@ impl ComparisonKey {
         }
     }
 
-    /// Content digest of the canonical key serialization — the cache/index
-    /// identity for a [`ChangeSet`].
+    /// Content digest of the canonical key serialization — the canonical
+    /// index identity for a [`ChangeSet`].
     #[must_use]
     pub fn digest(&self) -> ContentDigest {
         let bytes = serde_json::to_vec(self).unwrap_or_default();
