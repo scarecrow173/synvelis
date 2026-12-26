@@ -11,10 +11,10 @@ use ruviform_io_file::{
     PublishReceipt,
 };
 use ruviform_plugin_core::{
-    PluginArtifactIdentity, PluginInstanceIdentity, PluginProvenance, ProvenanceAuthority,
-    ProvenanceField,
+    LifecycleState, PluginArtifactIdentity, PluginInstanceIdentity, PluginProvenance,
+    ProvenanceAuthority, ProvenanceField,
 };
-use ruviform_plugin_host::HostError;
+use ruviform_plugin_host::{HostError, QuiescedCaptureError};
 use ruviform_plugin_vst3::preset::{
     PresetClassId, PresetError, PresetLayout, decode_v1, encode_v1,
 };
@@ -96,6 +96,9 @@ pub enum Vst3PresetExportError {
     Capture(PluginStateCaptureError),
     /// Capture was not exact and stable; nothing was staged.
     NotQuiescent,
+    /// The stopped Processing owner's correlated state capture refused.
+    /// A pending read retains the SDK's actual uncertainty; no file was staged.
+    QuiescedCapture(QuiescedCaptureError),
     /// The SDK refused to encode this state.
     Encode(PresetError),
     /// The complete encoded file exceeds the product bound.
@@ -179,6 +182,10 @@ impl SynvelisApp {
     /// It does not stop audio, load a module, apply a state, or replace a file.
     /// The pinned SDK supports held publication on Linux only. The proposed
     /// topology is used for lossless encoding, not inferred from empty Cont.
+    /// An ordinary stopped manual Processing owner requires a complete
+    /// prior production control-report/notice drain and the existing
+    /// exact owner/host-quiesced capture proof. This read-only selection
+    /// operation never consumes those reports or drives a transport stop.
     ///
     /// # Errors
     /// Refuses an unverified binding, absent stable capture, changed selection,
@@ -202,6 +209,28 @@ impl SynvelisApp {
         let (target, mut port) = self
             .bind_vst3_preset_target(selected, registered)
             .map_err(E::Selection)?;
+        let composition = self
+            .plugin_state_capture
+            .as_ref()
+            .ok_or(E::SelectionChanged)?;
+        let lifecycle = composition
+            .preset_target_lifecycle(
+                target.binding.graph_generation,
+                synvelis_player::plugin_state::PluginStateEndpoint {
+                    processor: target.processor,
+                    handle: target.handle,
+                },
+            )
+            .map_err(|error| E::Selection(Vst3PresetPreviewError::Host(error)))?;
+        if lifecycle == LifecycleState::Processing {
+            return self.export_processing_vst3_preset(
+                &target,
+                registered,
+                proposed_layout,
+                parent,
+                leaf,
+            );
+        }
         let capture = port
             .capture(target.processor, CaptureMode::Quiescent)
             .map_err(E::Capture)?;
@@ -388,7 +417,22 @@ fn publish_captured_preset(
     {
         return Err(E::NotQuiescent);
     }
-    let encoded = encode_v1(&capture.blob, class, layout).map_err(E::Encode)?;
+    publish_verified_preset_state(parent, leaf, &capture.blob, class, layout, still_selected)
+}
+
+// Only the legacy stable-capture wrapper and the exact stopped
+// Processing witness may enter this common held-publication path.
+fn publish_verified_preset_state(
+    parent: &PublishParent,
+    leaf: &OsStr,
+    state: &[u8],
+    class: PresetClassId,
+    layout: PresetLayout,
+    still_selected: impl FnOnce() -> bool,
+) -> Result<(PublishReceipt, String), Vst3PresetExportError> {
+    use Vst3PresetExportError as E;
+
+    let encoded = encode_v1(state, class, layout).map_err(E::Encode)?;
     if encoded.len() > MAX_VSTPRESET_BYTES {
         return Err(E::TooLarge);
     }
@@ -404,7 +448,7 @@ fn publish_captured_preset(
     let decoded = decode_v1(&readback, class, layout)
         .map_err(Vst3PresetPreviewError::Decode)
         .map_err(E::Readback)?;
-    if readback != encoded || decoded != capture.blob {
+    if readback != encoded || decoded != state {
         return Err(E::ReadbackMismatch);
     }
     if !still_selected() {
