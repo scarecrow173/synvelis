@@ -29,6 +29,14 @@
 //! `SYNVELIS_PLUGIN_SCANNER_VST3_SHA256` and the matching CLAP pair
 //! (optional exact scan-only runner pins; partial or mismatched
 //! configuration fails startup closed),
+//! `SYNVELIS_PLUGIN_L1_ROUTES` (optional startup JSON array of explicit
+//! `format`, `descriptor`, `artifact_sha256`, `runner` (absolute path), and
+//! `runner_sha256` fields; only previously load-authorized registry rows with
+//! exactly matching identities use the production L1 instance route. Unset
+//! or `[]` retains L0, invalid or unavailable selection rejects composition.
+//! Scan-only configuration grants no runtime runner authority; the existing
+//! explicit registry metadata scan remains in-process. Provisioned runner
+//! installations must stay stable; no per-spawn runner hash is implied),
 //! `SYNVELIS_SECOND_WINDOW` (SV-GUI-04 slice 1 — `1`/`true`/`yes`/`on`
 //! mounts a second window carrying the transport-deck view `view-2`
 //! on the same app/session; unset keeps the single-window boot),
@@ -87,11 +95,12 @@ mod workspace_window;
 use appearance::LiveAppearance;
 
 use synvelis_app::composition::{
-    ProductPluginComposition, ProductPluginRegistryRebuildError, ProductRoutingReattachPolicy,
+    ProductPluginRegistryRebuildError, ProductRoutingReattachPolicy,
     compose_product_routing_with_policy, compose_script_editor_authority,
 };
 use synvelis_app::logging::{self, EnvOverrides};
 use synvelis_app::plugin_dock::NativeSlotProjectionState;
+use synvelis_app::plugin_registry::l1_routes::{ProductL1RouteError, ProductL1Routes};
 use synvelis_app::screens::mount_library_view;
 use synvelis_app::script_editor::ScriptEditorHost;
 use synvelis_app::{
@@ -146,10 +155,12 @@ fn compose_product_routing(app: &mut SynvelisApp) -> Result<(), ExitCode> {
             return Err(ExitCode::from(3));
         }
     };
+    let routes = explicit_product_l1_routes().map_err(|error| {
+        eprintln!("synvelis-native: plugin L1 selection rejected: {error}");
+        tracing::error!(error = %error, "explicit plugin L1 selection rejected");
+        ExitCode::from(3)
+    })?;
     let policy = ProductRoutingReattachPolicy::new(move || {
-        if artifacts.is_empty() {
-            return Ok(ProductPluginComposition::empty());
-        }
         let registry = ExplicitPluginRegistry::load(artifacts.clone())
             .map_err(|error| ProductPluginRegistryRebuildError::new(error.to_string()))?;
         for entry in registry.entries() {
@@ -163,9 +174,16 @@ fn compose_product_routing(app: &mut SynvelisApp) -> Result<(), ExitCode> {
                 "explicit plugin artifact registered"
             );
         }
-        Ok(ProductPluginComposition::in_process(
-            registry.into_product_plugins(),
-        ))
+        let composition = routes
+            .compose(registry)
+            .map_err(|error| ProductPluginRegistryRebuildError::new(error.to_string()))?;
+        for plugin in &composition.out_of_process {
+            tracing::info!(
+                plugin_id = plugin.spec.descriptor.id,
+                "explicit production L1 instance route provisioned"
+            );
+        }
+        Ok(composition)
     });
     let project_dir = std::env::var_os("SYNVELIS_PROJECT_DIR").map(PathBuf::from);
     compose_product_routing_with_policy(app, project_dir, policy).map_err(|error| {
@@ -227,6 +245,16 @@ fn explicit_product_artifacts()
         }
     };
     parse_artifact_specs(&raw)
+}
+
+/// Separate trusted startup selection of runtime L1 routes. Scanner
+/// environment values are never consulted for this instance authority.
+fn explicit_product_l1_routes() -> Result<ProductL1Routes, ProductL1RouteError> {
+    match std::env::var("SYNVELIS_PLUGIN_L1_ROUTES") {
+        Ok(raw) => ProductL1Routes::parse(&raw),
+        Err(std::env::VarError::NotPresent) => Ok(ProductL1Routes::default()),
+        Err(std::env::VarError::NotUnicode(_)) => Err(ProductL1RouteError::InvalidConfiguration),
+    }
 }
 
 /// Reads `SYNVELIS_LOG*` at the process boundary — the library never
