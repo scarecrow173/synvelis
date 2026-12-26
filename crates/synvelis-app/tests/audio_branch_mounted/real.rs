@@ -13,14 +13,14 @@ use std::{
         atomic::{AtomicBool, Ordering},
         mpsc,
     },
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 use ruviform_ui::{
     CloseDecision, DriverEvent, Event, Intent, LogicalPosition, LogicalSize, MonitorInfo, UiError,
     WindowCapabilities, WindowDriver, WindowId, WindowLifecycle, WindowSpec,
     behavior::CommandIntent,
-    view::{ComponentKey, ViewHost, ViewSpec},
+    view::{CellValue, ComponentKey, TableSpec, ViewHost, ViewSpec},
 };
 use ruviform_ui_gpui::{
     GpuiDriver, PaintedComponentStatus, RealOsGuiTest, RealWindowOptions,
@@ -39,7 +39,7 @@ use synvelis_project::{
 };
 use synvelis_workspace::{EnginePort, variant_diff::BranchPin};
 
-use super::fixture::{Fixture, assert_pcm, button, fixture, inventory, label};
+use super::fixture::{Fixture, assert_pcm, button, first_change, fixture, inventory, label};
 
 type Receipts = Arc<Mutex<Vec<(WindowId, Event)>>>;
 type Observed = Arc<Mutex<Option<Observation>>>;
@@ -109,7 +109,7 @@ struct Observation {
     result: Option<String>,
     equality: Option<String>,
     signal: Option<String>,
-    first_change: Option<String>,
+    first_change: Option<TableSpec>,
     pin_target: Option<String>,
     compare_target: Option<String>,
     clear_target: Option<String>,
@@ -136,7 +136,7 @@ impl Observation {
             result: label(state, "audio-branches.result"),
             equality: label(state, "audio-branches.variant-diff.semantic.equality"),
             signal: label(state, "audio-branches.variant-diff.signal.state"),
-            first_change: label(state, "audio-branches.first-change"),
+            first_change: first_change(state),
             pin_target: button(state, pin_key).map(|b| b.target),
             compare_target: button(state, "audio-branches.compare").map(|b| b.target),
             clear_target: button(state, "audio-branches.clear").map(|b| b.target),
@@ -376,7 +376,7 @@ fn click(
     receipts: &Receipts,
     name: &str,
     fraction: (f64, f64),
-    expected: ExpectedAction<'_>,
+    expected: &ExpectedAction<'_>,
 ) -> Value {
     gui.settle().unwrap();
     let _ = gui.drain_intents();
@@ -518,7 +518,7 @@ fn select(gui: &mut RealOsGuiTest, start: &Startup, receipts: &Receipts, row: u3
         receipts,
         "arrangement.table",
         (0.1, fraction),
-        ExpectedAction {
+        &ExpectedAction {
             action: "select",
             target: None,
             params: Some(json!({"row":row})),
@@ -539,7 +539,7 @@ fn invoke(
         receipts,
         key,
         (0.5, 0.5),
-        ExpectedAction {
+        &ExpectedAction {
             action: "invoke",
             target: Some(target),
             params: None,
@@ -549,149 +549,84 @@ fn invoke(
     actual
 }
 
-// RF intentionally does not record painted input geometry for Label.
-// Read-only UI Automation uses the existing AccessKit native Text name
-// and bounds from the actual owned HWND, not a guessed crop or synthetic
-// target. The exact current model text remains the oracle.
-const UIA_TEXT_RECT: &str = r#"
-$ErrorActionPreference = 'Stop'
-Add-Type -AssemblyName UIAutomationClient
-Add-Type -AssemblyName UIAutomationTypes
-$hwnd = [IntPtr]::new([Int64]$env:SYNVELIS_TEST_TAB_HWND)
-$pidExpected = [Int32]$env:SYNVELIS_TEST_TAB_PID
-$root = [System.Windows.Automation.AutomationElement]::FromHandle($hwnd)
-if ($root.Current.ProcessId -ne $pidExpected) { throw 'foreign UIA window' }
-$found = @($root.FindAll([System.Windows.Automation.TreeScope]::Descendants,
-    [System.Windows.Automation.Condition]::TrueCondition) | Where-Object {
-    $_.Current.Name -ceq $env:SYNVELIS_TEST_TEXT_NAME -and
-    $_.Current.ControlType.Id -eq [System.Windows.Automation.ControlType]::Text.Id
-})
-$stable = @($found | Where-Object { $_.Current.AutomationId -ceq $env:SYNVELIS_TEST_TEXT_KEY })
-if ($stable.Count -eq 1) { $found = $stable }
-if ($found.Count -ne 1) { throw "expected one exact owned Text, found $($found.Count)" }
-$target = $found[0]
-if ($target.Current.IsOffscreen -or $target.Current.ProcessId -ne $pidExpected) {
-    throw 'exact owned Text is not visible'
-}
-$r = $target.Current.BoundingRectangle
-if ($r.IsEmpty) { throw 'empty actual native Text rectangle' }
-@{left=$r.Left; top=$r.Top; width=$r.Width; height=$r.Height;
-    automation_id=$target.Current.AutomationId} | ConvertTo-Json -Compress
-"#;
-
-#[derive(serde::Deserialize, Debug)]
-struct NativeTextRect {
-    left: f64,
-    top: f64,
-    width: f64,
-    height: f64,
-    automation_id: Option<String>,
-}
-
-fn text_rect(hwnd: u64, pid: u32, key: &str, text: &str) -> Result<NativeTextRect, String> {
-    let result = Command::new("powershell.exe")
-        .creation_flags(0x0800_0000)
-        .args([
-            "-NoProfile",
-            "-NonInteractive",
-            "-STA",
-            "-Command",
-            UIA_TEXT_RECT,
-        ])
-        .env("SYNVELIS_TEST_TAB_HWND", hwnd.to_string())
-        .env("SYNVELIS_TEST_TAB_PID", pid.to_string())
-        .env("SYNVELIS_TEST_TEXT_KEY", key)
-        .env("SYNVELIS_TEST_TEXT_NAME", text)
-        .output()
-        .map_err(|e| e.to_string())?;
-    if !result.status.success() {
-        return Err(format!(
-            "exact native Text {key} unavailable: {}",
-            String::from_utf8_lossy(&result.stderr)
-        ));
-    }
-    serde_json::from_slice(&result.stdout).map_err(|e| e.to_string())
-}
-
-fn wait_text_rect(
-    gui: &mut RealOsGuiTest,
-    window: WindowId,
-    key: &str,
-    text: &str,
-) -> NativeTextRect {
-    let initial = gui.os_foreground_state(window).unwrap();
-    let pid = std::process::id();
-    assert!(initial.is_target && initial.foreground_process_id == Some(pid));
-    let hwnd = initial.target_os_handle.expect("actual owned HWND");
-    let deadline = Instant::now() + Duration::from_secs(4);
-    loop {
-        let fg = gui.os_foreground_state(window).unwrap();
-        assert!(
-            fg.is_target
-                && fg.target_os_handle == Some(hwnd)
-                && fg.foreground_process_id == Some(pid),
-            "native Text owner drift"
-        );
-        match text_rect(hwnd, pid, key, text) {
-            Ok(rect) => return rect,
-            Err(detail) if Instant::now() >= deadline => {
-                panic!("actual Text measurement unavailable: {detail}")
-            }
-            Err(detail) => eprintln!("AudioBranch-real bounded actual text readiness: {detail}"),
-        }
-        gui.settle().unwrap();
-    }
-}
-
-fn client_rect(gui: &mut RealOsGuiTest, window: WindowId, key: &str, text: &str) -> [f64; 4] {
-    let rect = wait_text_rect(gui, window, key, text);
-    let geometry = gui.window_geometry(window).unwrap();
-    let left = rect.left - f64::from(geometry.origin_x);
-    let top = rect.top - f64::from(geometry.origin_y);
-    let right = left + rect.width;
-    let bottom = top + rect.height;
-    assert!(
-        [left, top, right, bottom].into_iter().all(f64::is_finite)
-            && left >= 0.0
-            && top >= 0.0
-            && right > left
-            && bottom > top
-            && right <= f64::from(geometry.width)
-            && bottom <= f64::from(geometry.height),
-        "actual result {key} clipped: {rect:?}, {geometry:?}"
+fn assert_first_change(shown: &Observation) {
+    let table = shown
+        .first_change
+        .as_ref()
+        .expect("actual canonical field table");
+    assert_eq!(table.key.0, "audio-branches.first-change");
+    assert_eq!(table.columns, ["Configured field", "Before", "After"]);
+    assert!(table.selection.is_none());
+    assert_eq!(
+        table.rows,
+        vec![vec![
+            Some(CellValue::Text("muted".into())),
+            Some(CellValue::Text("false".into())),
+            Some(CellValue::Text("true".into())),
+        ]]
     );
+}
+
+fn changed_pixels(gui: &mut RealOsGuiTest, window: WindowId, before: &RgbaImage) -> usize {
+    // This is a genuine measured table with no selection/input. RF's
+    // read-only Table renderer records actual same-frame bounds; labels
+    // do not. No native query or guessed rectangle is substituted.
+    let key = ComponentKey("audio-branches.first-change".into());
+    let target = gui
+        .resolve_target(&TargetQuery::new(window, main_view_instance()).component(key.clone()))
+        .unwrap();
+    let paint = gui.painted_component(&target, &key).unwrap();
+    assert_eq!(paint.status, PaintedComponentStatus::Disabled);
+    assert!(paint.visible && !paint.enabled, "{paint:?}");
+    assert!(gui.observe(&target, &key).unwrap().selected.is_none());
+    let rect = paint
+        .bounds
+        .expect("actual measured read-only table bounds")
+        .capture_physical;
+    let geometry = gui.window_geometry(window).unwrap();
     let fg = gui.os_foreground_state(window).unwrap();
     assert!(fg.is_target && fg.foreground_process_id == Some(std::process::id()));
-    let hwnd = fg.target_os_handle.expect("actual HWND");
+    let hwnd = fg.target_os_handle.expect("actual owned HWND");
     let center = (
-        format!("{:.0}", rect.left + rect.width / 2.0)
-            .parse()
-            .unwrap(),
-        format!("{:.0}", rect.top + rect.height / 2.0)
-            .parse()
-            .unwrap(),
+        format!(
+            "{:.0}",
+            f64::from(geometry.origin_x) + rect.x + rect.width / 2.0
+        )
+        .parse()
+        .unwrap(),
+        format!(
+            "{:.0}",
+            f64::from(geometry.origin_y) + rect.y + rect.height / 2.0
+        )
+        .parse()
+        .unwrap(),
     );
     verify_owned_point(hwnd, center);
-    eprintln!(
-        "AudioBranch-real actual UIA Text {key} id={:?} bounds={rect:?}",
-        rect.automation_id
+    let after = capture(gui, window).expect("actual post-compare native capture");
+    assert_eq!(
+        (before.width(), before.height()),
+        (after.width(), after.height())
     );
-    [left, top, right, bottom]
-}
-
-fn region_changes(before: &RgbaImage, after: &RgbaImage, bounds: [f64; 4], key: &str) {
-    let [left, top, right, bottom] = bounds;
-    let mut changed = 0_u64;
+    assert!(
+        rect.x >= 0.0
+            && rect.y >= 0.0
+            && rect.width > 0.0
+            && rect.height > 0.0
+            && rect.x + rect.width <= f64::from(after.width())
+            && rect.y + rect.height <= f64::from(after.height()),
+        "actual field table clipped: {rect:?}"
+    );
+    let mut result_changes = 0_u64;
     let mut first: Option<[u8; 4]> = None;
     let mut nonblank = false;
     for y in 0..after.height() {
         let cy = f64::from(y) + 0.5;
-        if cy < top || cy >= bottom {
+        if cy < rect.y || cy >= rect.y + rect.height {
             continue;
         }
         for x in 0..after.width() {
             let cx = f64::from(x) + 0.5;
-            if cx < left || cx >= right {
+            if cx < rect.x || cx >= rect.x + rect.width {
                 continue;
             }
             let pixel = after.pixel(x, y).unwrap();
@@ -701,45 +636,14 @@ fn region_changes(before: &RgbaImage, after: &RgbaImage, bounds: [f64; 4], key: 
                 first = Some(pixel);
             }
             if before.pixel(x, y).unwrap()[..3] != pixel[..3] {
-                changed += 1;
+                result_changes += 1;
             }
         }
     }
     assert!(
-        nonblank && changed > 0,
-        "actual native Text region {key} must be nonblank and change"
+        nonblank && result_changes > 0,
+        "actual read-only field crop must be nonblank and change"
     );
-    eprintln!("AudioBranch-real actual UIA Text region {key}, changed pixels={changed}");
-}
-
-fn changed_pixels(
-    gui: &mut RealOsGuiTest,
-    window: WindowId,
-    before: &RgbaImage,
-    shown: &Observation,
-) -> usize {
-    let result_key = ComponentKey("audio-branches.result".into());
-    let mounted = gui
-        .resolve_target(
-            &TargetQuery::new(window, main_view_instance()).component(result_key.clone()),
-        )
-        .unwrap();
-    let passive = gui.painted_component(&mounted, &result_key).unwrap();
-    assert_eq!(passive.status, PaintedComponentStatus::NotTargetable);
-    let result = client_rect(gui, window, &result_key.0, shown.result.as_deref().unwrap());
-    let first = client_rect(
-        gui,
-        window,
-        "audio-branches.first-change",
-        shown.first_change.as_deref().unwrap(),
-    );
-    let after = capture(gui, window).expect("actual post-compare native capture");
-    assert_eq!(
-        (before.width(), before.height()),
-        (after.width(), after.height())
-    );
-    region_changes(before, &after, result, &result_key.0);
-    region_changes(before, &after, first, "audio-branches.first-change");
     let changed = before
         .pixels()
         .as_chunks::<4>()
@@ -749,7 +653,9 @@ fn changed_pixels(
         .filter(|(a, b)| a[..3] != b[..3])
         .count();
     assert!(changed > 0);
-    eprintln!("AudioBranch-real actual native result and field, total changed pixels={changed}");
+    eprintln!(
+        "AudioBranch-real actual read-only field table {rect:?}, changed region={result_changes}, total changed pixels={changed}"
+    );
     changed
 }
 
@@ -812,13 +718,7 @@ fn compare_selected(
     });
     shown.assert_same_live_engine(initial);
     assert_eq!(shown.equality.as_deref(), Some("equality: different"));
-    assert!(
-        shown
-            .first_change
-            .as_ref()
-            .is_some_and(|text| !text.is_empty()),
-        "{shown:?}"
-    );
+    assert_first_change(&shown);
     assert!(
         shown
             .signal
@@ -828,7 +728,7 @@ fn compare_selected(
     );
     assert_eq!(shown.adopted.as_deref(), Some(adopted_label.as_str()));
     assert_eq!(shown.pinned.as_deref(), Some(pinned_label.as_str()));
-    let changed = changed_pixels(gui, start.window, &before, &shown);
+    let changed = changed_pixels(gui, start.window, &before);
     (shown, changed)
 }
 
