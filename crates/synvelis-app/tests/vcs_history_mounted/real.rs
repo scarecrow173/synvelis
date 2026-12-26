@@ -98,12 +98,8 @@ fn click(
         .resolve_target(&TargetQuery::new(start.window, start.inst).component(key.clone()))
         .unwrap();
     let painted = gui.painted_component(&target, &key).unwrap();
-    assert_eq!(
-        painted.status,
-        PaintedComponentStatus::Ready,
-        "actual measured {:?}",
-        key
-    );
+    eprintln!("VCS-real measuring {key:?}");
+    assert_eq!(painted.status, PaintedComponentStatus::Ready);
     let rect = painted
         .bounds
         .expect("painted native bounds")

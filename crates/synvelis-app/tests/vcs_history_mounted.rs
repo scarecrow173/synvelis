@@ -75,7 +75,7 @@ fn result(driver: &FakeDriver, window: WindowId, id: &str) -> (bool, Option<Valu
         .expect("typed command result")
 }
 
-/// A real ViewHost minted this row command from the displayed first
+/// A real `ViewHost` minted this row command from the displayed first
 /// page. Loading the next page retires its listing even when row zero
 /// happens to name the same commit. Delayed input may not retarget.
 #[test]
@@ -246,12 +246,14 @@ fn changed_real_listing(ui: &mut Headless, fixture: &product::Fixture) {
     ui.button("vcs.refresh");
     let replaced = current(&ui.screens, ui.inst).view.unwrap();
     assert_ne!(history.rows, replaced.rows);
-    assert!(replaced.rows.iter().all(|row| row.commit_oid != fixture.merge));
-    let _ = ui.send(stale, false);
-    assert_eq!(
-        current(&ui.screens, ui.inst).view.unwrap().selected,
-        None
+    assert!(
+        replaced
+            .rows
+            .iter()
+            .all(|row| row.commit_oid != fixture.merge)
     );
+    let _ = ui.send(stale, false);
+    assert_eq!(current(&ui.screens, ui.inst).view.unwrap().selected, None);
     assert_eq!(product::disk_proof(&fixture.root), moved);
     fixture.set_fixture_head(&fixture.merge);
     ui.button("vcs.refresh");
@@ -317,8 +319,17 @@ fn mounted_real_git_history_rejects_delayed_pin_and_keeps_live_authority() {
     repin_real_pair(&mut ui, &fixture);
     assert_eq!(ui.api("project-info", "syn.project.info"), before);
     let after_control = ui.api("control-info", "syn.control.status");
-    for key in ["engine", "generation", "active_generation", "frame_base", "surface"] {
-        assert_eq!(after_control[key], control[key], "unmodified engine field {key}");
+    for key in [
+        "engine",
+        "generation",
+        "active_generation",
+        "frame_base",
+        "surface",
+    ] {
+        assert_eq!(
+            after_control[key], control[key],
+            "unmodified engine field {key}"
+        );
     }
     fixture.assert_disk();
     // Explicit Undo after the read-only flow still undoes the fixture
