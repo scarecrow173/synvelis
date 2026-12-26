@@ -936,6 +936,10 @@ mod multi_clip;
 #[path = "track_freeze/freeze_gpui.rs"]
 mod freeze_gpui;
 
+#[cfg(feature = "gpui-test")]
+#[path = "track_freeze/clip_gain_gpui.rs"]
+mod clip_gain_gpui;
+
 #[cfg(all(windows, feature = "real-os-scenario"))]
 #[path = "track_freeze/freeze_real.rs"]
 mod freeze_real;

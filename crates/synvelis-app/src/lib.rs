@@ -37,6 +37,7 @@ pub mod automation;
 pub mod binding;
 pub mod bounce_copy;
 mod bundle_form;
+mod clip_gain_screen;
 pub mod composition;
 mod control_route;
 pub mod controller_input;
