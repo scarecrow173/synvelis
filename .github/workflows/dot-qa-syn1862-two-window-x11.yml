@@ -1,0 +1,81 @@
+name: dot-qa-syn1862-two-window-x11
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened]
+permissions:
+  contents: read
+jobs:
+  linux-x11:
+    if: github.event.pull_request.head.ref == 'dot-qa/syn1862-two-window-x11' && github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      MISE_ENV: ci
+      CARGO_INCREMENTAL: "0"
+      CARGO_BUILD_JOBS: "2"
+      CARGO_NET_GIT_FETCH_WITH_CLI: "true"
+      GIT_LFS_SKIP_SMUDGE: "1"
+      GIT_TERMINAL_PROMPT: "0"
+    steps:
+      - name: Checkout exact product source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: a75cf9015fe22f1a9a5e9098bfafc04b2ceae01f
+          persist-credentials: false
+      - name: Verify exact checkout
+        shell: bash
+        run: |
+          test "$(git rev-parse HEAD)" = 'a75cf9015fe22f1a9a5e9098bfafc04b2ceae01f'
+          echo 'Product source: a75cf9015fe22f1a9a5e9098bfafc04b2ceae01f'
+      - name: Set up locked CI tools
+        uses: scarecrow173/actions/actions/setup-ci-toolchain@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          tools: rust sccache git-lfs node
+          mise_version: 2026.12.13
+          cache_save: false
+      - name: Verify locked dependency contract
+        uses: scarecrow173/actions/actions/ruviform-dep-access@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          verify_lockfile: 'true'
+      - name: Existing Linux GPUI and real X11 test prerequisites
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends pkg-config libfontconfig-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev libasound2-dev libvulkan1 mesa-vulkan-drivers dbus-x11 xvfb xauth xdotool x11-utils
+      - name: Restore compiler cache only
+        uses: scarecrow173/actions/actions/compiler-cache@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          namespace: synvelis-v1-${{ runner.os }}
+          mode: read-only
+      - name: Format and strict new real-scenario target
+        shell: bash
+        run: |
+          cargo fmt --all -- --check
+          cargo clippy --locked -p synvelis-app --features real-os-scenario --test sv_os_real --profile ci -- -D warnings
+      - name: Actual two distinct X11 product windows and pointer operations
+        shell: bash
+        run: |
+          set -euo pipefail
+          export SYNVELIS_TEST_TMP="$RUNNER_TEMP/sv114-tmp"
+          export SYNVELIS_TWO_WINDOW_REAL_EVIDENCE="$RUNNER_TEMP/sv114-evidence"
+          mkdir -p "$SYNVELIS_TEST_TMP" "$SYNVELIS_TWO_WINDOW_REAL_EVIDENCE"
+          export XDG_RUNTIME_DIR="$RUNNER_TEMP/sv114-runtime"
+          mkdir -p "$XDG_RUNTIME_DIR"
+          chmod 700 "$XDG_RUNTIME_DIR"
+          export VK_ICD_FILENAMES="$(find /usr/share/vulkan/icd.d -name '*lvp*.json' -print -quit)"
+          test -f "$VK_ICD_FILENAMES"
+          target=two_window_product::two_real_x11_windows_route_transport_and_save_to_one_project
+          args=(--locked -p synvelis-app --features real-os-scenario --profile ci --test sv_os_real)
+          cargo test "${args[@]}" -- --ignored --list | grep -Fx "$target: test"
+          dbus-run-session -- xvfb-run -a -s "-screen 0 2400x1400x24" env -u WAYLAND_DISPLAY XDG_SESSION_TYPE=x11 LIBGL_ALWAYS_SOFTWARE=1 cargo test "${args[@]}" "$target" -- --ignored --exact --nocapture --test-threads=1 2>&1 | tee "$SYNVELIS_TWO_WINDOW_REAL_EVIDENCE/native.log"
+          grep -F 'SV114-X11-TWO-WINDOW verdict=PASS' "$SYNVELIS_TWO_WINDOW_REAL_EVIDENCE/native.log"
+          grep -F 'test result: ok. 1 passed; 0 failed; 0 ignored' "$SYNVELIS_TWO_WINDOW_REAL_EVIDENCE/native.log"
+          git diff --exit-code -- Cargo.lock
+      - name: Actual X11 image and log evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: sv114-two-native-x11-windows
+          path: ${{ runner.temp }}/sv114-evidence
+          if-no-files-found: ignore
