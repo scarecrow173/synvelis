@@ -1048,6 +1048,16 @@ fn validate_vcs_mounted_action(w: &RvfActionIntent) -> Result<bool, WireTranslat
     Ok(vcs_mounted)
 }
 
+fn validate_audio_branch_action(w: &RvfActionIntent) -> Result<(), WireTranslateError> {
+    use crate::ui_ops::audio_branch_surface::{decode, owns_target};
+    if owns_target(&w.target)
+        && decode(&w.target, &w.control_id, &w.action, w.params.as_ref()).is_none()
+    {
+        return Err(werr("invalid Arrangement AudioClip branch command"));
+    }
+    Ok(())
+}
+
 fn validate_native_smf_branch_action(w: &RvfActionIntent) -> Result<bool, WireTranslateError> {
     use crate::ui_ops::native_smf_branch_surface::{owns_target, valid_command};
 
@@ -1125,6 +1135,7 @@ pub fn decode_view_command(params: &Value) -> Result<ViewCommand, WireTranslateE
             let random_hold = validate_random_hold_action(&w)?;
             let clip_gain = validate_clip_gain_action(&w)?;
             let controller_learn = validate_controller_learn_action(&w)?;
+            validate_audio_branch_action(&w)?;
             let native_smf_branch = validate_native_smf_branch_action(&w)?;
             if w.params.is_some()
                 && !listing

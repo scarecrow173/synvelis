@@ -187,6 +187,7 @@ pub struct NativeShell {
     clip_gain_inbox: crate::clip_gain_screen::Inbox,
     controller_learn_inbox: crate::controller_screen::learn::Inbox,
     native_branch_inbox: crate::ui_ops::native_smf_branch_surface::Inbox,
+    audio_branch_inbox: crate::ui_ops::audio_branch_surface::Inbox,
     vcs_mounted_inbox: crate::vcs_mounted_screen::Inbox,
     script_editor_mounts: BTreeMap<ViewInstanceId, ScriptEditorMount>,
     pending_script_launches: BTreeMap<ViewInstanceId, ScriptLaunch>,
@@ -313,6 +314,7 @@ impl NativeShell {
         let clip_gain_inbox = Rc::clone(&app.clip_gain_inbox);
         let controller_learn_inbox = Rc::clone(&app.controller_learn_inbox);
         let native_branch_inbox = Rc::clone(&app.native_branch_inbox);
+        let audio_branch_inbox = Rc::clone(&app.audio_branch_inbox);
         let vcs_mounted_inbox = Rc::clone(&app.vcs_mounted_inbox);
         let initial_notify = app.app_state_notify();
         let mut rt = UiRuntime::new(data);
@@ -342,6 +344,7 @@ impl NativeShell {
             clip_gain_inbox,
             controller_learn_inbox,
             native_branch_inbox,
+            audio_branch_inbox,
             vcs_mounted_inbox,
             script_editor_mounts: BTreeMap::new(),
             pending_script_launches: BTreeMap::new(),
@@ -1500,8 +1503,7 @@ impl NativeShell {
                 self.dispatch_controller_learn_action(window, &view, &cmd, driver);
                 return;
             }
-            if crate::ui_ops::native_smf_branch_surface::owns_target(target) {
-                self.dispatch_native_branch_action(window, &view, &cmd, driver);
+            if self.dispatch_branch_action(window, &view, &cmd, driver) {
                 return;
             }
             if target == SCRIPT_LAUNCH_TARGET {
@@ -1908,6 +1910,26 @@ impl NativeShell {
         self.controller_learn_inbox.replace(None);
     }
 
+    fn dispatch_branch_action(
+        &mut self,
+        window: WindowId,
+        view: &str,
+        cmd: &ViewCommand,
+        driver: &mut dyn WindowDriver,
+    ) -> bool {
+        let CommandIntent::Action { target, .. } = &cmd.intent else {
+            return false;
+        };
+        if crate::ui_ops::native_smf_branch_surface::owns_target(target) {
+            self.dispatch_native_branch_action(window, view, cmd, driver);
+        } else if crate::ui_ops::audio_branch_surface::owns_target(target) {
+            self.dispatch_audio_branch_action(window, view, cmd, driver);
+        } else {
+            return false;
+        }
+        true
+    }
+
     fn dispatch_native_branch_action(
         &mut self,
         window: WindowId,
@@ -1958,6 +1980,58 @@ impl NativeShell {
             self.post_routed(&result, driver);
         }
         self.native_branch_inbox.replace(None);
+    }
+
+    fn dispatch_audio_branch_action(
+        &mut self,
+        window: WindowId,
+        view: &str,
+        cmd: &ViewCommand,
+        driver: &mut dyn WindowDriver,
+    ) {
+        use crate::ui_ops::audio_branch_surface::{Delivery, OP, decode};
+        let CommandIntent::Action {
+            target,
+            control_id,
+            action,
+            ..
+        } = &cmd.intent
+        else {
+            return;
+        };
+        let delivery = (view == crate::screens::main_view_id()
+            && cmd.origin_view.as_deref() == Some(view)
+            && cmd.expect_receipt
+            && self.is_ready(window))
+        .then(|| self.view_generation.get(view).copied())
+        .flatten()
+        .zip(decode(
+            target,
+            control_id,
+            action,
+            cmd.action_params.as_ref(),
+        ))
+        .map(|(generation, command)| Delivery {
+            window,
+            generation,
+            command,
+        });
+        let Some(delivery) = delivery.filter(|_| self.audio_branch_inbox.borrow().is_none())
+        else {
+            Self::reject_view_command(
+                driver,
+                window,
+                cmd.command_id.clone(),
+                "AudioClip branches require the attached Arrangement panel.".to_owned(),
+            );
+            return;
+        };
+        self.audio_branch_inbox.replace(Some(delivery));
+        let intent = ruviform_ui::ipc::Intent::new(cmd.command_id.clone(), OP, json!({}));
+        for result in self.rt.dispatch_window_intent(window, intent) {
+            self.post_routed(&result, driver);
+        }
+        self.audio_branch_inbox.replace(None);
     }
 
     fn dispatch_picture_cut_action(

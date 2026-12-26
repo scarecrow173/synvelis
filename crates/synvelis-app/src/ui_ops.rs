@@ -9,6 +9,8 @@
 //! (single-threaded app) drained by the webview host loop and by
 //! headless drivers identically.
 
+#[path = "audio_branch_surface.rs"]
+pub(crate) mod audio_branch_surface;
 #[path = "native_smf_branch_surface.rs"]
 pub(crate) mod native_smf_branch_surface;
 mod recording_reservation;
