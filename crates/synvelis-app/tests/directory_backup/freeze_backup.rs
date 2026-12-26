@@ -57,9 +57,14 @@ struct FrozenSaves {
     current: FrozenTrack,
 }
 
-#[allow(clippy::too_many_lines)] // One authored current/historical Freeze setup.
 fn frozen_saves() -> FrozenSaves {
+    frozen_saves_after(|_| {})
+}
+
+#[allow(clippy::too_many_lines)] // One authored current/historical Freeze setup.
+fn frozen_saves_after(before_freeze: impl FnOnce(&Fixture)) -> FrozenSaves {
     let fixture = Fixture::new(false);
+    before_freeze(&fixture);
     let bytes = wav_pcm16(2, 48_000, 64);
     let raw = ContentDigest::sha256(&bytes);
     let original = cas(&fixture.source, raw);
@@ -415,3 +420,6 @@ fn directory_backup_frozen_requires_original_and_historical_derived_file() {
         fs::write(blob, bytes).unwrap();
     }
 }
+
+#[path = "freeze_backup/mixed.rs"]
+mod mixed;

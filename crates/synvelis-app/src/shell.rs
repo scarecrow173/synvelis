@@ -186,6 +186,7 @@ pub struct NativeShell {
     track_freeze_inbox: crate::freeze_track_screen::Inbox,
     controller_learn_inbox: crate::controller_screen::learn::Inbox,
     native_branch_inbox: crate::ui_ops::native_smf_branch_surface::Inbox,
+    vcs_mounted_inbox: crate::vcs_mounted_screen::Inbox,
     script_editor_mounts: BTreeMap<ViewInstanceId, ScriptEditorMount>,
     pending_script_launches: BTreeMap<ViewInstanceId, ScriptLaunch>,
     /// Boot app-state push — delivered to each window on `Ready`.
@@ -310,6 +311,7 @@ impl NativeShell {
         let track_freeze_inbox = Rc::clone(&app.track_freeze_inbox);
         let controller_learn_inbox = Rc::clone(&app.controller_learn_inbox);
         let native_branch_inbox = Rc::clone(&app.native_branch_inbox);
+        let vcs_mounted_inbox = Rc::clone(&app.vcs_mounted_inbox);
         let initial_notify = app.app_state_notify();
         let mut rt = UiRuntime::new(data);
         let service = AppService::new(app);
@@ -337,6 +339,7 @@ impl NativeShell {
             track_freeze_inbox,
             controller_learn_inbox,
             native_branch_inbox,
+            vcs_mounted_inbox,
             script_editor_mounts: BTreeMap::new(),
             pending_script_launches: BTreeMap::new(),
             initial_notify,
@@ -1542,6 +1545,10 @@ impl NativeShell {
             // address `synvelis.library` — app-level surface commands
             // routed to `syn.library.action` like `autx.*` routes to
             // `syn.autx.action`, never through `syn.control.dispatch`.
+            if crate::vcs_mounted_screen::owns_target(target) {
+                self.dispatch_vcs_mounted_action(window, &view, &cmd, driver);
+                return;
+            }
             if target == LIBRARY_TARGET || listing_target(target) {
                 self.dispatch_library_action(window, &view, &cmd, driver);
                 return;
@@ -2227,7 +2234,7 @@ impl NativeShell {
         }
         // Fake/headless shell still uses its ordinary ready/attached
         // owner-generation contract, checked by the caller.
-        let _ = (window, view);
+        let _ = (self, window, view);
         true
     }
 
@@ -2307,6 +2314,59 @@ impl NativeShell {
         if op == crate::library_connection_editor::OP {
             self.library_dirty = true;
         }
+    }
+
+    /// Delivers the current mounted VCS History action through the sealed App.
+    fn dispatch_vcs_mounted_action(
+        &mut self,
+        window: WindowId,
+        view: &str,
+        cmd: &ViewCommand,
+        driver: &mut dyn WindowDriver,
+    ) {
+        use crate::vcs_mounted_screen::{Delivery, OP, decode};
+        let CommandIntent::Action {
+            target,
+            control_id,
+            action,
+            ..
+        } = &cmd.intent
+        else {
+            return;
+        };
+        let delivery = (cmd.origin_view.as_deref() == Some(view)
+            && cmd.expect_receipt
+            && self.is_ready(window)
+            && self.view_window(view) == Some(window))
+        .then(|| self.view_generation.get(view).copied())
+        .flatten()
+        .zip(decode(
+            target,
+            control_id,
+            action,
+            cmd.action_params.as_ref(),
+        ))
+        .map(|(generation, command)| Delivery {
+            window,
+            generation,
+            view: view.to_owned(),
+            command,
+        });
+        let Some(delivery) = delivery.filter(|_| self.vcs_mounted_inbox.borrow().is_none()) else {
+            Self::reject_view_command(
+                driver,
+                window,
+                cmd.command_id.clone(),
+                "VCS History requires the current mounted view.".into(),
+            );
+            return;
+        };
+        self.vcs_mounted_inbox.replace(Some(delivery));
+        let intent = ruviform_ui::ipc::Intent::new(cmd.command_id.clone(), OP, json!({}));
+        for result in self.rt.dispatch_window_intent(window, intent) {
+            self.post_routed(&result, driver);
+        }
+        self.vcs_mounted_inbox.replace(None);
     }
 
     /// Routes a `synvelis.library` surface action to

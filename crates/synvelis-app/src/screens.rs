@@ -1385,13 +1385,28 @@ fn mixer_strip(state: &MixerScreenState, delivery: &[MixerDeliveryRow]) -> Compo
 pub struct VcsScreenState {
     /// The last projected view (`None` before the first refresh).
     pub view: Option<VcsHistoryView>,
+    /// Private mounted History projection; pure wire projection stays passive.
+    pub(crate) mounted: Option<crate::vcs_mounted_screen::MountedHistory>,
 }
 
 impl VcsScreenState {
     /// Projects a [`VcsHistoryView`] verbatim.
     #[must_use]
     pub fn from_view(view: VcsHistoryView) -> Self {
-        Self { view: Some(view) }
+        Self {
+            view: Some(view),
+            mounted: None,
+        }
+    }
+
+    pub(crate) fn from_mounted(
+        view: VcsHistoryView,
+        mounted: Option<crate::vcs_mounted_screen::MountedHistory>,
+    ) -> Self {
+        Self {
+            view: Some(view),
+            mounted,
+        }
     }
 }
 
@@ -1524,7 +1539,13 @@ fn vcs_selection_label(s: &VcsScreenState) -> ComponentSpec {
         .as_ref()
         .and_then(|v| v.selection.as_ref())
         .map_or_else(
-            || "A/B — no selection".to_string(),
+            || {
+                if s.mounted.is_some() {
+                    "A/B — pin both immutable endpoints".to_string()
+                } else {
+                    "A/B — no selection".to_string()
+                }
+            },
             |sel| {
                 let parent = sel.chosen_parent.as_deref().unwrap_or("—");
                 format!(
@@ -1558,8 +1579,9 @@ fn vcs_diff_label(s: &VcsScreenState) -> ComponentSpec {
         .map_or_else(|| "Diff — none".to_string(), |d| {
             let sum = &d.summary;
             let truncated = if d.truncated { " — TRUNCATED" } else { "" };
+            let key = s.mounted.as_ref().map_or_else(String::new, |_| format!(" [{}]", d.key_digest));
             format!(
-                "Diff — {} — {:?} — +{} -{} ~{} moved {} reordered {} replaced {} (total {}, unresolved {}){}",
+                "Diff{key} — {} — {:?} — +{} -{} ~{} moved {} reordered {} replaced {} (total {}, unresolved {}){}",
                 vcs_equality_str(d.overall),
                 d.completeness,
                 sum.added,
@@ -1615,7 +1637,11 @@ fn vcs_history_table(s: &VcsScreenState) -> ComponentSpec {
             .collect()
     });
     ComponentSpec::Table(TableSpec {
-        key: key("vcs.history"),
+        key: s
+            .mounted
+            .as_ref()
+            .and_then(crate::vcs_mounted_screen::MountedHistory::row_key)
+            .unwrap_or_else(|| key("vcs.history")),
         columns: vec![
             "Commit".to_string(),
             "Parents".to_string(),
@@ -1627,7 +1653,11 @@ fn vcs_history_table(s: &VcsScreenState) -> ComponentSpec {
             "Selected".to_string(),
         ],
         rows,
-        selection: None,
+        selection: s
+            .mounted
+            .as_ref()
+            .and_then(crate::vcs_mounted_screen::MountedHistory::row_target)
+            .map(|target| TableSelectionSpec { target }),
         visual: ComponentVisualState::default(),
         a11y: A11ySpec {
             label: Some("VCS history".to_string()),
@@ -1723,6 +1753,21 @@ fn vcs_issues_table(s: &VcsScreenState) -> ComponentSpec {
 /// never in-spec gestures.
 #[must_use]
 pub fn history_screen_spec(state: &VcsScreenState) -> ViewSpec {
+    if let Some(mounted) = &state.mounted {
+        let mut entries = vec![
+            vcs_status_label(state),
+            vcs_selection_label(state),
+            vcs_diff_label(state),
+            mounted.endpoint_cards(),
+        ];
+        entries.extend(mounted.listing_actions());
+        entries.push(vcs_history_table(state));
+        entries.extend(mounted.comparison_actions());
+        entries.extend([vcs_changes_table(state), vcs_issues_table(state)]);
+        return ViewSpec {
+            root: panel("vcs.root", Some("VCS History"), entries),
+        };
+    }
     ViewSpec {
         root: panel(
             "vcs.root",
