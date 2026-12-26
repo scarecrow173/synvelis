@@ -304,6 +304,15 @@ pub(crate) fn has_authored_bounce_controls(project: &Project) -> bool {
     !project.control.lanes.is_empty()
         || !project.control.assignments.is_empty()
         || !project.baked_automation.is_empty()
+        || has_clip_gain(project)
+}
+
+fn has_clip_gain(project: &Project) -> bool {
+    project
+        .control
+        .targets
+        .values()
+        .any(|target| target.role == ParameterRole::ClipGain)
 }
 
 fn internal_musical_strip_target(target: &synvelis_project::ParameterTarget) -> bool {
@@ -487,7 +496,8 @@ pub(crate) fn certified_named_bus_musical_controls(
                 target_ok(lane.target)
                     && project.control.targets[&lane.target].kind == ValueKind::Continuous
             }));
-    project.routing.processors.is_empty()
+    !has_clip_gain(project)
+        && project.routing.processors.is_empty()
         && project.comp.take_groups.is_empty()
         && project.monitoring.tracks.is_empty()
         && raw_lanes_ok
@@ -1720,7 +1730,9 @@ fn named_bounce_control_gate(request: &RecipeRequest<'_>) -> Option<RecipeResolu
     let requires_qualification = !request.project.baked_automation.is_empty()
         || (request.renderer.renderer_id == NAMED_BOUNCE_RENDERER
             && has_authored_bounce_controls(request.project));
-    if requires_qualification && !certified_named_bounce_request(request) {
+    if has_clip_gain(request.project)
+        || (requires_qualification && !certified_named_bounce_request(request))
+    {
         let locator = request
             .project
             .baked_automation
@@ -1744,6 +1756,15 @@ fn named_bounce_control_gate(request: &RecipeRequest<'_>) -> Option<RecipeResolu
                     .values()
                     .next()
                     .map(|lane| lane.target)
+            })
+            .or_else(|| {
+                request
+                    .project
+                    .control
+                    .targets
+                    .values()
+                    .find(|target| target.role == ParameterRole::ClipGain)
+                    .map(|t| t.id)
             })
             .map_or_else(
                 || "named-bounce-control".to_owned(),

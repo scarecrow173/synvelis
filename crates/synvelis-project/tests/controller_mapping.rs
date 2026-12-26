@@ -340,7 +340,7 @@ fn relation_queries_report_authored_edges_bidirectionally_and_keep_graph_unchang
 #[test]
 fn schema_v30_roundtrips_and_legacy_cannot_claim_controller_rows() {
     let mut c = controller();
-    assert_eq!(SCHEMA_VERSION, 33);
+    assert_eq!(SCHEMA_VERSION, 34);
     let original = c.live().clone();
     let versioned = |project: Project, version: u32| {
         let mut store = InMemoryStore::new();
