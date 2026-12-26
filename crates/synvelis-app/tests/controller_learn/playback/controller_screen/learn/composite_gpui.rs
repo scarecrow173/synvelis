@@ -319,3 +319,49 @@ fn composite_gpui_begin_unbound_has_no_mounted_intent() {
     assert_eq!(f.map_revision(), rev);
     assert_eq!(f.map_rows(), before);
 }
+
+#[test]
+fn composite_gpui_feedback_output_uses_real_mounted_consent_and_only_selected_mock_sink() {
+    let (domain, sinks) = super::output::configured(DomainFixture::new(AutomationMode::Off));
+    let source = domain.a.to_tagged();
+    let mut f = Fixture::new(domain);
+    f.outer(0);
+    f.controller_tab();
+    let before = f.map_rows();
+    let rev = f.map_revision();
+    assert_eq!(sinks.calls.load(std::sync::atomic::Ordering::Relaxed), 0);
+    f.press("controller.output.show");
+    assert_eq!(sinks.calls.load(std::sync::atomic::Ordering::Relaxed), 0);
+    f.press("controller.output.list");
+    f.choose("controller.output.sources", &source);
+    f.choose("controller.output.ports", "out-b");
+    assert!(!sinks.a.is_open() && !sinks.b.is_open());
+    assert_eq!(sinks.b.sent_count(), 0);
+    f.press("controller.output.cancel-choice");
+    assert!(!sinks.a.is_open() && !sinks.b.is_open());
+    f.choose("controller.output.ports", "out-b");
+    f.press("controller.output.connect");
+    assert!(!sinks.a.is_open() && sinks.b.is_open());
+    let _ = f.control.pump_prefetch();
+    f.callback.process(BLOCK).unwrap();
+    f.product
+        .borrow_mut()
+        .event(DriverEvent::Tick, f.gui.observer_mut().driver_mut());
+    f.settle();
+    assert_eq!(sinks.a.sent_count(), 0);
+    assert_eq!(sinks.b.sent_events(), vec![super::output::expected()]);
+    f.press("controller.output.disconnect");
+    assert!(sinks.b.is_closed());
+    f.press("controller.output.back");
+    assert_eq!(f.map_revision(), rev);
+    assert_eq!(
+        f.map_rows()
+            .into_iter()
+            .map(|row| row[..7].to_vec())
+            .collect::<Vec<_>>(),
+        before
+            .into_iter()
+            .map(|row| row[..7].to_vec())
+            .collect::<Vec<_>>()
+    );
+}

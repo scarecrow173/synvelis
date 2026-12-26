@@ -1125,6 +1125,18 @@ fn compose_window_shell(
     Ok(shell)
 }
 
+fn new_native_app() -> Result<SynvelisApp, ExitCode> {
+    let mut app = SynvelisApp::new_with_local_bundle_imports(BackendReport::available(
+        "gpui",
+        ruviform_ui_gpui::version().to_string(),
+    ));
+    if !app.install_controller_feedback_outputs(Box::new(ruviform_midi_device::backend())) {
+        eprintln!("synvelis-native: feedback output provider already installed");
+        return Err(ExitCode::from(3));
+    }
+    Ok(app)
+}
+
 /// The full product composition — shared verbatim by the normal
 /// entry path and the `rvf.uitest.v1` seam so the externally-driven
 /// lane boots the identical app (env-gated secondary/VCS/automation
@@ -1139,10 +1151,7 @@ fn compose_app(
     log_degraded: Vec<SinkDegraded>,
 ) -> Result<Composed, ExitCode> {
     log_capabilities(&driver.capabilities());
-    let mut app = SynvelisApp::new_with_local_bundle_imports(BackendReport::available(
-        "gpui",
-        ruviform_ui_gpui::version().to_string(),
-    ));
+    let mut app = new_native_app()?;
     app.attach_logging(log_state, log_health, log_degraded);
     // Canonical native-slot authority injection: every PluginDock is
     // lent the same shared surface ledger the GPUI driver itself uses

@@ -23,7 +23,7 @@ use super::{
     ControllerClockWitness, ControllerGrantId, ControllerInputFault, ControllerInputOwner,
     ControllerLearnCandidate, ControllerLearnId, ControllerLearnStatus, ControllerPortChoice,
     ControllerRead,
-    feedback::{AppFeedback, FeedbackOutcome, OutputChoice, OutputFault},
+    feedback::{AppFeedback, FeedbackOutcome, OutputChoice, OutputFault, OutputGrantStamp},
     playback::{ControllerPlayback, LiveAccess, PlaybackBlock, ReadOwner, SampleOutcome},
 };
 use crate::{
@@ -685,6 +685,25 @@ impl SynvelisApp {
         self.controller_input.slots.insert(slot, grant);
         self.controller_input.blocked.remove(&slot);
         Ok(())
+    }
+
+    // Mounted output consent is tied to an independently observed stopped
+    // clock owner. A changing cursor is allowed, a replacement is not.
+    pub(crate) fn controller_output_clock_for_view(&self) -> Option<ControllerClockWitness> {
+        let session = self.workspace.session();
+        if session.control().playback().status != synvelis_workspace::PlaybackStatus::Stopped {
+            return None;
+        }
+        let clock = self
+            .controller_input
+            .witness(session.controller().baseline_identity())?;
+        (clock.now.frame() > 0 && clock.same_owner(&clock)).then_some(clock)
+    }
+
+    // Include retired-clock handles until the existing owner actually
+    // releases them. The view must not hide the effect of enumeration.
+    pub(crate) fn controller_output_grant_stamps(&self) -> Vec<OutputGrantStamp> {
+        self.controller_input.feedback.grant_stamps()
     }
 
     /// Enumerate exact current output ports. Listing does not open or
