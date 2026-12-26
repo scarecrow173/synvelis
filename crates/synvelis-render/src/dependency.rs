@@ -40,8 +40,9 @@ use synvelis_project::routing::{
 use synvelis_project::snapshot::ContentDigest;
 use synvelis_project::{
     AutomationTimeScope, BeatPoint, BusKind, CompCandidateRef, ControlOwner, LfoShape,
-    ParameterRole, PortBinding, PortDirection, PortOwner, PortRole, Project, SemanticPort,
-    SourceKind, SourceState, ValueKind, control::has_authored_time_control,
+    ParameterRole, PlaybackMapping, PortBinding, PortDirection, PortOwner, PortRole, Project,
+    SemanticPort, SignalDomain, SourceKind, SourceState, ValueKind,
+    control::has_authored_time_control,
 };
 
 use crate::recipe::{
@@ -607,6 +608,82 @@ fn certified_named_bounce_request(request: &RecipeRequest<'_>) -> bool {
         && certified_named_bus_musical_controls(request.project, strip, time.sample_rate_hz)
 }
 
+// Narrowly qualify the already implemented named post-fader bus renderer.
+// The RT lowerer owns the actual local-source exclusion. Do not infer
+// exclusion from solo membership or use it for an arbitrary RCP renderer.
+//
+// This deliberately keeps stronger *admission* than the pruned acoustic
+// dependency graph. All authored clip sources must still have strong,
+// verified matching pins. Actual media decoding and snapshot checks in
+// the bounce entry point remain unchanged, even for disconnected feeds.
+fn certified_named_safe_relay_request(
+    request: &RecipeRequest<'_>,
+    audible: &AudibleRoutes,
+) -> bool {
+    let project = request.project;
+    certified_named_bounce_request(request)
+        && static_relay_project(project)
+        && project.clips.values().all(|clip| {
+            matches!(clip.playback.mapping, PlaybackMapping::Natural)
+                && project.sources.get(&clip.source_id).is_some_and(|source| {
+                    source.state != SourceState::Imported
+                        && source.content_digest.parse::<ContentDigest>().is_ok()
+                        && project.assets.get(&source.asset_id).is_some_and(|asset| {
+                            asset.digest == source.content_digest
+                        })
+                })
+        })
+        && audible.safe_relay_candidates().all(|strip| {
+            audible.relay_local_sources_excluded(strip)
+                && project.routing.strips.get(&strip).is_some_and(|strip| {
+                    matches!(strip.owner, StripOwner::Track(track) if project.tracks.contains_key(&track))
+                        && project.routing.chains.get(&strip.chain).is_some_and(|chain| {
+                            chain.processors.is_empty()
+                        })
+                })
+        })
+}
+
+// Initial scope only: processor-less static native-layout audio DAG,
+// with no other local generators or authored time/placement controls.
+fn static_relay_project(project: &Project) -> bool {
+    !has_authored_bounce_controls(project)
+        && project.control.sources.is_empty()
+        && project.control.controller_mappings.is_empty()
+        && project.frozen_tracks.is_empty()
+        && project.midi_sources.is_empty()
+        && project.smpte_smf_clips.is_empty()
+        && project.notes.is_empty()
+        && project.routing.processors.is_empty()
+        && project.comp.take_groups.is_empty()
+        && project.monitoring.tracks.is_empty()
+        && project.control.targets.values().all(|target| {
+            target.capability.is_none()
+                && target.time_scope == AutomationTimeScope::ProjectMusical
+                && matches!(
+                    (target.owner, target.role),
+                    (
+                        ControlOwner::Strip(_),
+                        ParameterRole::Fader
+                            | ParameterRole::Pan
+                            | ParameterRole::Mute
+                            | ParameterRole::Solo
+                    ) | (ControlOwner::Send(_), ParameterRole::SendLevel)
+                )
+        })
+        && project
+            .routing
+            .connections
+            .values()
+            .all(|edge| edge.channel_map.is_none() && edge.kind != ConnectionKind::Sidechain)
+        && project.routing.ports.values().all(|port| {
+            matches!(port.owner, PortOwner::Strip(_))
+                && port.binding == PortBinding::Internal
+                && port.role == PortRole::Main
+                && port.domain == SignalDomain::Audio
+        })
+}
+
 struct Resolver<'a> {
     project: &'a Project,
     env: &'a RecipeEnvironment<'a>,
@@ -831,8 +908,26 @@ impl<'a> Resolver<'a> {
         match strip.owner {
             StripOwner::Track(t) => {
                 let tref = self.node(ObjectKind::Track, t.to_tagged());
-                self.edge(&tref, &strip_ref, DependencyEdgeKind::Audio, json!({}));
-                self.visit_track(t);
+                // Preserve the structural owner and its canonical digest,
+                // but not a fictional audible feed of disconnected clips.
+                // Only the qualified named path can reach this projection.
+                // A shared source still has its ordinary dependency if
+                // another visited track's playback uses it.
+                let isolated = self
+                    .named_audibility
+                    .as_ref()
+                    .is_some_and(|audible| audible.relay_local_sources_excluded(strip_id));
+                if isolated {
+                    self.edge(
+                        &tref,
+                        &strip_ref,
+                        DependencyEdgeKind::Audio,
+                        json!({"relay_local_source_v1": "excluded"}),
+                    );
+                } else {
+                    self.edge(&tref, &strip_ref, DependencyEdgeKind::Audio, json!({}));
+                    self.visit_track(t);
+                }
             }
             StripOwner::Bus(b) => {
                 let bref = self.node(ObjectKind::Bus, b.to_tagged());
@@ -1811,7 +1906,9 @@ fn input_gates(request: &RecipeRequest<'_>) -> Result<AudibleRoutes, RecipeResol
         .project
         .routing
         .audible_routes(&request.project.control);
-    if let Some(strip) = audible.unsupported_safe_relay() {
+    if let Some(strip) = audible.unsupported_safe_relay()
+        && !certified_named_safe_relay_request(request, &audible)
+    {
         return Err(RecipeResolution::Unsupported {
             reason: UnsupportedReason::InputRejected {
                 detail: format!("unqualified solo-safe mixed track relay {strip}"),
