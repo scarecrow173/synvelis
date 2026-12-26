@@ -130,6 +130,17 @@ impl HistoricalPicture {
             assert!(session.project().picture.is_none());
             assert!(!session.project().assets.contains_key(&old));
             assert!(fixture.source.join(&old_blob).is_file());
+            // Undo legitimately restores the allocator watermark. Claim one
+            // ordinary new track so this fixture has a distinct Live AssetId
+            // and verifies old-only content without relying on ID reuse.
+            session
+                .apply(
+                    ProjectOp::AddTrack {
+                        name: "ordinary fixture track".into(),
+                    },
+                    session.revision(),
+                )
+                .unwrap();
 
             let (new, digest, live_blob) = register_avi(app, &fixture.source, &live_bytes);
             assert_ne!(new, old);

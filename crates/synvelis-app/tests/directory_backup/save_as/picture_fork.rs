@@ -207,10 +207,8 @@ fn setup() -> (Fixture, ContentDigest, ContentDigest) {
 }
 
 fn assert_ordinary_pcm(app: &SynvelisApp, bundle: &Path, destination: PathBuf) {
-    let snapshot = RenderSnapshot::freeze(
-        app.workspace().session().controller(),
-        &bundle.join("media"),
-    );
+    let snapshot =
+        RenderSnapshot::freeze(app.workspace().session().controller(), bundle.join("media"));
     let request = ExportRequest {
         engine: ENGINE,
         range_start: 0,
