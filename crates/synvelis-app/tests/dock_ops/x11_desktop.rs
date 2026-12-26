@@ -137,7 +137,10 @@ fn property<'a>(text: &'a str, name: &str) -> &'a str {
     text.lines()
         .find(|line| line.starts_with(name))
         .and_then(|line| line.split_once(" = "))
-        .map_or_else(|| panic!("missing {name}: {text}"), |(_, value)| value.trim())
+        .map_or_else(
+            || panic!("missing {name}: {text}"),
+            |(_, value)| value.trim(),
+        )
 }
 
 fn owned_xid(title: &str) -> String {
@@ -322,7 +325,10 @@ fn arrange_fixture(gui: &mut RealOsGuiTest, signals: &Shared, xids: [&str; 2]) {
         settle_until(gui, |_| separate(client(xids[0]), client(xids[1])), 100).unwrap(),
         "measured exposed test-fixture clients"
     );
-    eprintln!("independently measured arranged clients {:?}", xids.map(client));
+    eprintln!(
+        "independently measured arranged clients {:?}",
+        xids.map(client)
+    );
 }
 
 fn exercise(gui: &mut RealOsGuiTest, windows: &[WindowId], signals: &Shared) {
