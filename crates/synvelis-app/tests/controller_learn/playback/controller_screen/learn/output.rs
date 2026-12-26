@@ -95,7 +95,21 @@ fn tick(f: &mut Mounted) {
 
 fn open_page(f: &mut Mounted) {
     f.press("controller.output.show");
-    assert!(component(&f.current().root, "controller.output").is_some());
+    let view = f.current();
+    let Some(ComponentSpec::Split(split)) = component(&view.root, "controller.output") else {
+        panic!("same-stage bounded output settings");
+    };
+    assert_eq!(split.axis, ruviform_ui::dock::Axis::Horizontal);
+    assert_eq!(split.ratio.to_bits(), 0.45_f64.to_bits());
+    assert_eq!(split.children.len(), 2);
+    assert_eq!(split.children[0].key().0, "controller.output.slot-region");
+    assert_eq!(
+        split.children[1].key().0,
+        "controller.output.endpoint-region"
+    );
+    assert!(component(&split.children[0], "controller.output.sources").is_some());
+    assert!(component(&split.children[0], "controller.output.list").is_some());
+    assert!(component(&split.children[1], "controller.output.ports").is_some());
 }
 
 fn choose_output(f: &mut Mounted, source: ControllerSourceId, endpoint: &str) {

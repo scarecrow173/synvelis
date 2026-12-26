@@ -25,6 +25,16 @@ fn component<'a>(root: &'a ComponentSpec, wanted: &str) -> Option<&'a ComponentS
                     .find_map(|child| component(child, wanted))
             }
         }
+        ComponentSpec::Split(split) => {
+            if split.key.0 == wanted {
+                Some(root)
+            } else {
+                split
+                    .children
+                    .iter()
+                    .find_map(|child| component(child, wanted))
+            }
+        }
         ComponentSpec::Tabs(tabs) => {
             if tabs.key.0 == wanted {
                 Some(root)
