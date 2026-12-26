@@ -1,5 +1,8 @@
 //! Windows native input/capture evidence. No semantic fallback.
 
+#[path = "real/two_windows.rs"]
+mod two_windows;
+
 use std::os::windows::process::CommandExt;
 use std::process::Command;
 use std::sync::{Arc, Mutex, mpsc};
