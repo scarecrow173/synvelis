@@ -1059,8 +1059,9 @@ fn validate_audio_branch_action(w: &RvfActionIntent) -> Result<(), WireTranslate
 }
 
 fn validate_native_smf_branch_action(w: &RvfActionIntent) -> Result<bool, WireTranslateError> {
-    validate_audio_branch_action(w)?;
     use crate::ui_ops::native_smf_branch_surface::{owns_target, valid_command};
+
+    validate_audio_branch_action(w)?;
 
     let native = owns_target(&w.target);
     if native && !valid_command(&w.target, &w.control_id, &w.action, w.params.as_ref()) {
