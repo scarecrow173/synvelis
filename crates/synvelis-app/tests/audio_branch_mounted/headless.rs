@@ -284,7 +284,8 @@ fn mounted_audio_branch_compare_fixed_pins_readonly_and_stale_refusal() {
 
     assert!(mounted.invoke("audio-branches.clear").0);
     mounted.select(1);
-    assert!(mounted.screen.borrow().audio_branches.is_none());
+    assert!(button(&mounted.screen.borrow(), "audio-branches.create").is_some());
+    assert!(button(&mounted.screen.borrow(), "audio-branches.compare").is_none());
     let mut delayed = old_compare.params.clone();
     delayed["command_id"] = json!("retired-compare");
     assert!(
@@ -438,3 +439,6 @@ fn mounted_unprobed_equal_audio_is_unknown_and_repin_retires_evidence() {
 
 #[path = "adopt_headless.rs"]
 mod adopt;
+
+#[path = "author_headless.rs"]
+mod author;
