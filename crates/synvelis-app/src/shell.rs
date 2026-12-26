@@ -2234,7 +2234,7 @@ impl NativeShell {
         }
         // Fake/headless shell still uses its ordinary ready/attached
         // owner-generation contract, checked by the caller.
-        let _ = (window, view);
+        let _ = (self, window, view);
         true
     }
 
@@ -2316,19 +2316,7 @@ impl NativeShell {
         }
     }
 
-    /// Routes a `synvelis.library` surface action to
-    /// `syn.library.action` — the op decodes the remaining params
-    /// verbatim into the sealed `LibraryAction` enum
-    /// (`deny_unknown_fields`), and its `Result` settles the command on
-    /// the arriving channel exactly like `syn.autx.action`. The entries
-    /// table's `select` arrives with only `params.row`, so it is
-    /// resolved against the live `syn.library.view` projection's
-    /// `locator` column into the `entry.select` the op expects — a
-    /// failed resolution rejects the command rather than guessing a
-    /// row. A dispatched action may move the sealed library model
-    /// either way (a failed action still lands in the typed
-    /// `state.fault` the spec projects), so the library-dirty mark is
-    /// set for the spec refresh unconditionally.
+    /// Delivers the current mounted VCS History action through the sealed App.
     fn dispatch_vcs_mounted_action(
         &mut self,
         window: WindowId,
@@ -2362,6 +2350,19 @@ impl NativeShell {
         self.vcs_mounted_inbox.replace(None);
     }
 
+    /// Routes a `synvelis.library` surface action to
+    /// `syn.library.action` — the op decodes the remaining params
+    /// verbatim into the sealed `LibraryAction` enum
+    /// (`deny_unknown_fields`), and its `Result` settles the command on
+    /// the arriving channel exactly like `syn.autx.action`. The entries
+    /// table's `select` arrives with only `params.row`, so it is
+    /// resolved against the live `syn.library.view` projection's
+    /// `locator` column into the `entry.select` the op expects — a
+    /// failed resolution rejects the command rather than guessing a
+    /// row. A dispatched action may move the sealed library model
+    /// either way (a failed action still lands in the typed
+    /// `state.fault` the spec projects), so the library-dirty mark is
+    /// set for the spec refresh unconditionally.
     fn dispatch_library_action(
         &mut self,
         window: WindowId,
