@@ -18,7 +18,7 @@ use super::{
 };
 use crate::local_widget_fixture::Fixture;
 
-fn open_second(
+pub(super) fn open_second(
     gui: &mut RealOsGuiTest,
     startup: &Startup,
     observation: &Mutex<Applied>,
@@ -97,7 +97,7 @@ fn one_committed_row(spec: &ViewSpec, job: &LibraryJobWire) -> bool {
         && text_at(row, 6).is_some_and(|terminal| terminal.starts_with("committed-live "))
 }
 
-fn identical_job_rows(observation: &Mutex<Applied>, first: WindowId, second: WindowId) {
+pub(super) fn identical_job_rows(observation: &Mutex<Applied>, first: WindowId, second: WindowId) {
     let view = observation.lock().unwrap();
     let first = job_table(&view.libraries[&first].spec).unwrap();
     let second = job_table(&view.libraries[&second].spec).unwrap();
@@ -107,7 +107,7 @@ fn identical_job_rows(observation: &Mutex<Applied>, first: WindowId, second: Win
     );
 }
 
-fn table_rect(
+pub(super) fn table_rect(
     gui: &mut RealOsGuiTest,
     window: WindowId,
     view: ViewInstanceId,
@@ -133,7 +133,7 @@ fn table_rect(
     Ok(bounds.capture_physical)
 }
 
-fn changed_table_pixels(
+pub(super) fn changed_table_pixels(
     before: &RgbaImage,
     after: &RgbaImage,
     rect: CaptureRect,
@@ -189,7 +189,7 @@ fn changed_table_pixels(
     Ok(changed)
 }
 
-fn visual_job_delta(
+pub(super) fn visual_job_delta(
     gui: &mut RealOsGuiTest,
     window: WindowId,
     view: ViewInstanceId,
@@ -232,6 +232,11 @@ fn actual_multi_flow(
     }
     wait_applied(gui, startup.library, observation, |_| true);
     let initial_head = fs::read(fixture.project.join("HEAD")).unwrap();
+    super::uia_tabs::require_client(gui, startup.library, (1000, 749))?;
+    focus(gui, startup.library)?;
+    super::uia_tabs::select(gui, startup.library, startup.view, 2)?;
+    let first_before = capture(gui, startup.library, startup.view)?;
+    super::uia_tabs::select(gui, startup.library, startup.view, 0)?;
     browse_select(
         gui,
         startup.library,
@@ -242,12 +247,15 @@ fn actual_multi_flow(
     )?;
     pin_selected(gui, startup.library, startup.view, observation)?;
     let (second, second_view) = open_second(gui, startup, observation)?;
+    super::uia_tabs::require_client(gui, second, (1028, 720))?;
+    focus(gui, second)?;
+    super::uia_tabs::select(gui, second, second_view, 2)?;
+    let second_before = capture(gui, second, second_view)?;
+    super::uia_tabs::select(gui, second, second_view, 0)?;
     browse_select(gui, second, second_view, observation, "other.wav", 2)?;
     wait_applied(gui, startup.library, observation, first_selected_and_pinned);
     wait_applied(gui, second, observation, second_selected_only);
-    let second_before = capture(gui, second, second_view)?;
     focus(gui, startup.library)?;
-    let first_before = capture(gui, startup.library, startup.view)?;
     click(
         gui,
         startup.library,
@@ -266,6 +274,16 @@ fn actual_multi_flow(
         second_selected_only(spec) && one_committed_row(spec, &job)
     });
     identical_job_rows(observation, startup.library, second);
+    {
+        let current = observation.lock().unwrap();
+        let summary = label(&current.libraries[&startup.library].spec, "library.jobs.summary").unwrap();
+        assert_eq!(Some(summary), label(&current.libraries[&second].spec, "library.jobs.summary"));
+        assert!(summary.contains("committed-live") && summary.contains("Save is separate"));
+    }
+    focus(gui, startup.library)?;
+    super::uia_tabs::select(gui, startup.library, startup.view, 2)?;
+    focus(gui, second)?;
+    super::uia_tabs::select(gui, second, second_view, 2)?;
     let first_delta = visual_job_delta(gui, startup.library, startup.view, &first_before);
     let second_delta = visual_job_delta(gui, second, second_view, &second_before);
     let (changed_pixels, visual_detail) = visual_summary(first_delta, second_delta);

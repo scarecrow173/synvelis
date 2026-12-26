@@ -290,6 +290,22 @@ fn settle_multi(gui: &mut GpuiGuiTest, product: &Rc<RefCell<MultiProduct>>) {
     }
 }
 
+fn select_page(
+    gui: &mut GpuiGuiTest,
+    product: &Rc<RefCell<MultiProduct>>,
+    window: WindowId,
+    index: usize,
+) {
+    let key = "library.tabs".into();
+    gui.observer().try_select_tab(window, &key, index).unwrap();
+    settle_multi(gui, product);
+    let observed = gui.observer().observe(window).unwrap();
+    assert_eq!(
+        observed.components.iter().find(|c| c.key == key).unwrap().snapshot.selected,
+        Some(index)
+    );
+}
+
 fn library_label(gui: &GpuiGuiTest, window: WindowId, key: &str) -> String {
     let draw = gui.observer().drawn(window).expect("actual GPUI draw");
     let plan = &draw
@@ -341,6 +357,8 @@ fn select_independent_library_providers(
     assert!(!drawn_has(gui, first, "b.wav"));
     assert!(drawn_has(gui, second, "b.wav"));
     assert!(!drawn_has(gui, second, "a.wav"));
+    select_page(gui, product, first, 1);
+    select_page(gui, product, second, 1);
     assert_eq!(
         library_label(gui, first, "library.detail.selected"),
         "selected: loc-a"
@@ -354,6 +372,9 @@ fn select_independent_library_providers(
             library_label(gui, window, "library.detail.pin").starts_with("pin: immutable-object")
         );
     }
+    select_page(gui, product, first, 2);
+    assert_eq!(library_label(gui, second, "library.detail.selected"), "selected: loc-b");
+    select_page(gui, product, second, 0);
 }
 
 #[test]
