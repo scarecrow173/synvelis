@@ -594,3 +594,6 @@ fn save_as_classic_avi_refuses_native_smf_in_live_or_saved_union() {
     assert_eq!(f.service.borrow().app().project_info(), info);
     assert_eq!(files(&f.source), before);
 }
+
+#[path = "picture_fork/native_matroska.rs"]
+mod native_matroska;
