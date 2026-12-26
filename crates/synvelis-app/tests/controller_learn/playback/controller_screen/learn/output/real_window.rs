@@ -7,9 +7,13 @@ use ruviform_ui_test::{SemanticGuiTest, TargetQuery, settle_until};
 use std::sync::mpsc;
 use synvelis_app::{MountSpec, PendingMount};
 
+#[path = "real_window/pointer.rs"]
+mod pointer;
+
 struct Info {
     source: String,
     sinks: Sinks,
+    inputs: [MockPort; 2],
 }
 
 struct CallbackFixture {
@@ -34,6 +38,7 @@ fn setup(
     info.send(Info {
         source: f.a.to_tagged(),
         sinks,
+        inputs: [f.pa.clone(), f.pb.clone()],
     })
     .unwrap_or_else(|_| panic!("native output observer"));
     let mut callback_fixture = CallbackFixture {
