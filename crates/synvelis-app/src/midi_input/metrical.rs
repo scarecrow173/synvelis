@@ -425,7 +425,7 @@ fn write(
 }
 
 struct MetricalWrite<'a> {
-    plan: &'a Plan,
+    plan: Plan,
     first: u128,
     created: &'a Cell<Option<(SourceId, ClipId)>>,
 }
@@ -435,7 +435,7 @@ impl Operation for MetricalWrite<'_> {
         let s = self.plan.summary;
         let current =
             Plan::new(project, s.take_id, s.lane_id, s.anchor).map_err(|_| invalid_write())?;
-        if current != *self.plan {
+        if current != self.plan {
             return Err(invalid_write());
         }
         self.plan
@@ -445,7 +445,7 @@ impl Operation for MetricalWrite<'_> {
         // with dry IDs before the real generator or history moves.
         let mut scratch = project.clone();
         let mut dry = CounterIdGenerator::new(self.first);
-        write(&mut scratch, &mut dry, self.plan)?;
+        write(&mut scratch, &mut dry, &self.plan)?;
         scratch.validate_references()
     }
 
@@ -457,7 +457,7 @@ impl Operation for MetricalWrite<'_> {
         if ids.peek() != self.first {
             return Err(invalid_write());
         }
-        self.created.set(Some(write(project, ids, self.plan)?));
+        self.created.set(Some(write(project, ids, &self.plan)?));
         Ok(())
     }
 }
@@ -517,10 +517,11 @@ impl SynvelisApp {
         }
         let first = controller.peek_raw_id();
         preview.plan.check_allocation(controller.live(), first)?;
+        let take_id = preview.plan.summary.take_id;
         let created = Cell::new(None);
         let revision = session.apply(
             MetricalWrite {
-                plan: &preview.plan,
+                plan: preview.plan,
                 first,
                 created: &created,
             },
@@ -528,9 +529,9 @@ impl SynvelisApp {
         )?;
         let (source_id, clip_id) = created
             .get()
-            .expect("successful writer returned both new IDs");
+            .ok_or_else(|| Refusal::Project(invalid_write()))?;
         Ok(RecordedMidiMetricalReceipt {
-            take_id: preview.plan.summary.take_id,
+            take_id,
             source_id,
             clip_id,
             revision,
