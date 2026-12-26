@@ -12,7 +12,9 @@ use ruviform_ui::{
     BackendReport, DriverEvent, LogicalPosition, LogicalSize, UiError, WindowDriver, WindowId,
     WindowLifecycle, WindowSpec, view::ComponentKey,
 };
-use ruviform_ui_gpui::{DockDesktop, GpuiDriver, OsWindowGeometry, RealOsGuiTest, RealWindowOptions};
+use ruviform_ui_gpui::{
+    DockDesktop, GpuiDriver, OsWindowGeometry, RealOsGuiTest, RealWindowOptions,
+};
 use ruviform_ui_test::golden::RgbaImage;
 use ruviform_ui_test::{SemanticGuiTest, TargetQuery, settle_until};
 use synvelis_app::{
@@ -59,10 +61,8 @@ fn setup(driver: &mut GpuiDriver, signals: Shared) -> Result<RealHandler, UiErro
     let epochs = app.attach_epoch_allocator();
     let main_host = mount_main_view(&epochs, &state.borrow()).unwrap();
     let secondary_host = mount_secondary_view(&epochs, &state.borrow()).unwrap();
-    let main = driver.create_mounted_window(
-        &fixture_window(MAIN, (720, 540), (40, 80)),
-        main_host,
-    )?;
+    let main =
+        driver.create_mounted_window(&fixture_window(MAIN, (720, 540), (40, 80)), main_host)?;
     let secondary = driver.create_mounted_window(
         &fixture_window(SECONDARY, (600, 400), (1000, 80)),
         secondary_host,
@@ -137,8 +137,7 @@ fn property<'a>(text: &'a str, name: &str) -> &'a str {
     text.lines()
         .find(|line| line.starts_with(name))
         .and_then(|line| line.split_once(" = "))
-        .map(|(_, value)| value.trim())
-        .unwrap_or_else(|| panic!("missing {name}: {text}"))
+        .map_or_else(|| panic!("missing {name}: {text}"), |(_, value)| value.trim())
 }
 
 fn owned_xid(title: &str) -> String {
@@ -162,7 +161,11 @@ fn owned_xid(title: &str) -> String {
             })
         })
         .collect();
-    assert_eq!(hits.len(), 1, "unique actual client named {title}: {clients}");
+    assert_eq!(
+        hits.len(),
+        1,
+        "unique actual client named {title}: {clients}"
+    );
     hits[0].to_owned()
 }
 
@@ -233,7 +236,10 @@ fn actual_pixels(xid: &str, geometry: OsWindowGeometry) {
         .unwrap();
     assert!(output.status.success(), "actual XID PNG capture");
     let image = RgbaImage::from_png(&output.stdout).unwrap();
-    assert_eq!((image.width(), image.height()), (geometry.width, geometry.height));
+    assert_eq!(
+        (image.width(), image.height()),
+        (geometry.width, geometry.height)
+    );
     let (pixels, remainder) = image.pixels().as_chunks::<4>();
     assert_eq!(remainder, [0_u8; 0]);
     let first = pixels.first().expect("nonempty actual client pixels");
@@ -266,15 +272,57 @@ fn assert_desktop(
     );
     assert_eq!(desktop.floating, Some(floating_template()));
     assert_eq!(signals.lock().unwrap().owners, windows.map(Some));
-    eprintln!("actual XIDs {xids:?}, distinct clients {independent:?}, EWMH work area {independent_work:?}");
+    eprintln!(
+        "actual XIDs {xids:?}, distinct clients {independent:?}, EWMH work area {independent_work:?}"
+    );
     independent
 }
 
 fn move_fixture(xid: &str, origin_x: i32, origin_y: i32) {
     text_command(
         "xdotool",
-        &["windowmove", xid, &origin_x.to_string(), &origin_y.to_string()],
+        &[
+            "windowmove",
+            xid,
+            &origin_x.to_string(),
+            &origin_y.to_string(),
+        ],
     );
+}
+
+fn arrange_fixture(gui: &mut RealOsGuiTest, signals: &Shared, xids: [&str; 2]) {
+    let actual = xids.map(client);
+    let area = work_area();
+    eprintln!(
+        "owned fixture initial XIDs {xids:?}, PID {}, clients {actual:?}, work area {area:?}",
+        process::id()
+    );
+    if !separate(actual[0], actual[1]) {
+        let error = sample(gui, signals).expect_err("initial actual overlap must be refused");
+        assert!(error.contains("overlap"), "{error}");
+        eprintln!("initial WM placement overlap refused: {error}");
+    }
+    // The window manager may override the requested initial positions.
+    // This is explicit arrangement of the two owned test windows, not a
+    // product layout assumption. Choose room from the measured extents.
+    let x = area.origin_x + 32;
+    let y = area.origin_y + 48;
+    let second_x = x + i32::try_from(actual[0].width).unwrap() + 96;
+    assert!(
+        i64::from(second_x) + i64::from(actual[1].width) + 32
+            <= i64::from(area.origin_x) + i64::from(area.width)
+    );
+    assert!(
+        i64::from(y) + i64::from(actual[0].height.max(actual[1].height)) + 32
+            <= i64::from(area.origin_y) + i64::from(area.height)
+    );
+    move_fixture(xids[0], x, y);
+    move_fixture(xids[1], second_x, y);
+    assert!(
+        settle_until(gui, |_| separate(client(xids[0]), client(xids[1])), 100).unwrap(),
+        "measured exposed test-fixture clients"
+    );
+    eprintln!("independently measured arranged clients {:?}", xids.map(client));
 }
 
 fn exercise(gui: &mut RealOsGuiTest, windows: &[WindowId], signals: &Shared) {
@@ -290,6 +338,7 @@ fn exercise(gui: &mut RealOsGuiTest, windows: &[WindowId], signals: &Shared) {
     let secondary_xid = owned_xid(SECONDARY);
     assert_ne!(main_xid, secondary_xid);
     let xids = [main_xid.as_str(), secondary_xid.as_str()];
+    arrange_fixture(gui, signals, xids);
     let initial = assert_desktop(gui, signals, windows, xids);
 
     // Intentional overlap in the owned fixture only. Confirm actual client

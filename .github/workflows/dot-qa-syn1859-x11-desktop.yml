@@ -25,9 +25,9 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: a8b2970a24bf672ab0eefac74892f3f7076dee17
+          ref: b81fc057f25683b452684863ba2a8d08afed4ac8
           persist-credentials: false
-      - run: test "$(git rev-parse HEAD)" = 'a8b2970a24bf672ab0eefac74892f3f7076dee17'
+      - run: test "$(git rev-parse HEAD)" = 'b81fc057f25683b452684863ba2a8d08afed4ac8'
       - uses: scarecrow173/actions/actions/setup-ci-toolchain@d6d1f54d19dac43678409b2626738dc922953ee1
         with:
           tools: rust node sccache
