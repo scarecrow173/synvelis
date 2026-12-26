@@ -1,0 +1,85 @@
+name: dot-qa-syn1908-recwire-temp-path
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened]
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.event.pull_request.head.ref == 'dot-qa/syn1908-recwire-temp-path' && github.event.pull_request.draft
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            profile: strict
+            sha: d01166c41c436c51564709238f4c771f533f8e39
+          - os: windows-latest
+            profile: combined
+            sha: d01166c41c436c51564709238f4c771f533f8e39
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    env:
+      MISE_ENV: ci
+      CARGO_INCREMENTAL: "0"
+      CARGO_BUILD_JOBS: "2"
+      CARGO_NET_GIT_FETCH_WITH_CLI: "true"
+      GIT_LFS_SKIP_SMUDGE: "1"
+      GIT_TERMINAL_PROMPT: "0"
+    steps:
+      - name: Checkout exact baseline or product candidate
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ matrix.sha }}
+          persist-credentials: false
+      - name: Verify exact checkout SHA
+        shell: bash
+        run: test "$(git rev-parse HEAD)" = '${{ matrix.sha }}'
+      - name: Set up locked CI tools
+        uses: scarecrow173/actions/actions/setup-ci-toolchain@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          tools: rust sccache git-lfs node
+          mise_version: 2026.12.13
+          cache_save: false
+      - name: Verify locked dependency contract
+        uses: scarecrow173/actions/actions/ruviform-dep-access@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          verify_lockfile: 'true'
+      - name: Install ALSA Linux build dependency
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y libasound2-dev
+      - name: Restore compiler cache only
+        uses: scarecrow173/actions/actions/compiler-cache@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          namespace: synvelis-v1-${{ runner.os }}
+          mode: read-only
+      - name: Strict exact product candidate
+        if: matrix.profile == 'strict'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo fmt --all -- --check
+          cargo clippy --locked -p synvelis-app --lib --test recorder_wire --profile ci -- -D warnings
+      - name: Actual full recorder wire with unchanged default and explicit short locator roots
+        if: matrix.profile == 'combined'
+        shell: bash
+        run: |
+          set -euo pipefail
+          unset SYNVELIS_TEST_TMP
+          test -z "${SYNVELIS_TEST_TMP+x}"
+          cargo test --locked --profile ci -p synvelis-app --test recorder_wire -- --nocapture 2>&1 | tee default.log
+          grep -F 'native_wire::native_wire_explicit_measured_derive_preserves_originals_and_plays_absolute_source ... ok' default.log
+          grep -F 'test result: ok. 31 passed; 0 failed; 0 ignored' default.log
+          echo DEFAULT_FULL_ACTUAL_PASS
+          export SYNVELIS_TEST_TMP='C:/t/syn1908'
+          mkdir -p "$SYNVELIS_TEST_TMP"
+          cargo test --locked --profile ci -p synvelis-app --test recorder_wire -- --nocapture 2>&1 | tee short.log
+          grep -F 'native_wire::native_wire_explicit_measured_derive_preserves_originals_and_plays_absolute_source ... ok' short.log
+          grep -F 'test result: ok. 31 passed; 0 failed; 0 ignored' short.log
+          echo SHORT_ROOT_FULL_ACTUAL_PASS
+          git diff --exit-code -- Cargo.lock
