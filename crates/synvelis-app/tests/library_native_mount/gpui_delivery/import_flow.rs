@@ -164,7 +164,10 @@ impl Mounted {
             if predicate(self) {
                 return;
             }
-            assert!(Instant::now() < deadline, "actual mounted projection timed out");
+            assert!(
+                Instant::now() < deadline,
+                "actual mounted projection timed out"
+            );
             std::thread::sleep(Duration::from_millis(10));
         }
     }
@@ -357,8 +360,13 @@ fn gpui_jobs_tab_shares_visible_cancel_and_owner_retry() {
     assert_eq!(page_selected(&mounted.gui, first), Some(1));
     assert_eq!(page_selected(&mounted.gui, second), Some(2));
     let first_summary = library_label(&mounted.gui, first, "library.jobs.summary");
-    assert_eq!(first_summary, library_label(&mounted.gui, second, "library.jobs.summary"));
-    assert!(first_summary.contains("1 active / 1 total") && first_summary.contains("materializing"));
+    assert_eq!(
+        first_summary,
+        library_label(&mounted.gui, second, "library.jobs.summary")
+    );
+    assert!(
+        first_summary.contains("1 active / 1 total") && first_summary.contains("materializing")
+    );
     let rows = table(&mounted.gui, second, "library.jobs.table");
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0][0].as_deref(), Some(running.job_key.as_str()));
@@ -367,18 +375,32 @@ fn gpui_jobs_tab_shares_visible_cancel_and_owner_retry() {
     assert_eq!(cancelled.epoch, running.epoch);
     assert!(matches!(
         cancelled.terminal.as_ref(),
-        Some(LibraryJobTerminal::Cancelled { resumable: true, .. })
+        Some(LibraryJobTerminal::Cancelled {
+            resumable: true,
+            ..
+        })
     ));
-    assert_eq!(fs::read(fixture.project.join("HEAD")).unwrap(), initial_head);
-    mounted.wait_display(|m| library_label(&m.gui, first, "library.import.state") == "import: cancelled");
+    assert_eq!(
+        fs::read(fixture.project.join("HEAD")).unwrap(),
+        initial_head
+    );
+    mounted.wait_display(|m| {
+        library_label(&m.gui, first, "library.import.state") == "import: cancelled"
+    });
     gate.open();
     mounted.invoke(first, "library.import.retry");
     let job = mounted.committed(second, cancelled.epoch);
     assert_eq!(job.kind, LibraryJobKind::ImportRetry);
     assert_eq!(job.job_key, running.job_key);
     mounted.page(second, 1);
-    assert_eq!(library_label(&mounted.gui, second, "library.detail.selected"), "selected: other.wav");
-    assert_eq!(library_label(&mounted.gui, second, "library.detail.pin"), "pin: idle");
+    assert_eq!(
+        library_label(&mounted.gui, second, "library.detail.selected"),
+        "selected: other.wav"
+    );
+    assert_eq!(
+        library_label(&mounted.gui, second, "library.detail.pin"),
+        "pin: idle"
+    );
     mounted.invoke(mounted.main, "project.save");
     assert_saved(&fixture.project, &job, revision + 1, &digest);
 }

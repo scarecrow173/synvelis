@@ -73,7 +73,9 @@ impl NativeRect {
     fn center(&self, geometry: OsWindowGeometry) -> Result<(i32, i32), String> {
         let right = self.left + self.width;
         let bottom = self.top + self.height;
-        if ![self.left, self.top, right, bottom].into_iter().all(f64::is_finite)
+        if ![self.left, self.top, right, bottom]
+            .into_iter()
+            .all(f64::is_finite)
             || self.width <= 0.0
             || self.height <= 0.0
             || self.left < f64::from(geometry.origin_x)
@@ -96,7 +98,13 @@ impl NativeRect {
 
 fn tab_rect(hwnd: u64, pid: u32, page: Page) -> Result<NativeRect, String> {
     let result = Command::new("powershell.exe")
-        .args(["-NoProfile", "-NonInteractive", "-STA", "-Command", UIA_TAB_RECT])
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-STA",
+            "-Command",
+            UIA_TAB_RECT,
+        ])
         .env("SYNVELIS_TEST_TAB_HWND", hwnd.to_string())
         .env("SYNVELIS_TEST_TAB_PID", pid.to_string())
         .env("SYNVELIS_TEST_TAB_NAME", page.name())
@@ -122,7 +130,9 @@ fn move_and_read(gui: &mut RealOsGuiTest, point: (i32, i32)) -> Result<(i32, i32
             return Ok(observed);
         }
         if Instant::now() >= deadline {
-            return Err(format!("native tab cursor {observed:?} did not reach {point:?}"));
+            return Err(format!(
+                "native tab cursor {observed:?} did not reach {point:?}"
+            ));
         }
     }
 }

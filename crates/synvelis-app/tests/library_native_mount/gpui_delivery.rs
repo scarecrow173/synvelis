@@ -466,6 +466,8 @@ fn gpui_library_button_opens_second_mounted_host_and_independent_provider() {
     settle_multi(&mut gui, &product);
     assert_eq!(mounts.borrow().len(), 1);
     assert_eq!(mounts.borrow()[0].window, second);
+    assert_eq!(page_selected(&gui, second), Some(1));
+    select_page(&mut gui, &product, second, 0);
     assert!(drawn_has(&gui, second, "b.wav"));
     let _ = std::fs::remove_dir_all(dir);
 }

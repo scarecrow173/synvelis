@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 
 use ruviform_ui::view::ComponentSpec;
 use ruviform_ui_gpui::{RealOsGuiTest, os_input::PreflightScope};
+use ruviform_ui_test::SemanticGuiTest;
 use synvelis_workspace::{LibraryJobKind, LibraryJobState, LibraryJobTerminal, LibraryJobWire};
 
 use crate::common::library::{Gate, GatePublisher};
@@ -59,12 +60,21 @@ fn cancel_retry_flow(
     let _release = ReleaseOnDrop(Arc::clone(&gate));
     let preflight = gui.os_input_preflight(PreflightScope::Pointer);
     if !preflight.effective {
-        return Err(format!("real OS pointer preflight ineffective: {preflight:?}"));
+        return Err(format!(
+            "real OS pointer preflight ineffective: {preflight:?}"
+        ));
     }
     wait_applied(gui, startup.library, observation, |_| true);
     require_client(gui, startup.library, (1000, 749))?;
     let initial_head = fs::read(fixture.project.join("HEAD")).unwrap();
-    browse_select(gui, startup.library, startup.view, observation, "selected.wav", 2)?;
+    browse_select(
+        gui,
+        startup.library,
+        startup.view,
+        observation,
+        "selected.wav",
+        2,
+    )?;
     pin_selected(gui, startup.library, startup.view, observation)?;
     let (second, second_view) = open_second(gui, startup, observation)?;
     require_client(gui, second, (1028, 720))?;
@@ -72,29 +82,43 @@ fn cancel_retry_flow(
     let second_before = before_jobs(gui, second, second_view)?;
     let first_before = before_jobs(gui, startup.library, startup.view)?;
     select_page(gui, startup.library, startup.view, Page::Details)?;
-    click(gui, startup.library, startup.view, "library.import.submit", (0.5, 0.5))?;
+    click(
+        gui,
+        startup.library,
+        startup.view,
+        "library.import.submit",
+        (0.5, 0.5),
+    )?;
 
     let running = wait_job(gui, startup, |job| {
-        job.state == LibraryJobState::Running
-            && job.stage.as_deref() == Some("materializing")
+        job.state == LibraryJobState::Running && job.stage.as_deref() == Some("materializing")
     });
     assert_eq!(running.kind, LibraryJobKind::ImportSubmit);
     let cancel_key = format!("library.job.cancel.{}", running.job_key);
     for window in [startup.library, second] {
         wait_applied(gui, window, observation, |spec| {
-            label(spec, "library.jobs.summary").is_some_and(|s| {
-                s.contains("1 active / 1 total") && s.contains("materializing")
-            }) && matches!(component(&spec.root, &cancel_key), Some(ComponentSpec::Button(_)))
+            label(spec, "library.jobs.summary")
+                .is_some_and(|s| s.contains("1 active / 1 total") && s.contains("materializing"))
+                && matches!(
+                    component(&spec.root, &cancel_key),
+                    Some(ComponentSpec::Button(_))
+                )
         });
     }
     identical_job_rows(observation, startup.library, second);
     select_page(gui, second, second_view, Page::Jobs)?;
     click(gui, second, second_view, &cancel_key, (0.5, 0.5))?;
     let cancelled = wait_job(gui, startup, |job| job.state == LibraryJobState::Done);
-    assert_eq!((cancelled.job_key.as_str(), cancelled.epoch), (running.job_key.as_str(), running.epoch));
+    assert_eq!(
+        (cancelled.job_key.as_str(), cancelled.epoch),
+        (running.job_key.as_str(), running.epoch)
+    );
     assert!(matches!(
         cancelled.terminal.as_ref(),
-        Some(LibraryJobTerminal::Cancelled { resumable: true, .. })
+        Some(LibraryJobTerminal::Cancelled {
+            resumable: true,
+            ..
+        })
     ));
     wait_applied(gui, startup.library, observation, |spec| {
         label(spec, "library.import.state") == Some("import: cancelled")
@@ -102,12 +126,24 @@ fn cancel_retry_flow(
     wait_applied(gui, second, observation, |spec| {
         second_selected_only(spec) && component(&spec.root, &cancel_key).is_none()
     });
-    assert_eq!(fs::read(fixture.project.join("HEAD")).unwrap(), initial_head);
-    eprintln!("ALIB-real cross-window actual Cancel receipt: {:?}", cancelled.terminal);
+    assert_eq!(
+        fs::read(fixture.project.join("HEAD")).unwrap(),
+        initial_head
+    );
+    eprintln!(
+        "ALIB-real cross-window actual Cancel receipt: {:?}",
+        cancelled.terminal
+    );
 
     gate.open();
     select_page(gui, startup.library, startup.view, Page::Details)?;
-    click(gui, startup.library, startup.view, "library.import.retry", (0.5, 0.5))?;
+    click(
+        gui,
+        startup.library,
+        startup.view,
+        "library.import.retry",
+        (0.5, 0.5),
+    )?;
     let committed = wait_job(gui, startup, |job| {
         job.epoch > cancelled.epoch && job.state == LibraryJobState::Done
     });
