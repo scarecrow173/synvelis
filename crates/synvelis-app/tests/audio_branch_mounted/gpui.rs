@@ -271,14 +271,13 @@ fn gpui_equal_unprobed_audio_is_unknown_and_switch_retires_drawn_evidence() {
     let DrawnPlan::Table { rows, .. } = plan else {
         panic!("actual change table")
     };
-    assert_eq!(
-        rows,
-        &vec![vec![
-            Some("muted".into()),
-            Some("false".into()),
-            Some("true".into())
-        ]]
-    );
+    let [row] = rows.as_slice() else {
+        panic!("one actual field row")
+    };
+    assert_eq!(row.len(), 3);
+    assert_eq!(row[0].as_deref(), Some("muted"));
+    assert_eq!(row[1].as_deref(), Some("false"));
+    assert_eq!(row[2].as_deref(), Some("true"));
 
     mounted.invoke(&equal_key);
     assert!(!has_drawn(&mounted, "audio-branches.result"));
