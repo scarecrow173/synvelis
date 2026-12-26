@@ -5,6 +5,7 @@ use ruviform_ui::{
     DriverEvent, WindowDriver, WindowId, WindowLifecycle, WindowSpec, view::ComponentKey,
 };
 use ruviform_ui_gpui::{DrawnPlan, GpuiGuiTest, ViewMountPin};
+use ruviform_ui_test::{SemanticGuiTest, TargetQuery};
 use std::{cell::RefCell, rc::Rc, time::Duration};
 use synvelis_app::{
     MainScreenState, MountSpec, NativeShell, PendingMount, main_view_id, main_view_targets,
@@ -165,10 +166,14 @@ impl Composite {
 
     fn submit(&mut self, prefix: &str, text: &str) {
         let key = self.key(prefix, true);
-        self.gui
-            .observer()
-            .try_submit_text(self.window, &key, text)
+        // Resolve against the actual composite host identity, not the
+        // logical inner Arrangement view's unscoped key.
+        let view = self.gui.observer().observe(self.window).unwrap().view;
+        let target = self
+            .gui
+            .resolve_target(&TargetQuery::new(self.window, view).component(key.clone()))
             .unwrap();
+        self.gui.submit_text(&target, &key, text).unwrap();
         self.settle();
     }
 
