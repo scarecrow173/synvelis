@@ -44,7 +44,7 @@ struct Readout {
     lease: Option<u64>,
 }
 
-type Request = (Step, mpsc::Sender<Readout>);
+type Request = (Step, mpsc::Sender<Result<Readout, String>>);
 
 struct Mounted {
     app: SynvelisApp,
@@ -136,22 +136,39 @@ impl Mounted {
             .unwrap();
     }
 
-    fn apply(&mut self, step: Step) -> Readout {
+    fn apply(&mut self, step: Step) -> Result<Readout, String> {
         let params = json!({"view_id": format!("view-{VIEW}")});
         match step {
             Step::Open => {
-                let response = self
+                let started = Instant::now();
+                let before = self
                     .app
-                    .op_plugin_dock_open(&json!({
-                        "view_id": format!("view-{VIEW}"),
-                        "window_id": self.window.to_string(),
-                        "instance": self.instance,
-                        "mode": "docked",
-                        "scale_factor": 1.0,
-                        "width": START[0],
-                        "height": START[1],
-                    }))
-                    .expect("canonical, negotiated same-instance Docked open");
+                    .plugin_state_capture
+                    .as_ref()
+                    .unwrap()
+                    .preset_host()
+                    .borrow()
+                    .lifecycle_state(self.handle);
+                let response = self.app.op_plugin_dock_open(&json!({
+                    "view_id": format!("view-{VIEW}"),
+                    "window_id": self.window.to_string(),
+                    "instance": self.instance,
+                    "mode": "docked",
+                    "scale_factor": 1.0,
+                    "width": START[0],
+                    "height": START[1],
+                }));
+                let response = match response {
+                    Ok(response) => response,
+                    Err(error) => {
+                        let elapsed = started.elapsed();
+                        let detail =
+                            self.observe_open_failure(&format!("{error:?}"), before, elapsed);
+                        // Return through the existing test channel instead
+                        // of panicking inside the native event callback.
+                        return Err(detail);
+                    }
+                };
                 assert_eq!(response["opened"], true);
                 assert_eq!(response["mode"], "docked");
                 assert_eq!(response["instance"], self.instance);
@@ -211,7 +228,54 @@ impl Mounted {
                 .unwrap();
         }
         self.observe_pcm();
-        Readout { status, lease }
+        Ok(Readout { status, lease })
+    }
+
+    fn observe_open_failure(
+        &self,
+        error: &str,
+        before: Option<ruviform_plugin_core::LifecycleState>,
+        elapsed: Duration,
+    ) -> String {
+        let host = self
+            .app
+            .plugin_state_capture
+            .as_ref()
+            .unwrap()
+            .preset_host();
+        let mut host = host.borrow_mut();
+        let after = host.lifecycle_state(self.handle);
+        // This is an isolated, one-instance test. Consume its already
+        // queued diagnostic notification once; never execute another
+        // host command or liveness probe on a failed/unknown instance.
+        let notice = host.try_recv_notification();
+        let diagnostic = host.diagnostics_for_handle(self.handle);
+        let record = diagnostic.as_ref().map(|record| {
+            (
+                record.diagnostics_id,
+                record.handle,
+                record.phase,
+                record.cause,
+            )
+        });
+        let dock = self.app.ui.plugin_docks.get(&view()).map(|dock| {
+            (
+                dock.status(&self.app.ui.plugin_sessions).session_state,
+                dock.binding()
+                    .and_then(crate::plugin_dock::PluginDockBinding::lease),
+            )
+        });
+        let engine = self.app.routing_engine.as_ref().unwrap();
+        let receipt = engine.receipt();
+        let project_unchanged = self.app.workspace().session().project() == &self.original
+            && self.app.workspace().session().revision() == self.revision;
+        let result = format!(
+            "SV1877_NATIVE_DOCK: FAIL open elapsed_ms={} error={error} handle={:?} before={before:?} after={after:?} notification={notice:?} diagnostic={record:?} dock={dock:?} routing_receipt={receipt:?} project_unchanged={project_unchanged}",
+            elapsed.as_millis(),
+            self.handle,
+        );
+        println!("{result}");
+        result
     }
 
     fn observe_pcm(&mut self) {
@@ -264,11 +328,13 @@ fn setup(
     )
 }
 
-fn request(requests: &mpsc::Sender<Request>, step: Step) -> Readout {
+fn request(requests: &mpsc::Sender<Request>, step: Step) -> Result<Readout, String> {
     let (tx, rx) = mpsc::channel();
-    requests.send((step, tx)).unwrap();
+    requests
+        .send((step, tx))
+        .map_err(|error| error.to_string())?;
     rx.recv_timeout(Duration::from_secs(20))
-        .expect("own actual App action")
+        .map_err(|error| error.to_string())?
 }
 
 #[derive(Debug, Deserialize)]
@@ -398,7 +464,7 @@ fn exercise(
     ids: &[WindowId],
     requests: &mpsc::Sender<Request>,
     format: PluginArtifactFormat,
-) -> bool {
+) -> Result<bool, String> {
     let [window] = ids else {
         panic!("one owned native window");
     };
@@ -413,7 +479,7 @@ fn exercise(
     .unwrap()
         || gui.request_focus(*window, true).is_err()
     {
-        return false;
+        return Ok(false);
     }
     let mut host = None;
     for _ in 0..30 {
@@ -425,13 +491,13 @@ fn exercise(
         }
     }
     let Some(host) = host else {
-        return false;
+        return Ok(false);
     };
     if gui.window_geometry(*window).unwrap().scale_factor.to_bits() != 1.0_f64.to_bits() {
-        return false;
+        return Ok(false);
     }
 
-    let opened = request(requests, Step::Open);
+    let opened = request(requests, Step::Open)?;
     let (slot, lease) = attached(&opened);
     gui.settle().unwrap();
     let container = gui
@@ -446,7 +512,7 @@ fn exercise(
     assert_child(&child, START, format);
     capture_host(gui, *window, &child);
 
-    let resized = request(requests, Step::Resize);
+    let resized = request(requests, Step::Resize)?;
     assert_eq!(attached(&resized), (slot, lease));
     assert_eq!(resized.status.session, opened.status.session);
     gui.settle().unwrap();
@@ -454,7 +520,7 @@ fn exercise(
     assert_eq!(after.child, child.child);
     assert_child(&after, RESIZED, format);
 
-    let focused = request(requests, Step::Focus);
+    let focused = request(requests, Step::Focus)?;
     assert_eq!(attached(&focused), (slot, lease));
     gui.settle().unwrap();
     let after_focus: WindowObservation = observation(format, host, container, 0);
@@ -465,7 +531,7 @@ fn exercise(
         "actual child GUI-thread HWND focus: {after_focus:?}"
     );
 
-    let closed = request(requests, Step::Close);
+    let closed = request(requests, Step::Close)?;
     assert!(closed.status.session.is_none() && closed.lease.is_none());
     gui.settle().unwrap();
     assert!(gui.native_container_token(slot).unwrap().is_none());
@@ -475,7 +541,7 @@ fn exercise(
     println!(
         "same product instance/active generation + Project unchanged; exact HWND parent, own pixel, size, focus, and close, PCM before/after each op"
     );
-    true
+    Ok(true)
 }
 
 fn verify(format: PluginArtifactFormat) {
@@ -490,11 +556,14 @@ fn verify(format: PluginArtifactFormat) {
         },
     );
     match outcome {
-        Ok(true) => println!("SV1877_NATIVE_DOCK: PASS {}", format.as_str()),
-        Ok(false) => println!(
+        Ok(Ok(true)) => println!("SV1877_NATIVE_DOCK: PASS {}", format.as_str()),
+        Ok(Ok(false)) => println!(
             "SV1877_NATIVE_DOCK: NOT_RUN {} real foreground/scale unavailable",
             format.as_str()
         ),
+        Ok(Err(error)) => {
+            panic!("actual native product refusal (after clean GUI shutdown): {error}")
+        }
         Err(error) if !entered.get() => println!(
             "SV1877_NATIVE_DOCK: NOT_RUN {} real startup failed: {error}",
             format.as_str()

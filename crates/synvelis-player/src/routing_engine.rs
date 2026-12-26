@@ -81,8 +81,8 @@ use crate::process_boundary::BoundarySessionSpec;
 use crate::processor::{ClipPlayer, ClipSync, PlaybackStats};
 use crate::resolver::PreparedClip;
 use crate::routing_lower::{
-    GainProcessor, LiveInputBinding, SemanticInput, SemanticLowered, SemanticNodeRole,
-    StripControlGraph, StripProcessor, engine_format, lower_semantic_with_inputs,
+    ClipGainGraph, GainProcessor, LiveInputBinding, SemanticInput, SemanticLowered,
+    SemanticNodeRole, StripControlGraph, StripProcessor, engine_format, lower_semantic_with_inputs,
 };
 
 /// Failure from the prospective publication path. External commit refusal
@@ -1116,7 +1116,20 @@ impl RoutingEngine {
         deps: RoutingDeps<'_>,
         generation: u64,
     ) -> Result<StagedBuild, RoutingFault> {
-        let staged = self.stage_playbacks(request, key, &lowered.playbacks, deps.clips)?;
+        let clip_gains = ClipGainGraph::prepare(
+            project,
+            self.engine,
+            &lowered.playbacks,
+            Arc::new(AtomicU64::new(0)),
+        )
+        .map_err(|_| self.fail(request, key, RoutingFault::UnsupportedFormatOrTimeMap))?;
+        let staged = self.stage_playbacks(
+            request,
+            key,
+            &lowered.playbacks,
+            deps.clips,
+            clip_gains.as_ref(),
+        )?;
         let mut pending = staged.pending;
         let mut connections: Vec<RetainedConnection> = Vec::new();
 
@@ -1216,6 +1229,7 @@ impl RoutingEngine {
         key: &RoutingBuildKey,
         playbacks: &[PlaybackBinding],
         clips: Vec<PreparedClip>,
+        clip_gains: Option<&ClipGainGraph>,
     ) -> Result<StagedPlayback, RoutingFault> {
         let mut staged = StagedPlayback {
             pending: BTreeMap::new(),
@@ -1252,7 +1266,8 @@ impl RoutingEngine {
                         self.engine.block_frames,
                         clip.canonical.layout.channels() as usize,
                     )
-                    .with_loop(loop_pcm),
+                    .with_loop(loop_pcm)
+                    .with_clip_gain(clip_gains.and_then(|graph| graph.stage(binding.content))),
                 ),
             );
             staged.stats.push((binding.content, stat));
@@ -2913,7 +2928,8 @@ fn skipped_fault(skipped: &[SkippedPlayback]) -> Option<RoutingFault> {
         SkippedPlayback::MissingSource { .. } => Some(RoutingFault::MissingSource),
         SkippedPlayback::RateMismatch { .. }
         | SkippedPlayback::UnresolvableAnchor { .. }
-        | SkippedPlayback::UnsupportedMapping { .. } => {
+        | SkippedPlayback::UnsupportedMapping { .. }
+        | SkippedPlayback::ClipGainUnavailable { .. } => {
             Some(RoutingFault::UnsupportedFormatOrTimeMap)
         }
         SkippedPlayback::CompProjection { .. } => Some(RoutingFault::InvalidRouting),

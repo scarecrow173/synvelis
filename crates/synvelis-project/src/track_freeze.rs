@@ -305,6 +305,16 @@ fn freeze_cut_identity_v1(
         .values()
         .filter(|clip| lane_ids.contains(&clip.lane_id))
         .collect();
+    // ClipGain is a pre-cut source transform. Until isolated Freeze
+    // applies and qualifies it, never seal or reuse a dry original cut.
+    if clips
+        .iter()
+        .any(|clip| crate::control::clip_gain::target_of(project, clip.id).is_some())
+    {
+        return Err(invalid(
+            "ClipGain is not yet qualified for the Freeze pre-cut",
+        ));
+    }
     let active: Vec<_> = clips.iter().copied().filter(|clip| !clip.muted).collect();
     if active.is_empty() || active.len() > FREEZE_MAX_CLIPS {
         return Err(invalid("frozen v1 active clip budget changed"));

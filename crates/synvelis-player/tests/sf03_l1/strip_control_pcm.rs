@@ -630,3 +630,106 @@ fn baked_generic_depth_only_split_callback_is_allocation_free_and_sample_exact()
     assert_eq!(runtime.strip_control_faults(), 0);
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn linked_clip_gain_actual_split_callback_is_allocation_free_and_sample_exact() {
+    use synvelis_project::{AutomationTimeScope, MusicalDuration, MusicalTick};
+    let root = scratch("clip-gain-noalloc");
+    let mut c = controller();
+    assert_eq!(c.live().ppqn.0, 960);
+    let source_id = import_stereo(&mut c, &root, "natural.wav", 512)
+        .commit
+        .source_id;
+    let (_, lane_id) = add_track_strip(&mut c);
+    apply(
+        &mut c,
+        ProjectOp::AddClip {
+            lane_id,
+            source_id,
+            placement: ClipPlacement {
+                anchor: TimeAnchor::Musical(MusicalTick::new(0)),
+                extent: ClipExtent::Musical(MusicalDuration::new(16).unwrap()),
+            },
+            playback: natural_playback(5, 400),
+        },
+    );
+    let clip = *c.live().clips.keys().last().unwrap();
+    apply(
+        &mut c,
+        ProjectOp::AddParameterTarget {
+            name: "local amplitude".into(),
+            owner: ControlOwner::Clip(clip),
+            role: ParameterRole::ClipGain,
+            time_scope: AutomationTimeScope::ClipLocal,
+            kind: ValueKind::Continuous,
+            mapping: ParamMapping::Linear,
+            capability: None,
+            base: 0.5,
+        },
+    );
+    let target = synvelis_project::control::clip_gain::target_of(c.live(), clip).unwrap();
+    let assignment = add_source(
+        &mut c,
+        target,
+        SourceKind::StepSeq {
+            values: vec![0.0, 1.0],
+            step: BeatPoint::new(1, 480).unwrap(),
+        },
+    );
+    let intent = BakePreviewIntent {
+        project: c.live().project_id,
+        revision: c.live_revision(),
+        target,
+        assignment,
+        frames: Range::try_new(
+            SessionFrame::new(48).unwrap(),
+            SessionFrame::new(52).unwrap(),
+        )
+        .unwrap(),
+        sample_rate: 48_000,
+        max_points: 4,
+    };
+    let command = prepare_bake(intent, &c, || false)
+        .unwrap()
+        .into_command(&c)
+        .unwrap();
+    c.apply(command).unwrap();
+    let (mut control, mut rt) = loop_engine().split_rt_ownership();
+    let rev = c.live_revision();
+    let prepared = control
+        .prepare(
+            &request(1, rev),
+            c.live(),
+            rev,
+            deps_for(c.live(), &root.join("media")),
+        )
+        .unwrap()
+        .expect_built();
+    control.publish(prepared, c.live(), rev).unwrap();
+    control.pump_prefetch();
+    let device = control.device_input().unwrap();
+    assert_no_alloc::permit_alloc(|| {});
+    rt.process(LOOP_BLOCK).unwrap();
+    let mut actual = [0.0_f32; 128];
+    assert_no_alloc::assert_no_alloc(|| {
+        for chunk in actual.as_chunks_mut::<LOOP_BLOCK>().0 {
+            rt.process(LOOP_BLOCK).unwrap();
+            let output = rt.output_reader(device).unwrap();
+            chunk.copy_from_slice(&output.data.channel(0).unwrap()[..LOOP_BLOCK]);
+        }
+    });
+    for (i, value) in actual.into_iter().enumerate() {
+        let frame = i + LOOP_BLOCK;
+        let gain = if frame / 50 % 2 == 1 {
+            0.75_f32
+        } else {
+            0.5_f32
+        };
+        assert_eq!(
+            value.to_bits(),
+            (synvelis_player::fixture::fixture_sample_f32(0, 5 + frame) * gain).to_bits(),
+            "frame {frame}"
+        );
+    }
+    fs::remove_dir_all(root).unwrap();
+}
