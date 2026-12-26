@@ -1393,14 +1393,20 @@ impl VcsScreenState {
     /// Projects a [`VcsHistoryView`] verbatim.
     #[must_use]
     pub fn from_view(view: VcsHistoryView) -> Self {
-        Self { view: Some(view), mounted: None }
+        Self {
+            view: Some(view),
+            mounted: None,
+        }
     }
 
     pub(crate) fn from_mounted(
         view: VcsHistoryView,
         mounted: Option<crate::vcs_mounted_screen::MountedHistory>,
     ) -> Self {
-        Self { view: Some(view), mounted }
+        Self {
+            view: Some(view),
+            mounted,
+        }
     }
 }
 
@@ -1631,7 +1637,11 @@ fn vcs_history_table(s: &VcsScreenState) -> ComponentSpec {
             .collect()
     });
     ComponentSpec::Table(TableSpec {
-        key: s.mounted.as_ref().and_then(crate::vcs_mounted_screen::MountedHistory::row_key).unwrap_or_else(|| key("vcs.history")),
+        key: s
+            .mounted
+            .as_ref()
+            .and_then(crate::vcs_mounted_screen::MountedHistory::row_key)
+            .unwrap_or_else(|| key("vcs.history")),
         columns: vec![
             "Commit".to_string(),
             "Parents".to_string(),
@@ -1643,7 +1653,11 @@ fn vcs_history_table(s: &VcsScreenState) -> ComponentSpec {
             "Selected".to_string(),
         ],
         rows,
-        selection: s.mounted.as_ref().and_then(crate::vcs_mounted_screen::MountedHistory::row_target).map(|target| TableSelectionSpec { target }),
+        selection: s
+            .mounted
+            .as_ref()
+            .and_then(crate::vcs_mounted_screen::MountedHistory::row_target)
+            .map(|target| TableSelectionSpec { target }),
         visual: ComponentVisualState::default(),
         a11y: A11ySpec {
             label: Some("VCS history".to_string()),
@@ -1750,7 +1764,9 @@ pub fn history_screen_spec(state: &VcsScreenState) -> ViewSpec {
         entries.push(vcs_history_table(state));
         entries.extend(mounted.comparison_actions());
         entries.extend([vcs_changes_table(state), vcs_issues_table(state)]);
-        return ViewSpec { root: panel("vcs.root", Some("VCS History"), entries) };
+        return ViewSpec {
+            root: panel("vcs.root", Some("VCS History"), entries),
+        };
     }
     ViewSpec {
         root: panel(

@@ -720,7 +720,10 @@ fn unique_history_node<'a>(
     state: &'a VcsHistoryState,
     oid: &str,
 ) -> Result<&'a HistoryNode, VcsUiError> {
-    let mut nodes = state.nodes.iter().filter(|node| node.revision.commit_oid == oid);
+    let mut nodes = state
+        .nodes
+        .iter()
+        .filter(|node| node.revision.commit_oid == oid);
     let node = nodes.next().ok_or_else(invalid_history_pin)?;
     if nodes.next().is_some() || !node.revision.oid_matches_format(oid) {
         return Err(invalid_history_pin());
@@ -1292,7 +1295,11 @@ fn selection_view(state: &VcsHistoryState, ctx: &VcsSession<'_>) -> Option<VcsSe
         selection.before.identity().clone(),
         selection.after.identity().clone(),
     );
-    let key = ComparisonKey::new(selection.before.identity(), selection.after.identity(), &spec);
+    let key = ComparisonKey::new(
+        selection.before.identity(),
+        selection.after.identity(),
+        &spec,
+    );
     Some(VcsSelectionView {
         before: endpoint_view(&selection.before.pin, &selection.before.snapshot, ctx),
         after: endpoint_view(&selection.after.pin, &selection.after.snapshot, ctx),
@@ -1301,7 +1308,11 @@ fn selection_view(state: &VcsHistoryState, ctx: &VcsSession<'_>) -> Option<VcsSe
             .as_ref()
             .map(|r| short_oid(&r.commit_oid)),
         view_mode: state.view_mode,
-        diff: state.current_diff.as_deref().filter(|diff| diff.key == key).map(diff_view),
+        diff: state
+            .current_diff
+            .as_deref()
+            .filter(|diff| diff.key == key)
+            .map(diff_view),
     })
 }
 
