@@ -25,9 +25,9 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: b81fc057f25683b452684863ba2a8d08afed4ac8
+          ref: 4b076fd5ad987812be0e39b00136a3544267fd4c
           persist-credentials: false
-      - run: test "$(git rev-parse HEAD)" = 'b81fc057f25683b452684863ba2a8d08afed4ac8'
+      - run: test "$(git rev-parse HEAD)" = '4b076fd5ad987812be0e39b00136a3544267fd4c'
       - uses: scarecrow173/actions/actions/setup-ci-toolchain@d6d1f54d19dac43678409b2626738dc922953ee1
         with:
           tools: rust node sccache
@@ -47,10 +47,10 @@ jobs:
           mode: read-only
       - name: Workspace format
         run: cargo fmt --all -- --check
-      - name: Build exact real and simulated Dock tests
+      - name: Build exact real backend Dock tests
         id: compile
         if: ${{ !cancelled() }}
-        run: cargo test --locked -p synvelis-app --features real-os-scenario,gpui-test --test dock_ops --no-run
+        run: cargo test --locked -p synvelis-app --features real-os-scenario --test dock_ops --no-run
       - name: Actual newpin X11 measurement, independent client pixels and overlap recovery
         if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
         shell: bash
@@ -61,18 +61,60 @@ jobs:
           export VK_ICD_FILENAMES="$(find /usr/share/vulkan/icd.d -name '*lvp*.json' -print -quit)"
           test -f "$VK_ICD_FILENAMES"
           for tool in openbox xprop xwininfo import xdotool; do command -v "$tool"; done
-          dbus-run-session -- xvfb-run -a -s '-screen 0 1920x1080x24' bash -c 'openbox >/dev/null 2>&1 & sleep 0.5; timeout 180 cargo test --locked -p synvelis-app --features real-os-scenario,gpui-test --test dock_ops x11_desktop::actual_product_x11_desktop_measures_distinct_clients_and_recovers_after_overlap -- --exact --ignored --nocapture' 2>&1 | tee "$RUNNER_TEMP/actual-x11.log"
+          dbus-run-session -- xvfb-run -a -s '-screen 0 1920x1080x24' bash -c 'openbox >/dev/null 2>&1 & sleep 0.5; timeout 180 cargo test --locked -p synvelis-app --features real-os-scenario --test dock_ops x11_desktop::actual_product_x11_desktop_measures_distinct_clients_and_recovers_after_overlap -- --exact --ignored --nocapture' 2>&1 | tee "$RUNNER_TEMP/actual-x11.log"
           grep -F 'SYN_X11_DOCK_DESKTOP PASS:' "$RUNNER_TEMP/actual-x11.log"
           grep -F '1 passed; 0 failed; 0 ignored' "$RUNNER_TEMP/actual-x11.log"
-      - name: Current-pin ordinary and GPUI Dock regressions
+      - name: Current-pin ordinary Dock regressions
         if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
         shell: bash
         run: |
           set -euo pipefail
           export XDG_RUNTIME_DIR="$RUNNER_TEMP/syn-runtime" XDG_SESSION_TYPE=x11 LIBGL_ALWAYS_SOFTWARE=1
           export VK_ICD_FILENAMES="$(find /usr/share/vulkan/icd.d -name '*lvp*.json' -print -quit)"
-          dbus-run-session -- xvfb-run -a -s '-screen 0 1920x1080x24' timeout 240 cargo test --locked -p synvelis-app --features real-os-scenario,gpui-test --test dock_ops -- --test-threads=1 --nocapture
-      - name: Strict newpin actual and simulated Dock target
+          dbus-run-session -- xvfb-run -a -s '-screen 0 1920x1080x24' timeout 240 cargo test --locked -p synvelis-app --features real-os-scenario --test dock_ops -- --test-threads=1 --nocapture
+      - name: Strict newpin real Dock target
         if: ${{ !cancelled() }}
-        run: cargo clippy --locked -p synvelis-app --features real-os-scenario,gpui-test --test dock_ops -- -D warnings
+        run: cargo clippy --locked -p synvelis-app --features real-os-scenario --test dock_ops -- -D warnings
+      - run: git diff --exit-code -- Cargo.lock
+  simulated-dock:
+    if: ${{ github.event.pull_request.draft && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'dot-qa/syn1859-x11-desktop' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 4b076fd5ad987812be0e39b00136a3544267fd4c
+          persist-credentials: false
+      - run: test "$(git rev-parse HEAD)" = '4b076fd5ad987812be0e39b00136a3544267fd4c'
+      - uses: scarecrow173/actions/actions/setup-ci-toolchain@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          tools: rust node sccache
+          cache_save: 'false'
+          mise_version: '2026.12.13'
+      - uses: scarecrow173/actions/actions/ruviform-dep-access@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          verify_lockfile: 'true'
+      - uses: scarecrow173/actions/actions/setup-gpui-linux-deps@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          profile: headless
+      - run: sudo apt-get install --yes --no-install-recommends libasound2-dev dbus-x11 xvfb xauth
+      - uses: scarecrow173/actions/actions/compiler-cache@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          namespace: synvelis-v1-Linux
+          mode: read-only
+      - name: Build exact simulated Dock tests
+        id: compile
+        run: cargo test --locked -p synvelis-app --features gpui-test --test dock_ops --no-run
+      - name: Current-pin simulated GPUI Dock regressions
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          export XDG_RUNTIME_DIR="$RUNNER_TEMP/syn-runtime"; mkdir -m 700 "$XDG_RUNTIME_DIR"
+          export XDG_SESSION_TYPE=x11 LIBGL_ALWAYS_SOFTWARE=1
+          export VK_ICD_FILENAMES="$(find /usr/share/vulkan/icd.d -name '*lvp*.json' -print -quit)"
+          dbus-run-session -- xvfb-run -a -s '-screen 0 1920x1080x24' timeout 240 cargo test --locked -p synvelis-app --features gpui-test --test dock_ops -- --test-threads=1 --nocapture
+      - name: Strict simulated Dock target
+        if: ${{ !cancelled() }}
+        run: cargo clippy --locked -p synvelis-app --features gpui-test --test dock_ops -- -D warnings
       - run: git diff --exit-code -- Cargo.lock

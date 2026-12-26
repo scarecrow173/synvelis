@@ -758,6 +758,10 @@ mod mounted;
 #[path = "dock_ops/real_mounted.rs"]
 mod real_mounted;
 
-#[cfg(all(feature = "real-os-scenario", target_os = "linux"))]
+#[cfg(all(
+    feature = "real-os-scenario",
+    not(feature = "gpui-test"),
+    target_os = "linux"
+))]
 #[path = "dock_ops/x11_desktop.rs"]
 mod x11_desktop;
