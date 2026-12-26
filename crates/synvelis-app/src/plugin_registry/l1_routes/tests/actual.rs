@@ -514,7 +514,12 @@ fn wrong_abi_does_not_fallback(fixture: &Fixture) {
         "wrong ABI runner did not produce an honest refusal: {receipt:?}"
     );
     assert_eq!(receipt.published_generation, None);
-    assert_eq!(receipt.observed_active_generation, None);
+    // The boot receipt carries the raw runtime generation zero; the
+    // control surface treats it as never observed, not an active plan.
+    assert_eq!(receipt.observed_active_generation, Some(0));
+    let engine = app.routing_engine.as_ref().unwrap();
+    assert_eq!(engine.control_generation(), None);
+    assert_eq!(engine.plugin_state_handles(0).len(), 0);
     assert_eq!(app.workspace().session().project(), &original);
 }
 
