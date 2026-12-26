@@ -4,12 +4,17 @@
 use std::process::Command;
 use std::time::{Duration, Instant};
 
-use ruviform_ui::{WindowId, behavior::CommandPhase, dock::ViewInstanceId, view::ComponentKey};
+use ruviform_ui::{
+    WindowId,
+    behavior::{CommandIntent, CommandPhase},
+    dock::ViewInstanceId,
+    view::ComponentKey,
+};
 use ruviform_ui_gpui::{
     OsWindowGeometry, RealOsGuiTest,
     os_input::{OsInputOutcome, cursor_position, move_to},
 };
-use ruviform_ui_test::{SemanticGuiTest, TargetQuery, settle_until};
+use ruviform_ui_test::{MintedIntent, SemanticGuiTest, TargetQuery, settle_until};
 
 use super::focus;
 
@@ -145,6 +150,23 @@ pub(super) fn selected(gui: &mut RealOsGuiTest, window: WindowId, view: ViewInst
     gui.observe(&target, &key).unwrap().selected.unwrap()
 }
 
+fn assert_tab_command(intents: &[MintedIntent], view: ViewInstanceId, page: Page) {
+    let origin = format!("view-{}", view.get());
+    let exact = intents
+        .iter()
+        .filter(|minted| {
+            minted.expect_receipt
+                && matches!(&minted.intent,
+                    CommandIntent::Action { target, control_id, origin_view, action, params, .. }
+                    if target == "view" && control_id == "library.tabs"
+                        && origin_view.as_deref() == Some(origin.as_str())
+                        && action == "tab-select"
+                        && params.as_ref() == Some(&serde_json::json!({"index":page.index()})))
+        })
+        .count();
+    assert_eq!(exact, 1, "one actual exact native tab-select intent");
+}
+
 pub(super) fn select_page(
     gui: &mut RealOsGuiTest,
     window: WindowId,
@@ -210,6 +232,7 @@ pub(super) fn select_page(
         "actual tab selection and receipt did not settle to {}: {snapshot:?}",
         page.name()
     );
+    assert_tab_command(&intents, view, page);
     eprintln!(
         "ALIB-real native TabItem {}: owned HWND {hwnd} bounds {rect:?}, commanded {point:?}, cursor {cursor:?}, receipt Applied",
         page.name()
