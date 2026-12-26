@@ -11,6 +11,10 @@
 
 mod common;
 
+#[cfg(target_os = "linux")]
+#[path = "sv_os_real/two_window_product.rs"]
+mod two_window_product;
+
 use std::collections::BTreeSet;
 use std::fs::OpenOptions;
 use std::io::Write;
