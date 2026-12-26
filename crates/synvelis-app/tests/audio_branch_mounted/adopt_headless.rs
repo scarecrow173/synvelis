@@ -1,7 +1,10 @@
-//! Actual mounted adoption through the existing ViewHost/NativeShell.
+//! Actual mounted adoption through the existing `ViewHost` / `NativeShell`.
 use super::super::{
     BackendReport,
-    fixture::{Fixture, adoption_oracle, assert_adoption_pcm, consequence, fixture_trim_move},
+    fixture::{
+        Fixture, adoption_oracle, assert_adoption_pcm, assert_committed_inventory, consequence,
+        fixture_trim_move,
+    },
     pcm_fixture::verify_graph_wav,
 };
 use super::*;
@@ -15,6 +18,56 @@ fn delayed(mounted: &mut Mounted, original: &Intent, id: &str) {
             .deliver(Intent::new(id, "rvf.ui.command.v1", params))
             .0
     );
+}
+
+fn foreign_window_confirm(mounted: &mut Mounted, original: &Intent) {
+    // This is a real second attached shell view, not a guessed origin.
+    let window = mounted
+        .driver
+        .create_window(&WindowSpec::default())
+        .unwrap();
+    mounted.driver.inject(DriverEvent::Windowed {
+        window,
+        event: WindowLifecycle::Ready,
+    });
+    let shell = &mut mounted.shell;
+    mounted
+        .driver
+        .pump(&mut |event, driver| shell.handle(event, driver));
+    mounted
+        .shell
+        .attach_view(
+            &mut mounted.driver,
+            window,
+            &synvelis_app::secondary_view_id(),
+            &synvelis_app::secondary_view_targets(),
+        )
+        .unwrap();
+    let mut params = original.params.clone();
+    params["command_id"] = json!("foreign-window-confirm");
+    mounted.driver.inject(DriverEvent::Windowed {
+        window,
+        event: WindowLifecycle::Action(Intent::new(
+            "foreign-window-confirm",
+            "rvf.ui.command.v1",
+            params,
+        )),
+    });
+    let shell = &mut mounted.shell;
+    mounted
+        .driver
+        .pump(&mut |event, driver| shell.handle(event, driver));
+    assert!(
+        mounted
+            .driver
+            .events_for(window)
+            .iter()
+            .any(|event| matches!(
+                event, Event::Result { id, ok: false, .. } if id == "foreign-window-confirm"
+            ))
+    );
+    mounted.refresh();
+    assert!(button(&mounted.screen.borrow(), "audio-branches.confirm").is_some());
 }
 
 fn mint_confirm(mounted: &mut Mounted) -> Intent {
@@ -34,8 +87,16 @@ fn compare_candidate(mounted: &mut Mounted, pin: &synvelis_workspace::variant_di
 }
 
 fn preview(mounted: &mut Mounted) {
-    let (ok, receipt, _) = mounted.invoke("audio-branches.preview");
-    assert!(ok);
+    let (ok, receipt, intent) = mounted.invoke("audio-branches.preview");
+    assert!(
+        ok,
+        "{}",
+        if ok {
+            String::new()
+        } else {
+            mounted.refusal(&intent.id)
+        }
+    );
     assert_eq!(receipt["status"], "applied");
     assert_eq!(receipt["previewed"], true);
     let state = mounted.screen.borrow();
@@ -62,23 +123,36 @@ fn cancel(mounted: &mut Mounted) {
     assert!(label(&state, "audio-branches.result").is_some());
 }
 
-fn saved_unchanged(
-    bundle: &Path,
-    before: &std::collections::BTreeMap<std::path::PathBuf, Vec<u8>>,
-) {
-    let after = inventory(bundle);
-    for (path, bytes) in before {
-        assert_eq!(
-            &after[path], bytes,
-            "previous bytes must remain unchanged: {path:?}"
-        );
-    }
-    for path in after.keys().filter(|path| !before.contains_key(*path)) {
-        assert!(
-            path.starts_with("branch-content"),
-            "only immutable prior branch capture may be added: {path:?}"
-        );
-    }
+fn confirm_once(
+    mounted: &mut Mounted,
+    set_id: synvelis_project::VariantSetId,
+    branch: synvelis_project::BranchId,
+    revision: synvelis_project::ProjectRevision,
+) -> synvelis_project::variant::AdoptReceipt {
+    let confirm = mint_confirm(mounted);
+    let (ok, receipt) = mounted.deliver(confirm.clone());
+    assert!(ok, "{receipt:?}");
+    assert_eq!(receipt["status"], "applied");
+    assert_eq!(receipt["adopted"], true);
+    let result = &receipt["receipt"];
+    assert_eq!(result["variant_set"], json!(set_id));
+    assert_eq!(result["branch"], json!(branch));
+    assert_eq!(result["before_revision"], json!(revision));
+    assert_eq!(result["after_revision"], json!(revision.0 + 1));
+    assert_eq!(result["project"]["committed"], true);
+    assert_eq!(result["project"]["undo_steps"], 1);
+    assert_eq!(
+        mounted.info("adopted-info")["revision"],
+        json!(revision.0 + 1)
+    );
+    assert!(button(&mounted.screen.borrow(), "audio-branches.confirm").is_none());
+    assert!(label(&mounted.screen.borrow(), "audio-branches.result").is_none());
+    delayed(mounted, &confirm, "single-use-confirm");
+    assert_eq!(
+        mounted.info("replay-info")["revision"],
+        json!(revision.0 + 1)
+    );
+    serde_json::from_value(result.clone()).unwrap()
 }
 
 fn run_adopt(f: Fixture, mute: bool) {
@@ -114,30 +188,9 @@ fn run_adopt(f: Fixture, mute: bool) {
     assert_eq!(inventory(&f.bundle), before_bytes);
 
     preview(&mut mounted);
-    let confirm = mint_confirm(&mut mounted);
-    let (ok, receipt) = mounted.deliver(confirm.clone());
-    assert!(ok, "{receipt:?}");
-    assert_eq!(receipt["status"], "applied");
-    assert_eq!(receipt["adopted"], true);
-    let result = &receipt["receipt"];
-    assert_eq!(result["variant_set"], json!(set_id));
-    assert_eq!(result["branch"], json!(f.candidate.branch));
-    assert_eq!(result["before_revision"], json!(f.initial_revision));
-    assert_eq!(result["after_revision"], json!(f.initial_revision.0 + 1));
-    assert_eq!(result["project"]["committed"], true);
-    assert_eq!(result["project"]["undo_steps"], 1);
-    assert_eq!(
-        mounted.info("adopted-info")["revision"],
-        json!(f.initial_revision.0 + 1)
-    );
-    assert!(button(&mounted.screen.borrow(), "audio-branches.confirm").is_none());
-    assert!(label(&mounted.screen.borrow(), "audio-branches.result").is_none());
-    delayed(&mut mounted, &confirm, "single-use-confirm");
-    assert_eq!(
-        mounted.info("replay-info")["revision"],
-        json!(f.initial_revision.0 + 1)
-    );
-    saved_unchanged(&f.bundle, &before_bytes);
+    let typed = confirm_once(&mut mounted, set_id, f.candidate.branch, f.initial_revision);
+    let journal =
+        assert_committed_inventory(&f.bundle, &before_bytes, &typed, f.project.project_id);
     assert_adoption_pcm(&f.engine, true, mute);
 
     assert!(
@@ -162,7 +215,10 @@ fn run_adopt(f: Fixture, mute: bool) {
             .unwrap()
             .contains(&f.candidate.branch.to_tagged())
     );
-    saved_unchanged(&f.bundle, &before_bytes);
+    assert_eq!(
+        assert_committed_inventory(&f.bundle, &before_bytes, &typed, f.project.project_id),
+        journal
+    );
     assert!(
         mounted
             .deliver(Intent::new("adopt-save", "syn.project.save", json!({})))
@@ -180,6 +236,7 @@ fn run_adopt(f: Fixture, mute: bool) {
         },
         mute,
         &before_bytes,
+        &journal,
     );
 }
 
@@ -197,6 +254,7 @@ fn verify_saved(
     expected: &Expected<'_>,
     mute: bool,
     before_bytes: &std::collections::BTreeMap<std::path::PathBuf, Vec<u8>>,
+    journal: &Value,
 ) {
     let set_id = *expected.project.variant_sets.keys().next().unwrap();
     let mut reopened = SynvelisApp::new(BackendReport::available("test", "headless".into()));
@@ -206,6 +264,13 @@ fn verify_saved(
     let session = reopened.workspace().session();
     let project = session.project();
     assert_eq!(project.variant_sets[&set_id].adopted, expected.candidate);
+    assert_eq!(
+        journal["scope_digest"],
+        json!(
+            synvelis_project::variant::scope_digest(project, &project.variant_sets[&set_id].scope)
+                .unwrap()
+        )
+    );
     assert_eq!(
         project.clips[&expected.foreign_clip],
         expected.project.clips[&expected.foreign_clip]
@@ -258,7 +323,7 @@ fn verify_saved(
         expected.output_root.join("adopted.wav"),
         if mute { 100 } else { 125 },
         adoption_oracle(true, mute),
-        2,
+        if mute { 1 } else { 2 },
     );
 }
 
@@ -275,7 +340,7 @@ fn mounted_same_source_trim_move_adoption_exact_pcm_and_reopen() {
 
 #[test]
 fn mounted_adoption_rejects_retired_foreign_and_missing_or_changed_original() {
-    let f = fixture("adrefuse");
+    let (f, unedited) = fixture_with_unedited("adrefuse");
     let before = inventory(&f.bundle);
     let (path, bytes) = before
         .iter()
@@ -286,9 +351,13 @@ fn mounted_adoption_rejects_retired_foreign_and_missing_or_changed_original() {
     let info = mounted.info("before-refusals");
     let generation = f.engine.control_generation();
     mounted.select(0);
+    compare_candidate(&mut mounted, &unedited);
+    assert!(!mounted.invoke("audio-branches.preview").0);
+    assert!(button(&mounted.screen.borrow(), "audio-branches.confirm").is_none());
     compare_candidate(&mut mounted, &f.candidate);
     preview(&mut mounted);
     let retired = mint_confirm(&mut mounted);
+    foreign_window_confirm(&mut mounted, &retired);
     // Select the different actual placement while a preview is pending.
     mounted.select(1);
     assert!(mounted.screen.borrow().audio_branches.is_none());
@@ -355,6 +424,32 @@ fn mounted_adoption_rejects_retired_foreign_and_missing_or_changed_original() {
             .0
     );
     delayed(&mut mounted, &old_revision, "revision-restored-old-confirm");
+    assert_pcm(&f.engine);
+    assert_eq!(inventory(&f.bundle), before);
+}
+
+#[test]
+fn mounted_adoption_refuses_candidate_window_outside_verified_original() {
+    // The existing candidate model can name source geometry without an
+    // actual frame-length observation. The mounted adoption profile may
+    // not treat that metadata as a playable original.
+    let f = super::super::fixture::fixture_trim_move_with_window("adwindow", 600);
+    let before = inventory(&f.bundle);
+    let mut mounted = Mounted::new(f.app);
+    let info = mounted.info("before-outside-window");
+    let generation = f.engine.control_generation();
+    mounted.select(0);
+    compare_candidate(&mut mounted, &f.candidate);
+    let (ok, _, intent) = mounted.invoke("audio-branches.preview");
+    assert!(!ok);
+    assert!(
+        mounted
+            .refusal(&intent.id)
+            .contains("source window exceeds the verified original")
+    );
+    assert!(button(&mounted.screen.borrow(), "audio-branches.confirm").is_none());
+    assert_eq!(mounted.info("after-outside-window"), info);
+    assert_eq!(f.engine.control_generation(), generation);
     assert_pcm(&f.engine);
     assert_eq!(inventory(&f.bundle), before);
 }

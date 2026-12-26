@@ -337,6 +337,10 @@ pub(super) fn assert_adoption_pcm(actual: &SessionRoutingEngine, edited: bool, m
 // The existing AudioClip adapter authoring happens before the product
 // panel mounts; this fixture is a trim + source-window + move candidate.
 pub(super) fn fixture_trim_move(name: &str) -> Fixture {
+    fixture_trim_move_with_window(name, 80)
+}
+
+pub(super) fn fixture_trim_move_with_window(name: &str, source_start: i64) -> Fixture {
     let mut f = fixture(name);
     let set = *f.project.variant_sets.keys().next().unwrap();
     let mut store = DirectoryBranchContentStore::new(f.bundle.join("branch-content"));
@@ -355,8 +359,8 @@ pub(super) fn fixture_trim_move(name: &str) -> Fixture {
             playback: ClipPlayback {
                 mapping: PlaybackMapping::Natural,
                 source_region: SourceRange::try_new(
-                    SourceFrame::new(80).unwrap(),
-                    SourceFrame::new(105).unwrap(),
+                    SourceFrame::new(source_start).unwrap(),
+                    SourceFrame::new(source_start + 25).unwrap(),
                 )
                 .unwrap(),
             },
@@ -411,4 +415,83 @@ pub(super) fn consequence(state: &MainScreenState) -> Option<TableSpec> {
         }
         _ => None,
     })
+}
+
+pub(super) fn assert_committed_inventory(
+    bundle: &Path,
+    before: &BTreeMap<PathBuf, Vec<u8>>,
+    receipt: &synvelis_project::variant::AdoptReceipt,
+    project_id: synvelis_project::ProjectId,
+) -> serde_json::Value {
+    use synvelis_project::{ContentDigest, variant::RuntimePublishState};
+    assert!(matches!(
+        &receipt.runtime.state,
+        RuntimePublishState::Pending { .. }
+    ));
+    let path = Path::new(
+        receipt
+            .runtime
+            .detail
+            .as_ref()
+            .expect("actual journal record path"),
+    );
+    let relative = path
+        .strip_prefix(bundle)
+        .expect("journal inside selected bundle");
+    assert!(relative.starts_with("runtime-publish"));
+    let after = inventory(bundle);
+    // The existing gateway journals one immutable Pending request after
+    // CAS. No Saved revision or original bytes are modified.
+    assert!(!before.contains_key(relative));
+    let record: serde_json::Value = serde_json::from_slice(&after[relative]).unwrap();
+    assert_eq!(record["project_id"], serde_json::json!(project_id));
+    assert_eq!(
+        record["variant_set"],
+        serde_json::json!(receipt.variant_set)
+    );
+    assert_eq!(record["branch"], serde_json::json!(receipt.branch));
+    assert_eq!(
+        record["revision"],
+        serde_json::json!(receipt.after_revision)
+    );
+    assert_eq!(record["state"], "pending");
+    assert!(
+        record["detail"]
+            .as_str()
+            .unwrap()
+            .contains("runtime activation deferred")
+    );
+    let key = serde_json::to_vec(&serde_json::json!({
+        "project_id": project_id,
+        "revision": receipt.after_revision.0,
+        "variant_set": receipt.variant_set,
+        "branch": receipt.branch,
+        "scope_digest": record["scope_digest"],
+    }))
+    .unwrap();
+    let digest = ContentDigest::sha256(&key);
+    assert_eq!(
+        relative,
+        Path::new("runtime-publish")
+            .join(format!("{}.json", synvelis_project::digest_hex(&digest)))
+    );
+    for (path, bytes) in before {
+        assert_eq!(&after[path], bytes, "previous bytes unchanged: {path:?}");
+    }
+    let mut frozen = 0;
+    for (path, bytes) in after
+        .iter()
+        .filter(|(path, _)| !before.contains_key(*path) && path.as_path() != relative)
+    {
+        // The adoption may freeze the old Live branch into the immutable
+        // branch store. No other extra file is justified.
+        let digest = ContentDigest::sha256(bytes);
+        assert_eq!(
+            path,
+            &Path::new("branch-content").join(synvelis_project::digest_hex(&digest))
+        );
+        frozen += 1;
+    }
+    assert!(frozen <= 1);
+    record
 }

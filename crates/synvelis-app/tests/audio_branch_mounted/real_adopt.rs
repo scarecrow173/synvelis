@@ -215,21 +215,8 @@ fn checkpoint(
         start.window,
         &format!("native-adopt-check-{next}"),
     );
-    let disk = inventory(&start.bundle);
-    if next == 3 {
-        // Normal adopt may freeze the old live branch in immutable storage.
-        // Every existing byte remains exact; only new branch content is allowed.
-        for (path, bytes) in &start.disk {
-            assert_eq!(disk.get(path), Some(bytes), "changed pre-existing {path:?}");
-        }
-        for path in disk.keys().filter(|path| !start.disk.contains_key(*path)) {
-            assert!(
-                path.starts_with("branch-content"),
-                "unexpected added {path:?}"
-            );
-        }
-    } else {
-        assert_eq!(disk, start.disk);
+    if next != 3 {
+        assert_eq!(inventory(&start.bundle), start.disk);
     }
     (observed, info)
 }
@@ -459,6 +446,16 @@ fn actual_adopt(
     });
     assert!(after.cancel.is_none() && after.consequence.is_none());
     let (after, info) = checkpoint(gui, start, latest, receipts, request, 3);
+    let project_id = synvelis_project::ProjectId::from_tagged(
+        start.expected_info["project_id"].as_str().unwrap(),
+    )
+    .unwrap();
+    let _ = super::super::fixture::assert_committed_inventory(
+        &start.bundle,
+        &start.disk,
+        &receipt,
+        project_id,
+    );
     assert_eq!(after.base.map.project_revision.0, next_revision);
     assert_eq!(after.base.built_revision.0, next_revision);
     let mut expected = start.expected_info.clone();

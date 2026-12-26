@@ -1,4 +1,4 @@
-//! One local, rendered, same-source AudioClip adoption preview. This does
+//! One local, rendered, same-source `AudioClip` adoption preview. This does
 //! not grant the generic comparison engine an asset-availability port.
 
 use std::{io::Read, path::Path};
@@ -100,7 +100,7 @@ fn consequence(
         || std::mem::discriminant(&before.placement.extent)
             != std::mem::discriminant(&after.placement.extent)
         || (before.playback.source_region != after.playback.source_region
-            && before.placement == after.placement)
+            && before.placement.extent == after.placement.extent)
         || *before == after
     {
         return Err(reject(
