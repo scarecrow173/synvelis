@@ -10,7 +10,7 @@ pub mod onepole_preset;
 use ruviform_audio::typed::{GraphProcessor, NodeIo, OfflineRenderSupport};
 use ruviform_rt::RtContext;
 
-use synvelis_player::{ClipWindow, FadeWindow};
+use synvelis_player::{ClipWindow, FadeWindow, routing_lower::PreparedClipGain};
 
 /// Offline clip renderer: decoded canonical PCM inside the clip's
 /// engine window, silence outside. Position comes from the render's
@@ -21,6 +21,7 @@ use synvelis_player::{ClipWindow, FadeWindow};
 /// emitted gain per frame.
 pub struct ClipRenderer {
     loop_window: Option<synvelis_player::loop_audio::LoopWindow>,
+    clip_gain: Option<PreparedClipGain>,
     pcm: Vec<Vec<f32>>,
     /// Window-local frame `pcm[c][0]` corresponds to — the decode may
     /// start mid-window when only part of it is processed.
@@ -50,6 +51,7 @@ impl ClipRenderer {
         Self {
             pcm,
             loop_window: None,
+            clip_gain: None,
             pcm_base,
             window,
             fade,
@@ -65,6 +67,11 @@ impl ClipRenderer {
         self.loop_window = period;
         self
     }
+
+    pub(crate) fn with_clip_gain(mut self, gain: Option<PreparedClipGain>) -> Self {
+        self.clip_gain = gain;
+        self
+    }
 }
 
 impl GraphProcessor for ClipRenderer {
@@ -76,6 +83,7 @@ impl GraphProcessor for ClipRenderer {
         let frames = io.frames();
         let window = self.window;
         let first = self.play_position + i64::try_from(self.processed).unwrap_or(i64::MAX);
+        let gains = self.clip_gain.as_mut().map(|gain| gain.fill(first, frames));
         if let Some(mut out) = io.output(0) {
             for ch in 0..out.channels() {
                 let Some(dst) = out.channel_mut(ch) else {
@@ -92,6 +100,11 @@ impl GraphProcessor for ClipRenderer {
                         .and_then(|l| l.checked_sub(self.pcm_base))
                         .and_then(|r| usize::try_from(r).ok());
                     let sample = rel.and_then(|i| src.get(i)).copied().unwrap_or(0.0);
+                    let sample = match gains {
+                        Some(Some(values)) => sample * values[j],
+                        Some(None) => 0.0,
+                        None => sample,
+                    };
                     *d = self.fade.map_or(sample, |f| sample * f.gain_at(pos));
                 }
             }

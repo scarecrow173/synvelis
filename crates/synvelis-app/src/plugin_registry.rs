@@ -14,6 +14,9 @@ use ruviform_plugin_vst3::host::Vst3Library;
 
 use crate::composition::ProductPlugin;
 
+/// Native process-boundary selection of explicitly provisioned L1 routes.
+pub mod l1_routes;
+
 /// registry が受け付ける plugin ABI format。
 #[non_exhaustive]
 #[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]

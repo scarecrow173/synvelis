@@ -87,6 +87,8 @@ pub struct Vst3PresetApplyReceipt {
 
 type ApplyError = Vst3PresetApplyError;
 
+mod stopped_export;
+
 struct OldWitness {
     host: Rc<RefCell<PluginHost>>,
     handle: PluginHandle,

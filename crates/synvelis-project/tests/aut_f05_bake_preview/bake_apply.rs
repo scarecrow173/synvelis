@@ -328,7 +328,7 @@ fn schema_v28_default_migrates_exactly_and_cannot_claim_new_bake_authority() {
             .unwrap();
         store
     };
-    assert_eq!(SCHEMA_VERSION, 33);
+    assert_eq!(SCHEMA_VERSION, 34);
     assert!(
         serde_json::to_value(&original)
             .unwrap()
@@ -342,6 +342,11 @@ fn schema_v28_default_migrates_exactly_and_cannot_claim_new_bake_authority() {
     let command = prepared.into_command(&c).unwrap();
     c.apply(command).unwrap();
     let baked = c.live().clone();
+    assert!(
+        !serde_json::to_string(&baked.baked_automation)
+            .unwrap()
+            .contains("clip_scope")
+    );
     let rev_before = migrated.live_revision();
     assert!(migrated.load(&store(baked.clone(), 28)).is_err());
     assert_eq!(migrated.live(), &original);

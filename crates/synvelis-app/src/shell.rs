@@ -2438,6 +2438,7 @@ impl NativeShell {
         while let Some(component) = stack.pop() {
             match component {
                 ComponentSpec::Panel(panel) => stack.extend(panel.children.iter()),
+                ComponentSpec::Split(split) => stack.extend(split.children.iter()),
                 ComponentSpec::Tabs(tabs) => {
                     stack.extend(tabs.tabs.iter().map(|tab| tab.child.as_ref()));
                 }
@@ -2911,6 +2912,7 @@ fn contains_library_button(spec: &ViewSpec, target: &str, action: &str, params: 
     while let Some(node) = pending.pop() {
         match node {
             ComponentSpec::Panel(p) => pending.extend(p.children.iter()),
+            ComponentSpec::Split(s) => pending.extend(s.children.iter()),
             ComponentSpec::Tabs(t) => pending.extend(t.tabs.iter().map(|tab| tab.child.as_ref())),
             ComponentSpec::Button(b)
                 if b.target == target

@@ -46,6 +46,8 @@ use crate::{
 
 /// Bounded read-only modulation preview on the project sample grid.
 pub mod bake;
+/// Finite placement-owned musical audio gain.
+pub mod clip_gain;
 mod controller_mapping;
 pub use controller_mapping::{
     ControllerCcAddress, ControllerMapping, ControllerMappingSpec, ControllerRange,
@@ -372,7 +374,7 @@ pub enum AutomationTimeScope {
 /// The semantic role a [`ParameterTarget`] plays for its owner
 /// (issue #121 `ParameterBinding::role`).
 ///
-/// `Fader`/`Pan`/`Mute`/`Solo`/`SendLevel` are *singleton* roles: at
+/// `Fader`/`Pan`/`Mute`/`Solo`/`SendLevel`/`ClipGain` are *singleton* roles: at
 /// most one target per owner (`validate_references` and the add-op
 /// reject duplicates). `Generic` (user/plugin params and everything a
 /// v6 body migrates to) and `ProcessorParam` (a processor carries many
@@ -393,6 +395,8 @@ pub enum ParameterRole {
     Solo,
     /// The send's level (one per send).
     SendLevel,
+    /// Direct per-placement audio amplitude (one per ordinary musical clip).
+    ClipGain,
     /// A processor's plugin parameter (many per processor).
     ProcessorParam,
 }
@@ -403,7 +407,7 @@ impl ParameterRole {
     pub const fn is_singleton(self) -> bool {
         matches!(
             self,
-            Self::Fader | Self::Pan | Self::Mute | Self::Solo | Self::SendLevel
+            Self::Fader | Self::Pan | Self::Mute | Self::Solo | Self::SendLevel | Self::ClipGain
         )
     }
 }
@@ -469,6 +473,9 @@ pub fn validate_control_binding(
     exclude: Option<ParameterTargetId>,
 ) -> Result<(), Error> {
     validate_control_owner(project, owner)?;
+    if role == ParameterRole::ClipGain {
+        clip_gain::validate_owner(project, owner)?;
+    }
     if !time_scope_allowed(owner, time_scope) {
         return Err(Error::Validation(format!(
             "owner {owner:?} cannot carry time scope {time_scope:?}"
@@ -1212,6 +1219,12 @@ pub(crate) fn canonical_internal_spec(
         ))
     } else if matches!(owner, ControlOwner::Send(_)) && role == ParameterRole::SendLevel {
         Some(send_level_spec())
+    } else if matches!(owner, ControlOwner::Clip(_)) && role == ParameterRole::ClipGain {
+        Some((
+            ValueKind::Continuous,
+            ParamMapping::Linear,
+            AutomationTimeScope::ClipLocal,
+        ))
     } else {
         None
     }
@@ -1877,39 +1890,77 @@ pub fn resolve_scope_pos(
     }
 }
 
-/// Project beat position → clip-relative beats through the clip's
-/// current musical anchor.
+/// Project beat position → clip-relative beats through the current anchor.
 fn resolve_clip_pos(
     project: &Project,
     clip_id: ClipId,
     pos: BeatPoint,
 ) -> Result<BeatPoint, Error> {
+    let (start, end) = clip_musical_bounds(project, clip_id)?;
+    if pos < start || pos >= end {
+        return Err(Error::ScopeUnavailable {
+            detail: format!("position {pos} outside clip {clip_id} range"),
+        });
+    }
+    pos.checked_sub(start)
+}
+
+pub(crate) fn clip_musical_range(project: &Project, clip_id: ClipId) -> Result<BeatRange, Error> {
+    let (start, end) = clip_musical_bounds(project, clip_id)?;
+    BeatRange::try_new(start, end)
+}
+
+fn clip_musical_bounds(
+    project: &Project,
+    clip_id: ClipId,
+) -> Result<(BeatPoint, BeatPoint), Error> {
     let clip = project
         .clips
         .get(&clip_id)
         .ok_or_else(|| Error::NotFound(format!("clip {clip_id}")))?;
-    let (TimeAnchor::Musical(start_tick), ClipExtent::Musical(dur)) =
+    let (TimeAnchor::Musical(start), ClipExtent::Musical(duration)) =
         (clip.placement.anchor, clip.placement.extent)
     else {
         return Err(Error::ScopeUnavailable {
             detail: format!("clip {clip_id} is not musically anchored"),
         });
     };
-    let end_tick = start_tick.checked_add(dur.value())?;
+    musical_bounds_at(project, start, start.checked_add(duration.value())?)
+}
+
+pub(crate) fn musical_range_at(
+    project: &Project,
+    start_tick: crate::MusicalTick,
+    end_tick: crate::MusicalTick,
+) -> Result<BeatRange, Error> {
+    let (start, end) = musical_bounds_at(project, start_tick, end_tick)?;
+    BeatRange::try_new(start, end)
+}
+
+fn musical_bounds_at(
+    project: &Project,
+    start_tick: crate::MusicalTick,
+    end_tick: crate::MusicalTick,
+) -> Result<(BeatPoint, BeatPoint), Error> {
     let ppqn = Ppqn::new(u16::try_from(project.ppqn.0).map_err(|_| Error::Overflow)?)
         .map_err(|e| Error::Validation(format!("ppqn: {e:?}")))?;
-    let start = TickPosition::new(Tick::new(start_tick.value()), ppqn).to_beat();
-    let end = TickPosition::new(Tick::new(end_tick.value()), ppqn).to_beat();
-    let pos_b = pos.to_beat();
-    if pos_b < start || pos_b >= end {
+    let beat = |tick: crate::MusicalTick| {
+        BeatPoint::from_beat(TickPosition::new(Tick::new(tick.value()), ppqn).to_beat())
+    };
+    Ok((beat(start_tick), beat(end_tick)))
+}
+
+fn resolve_clip_in_range(
+    clip_id: ClipId,
+    range: BeatRange,
+    pos: BeatPoint,
+) -> Result<BeatPoint, Error> {
+    if !range.contains(pos) {
         return Err(Error::ScopeUnavailable {
             detail: format!("position {pos} outside clip {clip_id} range"),
         });
     }
-    pos_b
-        .checked_sub(start)
-        .map(BeatPoint::from_beat)
-        .map_err(|_| Error::Overflow)
+    pos.checked_sub(range.start())
 }
 
 /// Merged `(pos, value, segment interpolation)` of every region on
@@ -2591,6 +2642,7 @@ impl ControlGraph {
     /// [`Error::Validation`] if a used enabled source is missing or malformed.
     pub fn compile(project: &Project) -> Result<EvalPlan, Error> {
         bake::validate_baked_automation(project)?;
+        clip_gain::validate_all(project)?;
         let mut edges: BTreeMap<ParameterTargetId, Vec<ParameterTargetId>> = BTreeMap::new();
         for target_id in project.control.targets.keys() {
             edges.entry(*target_id).or_default();
@@ -2677,6 +2729,23 @@ pub struct MusicalControlTarget {
     index: usize,
 }
 
+/// Prepared clip-local gain with its generation's fixed musical
+/// placement. No Project or mutable timeline reaches the callback.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ClipGainControlTarget {
+    id: ParameterTargetId,
+    index: usize,
+    clip: ClipId,
+    range: BeatRange,
+}
+
+#[derive(Clone, Copy)]
+enum EvalCoordinates<'a> {
+    Project(&'a Project),
+    Musical,
+    Clip { clip: ClipId, range: BeatRange },
+}
+
 impl EvalPlan {
     /// Whether the inputs this plan froze at compile have since
     /// changed — `true` when a recompile of `project` would produce a
@@ -2759,7 +2828,7 @@ impl EvalPlan {
             return Err(Error::Validation("eval_rt scratch too small".into()));
         }
         scratch.computed.fill(false);
-        self.eval_node(Some(project), idx, pos, manual, scratch)
+        self.eval_node(EvalCoordinates::Project(project), idx, pos, manual, scratch)
     }
 
     /// Certifies that the target and every reachable depth driver use
@@ -2815,12 +2884,75 @@ impl EvalPlan {
             return Err(Error::Validation("eval_rt scratch too small".into()));
         }
         scratch.computed.fill(false);
-        self.eval_node(None, target.index, pos, None, scratch)
+        self.eval_node(EvalCoordinates::Musical, target.index, pos, None, scratch)
+    }
+
+    /// Binds the explicit finite direct gain to a fixed placement
+    /// in the same snapshot from which this plan was prepared.
+    ///
+    /// # Errors
+    /// Unqualified `ClipGain`, stale owner or unsupported depth dependency.
+    pub fn bind_clip_gain(
+        &self,
+        project: &Project,
+        target: ParameterTargetId,
+    ) -> Result<ClipGainControlTarget, Error> {
+        let clip = clip_gain::validate_inputs(project, target)?;
+        let index = self
+            .order
+            .iter()
+            .position(|id| *id == target)
+            .ok_or_else(|| Error::NotFound(format!("param {target}")))?;
+        let p = &self.prepared[index];
+        if p.owner != ControlOwner::Clip(clip)
+            || p.time_scope != AutomationTimeScope::ClipLocal
+            || p.assignments.iter().any(|a| a.depth_source.is_some())
+        {
+            return Err(Error::ScopeUnavailable {
+                detail: "unqualified prepared ClipGain".into(),
+            });
+        }
+        Ok(ClipGainControlTarget {
+            id: target,
+            index,
+            clip,
+            range: clip_musical_range(project, clip)?,
+        })
+    }
+
+    /// Evaluate the fixed clip placement's ordinary raw/baked precedence
+    /// with the shared prepared evaluator and caller scratch.
+    ///
+    /// # Errors
+    /// Foreign binding, outside owner scope, invalid scratch or source.
+    pub fn eval_bound_clip_gain_rt_at(
+        &self,
+        target: ClipGainControlTarget,
+        pos: ControlPosition,
+        scratch: &mut EvalScratch,
+    ) -> Result<f64, Error> {
+        if self.order.get(target.index) != Some(&target.id) {
+            return Err(Error::Validation("foreign clip gain target".into()));
+        }
+        if scratch.values.len() < self.order.len() || scratch.computed.len() < self.order.len() {
+            return Err(Error::Validation("eval_rt scratch too small".into()));
+        }
+        scratch.computed.fill(false);
+        self.eval_node(
+            EvalCoordinates::Clip {
+                clip: target.clip,
+                range: target.range,
+            },
+            target.index,
+            pos,
+            None,
+            scratch,
+        )
     }
 
     fn eval_node(
         &self,
-        project: Option<&Project>,
+        coordinates: EvalCoordinates<'_>,
         idx: usize,
         pos: ControlPosition,
         manual: Option<f64>,
@@ -2830,14 +2962,23 @@ impl EvalPlan {
             return Ok(scratch.values[idx]);
         }
         let t = &self.prepared[idx];
-        let local = match project {
-            Some(project) => resolve_scope_pos(project, t.owner, t.time_scope, pos.beat)?,
-            None if t.time_scope == AutomationTimeScope::ProjectMusical
-                && !matches!(t.owner, ControlOwner::Clip(_) | ControlOwner::Note(_)) =>
+        let local = match coordinates {
+            EvalCoordinates::Project(project) => {
+                resolve_scope_pos(project, t.owner, t.time_scope, pos.beat)?
+            }
+            EvalCoordinates::Musical
+                if t.time_scope == AutomationTimeScope::ProjectMusical
+                    && !matches!(t.owner, ControlOwner::Clip(_) | ControlOwner::Note(_)) =>
             {
                 pos.beat
             }
-            None => {
+            EvalCoordinates::Clip { clip, range }
+                if t.time_scope == AutomationTimeScope::ClipLocal
+                    && t.owner == ControlOwner::Clip(clip) =>
+            {
+                resolve_clip_in_range(clip, range, pos.beat)?
+            }
+            _ => {
                 return Err(Error::ScopeUnavailable {
                     detail: "musical control scope drift".into(),
                 });
@@ -2867,7 +3008,7 @@ impl EvalPlan {
                 transformed = transformed.midpoint(1.0);
             }
             let depth_eff = match a.depth_source {
-                Some(ds) => a.depth * self.eval_node(project, ds, pos, None, scratch)?,
+                Some(ds) => a.depth * self.eval_node(coordinates, ds, pos, None, scratch)?,
                 None => a.depth,
             };
             raw_total += depth_eff * transformed;

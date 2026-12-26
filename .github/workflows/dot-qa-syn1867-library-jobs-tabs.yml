@@ -1,4 +1,4 @@
-name: Owned native hit-point diagnostic of unchanged Browse layout
+name: Bounded Library pages and actual visible Jobs qualification
 on:
   pull_request:
     branches: [main]
@@ -18,6 +18,61 @@ env:
   CARGO_PROFILE_DEV_DEBUG: "0"
   CARGO_PROFILE_TEST_DEBUG: "0"
 jobs:
+  gpui-library:
+    if: ${{ github.event.pull_request.draft && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'dot-qa/syn1867-library-jobs-tabs' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 8a3c5abf449f59071a188411cdffaacb3c90a147
+          persist-credentials: false
+      - run: test "$(git rev-parse HEAD)" = '8a3c5abf449f59071a188411cdffaacb3c90a147'
+      - uses: scarecrow173/actions/actions/setup-ci-toolchain@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          tools: rust node sccache
+          cache_save: 'false'
+          mise_version: '2026.12.13'
+      - uses: scarecrow173/actions/actions/ruviform-dep-access@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          verify_lockfile: 'true'
+      - uses: scarecrow173/actions/actions/setup-gpui-linux-deps@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          profile: headless
+      - run: sudo apt-get install --yes --no-install-recommends libasound2-dev dbus-x11 xvfb xauth
+      - uses: scarecrow173/actions/actions/compiler-cache@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          namespace: synvelis-v1-Linux
+          mode: read-only
+      - name: Workspace format
+        run: cargo fmt --all -- --check
+      - name: Actual model projection unit
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --locked -p synvelis-workspace --lib library_pages_preserve_shared_jobs_and_local_import_actions -- --nocapture | tee "$RUNNER_TEMP/workspace-layout.log"
+          grep -F '1 passed; 0 failed; 0 ignored' "$RUNNER_TEMP/workspace-layout.log"
+      - name: Build exact mounted GPUI tests
+        id: compile
+        if: ${{ !cancelled() }}
+        run: cargo test --locked -p synvelis-app --features gpui-test,uitest --test library_native_mount --no-run
+      - name: Actual GPUI mounted pages, independent windows, shared job and cancel/retry
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          export XDG_RUNTIME_DIR="$RUNNER_TEMP/syn-runtime"; mkdir -m 700 "$XDG_RUNTIME_DIR"
+          export XDG_SESSION_TYPE=x11 LIBGL_ALWAYS_SOFTWARE=1
+          export VK_ICD_FILENAMES="$(find /usr/share/vulkan/icd.d -name '*lvp*.json' -print -quit)"
+          test -f "$VK_ICD_FILENAMES"
+          dbus-run-session -- xvfb-run -a -s '-screen 0 3000x1800x24' timeout 300 cargo test --locked -p synvelis-app --features gpui-test,uitest --test library_native_mount -- --test-threads=1 --nocapture
+      - name: Strict scoped workspace and GPUI target
+        if: ${{ !cancelled() }}
+        run: |
+          cargo clippy --locked -p synvelis-workspace --all-targets -- -D warnings
+          cargo clippy --locked -p synvelis-app --features gpui-test,uitest --test library_native_mount -- -D warnings
+      - run: git diff --exit-code -- Cargo.lock
   native-windows-library:
     if: ${{ github.event.pull_request.draft && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'dot-qa/syn1867-library-jobs-tabs' }}
     runs-on: windows-latest
@@ -27,10 +82,10 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: 4ee9d487e31a6e05509138ffc130559fdec43355
+          ref: 8a3c5abf449f59071a188411cdffaacb3c90a147
           persist-credentials: false
       - shell: bash
-        run: test "$(git rev-parse HEAD)" = '4ee9d487e31a6e05509138ffc130559fdec43355'
+        run: test "$(git rev-parse HEAD)" = '8a3c5abf449f59071a188411cdffaacb3c90a147'
       - uses: scarecrow173/actions/actions/setup-ci-toolchain@d6d1f54d19dac43678409b2626738dc922953ee1
         with:
           tools: rust sccache git-lfs node
@@ -47,7 +102,7 @@ jobs:
         if: ${{ !cancelled() }}
         shell: bash
         run: cargo clippy --locked -p synvelis-app --features real-os-scenario --test library_native_mount --profile ci -- -D warnings
-      - name: Actual unchanged Browse geometry and native multi/cancel where owned hit qualifies
+      - name: Actual native unchanged clients and visible Jobs / cancel / retry
         if: ${{ !cancelled() }}
         shell: bash
         run: |
@@ -75,6 +130,7 @@ jobs:
               failed=1
             fi
           }
+          run_case real_os_import::real_windows_local_library_widgets_commit_then_save_and_reopen ALIB_REAL_LOCAL_WINDOW single
           run_case real_os_import::multi_library::real_windows_two_library_widgets_keep_independent_selection_and_one_job ALIB_REAL_MULTI_LIBRARY multi
           run_case real_os_import::cancel_retry::real_windows_jobs_tab_cancels_from_sibling_and_retries_in_owner ALIB_REAL_JOB_CANCEL_RETRY cancel-retry
           test "$failed" -eq 0
