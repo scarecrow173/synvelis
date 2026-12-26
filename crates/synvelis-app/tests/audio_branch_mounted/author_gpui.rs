@@ -1,6 +1,7 @@
 //! Mounted GPUI authoring and explicit adoption.
 use super::super::fixture::{assert_authoring_inventory, assert_foreign_muted_pcm};
 use super::*;
+use synvelis_workspace::EnginePort;
 
 #[test]
 fn gpui_audio_create_and_mute_candidate_then_repin_compare_preview_confirm() {

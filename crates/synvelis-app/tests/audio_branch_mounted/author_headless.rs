@@ -14,7 +14,7 @@ use synvelis_project::{
     Project, VariantSetId,
     variant::{BranchContentRef, DirectoryBranchContentStore, VariantScope, decode_candidate},
 };
-use synvelis_workspace::variant_diff::BranchPin;
+use synvelis_workspace::{EnginePort, variant_diff::BranchPin};
 
 fn action(m: &mut Mounted, key: &str) -> (Value, Intent) {
     let (ok, data, intent) = m.invoke(key);

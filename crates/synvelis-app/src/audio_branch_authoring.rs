@@ -1,6 +1,6 @@
 //! Mounted, typed candidate authoring for one selected ordinary local audio
 //! clip. Uses the existing immutable branch store and adapter operations;
-//! no generic ProjectOp or caller-supplied branch mutation crosses the view.
+//! no generic `ProjectOp` or caller-supplied branch mutation crosses the view.
 
 use std::path::Path;
 
