@@ -25,9 +25,9 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: 9c51eed141dad862ccd3938e028d186c0b03b699
+          ref: 73a172d75bd07d75bd019704ab33ae544e2a0c9b
           persist-credentials: false
-      - run: test "$(git rev-parse HEAD)" = '9c51eed141dad862ccd3938e028d186c0b03b699'
+      - run: test "$(git rev-parse HEAD)" = '73a172d75bd07d75bd019704ab33ae544e2a0c9b'
       - uses: scarecrow173/actions/actions/setup-ci-toolchain@d6d1f54d19dac43678409b2626738dc922953ee1
         with:
           tools: rust node sccache
@@ -82,10 +82,10 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: 9c51eed141dad862ccd3938e028d186c0b03b699
+          ref: 73a172d75bd07d75bd019704ab33ae544e2a0c9b
           persist-credentials: false
       - shell: bash
-        run: test "$(git rev-parse HEAD)" = '9c51eed141dad862ccd3938e028d186c0b03b699'
+        run: test "$(git rev-parse HEAD)" = '73a172d75bd07d75bd019704ab33ae544e2a0c9b'
       - uses: scarecrow173/actions/actions/setup-ci-toolchain@d6d1f54d19dac43678409b2626738dc922953ee1
         with:
           tools: rust sccache git-lfs node

@@ -2117,6 +2117,11 @@ impl NativeShell {
             _ => unreachable!("view-state branch only sees Action intents"),
         };
         if action == TAB_SELECT_ACTION {
+            if matches!(&cmd.intent, CommandIntent::Action { control_id, .. } if control_id == "library.tabs")
+            {
+                self.answer_library_tab_selection(window, view, cmd, driver);
+                return;
+            }
             #[cfg(feature = "native")]
             if view == crate::screens::main_view_id()
                 && let Some(index) = cmd
@@ -2157,6 +2162,73 @@ impl NativeShell {
             cmd.command_id.clone(),
             format!("unknown view action {action}"),
         );
+    }
+
+    /// Library pages are host-local and have no later domain mutation to
+    /// reconcile. A bare OK would leave their selection undo pending.
+    /// Only acknowledge the exact current attached Library page contract.
+    fn answer_library_tab_selection(
+        &mut self,
+        window: WindowId,
+        view: &str,
+        cmd: &ViewCommand,
+        driver: &mut dyn WindowDriver,
+    ) {
+        let index = cmd.action_params.as_ref().and_then(|params| {
+            let fields = params.as_object()?;
+            if fields.len() != 1 {
+                return None;
+            }
+            usize::try_from(fields.get("index")?.as_u64()?).ok()
+        });
+        let current_owner = self.is_ready(window)
+            && self.view_window(view) == Some(window)
+            && self.view_generation.contains_key(view)
+            && cmd.origin_view.as_deref() == Some(view);
+        let valid = current_owner
+            && self.library_tab_mount_current(window, view)
+            && index.is_some_and(|index| {
+                self.library_view_spec(view, driver)
+                    .is_some_and(|spec| library_has_tab(&spec, index))
+            });
+        if valid {
+            driver.post_event(
+                window,
+                &Event::result_ok(&cmd.command_id, json!({"status":"applied"})),
+            );
+        } else {
+            Self::reject_view_command(
+                driver,
+                window,
+                cmd.command_id.clone(),
+                "Library tab requires the current mounted page and valid index".into(),
+            );
+        }
+    }
+
+    fn library_tab_mount_current(&self, window: WindowId, view: &str) -> bool {
+        #[cfg(any(feature = "native", test))]
+        if let Some(deliveries) = &self.library_delivery {
+            // Composite bodies have already passed their exact current
+            // projection verification in route_composite_dock.
+            #[cfg(feature = "native")]
+            if self.dock_port.has_projection(window) {
+                return true;
+            }
+            let instance = view
+                .strip_prefix("view-")
+                .and_then(|raw| raw.parse().ok())
+                .and_then(ViewInstanceId::new);
+            return instance
+                .and_then(|instance| deliveries.active.get(&(window, instance)))
+                .is_some_and(|binding| {
+                    self.view_generation.get(view) == Some(&binding.stamp.owner_generation)
+                });
+        }
+        // Fake/headless shell still uses its ordinary ready/attached
+        // owner-generation contract, checked by the caller.
+        let _ = (window, view);
+        true
     }
 
     /// Routes a `ppqn.*` view-state action to `syn.project.ppqn` —
@@ -2851,4 +2923,17 @@ fn contains_library_button(spec: &ViewSpec, target: &str, action: &str, params: 
         }
     }
     false
+}
+
+fn library_has_tab(spec: &ViewSpec, index: usize) -> bool {
+    let ComponentSpec::Panel(root) = &spec.root else {
+        return false;
+    };
+    root.key.0 == "library"
+        && root.children.iter().any(|child| {
+            matches!(child, ComponentSpec::Tabs(tabs)
+                if tabs.key.0 == "library.tabs"
+                    && tabs.selection.as_ref().is_some_and(|sel| sel.target == VIEW_STATE_TARGET)
+                    && index < tabs.tabs.len())
+        })
 }

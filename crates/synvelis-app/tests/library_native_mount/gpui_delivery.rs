@@ -306,13 +306,26 @@ fn select_page(
     window: WindowId,
     index: usize,
 ) {
-    if page_selected(gui, window) != Some(index) {
+    let switched = page_selected(gui, window) != Some(index);
+    if switched {
         gui.observer()
             .try_select_tab(window, &"library.tabs".into(), index)
             .unwrap();
         settle_multi(gui, product);
     }
     assert_eq!(page_selected(gui, window), Some(index));
+    let snapshot = gui
+        .observer()
+        .observe(window)
+        .unwrap()
+        .components
+        .into_iter()
+        .find(|component| component.key.0 == "library.tabs")
+        .unwrap()
+        .snapshot;
+    if switched {
+        assert_eq!(snapshot.phase, ruviform_ui::behavior::CommandPhase::Applied);
+    }
 }
 
 fn library_label(gui: &GpuiGuiTest, window: WindowId, key: &str) -> String {
@@ -370,6 +383,12 @@ fn select_independent_library_providers(
     assert_eq!(page_selected(gui, second), Some(0));
     assert!(drawn_has(gui, second, "b.wav"));
     select_page(gui, product, second, 1);
+    assert!(
+        gui.observer()
+            .try_select_tab(second, &"library.tabs".into(), 3)
+            .is_err()
+    );
+    assert_eq!(page_selected(gui, second), Some(1));
     assert_eq!(
         library_label(gui, first, "library.detail.selected"),
         "selected: loc-a"
