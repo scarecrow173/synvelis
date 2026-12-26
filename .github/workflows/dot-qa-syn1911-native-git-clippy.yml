@@ -1,0 +1,108 @@
+name: QA native Git UITest strict and X11 (temporary)
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened]
+permissions:
+  contents: read
+concurrency:
+  group: qa-native-git-clippy-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+env:
+  MISE_ENV: ci
+  CARGO_INCREMENTAL: '0'
+  CARGO_BUILD_JOBS: '2'
+  CARGO_NET_GIT_FETCH_WITH_CLI: 'true'
+  GIT_LFS_SKIP_SMUDGE: '1'
+  GIT_TERMINAL_PROMPT: '0'
+jobs:
+  qualify:
+    if: github.event.pull_request.head.ref == 'dot-qa/syn1911-native-git-clippy' && github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - mode: baseline
+            source: 9b1b8450bcf390878155b4d0d43d6b5d5137713f
+            blob: 4db3442ce6b4e73d8018ace2b9ffe3471ff89125
+          - mode: corrected
+            source: 2201a9e055f946e4fd930ae22787f8b6ef093e2f
+            blob: 3eb334aed9e75b79163515276124e4a98dc2c0e7
+    steps:
+      - name: Checkout exact baseline or corrected product
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ matrix.source }}
+          fetch-depth: 0
+          persist-credentials: false
+          lfs: false
+      - name: Verify source and same failing test blob
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = '${{ matrix.source }}'
+          test "$(git rev-parse HEAD:crates/synvelis-app/tests/vcs_backend_wiring/native_git_process.rs)" = '${{ matrix.blob }}'
+          echo "Product source: ${{ matrix.source }}"
+      - name: Set up locked CI tools
+        uses: scarecrow173/actions/actions/setup-ci-toolchain@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          tools: rust node sccache git-lfs
+          mise_version: 2026.12.13
+          cache_save: false
+      - name: Verify locked dependency contract
+        uses: scarecrow173/actions/actions/ruviform-dep-access@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          verify_lockfile: 'true'
+      - name: Install GPUI Linux prerequisites
+        uses: scarecrow173/actions/actions/setup-gpui-linux-deps@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          profile: headless
+      - name: Install Linux audio and isolated X11 tools
+        run: sudo apt-get install --yes --no-install-recommends libasound2-dev xvfb xauth x11-utils
+      - name: Restore compiler cache only
+        uses: scarecrow173/actions/actions/compiler-cache@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          namespace: synvelis-v1-Linux
+          mode: read-only
+      - name: Reproduce existing strict errors at current main (expected red)
+        if: matrix.mode == 'baseline'
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +e
+          cargo clippy --locked -p synvelis-app --features uitest --test vcs_backend_wiring --profile ci -- -D warnings 2>&1 | tee baseline.log
+          status="${PIPESTATUS[0]}"
+          set -e
+          test "$status" != 0
+          grep -F 'this function has too many lines (120/100)' baseline.log
+          grep -F 'native_git_process.rs:147:1' baseline.log
+          grep -F 'clippy::needless_pass_by_value' baseline.log
+          grep -F 'native_git_process.rs:276:92' baseline.log
+          grep -F 'this function has too many lines (190/100)' baseline.log
+          grep -F 'native_git_process.rs:300:1' baseline.log
+          echo 'BASELINE_REPRODUCED_EXPECTED_RED: existing uitest strict failure, not a qualification pass.'
+      - name: Corrected strict native test and product build
+        if: matrix.mode == 'corrected'
+        shell: bash
+        run: |
+          set -euo pipefail
+          mise run fmt-check
+          cargo clippy --locked -p synvelis-app --features uitest --test vcs_backend_wiring --bin synvelis-native --profile ci -- -D warnings
+          cargo test --locked -p synvelis-app --features uitest --profile ci --test vcs_backend_wiring -- --list | tee selected.log
+          grep -Fx 'git_asset_library::native_git_process::native_git_process_imports_pinned_bytes_and_saved_asset_reopens_offline: test' selected.log
+          grep -Fx 'git_asset_library::native_git_process::native_saved_library_restores_chosen_git_without_an_environment_override: test' selected.log
+          grep -Fx 'git_asset_library::native_git_process::native_two_library_windows_keep_distinct_pins_and_one_project: test' selected.log
+      - name: Actual native product X11 and durable pinned bytes
+        if: matrix.mode == 'corrected'
+        shell: bash
+        env:
+          LIBGL_ALWAYS_SOFTWARE: '1'
+        run: |
+          set -euo pipefail
+          command -v xvfb-run
+          command -v xwininfo
+          xvfb-run -a -s '-screen 0 1920x1080x24' cargo test --locked -p synvelis-app --features uitest --profile ci --test vcs_backend_wiring 'git_asset_library::native_git_process::' -- --ignored --test-threads=1 --nocapture 2>&1 | tee actual.log
+          grep -F '3 passed; 0 failed; 0 ignored' actual.log
+          git diff --exit-code -- Cargo.lock
