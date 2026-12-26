@@ -30,7 +30,7 @@ pub struct BakedAutomationRegion {
     sample_rate: NonZeroU32,
     region: AutomationRegion,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    clip_scope: Option<ClipBakeScope>,
+    clip_scope: Option<Box<ClipBakeScope>>,
 }
 
 /// Authored placement identity and exact capture provenance. The
@@ -492,7 +492,7 @@ fn end_beat(project: &Project, intent: BakePreviewIntent) -> Result<BeatPoint, B
 fn capture_scope(
     project: &Project,
     intent: BakePreviewIntent,
-) -> Result<(Option<ClipBakeScope>, Option<BeatPoint>), BakeApplyError> {
+) -> Result<(Option<Box<ClipBakeScope>>, Option<BeatPoint>), BakeApplyError> {
     let parameter = project
         .control
         .targets
@@ -503,7 +503,7 @@ fn capture_scope(
         AutomationTimeScope::ClipLocal if parameter.role == ParameterRole::ClipGain => {
             let (scope, origin) =
                 ClipBakeScope::capture(project, intent).map_err(BakeApplyError::Project)?;
-            Ok((Some(scope), Some(origin)))
+            Ok((Some(Box::new(scope)), Some(origin)))
         }
         _ => Err(BakeApplyError::UnsupportedScope),
     }
