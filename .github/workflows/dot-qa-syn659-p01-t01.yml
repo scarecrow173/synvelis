@@ -1,0 +1,175 @@
+name: dot-qa-syn659-p01-t01
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened]
+permissions:
+  contents: read
+jobs:
+  existing-p01-t01-proof:
+    if: github.event.pull_request.head.ref == 'dot-qa/syn659-p01-t01' && github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      MISE_ENV: ci
+      CARGO_INCREMENTAL: "0"
+      CARGO_BUILD_JOBS: "2"
+      CARGO_NET_GIT_FETCH_WITH_CLI: "true"
+      GIT_LFS_SKIP_SMUDGE: "1"
+      GIT_TERMINAL_PROMPT: "0"
+      KANI_PACKAGE: synvelis-gateway
+      KANI_HARNESS: trailing::p01::t01
+      KANI_JOBS: "1"
+    steps:
+      - name: Checkout exact existing proof sync revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: f7b6d1e1866067023f09bea4c8388534e08a0c53
+          persist-credentials: false
+      - name: Assert exact sync SHA and record unchanged sources
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 'f7b6d1e1866067023f09bea4c8388534e08a0c53'
+          git diff --exit-code
+          git rev-parse HEAD
+          git hash-object crates/synvelis-gateway/src/journal.rs
+          git hash-object crates/synvelis-gateway/tests/formal_journal/trailing.rs
+          git hash-object crates/synvelis-gateway/tests/formal_journal/trailing/outcomes.rs
+          uname -a
+          nproc
+          free -m
+      - name: Set up locked CI tools
+        uses: scarecrow173/actions/actions/setup-ci-toolchain@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          tools: rust node
+          cache_save: "false"
+          mise_version: '2026.12.13'
+      - name: Verify pinned Ruviform dependency
+        uses: scarecrow173/actions/actions/ruviform-dep-access@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          verify_lockfile: 'true'
+      - name: Provision exact existing Kani release (Hosted ephemeral)
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Existing repo skill provisioning, exact historical version.
+          # The launcher is installed locked; setup downloads the
+          # official prebuilt Kani/CBMC bundle, not a new source toolchain.
+          if ! cargo kani --version 2>/dev/null | grep -F '0.68.0'; then
+            timeout --signal=TERM --kill-after=10s 420s cargo install --locked kani-verifier --version 0.68.0
+          fi
+          timeout --signal=TERM --kill-after=10s 300s cargo kani setup
+          cargo kani --version | tee "$RUNNER_TEMP/kani-version.txt"
+          grep -F '0.68.0' "$RUNNER_TEMP/kani-version.txt"
+          cbmc=$(find "${KANI_HOME:-$HOME/.kani}" -type f -name cbmc -print -quit)
+          test -n "$cbmc"
+          printf 'CBMC executable: %s\n' "$cbmc"
+          "$cbmc" --version | tee "$RUNNER_TEMP/cbmc-version.txt"
+          grep -F '6.11.0' "$RUNNER_TEMP/cbmc-version.txt"
+      - name: Existing exact P01 T01 proof with bounded supervisor
+        shell: bash
+        run: |
+          set -euo pipefail
+          export CARGO_TARGET_DIR="$RUNNER_TEMP/syn659-kani-target"
+          unset RUSTC_WRAPPER || true
+          mkdir -p "$RUNNER_TEMP/syn659-kani-logs"
+
+          run_proof() {
+            local tag="$1" log="$RUNNER_TEMP/syn659-kani-logs/$1.log"
+            local start end pid status elapsed forced=none peak=0 rss solver
+            start=$(date +%s)
+            set +e
+            setsid mise run test-formal-kani > "$log" 2>&1 &
+            pid=$!
+            while kill -0 "$pid" 2>/dev/null; do
+              # Group RSS is a sampled aggregate, not exact unique memory.
+              read -r rss solver < <(ps -eo pgid=,etimes=,rss=,comm= | awk -v pg="$pid" '$1==pg { sum += $3; if ($4=="cbmc" && $2>solver) solver=$2 } END { printf "%d %d\n",sum,solver }')
+              (( rss > peak )) && peak=$rss
+              elapsed=$(( $(date +%s) - start ))
+              if (( solver >= 300 || elapsed >= 900 )); then
+                if (( solver >= 300 )); then forced=solver_300s; else forced=shell_900s; fi
+                printf 'External monitor stop: %s solver elapsed %ss shell elapsed %ss\n' "$forced" "$solver" "$elapsed"
+                kill -TERM -- "-$pid" 2>/dev/null
+                sleep 5
+                kill -KILL -- "-$pid" 2>/dev/null
+                break
+              fi
+              sleep 2
+            done
+            wait "$pid"
+            status=$?
+            set -e
+            end=$(date +%s)
+            cat "$log"
+            printf 'tag=%s shell_exit=%s wall_seconds=%s sampled_group_rss_peak_kib=%s forced=%s\n' "$tag" "$status" "$((end-start))" "$peak" "$forced"
+            python - "$tag" "$log" "$status" "$forced" "$((end-start))" <<'PY'
+          import json, re, sys
+          tag, path, status, forced, wall = sys.argv[1:]
+          text = open(path, errors="replace").read()
+          receipt = None
+          for line in text.splitlines():
+              try:
+                  doc = json.loads(line.strip())
+              except (ValueError, TypeError):
+                  continue
+              if isinstance(doc, dict) and doc.get("lane") == "test-formal-kani":
+                  receipt = doc
+          seconds = re.findall(r"Verification Time:\s*([0-9.]+)s?", text)
+          failures = re.findall(r"(\d+) of (\d+) failed", text)
+          record = dict(tag=tag, shell_exit=int(status), forced=forced, shell_wall_seconds=int(wall), verification_time=seconds, fail_checks=failures, runner=receipt)
+          print("FORMAL_RECEIPT " + json.dumps(record, sort_keys=True))
+          common = (
+              forced == "none" and receipt is not None and receipt.get("harnesses_matched")==1
+              and len(receipt.get("harnesses", []))==1
+              and receipt["harnesses"][0].endswith("trailing::p01::t01")
+              and len(seconds)==1 and float(seconds[0])<=300 and len(failures)>=1
+          )
+          actual_failed = failures[-1][0] if failures else None
+          if tag == "mutation":
+              killed = common and int(status)!=0 and receipt.get("verdict")=="fail" and actual_failed is not None and int(actual_failed)>0 and "VERIFICATION:- FAILED" in text and "out.records[0].payload == bytes[16..FIRST_END - 4]" in text
+              print("MUTATION_KILLED" if killed else "MUTATION_UNQUALIFIED")
+              sys.exit(0 if killed else 2)
+          accepted = common and int(status)==0 and receipt.get("verdict")=="pass" and actual_failed=="0" and "VERIFICATION:- SUCCESSFUL" in text
+          print("BOUNDED_PROOF_PASS" if accepted else "BOUNDED_PROOF_NOT_QUALIFIED")
+          sys.exit(0 if accepted else 2)
+          PY
+          }
+
+          # Existing harness: P=1, T=1; one exact filter, no changes to
+          # bounds/assumptions/oracle. Require a real baseline pass.
+          run_proof baseline
+          git diff --exit-code
+
+          # Independent production mutation, transient in this isolated
+          # QA checkout only. Preserve byte-for-byte restoration.
+          journal=crates/synvelis-gateway/src/journal.rs
+          cp "$journal" "$RUNNER_TEMP/syn659-journal-original.rs"
+          original=$(sha256sum "$journal" | cut -d' ' -f1)
+          restore() { cp "$RUNNER_TEMP/syn659-journal-original.rs" "$journal"; }
+          trap restore EXIT
+          python - "$journal" <<'PY'
+          import sys
+          from pathlib import Path
+          p=Path(sys.argv[1])
+          s=p.read_text()
+          old="bytes[pos + HEADER_LEN..pos + HEADER_LEN + plen].to_vec()"
+          new="bytes[pos + HEADER_LEN..pos + HEADER_LEN].to_vec()"
+          assert s.count(old)==1
+          p.write_text(s.replace(old,new))
+          PY
+          git diff -- "$journal"
+          set +e
+          run_proof mutation
+          mutant_status=$?
+          set -e
+          restore
+          trap - EXIT
+          test "$original" = "$(sha256sum "$journal" | cut -d' ' -f1)"
+          git diff --exit-code
+          printf 'byte-exact restoration SHA-256: %s\n' "$original"
+          # A timeout or unrelated mutation failure never counts as a kill.
+          test "$mutant_status" -eq 0
+          run_proof restored
+          git diff --exit-code
+          test "$(git rev-parse HEAD)" = 'f7b6d1e1866067023f09bea4c8388534e08a0c53'
