@@ -525,6 +525,8 @@ pub struct MainScreenState {
     pub native_smf_branches: Option<Rc<ComponentSpec>>,
     /// Selected track Freeze authoring state and actual playback readiness.
     pub track_freeze_panel: Option<Rc<ComponentSpec>>,
+    /// Selected placement Clip Gain authoring and non-destructive Bake.
+    pub clip_gain_panel: Option<Rc<ComponentSpec>>,
     /// Optional typed cut review currently bound to the Arrangement mount.
     pub picture_cut_review: Option<Rc<ComponentSpec>>,
     /// Mounted `RandomHoldV1` sources and portable recipe controls.
@@ -2058,6 +2060,7 @@ fn arrangement_panel(state: &MainScreenState) -> ComponentSpec {
             .into_iter()
             .chain([arrangement_table(&state.arrangement_rows)])
             .chain(state.track_freeze_panel.as_deref().cloned())
+            .chain(state.clip_gain_panel.as_deref().cloned())
             .chain([waveform_panel(&state.viz.waveform)])
             .chain(state.picture_cut_review.as_deref().cloned())
             .collect(),

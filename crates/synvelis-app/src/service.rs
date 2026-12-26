@@ -67,6 +67,10 @@ pub const OPS: &[OpInfo] = &[
         summary: "consume one selected Arrangement Track Freeze action",
     },
     OpInfo {
+        name: crate::clip_gain_screen::OP,
+        summary: "consume one selected Arrangement Clip Gain/Bake action",
+    },
+    OpInfo {
         name: BUNDLE_ACTION_OP,
         summary: "apply one native Project-tab name/new/open action",
     },
@@ -927,6 +931,10 @@ impl Service for AppService {
         } else if op == crate::freeze_track_screen::OP {
             self.app
                 .call_track_freeze_screen(params, ctx.origin)
+                .map(CallOutcome::Result)
+        } else if op == crate::clip_gain_screen::OP {
+            self.app
+                .call_clip_gain_screen(params, ctx.origin)
                 .map(CallOutcome::Result)
         } else if op == crate::random_hold_screen::OP {
             self.app
