@@ -500,3 +500,49 @@ pub(super) fn assert_committed_inventory(
     assert!(frozen <= 1);
     record
 }
+
+pub(super) fn foreign_mute_oracle() -> Vec<Vec<f32>> {
+    let mut expected = oracle();
+    for channel in &mut expected {
+        channel[50..100].fill(0.0);
+    }
+    expected
+}
+
+pub(super) fn assert_foreign_muted_pcm(actual: &SessionRoutingEngine) {
+    actual.with_probe_bridge(|bridge| bridge.engine_mut().seek(0));
+    let planes = actual.run(2, PumpPolicy::Every(1)).unwrap().pcm;
+    let expected = foreign_mute_oracle();
+    assert_eq!(planes.len(), expected.len());
+    for (got, want) in planes.iter().zip(expected) {
+        assert_eq!(got.len(), want.len());
+        for (a, b) in got.iter().zip(want) {
+            assert_eq!(a.to_bits(), b.to_bits());
+        }
+    }
+}
+
+// Candidate authoring may only add correctly content-addressed immutable
+// bytes. No prior original, branch payload, Saved or other file changes.
+pub(super) fn assert_authoring_inventory(
+    bundle: &Path,
+    before: &BTreeMap<PathBuf, Vec<u8>>,
+) -> BTreeMap<PathBuf, Vec<u8>> {
+    let after = inventory(bundle);
+    for (path, bytes) in before {
+        assert_eq!(
+            &after[path],
+            bytes,
+            "previous bytes unchanged: {}",
+            path.display()
+        );
+    }
+    for (path, bytes) in after.iter().filter(|(path, _)| !before.contains_key(*path)) {
+        let digest = synvelis_project::ContentDigest::sha256(bytes);
+        assert_eq!(
+            path,
+            &Path::new("branch-content").join(synvelis_project::digest_hex(&digest))
+        );
+    }
+    after
+}

@@ -773,7 +773,12 @@ fn actual(
     cleared.assert_same_live_engine(&initial);
     select(gui, start, receipts, 1, 2);
     let foreign = wait(gui, latest, |obs| {
-        obs.selection.is_none() && obs.compare_target.is_none() && obs.pin_target.is_none()
+        obs.selection
+            .as_ref()
+            .is_some_and(|selection| selection.contains(&start.foreign_clip.to_tagged()))
+            && obs.adopted.is_none()
+            && obs.compare_target.is_none()
+            && obs.pin_target.is_none()
     });
     foreign.assert_same_live_engine(&initial);
     assert!(foreign.equality.is_none());
@@ -916,3 +921,6 @@ fn verify_action_work_area(hwnd: u64, cursor: (i32, i32), origin: (f64, f64), re
 
 #[path = "real_adopt.rs"]
 mod adopt;
+
+#[path = "real_create.rs"]
+mod create;
