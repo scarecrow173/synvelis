@@ -37,6 +37,41 @@ fn replay(m: &mut Mounted, old: &Intent, id: &str) {
     assert!(!m.deliver(Intent::new(id, "rvf.ui.command.v1", params)).0);
 }
 
+fn reject_foreign_window(m: &mut Mounted, old: &Intent) {
+    let window = m.driver.create_window(&WindowSpec::default()).unwrap();
+    m.driver.inject(DriverEvent::Windowed {
+        window,
+        event: WindowLifecycle::Ready,
+    });
+    m.driver
+        .pump(&mut |event, driver| m.shell.handle(event, driver));
+    m.shell
+        .attach_view(
+            &mut m.driver,
+            window,
+            &synvelis_app::secondary_view_id(),
+            &synvelis_app::secondary_view_targets(),
+        )
+        .unwrap();
+    let id = "foreign-authoring-window";
+    let mut params = old.params.clone();
+    params["command_id"] = json!(id);
+    m.driver.inject(DriverEvent::Windowed {
+        window,
+        event: WindowLifecycle::Action(Intent::new(id, "rvf.ui.command.v1", params)),
+    });
+    m.driver
+        .pump(&mut |event, driver| m.shell.handle(event, driver));
+    assert!(
+        m.driver
+            .events_for(window)
+            .iter()
+            .any(|event| matches!(event,Event::Result{id:actual,ok:false,..} if actual==id))
+    );
+    m.refresh();
+    assert!(button(&m.screen.borrow(), "audio-branches.create").is_some());
+}
+
 fn project(m: &mut Mounted, id: &str, op: &str) {
     assert!(m.deliver(Intent::new(id, op, json!({}))).0);
 }
@@ -278,6 +313,7 @@ fn mounted_audio_authoring_refuses_stale_foreign_adopted_missing_and_running() {
         )
         .unwrap();
     let old = m.mint();
+    reject_foreign_window(&mut m, &old);
     m.select(0);
     replay(&mut m, &old, "stale-create-other-clip");
     m.select(1);

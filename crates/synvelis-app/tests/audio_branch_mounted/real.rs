@@ -921,3 +921,6 @@ fn verify_action_work_area(hwnd: u64, cursor: (i32, i32), origin: (f64, f64), re
 
 #[path = "real_adopt.rs"]
 mod adopt;
+
+#[path = "real_create.rs"]
+mod create;
