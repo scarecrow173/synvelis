@@ -943,3 +943,11 @@ mod clip_gain_gpui;
 #[cfg(all(windows, feature = "real-os-scenario"))]
 #[path = "track_freeze/freeze_real.rs"]
 mod freeze_real;
+
+#[cfg(any(feature = "gpui-test", all(windows, feature = "real-os-scenario")))]
+#[path = "track_freeze/clip_gain_fixture.rs"]
+mod clip_gain_fixture;
+
+#[cfg(all(windows, feature = "real-os-scenario"))]
+#[path = "track_freeze/clip_gain_real.rs"]
+mod clip_gain_real;
