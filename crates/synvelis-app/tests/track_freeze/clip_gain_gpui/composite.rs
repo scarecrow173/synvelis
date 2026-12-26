@@ -116,11 +116,18 @@ impl Composite {
         let [component] = matching.as_slice() else {
             panic!("Expected one mounted key for {needle}: {}", matching.len())
         };
-        assert!(
-            component.key.0.starts_with("dock:"),
-            "expected actual scoped product key"
-        );
         component.key.clone()
+    }
+
+    fn action_key(&self, needle: &str, draft: bool) -> ComponentKey {
+        let key = self.key(needle, draft);
+        let expected = format!("syn.dock.{}:", synvelis_app::main_view_instance());
+        assert!(
+            key.0.starts_with(&expected),
+            "expected actual main BodyScope key {expected}, got {}",
+            key.0
+        );
+        key
     }
 
     fn main_arrangement(&mut self) {
@@ -141,7 +148,7 @@ impl Composite {
             .try_select_tab(self.window, &outer, 0)
             .unwrap();
         self.settle();
-        let main = self.key(":screen.tabs", false);
+        let main = self.action_key(":screen.tabs", false);
         self.gui
             .observer()
             .try_select_tab(self.window, &main, 0)
@@ -150,7 +157,7 @@ impl Composite {
     }
 
     fn choose(&mut self, suffix: &str, row: usize) {
-        let key = self.key(suffix, false);
+        let key = self.action_key(suffix, false);
         self.gui
             .observer()
             .try_select_row(self.window, &key, row)
@@ -159,13 +166,13 @@ impl Composite {
     }
 
     fn press(&mut self, suffix: &str) {
-        let key = self.key(suffix, false);
+        let key = self.action_key(suffix, false);
         self.gui.observer().try_invoke(self.window, &key).unwrap();
         self.settle();
     }
 
     fn submit(&mut self, prefix: &str, text: &str) {
-        let key = self.key(prefix, true);
+        let key = self.action_key(prefix, true);
         // Resolve against the actual composite host identity, not the
         // logical inner Arrangement view's unscoped key.
         let view = self.gui.observer().observe(self.window).unwrap().view;
@@ -179,6 +186,8 @@ impl Composite {
 
     fn label(&self, suffix: &str) -> String {
         let key = self.key(suffix, false);
+        // Main passive labels retain their original key by BodyScope contract.
+        assert_eq!(key.0, suffix);
         let drawn = self
             .gui
             .observer()
