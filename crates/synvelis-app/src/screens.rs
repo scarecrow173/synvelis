@@ -2096,20 +2096,47 @@ pub fn main_screen_spec(state: &MainScreenState) -> ViewSpec {
     }
 }
 
+// A newly offered alternative is a small ordinary clip action, not the
+// current comparison workspace. Keep that already-rendered panel in the
+// left editing lane; the presence of a button never confers authority.
+fn compact_audio_branch_create(component: &ComponentSpec) -> bool {
+    let ComponentSpec::Panel(panel) = component else {
+        return false;
+    };
+    panel.key.0 == "audio-branches.panel"
+        && panel.children.iter().any(|child| {
+            matches!(child, ComponentSpec::Button(button) if button.key.0 == "audio-branches.create")
+        })
+        && !panel.children.iter().any(|child| {
+            matches!(child, ComponentSpec::Label(label) if label.key.0 == "audio-branches.adopted")
+        })
+}
+
 fn arrangement_panel(state: &MainScreenState) -> ComponentSpec {
-    // Keep branch controls above the arrangement as before. The two
-    // ordinary editing lanes then share the available vertical extent:
-    // Clip Gain must not be pushed below the track Freeze controls.
+    // Existing branch comparisons keep their established full-width
+    // position. A Create-only branch panel shares the left ordinary lane
+    // so it cannot push the Clip Gain controls or Freeze below the client.
+    let (branch, compact) = state
+        .audio_branches
+        .as_deref()
+        .map_or((None, None), |branch| {
+            if state.clip_gain_panel.is_some() && compact_audio_branch_create(branch) {
+                (None, Some(branch.clone()))
+            } else {
+                (Some(branch.clone()), None)
+            }
+        });
     let mut entries: Vec<_> = state
         .native_smf_branches
         .as_deref()
         .cloned()
         .into_iter()
-        .chain(state.audio_branches.as_deref().cloned())
+        .chain(branch)
         .collect();
     let arrangement: Vec<_> = [arrangement_table(&state.arrangement_rows)]
         .into_iter()
         .chain(state.track_freeze_panel.as_deref().cloned())
+        .chain(compact)
         .chain([waveform_panel(&state.viz.waveform)])
         .chain(state.picture_cut_review.as_deref().cloned())
         .collect();

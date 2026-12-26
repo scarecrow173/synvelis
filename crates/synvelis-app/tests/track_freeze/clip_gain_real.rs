@@ -456,7 +456,7 @@ struct Hit {
     work: [i32; 4],
 }
 
-fn owned_workarea(hwnd: u64, cursor: (i32, i32)) -> [i32; 4] {
+pub(super) fn owned_workarea(hwnd: u64, cursor: (i32, i32)) -> [i32; 4] {
     let output = Command::new("powershell.exe")
         .creation_flags(0x0800_0000)
         .args([
@@ -598,10 +598,11 @@ fn click_point(
     let released = gui
         .resolve_target(&TargetQuery::new(start.window, main_view_instance()))
         .unwrap();
-    assert!(matches!(
-        gui.os_mouse_up(&released).unwrap(),
-        OsInputOutcome::Injected { .. }
-    ));
+    let outcome = gui.os_mouse_up(&released).unwrap();
+    assert!(
+        matches!(&outcome, OsInputOutcome::Injected { .. }),
+        "actual mouse-up {outcome:?}"
+    );
     gui.settle().unwrap();
     println!(
         "CLIP_GAIN_REAL actual pointer {name}: {commanded:?}/{cursor:?} owned HWND={hwnd} inside workarea {:?}",
