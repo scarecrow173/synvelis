@@ -1,0 +1,106 @@
+name: QA mounted MIDI feedback output (temporary)
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, reopened, synchronize]
+permissions:
+  contents: read
+concurrency:
+  group: qa-mounted-output-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+env:
+  MISE_ENV: ci
+  CARGO_INCREMENTAL: '0'
+  CARGO_BUILD_JOBS: '2'
+  CARGO_NET_GIT_FETCH_WITH_CLI: 'true'
+  GIT_LFS_SKIP_SMUDGE: '1'
+  GIT_TERMINAL_PROMPT: '0'
+jobs:
+  mounted:
+    if: github.event.pull_request.head.ref == 'dot-qa/syn1901-feedback-output' && github.event.pull_request.draft
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 50
+    steps:
+      - name: Checkout exact product source plus temporary workflow only
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+          lfs: false
+      - name: Verify exact source
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = '${{ github.event.pull_request.head.sha }}'
+          test "$(git diff --name-only 7b405e7714ffde893d4b5970ab517e83065a3dc8 HEAD)" = '.github/workflows/dot-qa-syn1901-feedback-output.yml'
+          echo "Product source: 7b405e7714ffde893d4b5970ab517e83065a3dc8"
+      - name: Set up locked CI tools
+        uses: scarecrow173/actions/actions/setup-ci-toolchain@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          tools: rust node sccache cargo-nextest git-lfs
+          mise_version: 2026.12.13
+          cache_save: false
+      - name: Verify locked dependency contract
+        uses: scarecrow173/actions/actions/ruviform-dep-access@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          verify_lockfile: 'true'
+      - name: Install native GPUI dependencies
+        if: runner.os == 'Linux'
+        uses: scarecrow173/actions/actions/setup-gpui-linux-deps@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          profile: headless
+      - name: Install ALSA
+        if: runner.os == 'Linux'
+        run: sudo apt-get install --yes --no-install-recommends libasound2-dev
+      - name: Restore compiler cache read only
+        uses: scarecrow173/actions/actions/compiler-cache@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          namespace: synvelis-v1-${{ runner.os }}
+          mode: read-only
+      - name: Linux actual controller and native composition strict
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          mise run fmt-check
+          cargo clippy --locked -p synvelis-app --features gpui-test --test controller_learn --test view_mount --bin synvelis-native --profile ci -- -D warnings
+          cargo test --locked -p synvelis-app --features gpui-test --profile ci --test controller_learn -- --list | tee selection.log
+          grep -Fx 'playback::controller_screen::learn::output::mounted_feedback_output_explicit_consent_opens_only_selected_sink_and_never_persists_grants: test' selection.log
+          grep -Fx 'playback::controller_screen::learn::output::mounted_feedback_rejects_stale_foreign_and_input_shaped_commands_and_refresh_failure_is_truthful: test' selection.log
+          grep -Fx 'playback::controller_screen::learn::output::mounted_feedback_without_observed_stopped_clock_cannot_invoke_connect: test' selection.log
+          grep -Fx 'playback::controller_screen::learn::composite_gpui::composite_gpui_feedback_output_uses_real_mounted_consent_and_only_selected_mock_sink: test' selection.log
+          node tools/run-fixture-test.mjs app-gpui ci --test controller_learn -- --nocapture
+          cargo test --locked -p synvelis-app --features gpui-test --profile ci --test view_mount arrangement_rows_follow_project_open_and_state_push -- --exact --nocapture
+          git diff --exit-code -- Cargo.lock
+      - name: Windows actual native selector with only mock MIDI endpoints
+        if: runner.os == 'Windows'
+        shell: bash
+        env:
+          SYNVELIS_TEST_TMP: C:/t/svoutput1901
+        run: |
+          set -euo pipefail
+          mise run fmt-check
+          mkdir -p /c/t/svoutput1901
+          cargo clippy --locked -p synvelis-app --features real-os-scenario --test controller_learn --bin synvelis-native --profile ci -- -D warnings
+          shared=(--locked -p synvelis-app --features real-os-scenario --profile ci --test controller_learn)
+          selected='playback::controller_screen::learn::output::real_window::real_windows_feedback_output_selector_uses_current_mounted_consent_and_mock_sink'
+          old='playback::controller_screen::learn::real_window::real_windows_foreground_learn_retains_fixed_target_and_one_undo'
+          cargo test "${shared[@]}" -- --list | tee selection.log
+          grep -Fx "$selected: test" selection.log
+          grep -Fx "$old: test" selection.log
+          cargo test "${shared[@]}" "$selected" -- --exact --ignored --nocapture 2>&1 | tee result.log
+          if grep -Fq 'CONTROLLER_OUTPUT_REAL_WINDOW: PASS ' result.log; then
+            echo 'Observed actual HWND and mounted mock-sink selector. Physical WinMM NotRun.'
+          elif grep -Fq 'CONTROLLER_OUTPUT_REAL_WINDOW: NOT_RUN ' result.log; then
+            echo '::notice::Interactive HWND unavailable; NotRun, not acceptance.'
+          else
+            exit 1
+          fi
+          cargo test "${shared[@]}" "$old" -- --exact --ignored --nocapture 2>&1 | tee old.log
+          grep -E '^CONTROLLER_LEARN_REAL_WINDOW: (PASS |NOT_RUN )' old.log
+          git diff --exit-code -- Cargo.lock
