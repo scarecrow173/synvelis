@@ -201,7 +201,7 @@ fn checked_drain(
             .iter()
             .all(|row| row.processor == processor
                 && row.generation == generation
-                && row.report.call_frames == 256),
+                && row.report.frames == 256),
         "{outcomes:?}"
     );
     assert_eq!(outcomes.loss_brackets.len(), 1);
