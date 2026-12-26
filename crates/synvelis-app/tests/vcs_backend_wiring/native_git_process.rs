@@ -144,6 +144,48 @@ fn first_boot_and_exit(cmd: &mut Command, tree: &TempTree) {
     assert!(driver.wait_exit(Duration::from_secs(15)).unwrap().success());
 }
 
+fn prepare_saved_mode(cmd: &mut Command, f: &TempTree, repo: &Repo, rev: &str) -> Repo {
+    let xdg = f.join("user-config");
+    let mirror = f.join("mirror-root");
+    let project = f.join("song");
+    let logs = f.join("logs");
+    for key in [
+        "SYNVELIS_LIBRARY_GIT_REMOTE",
+        "SYNVELIS_LIBRARY_GIT_MIRROR_ROOT",
+        "SYNVELIS_LIBRARY_GIT_REF",
+    ] {
+        cmd.env_remove(key);
+    }
+    let other = save_connections(f, &xdg, &mirror, &repo.root, rev);
+    let settings = xdg.join("synvelis/library-connections.json");
+    let saved = fs::read(&settings).unwrap();
+    first_boot_and_exit(cmd, f);
+    assert_eq!(fs::read(&settings).unwrap(), saved);
+    // No second write of the preferences and no data from the first
+    // process is supplied to the next one; only normal configuration.
+    cmd.env("SYNVELIS_PROJECT_DIR", &project)
+        .env("SYNVELIS_LOG_FILE", &logs);
+    other
+}
+
+fn ready_library(driver: &mut TestDriver, logs: &Path) -> (u64, String) {
+    // WindowedIo reports titles only for windows created by the *test*
+    // endpoint. This window is product-owned: use its actual reserved
+    // window/view pair, then independently require that exact window ready.
+    let (w, view) = wait_for("native product's Library window/view identity", || {
+        mounted_id(logs)
+    });
+    wait_for("matching native Asset Library ready", || {
+        driver
+            .observe_windows()
+            .unwrap()
+            .iter()
+            .any(|window| window.ready && window.id == w)
+            .then_some(())
+    });
+    (w, view)
+}
+
 fn native_import(saved_mode: bool) {
     const A: &[u8] = b"native process first clip";
     const B: &[u8] = b"native process newer clip";
@@ -167,43 +209,10 @@ fn native_import(saved_mode: bool) {
         .env("SYNVELIS_LOG_FILE", &logs)
         .env_remove("SYNVELIS_LIBRARY_DIR")
         .env_remove("SYNVELIS_LIBRARY_CACHE_DIR");
-    let second = if saved_mode {
-        for key in [
-            "SYNVELIS_LIBRARY_GIT_REMOTE",
-            "SYNVELIS_LIBRARY_GIT_MIRROR_ROOT",
-            "SYNVELIS_LIBRARY_GIT_REF",
-        ] {
-            cmd.env_remove(key);
-        }
-        let other = save_connections(&f, &xdg, &mirror, &repo.root, &rev);
-        let settings = xdg.join("synvelis/library-connections.json");
-        let saved = fs::read(&settings).unwrap();
-        first_boot_and_exit(&mut cmd, &f);
-        assert_eq!(fs::read(&settings).unwrap(), saved);
-        // No second write of the preferences and no data from the first
-        // process is supplied to the next one; only normal configuration.
-        cmd.env("SYNVELIS_PROJECT_DIR", &project)
-            .env("SYNVELIS_LOG_FILE", &logs);
-        Some(other)
-    } else {
-        None
-    };
+    let second = saved_mode.then(|| prepare_saved_mode(&mut cmd, &f, &repo, &rev));
 
     let mut driver = TestDriver::spawn_stdio(&mut cmd).expect("start native product");
-    // WindowedIo reports titles only for windows created by the *test*
-    // endpoint. This window is product-owned: use its actual reserved
-    // window/view pair, then independently require that exact window ready.
-    let (w, view) = wait_for("native product's Library window/view identity", || {
-        mounted_id(&logs)
-    });
-    wait_for("matching native Asset Library ready", || {
-        driver
-            .observe_windows()
-            .unwrap()
-            .iter()
-            .any(|window| window.ready && window.id == w)
-            .then_some(())
-    });
+    let (w, view) = ready_library(&mut driver, &logs);
     let entries = fs::read_dir(&mirror)
         .unwrap()
         .collect::<Result<Vec<_>, _>>()
@@ -273,7 +282,7 @@ fn native_import(saved_mode: bool) {
     assert!(!blobs.join(newer).exists());
 }
 
-fn send_native_op(driver: &mut TestDriver, seq: &mut u64, window: u64, name: &str, params: Value) {
+fn send_native_op(driver: &mut TestDriver, seq: &mut u64, window: u64, name: &str, params: &Value) {
     *seq += 1;
     let body = json!({
         "v":1,"kind":"intent","id":format!("two-library-{}",*seq),"op":name,"params":params
@@ -295,6 +304,135 @@ fn real_library_windows() -> Vec<String> {
         .collect()
 }
 
+fn save_two_connections(
+    f: &TempTree,
+    repo_a: &Repo,
+    rev_a: &str,
+    repo_b: &Repo,
+    rev_b: &str,
+) -> (synvelis_library::ProviderId, synvelis_library::ProviderId) {
+    let mirror = f.join("mirror-root");
+    let xdg = f.join("user-config");
+    let local = f.join("local-samples");
+    let row = |repo: &Repo, reference: &str, name: &str| LibraryConnection::GitRemote {
+        id: native_git::GitSource::parse(repo.root.as_os_str(), Some(OsStr::new(reference)))
+            .unwrap()
+            .id,
+        name: name.into(),
+        remote: bundle_str(&repo.root),
+        mirror_root: mirror.clone(),
+        reference: Some(reference.into()),
+    };
+    let a = row(repo_a, rev_a, "Library A");
+    let b = row(repo_b, rev_b, "Library B");
+    let id_a = a.id();
+    let id_b = b.id();
+    LibraryConnections {
+        connections: vec![
+            LibraryConnection::LocalFolder {
+                id: synvelis_app::provider_id_for_root(&local.canonicalize().unwrap()),
+                name: "Local".into(),
+                root: local,
+            },
+            a,
+            b,
+        ],
+        last_selected_id: Some(id_a),
+    }
+    .save(&xdg.join("synvelis"))
+    .unwrap();
+    (id_a, id_b)
+}
+
+type LibraryMount = (u64, String, String);
+
+fn open_two_library_windows(
+    driver: &mut TestDriver,
+    seq: &mut u64,
+    logs: &Path,
+) -> (LibraryMount, LibraryMount) {
+    let first = wait_for("initial native Library host identity", || {
+        mounted_libraries(logs).into_iter().next()
+    });
+    wait_for("first Library Ready", || {
+        driver
+            .observe_windows()
+            .unwrap()
+            .iter()
+            .any(|w| w.id == first.0 && w.ready)
+            .then_some(())
+    });
+    send_native_op(
+        driver,
+        seq,
+        first.0,
+        "syn.library.visual",
+        &json!({"action":"open"}),
+    );
+    let second = wait_for("runtime-created Library host identity", || {
+        mounted_libraries(logs).into_iter().find(|m| m.0 != first.0)
+    });
+    assert_ne!(first.1, second.1, "distinct logical view");
+    assert_ne!(first.2, second.2, "distinct attach-epoch namespace");
+    wait_for("both Library windows Ready at once", || {
+        let windows = driver.observe_windows().unwrap();
+        (windows.iter().any(|w| w.id == first.0 && w.ready)
+            && windows.iter().any(|w| w.id == second.0 && w.ready))
+        .then_some(())
+    });
+    let os_windows = wait_for("two actual visible X11 Library windows", || {
+        let ids = real_library_windows();
+        (ids.len() == 2).then_some(ids)
+    });
+    assert_ne!(os_windows[0], os_windows[1]);
+    (first, second)
+}
+
+fn wait_for_saved_import(
+    driver: &mut TestDriver,
+    seq: &mut u64,
+    library: &LibraryMount,
+    project: &Path,
+    bytes: &[u8],
+    asset_count: usize,
+    label: &str,
+) {
+    let blob = project
+        .join("media/blobs/sha256")
+        .join(format!("{:x}", Sha256::digest(bytes)));
+    let project_name = bundle_str(project);
+    wait_for(label, || {
+        send_native_op(
+            driver,
+            seq,
+            library.0,
+            "syn.library.view",
+            &json!({"view_id":library.1}),
+        );
+        send_native_op(driver, seq, library.0, "syn.project.save", &json!({}));
+        let mut reopen = product();
+        reopen.project_open(&project_name).ok()?;
+        (reopen.workspace().session().project().assets.len() == asset_count
+            && fs::read(&blob).ok().as_deref() == Some(bytes))
+        .then_some(())
+    });
+}
+
+fn assert_saved_pair(project: &Path, pinned: [&[u8]; 2], newer: [&[u8]; 2]) {
+    let project_name = bundle_str(project);
+    let blobs = project.join("media/blobs/sha256");
+    let mut reopened = product();
+    reopened.project_open(&project_name).unwrap();
+    assert_eq!(reopened.workspace().session().project().assets.len(), 2);
+    for bytes in pinned {
+        let digest = format!("{:x}", Sha256::digest(bytes));
+        assert_eq!(fs::read(blobs.join(digest)).unwrap(), bytes);
+    }
+    for bytes in newer {
+        assert!(!blobs.join(format!("{:x}", Sha256::digest(bytes))).exists());
+    }
+}
+
 #[test]
 #[ignore = "requires real X11; run under xvfb-run with uitest and xwininfo"]
 fn native_two_library_windows_keep_distinct_pins_and_one_project() {
@@ -313,33 +451,7 @@ fn native_two_library_windows_keep_distinct_pins_and_one_project() {
     for dir in [&mirror, &logs, &local] {
         fs::create_dir(dir).unwrap();
     }
-    let row = |repo: &Repo, reference: &str, name: &str| LibraryConnection::GitRemote {
-        id: native_git::GitSource::parse(repo.root.as_os_str(), Some(OsStr::new(reference)))
-            .unwrap()
-            .id,
-        name: name.into(),
-        remote: bundle_str(&repo.root),
-        mirror_root: mirror.clone(),
-        reference: Some(reference.into()),
-    };
-    let a = row(&repo_a, &rev_a, "Library A");
-    let b = row(&repo_b, &rev_b, "Library B");
-    let id_a = a.id();
-    let id_b = b.id();
-    LibraryConnections {
-        connections: vec![
-            LibraryConnection::LocalFolder {
-                id: synvelis_app::provider_id_for_root(&local.canonicalize().unwrap()),
-                name: "Local".into(),
-                root: local,
-            },
-            a,
-            b,
-        ],
-        last_selected_id: Some(id_a),
-    }
-    .save(&xdg.join("synvelis"))
-    .unwrap();
+    let (id_a, id_b) = save_two_connections(&f, &repo_a, &rev_a, &repo_b, &rev_b);
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_synvelis-native"));
     cmd.env("XDG_CONFIG_HOME", &xdg)
         .env("SYNVELIS_PROJECT_DIR", &project)
@@ -353,43 +465,8 @@ fn native_two_library_windows_keep_distinct_pins_and_one_project() {
         .env_remove("SYNVELIS_LIBRARY_GIT_MIRROR_ROOT")
         .env_remove("SYNVELIS_LIBRARY_GIT_REF");
     let mut driver = TestDriver::spawn_stdio(&mut cmd).expect("one native product process");
-    let first = wait_for("initial native Library host identity", || {
-        mounted_libraries(&logs).into_iter().next()
-    });
-    wait_for("first Library Ready", || {
-        driver
-            .observe_windows()
-            .unwrap()
-            .iter()
-            .any(|w| w.id == first.0 && w.ready)
-            .then_some(())
-    });
     let mut seq = 0;
-    send_native_op(
-        &mut driver,
-        &mut seq,
-        first.0,
-        "syn.library.visual",
-        json!({"action":"open"}),
-    );
-    let second = wait_for("runtime-created Library host identity", || {
-        mounted_libraries(&logs)
-            .into_iter()
-            .find(|m| m.0 != first.0)
-    });
-    assert_ne!(first.1, second.1, "distinct logical view");
-    assert_ne!(first.2, second.2, "distinct attach-epoch namespace");
-    wait_for("both Library windows Ready at once", || {
-        let windows = driver.observe_windows().unwrap();
-        (windows.iter().any(|w| w.id == first.0 && w.ready)
-            && windows.iter().any(|w| w.id == second.0 && w.ready))
-        .then_some(())
-    });
-    let os_windows = wait_for("two actual visible X11 Library windows", || {
-        let ids = real_library_windows();
-        (ids.len() == 2).then_some(ids)
-    });
-    assert_ne!(os_windows[0], os_windows[1]);
+    let (first, second) = open_two_library_windows(&mut driver, &mut seq, &logs);
     let loc_a = format!("{rev_a}:take.wav");
     let loc_b = format!("{rev_b}:take.wav");
     for ((window, view, _), provider, locator) in [
@@ -403,7 +480,13 @@ fn native_two_library_windows_keep_distinct_pins_and_one_project() {
             json!({"action":"entry.pin","locator":locator}),
         ] {
             params["view_id"] = json!(view);
-            send_native_op(&mut driver, &mut seq, *window, "syn.library.action", params);
+            send_native_op(
+                &mut driver,
+                &mut seq,
+                *window,
+                "syn.library.action",
+                &params,
+            );
         }
     }
     // Both windows were live and pinned before either import. The
@@ -415,7 +498,7 @@ fn native_two_library_windows_keep_distinct_pins_and_one_project() {
         &mut seq,
         first.0,
         "syn.library.action",
-        json!({"view_id":first.1,"action":"import.submit","locator":loc_a,"import_id":901}),
+        &json!({"view_id":first.1,"action":"import.submit","locator":loc_a,"import_id":901}),
     );
     driver.request_close(first.0).unwrap();
     wait_for("first Library closed but second still ready", || {
@@ -424,72 +507,34 @@ fn native_two_library_windows_keep_distinct_pins_and_one_project() {
             && windows.iter().any(|w| w.id == second.0 && w.ready))
         .then_some(())
     });
-    let blobs = project.join("media/blobs/sha256");
-    let project_name = bundle_str(&project);
-    let digest_a = format!("{:x}", Sha256::digest(A));
-    let digest_b = format!("{:x}", Sha256::digest(B));
-    wait_for(
+    wait_for_saved_import(
+        &mut driver,
+        &mut seq,
+        &second,
+        &project,
+        A,
+        1,
         "first independent import committed with origin gone",
-        || {
-            send_native_op(
-                &mut driver,
-                &mut seq,
-                second.0,
-                "syn.library.view",
-                json!({"view_id":second.1}),
-            );
-            send_native_op(
-                &mut driver,
-                &mut seq,
-                second.0,
-                "syn.project.save",
-                json!({}),
-            );
-            let mut reopen = product();
-            reopen.project_open(&project_name).ok()?;
-            (reopen.workspace().session().project().assets.len() == 1
-                && fs::read(blobs.join(&digest_a)).ok().as_deref() == Some(A))
-            .then_some(())
-        },
     );
     send_native_op(
         &mut driver,
         &mut seq,
         second.0,
         "syn.library.action",
-        json!({"view_id":second.1,"action":"import.submit","locator":loc_b,"import_id":902}),
+        &json!({"view_id":second.1,"action":"import.submit","locator":loc_b,"import_id":902}),
     );
-    wait_for("second independent import committed", || {
-        send_native_op(
-            &mut driver,
-            &mut seq,
-            second.0,
-            "syn.library.view",
-            json!({"view_id":second.1}),
-        );
-        send_native_op(
-            &mut driver,
-            &mut seq,
-            second.0,
-            "syn.project.save",
-            json!({}),
-        );
-        let mut reopen = product();
-        reopen.project_open(&project_name).ok()?;
-        (reopen.workspace().session().project().assets.len() == 2
-            && fs::read(blobs.join(&digest_b)).ok().as_deref() == Some(B))
-        .then_some(())
-    });
+    wait_for_saved_import(
+        &mut driver,
+        &mut seq,
+        &second,
+        &project,
+        B,
+        2,
+        "second independent import committed",
+    );
     driver.shutdown(ShutdownMode::Graceful).unwrap();
     assert!(driver.wait_exit(Duration::from_secs(15)).unwrap().success());
     drop(repo_a);
     drop(repo_b);
-    let mut reopened = product();
-    reopened.project_open(&project_name).unwrap();
-    assert_eq!(reopened.workspace().session().project().assets.len(), 2);
-    assert_eq!(fs::read(blobs.join(digest_a)).unwrap(), A);
-    assert_eq!(fs::read(blobs.join(digest_b)).unwrap(), B);
-    for newer in [NEW_A, NEW_B] {
-        assert!(!blobs.join(format!("{:x}", Sha256::digest(newer))).exists());
-    }
+    assert_saved_pair(&project, [A, B], [NEW_A, NEW_B]);
 }
