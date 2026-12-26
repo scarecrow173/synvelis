@@ -1,0 +1,76 @@
+name: QA Production L1 selected route (temporary)
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, reopened, synchronize]
+permissions:
+  contents: read
+concurrency:
+  group: qa-production-l1-route-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+env:
+  MISE_ENV: ci
+  CARGO_INCREMENTAL: '0'
+  CARGO_BUILD_JOBS: '2'
+  CARGO_NET_GIT_FETCH_WITH_CLI: 'true'
+  GIT_LFS_SKIP_SMUDGE: '1'
+  GIT_TERMINAL_PROMPT: '0'
+jobs:
+  exact-runtime:
+    if: github.event.pull_request.head.ref == 'dot-qa/syn1869-production-l1' && github.event.pull_request.draft
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - name: Checkout exact product source plus temporary workflow only
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+          lfs: false
+      - name: Verify checkout and exact product basis
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = '${{ github.event.pull_request.head.sha }}'
+          test "$(git diff --name-only 855078c2f914f8bdb7bea41a8eee1a123bc5e65d HEAD)" = '.github/workflows/dot-qa-syn1869-production-l1.yml'
+          echo "Product source: 855078c2f914f8bdb7bea41a8eee1a123bc5e65d"
+      - name: Set up locked CI tools
+        uses: scarecrow173/actions/actions/setup-ci-toolchain@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          tools: rust sccache git-lfs node
+          mise_version: 2026.12.13
+          cache_save: false
+      - name: Verify locked dependency contract
+        uses: scarecrow173/actions/actions/ruviform-dep-access@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          verify_lockfile: 'true'
+      - name: Install Linux audio development dependency
+        if: runner.os == 'Linux'
+        run: sudo apt-get install --yes --no-install-recommends libasound2-dev
+      - name: Restore compiler cache only
+        uses: scarecrow173/actions/actions/compiler-cache@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          namespace: synvelis-v1-${{ runner.os }}
+          mode: read-only
+      - name: Strict library and test lint
+        shell: bash
+        run: |
+          set -euo pipefail
+          mise run fmt-check
+          cargo clippy --locked -p synvelis-app --lib --tests --profile ci -- -D warnings
+          cargo test --locked -p synvelis-app --profile ci --lib plugin_registry::l1_routes::tests -- --nocapture
+      - name: Actual production-route VST3 and CLAP selected ABI
+        shell: bash
+        run: |
+          set -euo pipefail
+          node tools/run-sv1869-production-l1.mjs
+          git diff --exit-code -- Cargo.lock
+      - name: Windows native entry point strict check
+        if: runner.os == 'Windows'
+        shell: bash
+        run: cargo clippy --locked -p synvelis-app --features native --bin synvelis-native --profile ci -- -D warnings
