@@ -1223,6 +1223,44 @@ fn resolve_registry_l1_case(format: &str, plugin_name: &str) -> RegistryL1Case {
     }
 }
 
+fn headless_docked_refusal(app: &mut SynvelisApp, instance: u64) -> (String, &'static str) {
+    // Actual Hello may advertise direct Docked now; never transmit this
+    // headless fake's synthetic token as a real child-process HWND.
+    let mut authority = TestSlotAuthority::new();
+    authority.refuse_native_redeem = true;
+    app.set_native_slot_authority(Rc::new(RefCell::new(authority)));
+    app.op_window_lifecycle(&serde_json::json!({
+        "window_id": "w1",
+        "event": "created",
+        "title": "Synvelis registry probe",
+    }))
+    .expect("adopt probe window");
+    let error = app
+        .op_plugin_dock_open(&serde_json::json!({
+            "view_id": "view-176",
+            "window_id": "w1",
+            "instance": instance,
+            "mode": "docked",
+        }))
+        .expect_err("no native parent can be redeemed by the headless fixture");
+    let message = error.message.clone();
+    assert_ne!(
+        message, "live host endpoint is unavailable",
+        "same-instance resolution did not reach the composition-owned host endpoint"
+    );
+    assert!(
+        message.contains("editor adapter")
+            && (message.contains("unsupported") || message.contains("parent lease rejected")),
+        "expected Unsupported or issuer rejection after same-instance resolution: {message}"
+    );
+    let verdict = if message.contains("parent lease rejected") {
+        "lease_rejected"
+    } else {
+        "unsupported"
+    };
+    (message, verdict)
+}
+
 fn exercise_registry_same_instance(format: &str, plugin_name: &str) {
     let input = resolve_registry_l1_case(format, plugin_name);
     let root = synvelis_test_support::test_tmp_dir().join(format!(
@@ -1260,40 +1298,7 @@ fn exercise_registry_same_instance(format: &str, plugin_name: &str) {
         "production routing did not activate the real L1 endpoint"
     );
 
-    // Actual Hello may advertise direct Docked now; never transmit this
-    // headless fake's synthetic token as a real child-process HWND.
-    let mut authority = TestSlotAuthority::new();
-    authority.refuse_native_redeem = true;
-    app.set_native_slot_authority(Rc::new(RefCell::new(authority)));
-    app.op_window_lifecycle(&serde_json::json!({
-        "window_id": "w1",
-        "event": "created",
-        "title": "Synvelis registry probe",
-    }))
-    .expect("adopt probe window");
-    let error = app
-        .op_plugin_dock_open(&serde_json::json!({
-            "view_id": "view-176",
-            "window_id": "w1",
-            "instance": instance,
-            "mode": "docked",
-        }))
-        .expect_err("no native parent can be redeemed by the headless fixture");
-    let message = error.message.clone();
-    assert_ne!(
-        message, "live host endpoint is unavailable",
-        "same-instance resolution did not reach the composition-owned host endpoint"
-    );
-    assert!(
-        message.contains("editor adapter")
-            && (message.contains("unsupported") || message.contains("parent lease rejected")),
-        "expected Unsupported or issuer rejection after same-instance resolution: {message}"
-    );
-    let verdict = if message.contains("parent lease rejected") {
-        "lease_rejected"
-    } else {
-        "unsupported"
-    };
+    let (message, verdict) = headless_docked_refusal(&mut app, instance);
 
     let mut evidence = serde_json::json!({
         "artifact": input.artifact,

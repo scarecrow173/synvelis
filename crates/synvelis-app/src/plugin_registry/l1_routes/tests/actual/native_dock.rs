@@ -201,11 +201,15 @@ impl Mounted {
             assert_eq!(binding.handle, self.handle);
             assert_eq!(binding.instance.get(), self.instance);
             assert_eq!(Some(binding.slot), status.slot);
-            binding.lease().map(|lease| lease.raw())
+            binding.lease().map(ruviform_ui::SlotLease::raw)
         });
-        self.driver
-            .update_mounted_window(self.window, plugin_dock_screen_spec(&status))
-            .unwrap();
+        // Only the open/close transitions change the mounted spec.
+        // Focus/resize are native editor verbs, not a remount cycle.
+        if matches!(step, Step::Open | Step::Close) {
+            self.driver
+                .update_mounted_window(self.window, plugin_dock_screen_spec(&status))
+                .unwrap();
+        }
         self.observe_pcm();
         Readout { status, lease }
     }
@@ -268,7 +272,7 @@ fn request(requests: &mpsc::Sender<Request>, step: Step) -> Readout {
 }
 
 #[derive(Debug, Deserialize)]
-struct Child {
+struct WindowObservation {
     child: u64,
     child_pid: u32,
     x: i32,
@@ -349,7 +353,7 @@ fn attached(readout: &Readout) -> (SurfaceSlotId, u64) {
     (readout.status.slot.unwrap(), readout.lease.unwrap())
 }
 
-fn assert_child(child: &Child, dimensions: [u32; 2], format: PluginArtifactFormat) {
+fn assert_child(child: &WindowObservation, dimensions: [u32; 2], format: PluginArtifactFormat) {
     assert_ne!(child.child, 0);
     assert_ne!(child.child_pid, std::process::id());
     assert_eq!([child.width, child.height], dimensions, "{child:?}");
@@ -365,7 +369,7 @@ fn assert_child(child: &Child, dimensions: [u32; 2], format: PluginArtifactForma
     );
 }
 
-fn capture_host(gui: &mut RealOsGuiTest, window: WindowId, child: &Child) {
+fn capture_host(gui: &mut RealOsGuiTest, window: WindowId, child: &WindowObservation) {
     let target = gui
         .resolve_target(&TargetQuery::new(window, view()))
         .unwrap();
@@ -423,7 +427,7 @@ fn exercise(
     let Some(host) = host else {
         return false;
     };
-    if gui.window_geometry(*window).unwrap().scale_factor != 1.0 {
+    if gui.window_geometry(*window).unwrap().scale_factor.to_bits() != 1.0_f64.to_bits() {
         return false;
     }
 
@@ -438,7 +442,7 @@ fn exercise(
     let spec = gui.native_slot_spec(slot).unwrap().unwrap();
     assert_eq!(spec.window, *window);
     assert_eq!(spec.view, view());
-    let child: Child = observation(format, host, container, 0);
+    let child: WindowObservation = observation(format, host, container, 0);
     assert_child(&child, START, format);
     capture_host(gui, *window, &child);
 
@@ -446,14 +450,14 @@ fn exercise(
     assert_eq!(attached(&resized), (slot, lease));
     assert_eq!(resized.status.session, opened.status.session);
     gui.settle().unwrap();
-    let after: Child = observation(format, host, container, 0);
+    let after: WindowObservation = observation(format, host, container, 0);
     assert_eq!(after.child, child.child);
     assert_child(&after, RESIZED, format);
 
     let focused = request(requests, Step::Focus);
     assert_eq!(attached(&focused), (slot, lease));
     gui.settle().unwrap();
-    let after_focus: Child = observation(format, host, container, 0);
+    let after_focus: WindowObservation = observation(format, host, container, 0);
     assert_eq!(after_focus.child, child.child);
     assert_child(&after_focus, RESIZED, format);
     assert!(
