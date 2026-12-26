@@ -1,6 +1,5 @@
-//! ViewHost -> NativeShell -> real product service, no native claim.
+//! `ViewHost` -> `NativeShell` -> real product service, no native claim.
 use super::fixture::{assert_pcm, button, fixture, inventory, label};
-use std::{cell::RefCell, rc::Rc, time::Duration};
 use ruviform_ui::{
     DriverEvent, WindowDriver, WindowId, WindowLifecycle, WindowSpec,
     behavior::{CommandReceipt, ReceiptStatus},
@@ -9,9 +8,10 @@ use ruviform_ui::{
 };
 use ruviform_ui_test::FakeDriver;
 use serde_json::{Value, json};
+use std::{cell::RefCell, rc::Rc, time::Duration};
 use synvelis_app::{
-    MainScreenState, NativeShell, SynvelisApp, main_screen_spec, main_view_id,
-    main_view_targets, mount_main_view,
+    MainScreenState, NativeShell, SynvelisApp, main_screen_spec, main_view_id, main_view_targets,
+    mount_main_view,
 };
 
 struct Mounted {
@@ -29,32 +29,73 @@ impl Mounted {
         let mut shell = NativeShell::new(app, Duration::from_millis(16)).unwrap();
         let mut driver = FakeDriver::new();
         let window = driver.create_window(&WindowSpec::default()).unwrap();
-        driver.inject(DriverEvent::Windowed { window, event: WindowLifecycle::Ready });
+        driver.inject(DriverEvent::Windowed {
+            window,
+            event: WindowLifecycle::Ready,
+        });
         driver.pump(&mut |ev, d| shell.handle(ev, d));
-        shell.attach_view(&mut driver, window, &main_view_id(), &main_view_targets()).unwrap();
-        let mut mounted = Self { shell, driver, host, screen, window };
+        shell
+            .attach_view(&mut driver, window, &main_view_id(), &main_view_targets())
+            .unwrap();
+        let mut mounted = Self {
+            shell,
+            driver,
+            host,
+            screen,
+            window,
+        };
         mounted.refresh();
         mounted
     }
 
     fn refresh(&mut self) {
-        self.host.update(main_screen_spec(&self.screen.borrow()), self.host.generation()).unwrap();
+        self.host
+            .update(
+                main_screen_spec(&self.screen.borrow()),
+                self.host.generation(),
+            )
+            .unwrap();
     }
 
     fn deliver(&mut self, intent: Intent) -> (bool, Value) {
         let id = intent.id.clone();
-        self.driver.inject(DriverEvent::Windowed { window: self.window, event: WindowLifecycle::Action(intent) });
+        self.driver.inject(DriverEvent::Windowed {
+            window: self.window,
+            event: WindowLifecycle::Action(intent),
+        });
         self.driver.pump(&mut |ev, d| self.shell.handle(ev, d));
-        let (ok, data, detail) = self.driver.events_for(self.window).iter()
+        let (ok, data, detail) = self
+            .driver
+            .events_for(self.window)
+            .iter()
             .filter_map(|event| match event {
-                Event::Result { id: actual, ok, data, error } if actual == &id =>
-                    Some((*ok, data.clone().unwrap_or(Value::Null), error.as_ref().map(|e| e.message.clone()))),
+                Event::Result {
+                    id: actual,
+                    ok,
+                    data,
+                    error,
+                } if actual == &id => Some((
+                    *ok,
+                    data.clone().unwrap_or(Value::Null),
+                    error.as_ref().map(|e| e.message.clone()),
+                )),
                 _ => None,
-            }).next_back().expect("actual shell result");
+            })
+            .next_back()
+            .expect("actual shell result");
         let status = if ok {
-            data.get("status").map_or(ReceiptStatus::Accepted, |raw| serde_json::from_value(raw.clone()).unwrap())
-        } else { ReceiptStatus::Rejected };
-        self.host.apply_receipt(&CommandReceipt { command_id: id, status, revision: None, detail });
+            data.get("status").map_or(ReceiptStatus::Accepted, |raw| {
+                serde_json::from_value(raw.clone()).unwrap()
+            })
+        } else {
+            ReceiptStatus::Rejected
+        };
+        self.host.apply_receipt(&CommandReceipt {
+            command_id: id,
+            status,
+            revision: None,
+            detail,
+        });
         self.refresh();
         (ok, data)
     }
@@ -72,16 +113,41 @@ impl Mounted {
     }
 
     fn select(&mut self, row: usize) {
-        self.host.select_row(self.host.generation(), &ComponentKey("arrangement.table".into()), row).unwrap();
+        self.host
+            .select_row(
+                self.host.generation(),
+                &ComponentKey("arrangement.table".into()),
+                row,
+            )
+            .unwrap();
         let intent = self.mint();
         assert!(self.deliver(intent).0);
     }
 
     fn invoke(&mut self, name: &str) -> (bool, Value, Intent) {
-        self.host.invoke(self.host.generation(), &ComponentKey(name.into())).unwrap();
+        self.host
+            .invoke(self.host.generation(), &ComponentKey(name.into()))
+            .unwrap();
         let intent = self.mint();
         let (ok, value) = self.deliver(intent.clone());
         (ok, value, intent)
+    }
+
+    fn refusal(&self, id: &str) -> String {
+        self.driver
+            .events_for(self.window)
+            .iter()
+            .filter_map(|event| match event {
+                Event::Result {
+                    id: actual,
+                    ok: false,
+                    error: Some(error),
+                    ..
+                } if actual == id => Some(error.message.clone()),
+                _ => None,
+            })
+            .next_back()
+            .expect("actual typed refusal")
     }
 
     fn info(&mut self, id: &str) -> Value {
@@ -89,6 +155,81 @@ impl Mounted {
         assert!(ok);
         info
     }
+}
+
+fn verify_canonical_result(state: &MainScreenState) {
+    assert!(
+        label(state, "audio-branches.result")
+            .unwrap()
+            .contains("Signal not measured")
+    );
+    assert!(
+        label(state, "audio-branches.variant-diff.semantic.equality")
+            .unwrap()
+            .contains("different")
+    );
+    let field = label(state, "audio-branches.first-change").unwrap();
+    assert!(field.contains("false") && field.contains("true"), "{field}");
+    assert!(
+        label(state, "audio-branches.variant-diff.signal.state")
+            .unwrap()
+            .contains("unavailable")
+    );
+    assert!(button(state, "variant-diff.action.adopt").is_none());
+}
+
+fn verify_undo_history(mounted: &mut Mounted, pin_key: &str) {
+    assert!(mounted.invoke(pin_key).0);
+    assert!(mounted.invoke("audio-branches.compare").0);
+    // The last explicit authoring operation before compare remains the next
+    // Undo unit. Compare and refusal have added no hidden history entries.
+    assert!(
+        mounted
+            .deliver(Intent::new("undo-inspect", "syn.project.undo", json!({})))
+            .0
+    );
+    assert_eq!(mounted.info("undone")["name"], "headless");
+    assert!(label(&mounted.screen.borrow(), "audio-branches.result").is_none());
+    assert!(
+        label(&mounted.screen.borrow(), "audio-branches.feedback")
+            .unwrap()
+            .contains("Stale comparison")
+    );
+    assert!(button(&mounted.screen.borrow(), "audio-branches.compare").is_none());
+    assert!(mounted.invoke(pin_key).0);
+    let (_, _, pre_branch_undo) = mounted.invoke("audio-branches.compare");
+    let prior_candidate = button(&mounted.screen.borrow(), pin_key).unwrap().label;
+    assert!(
+        mounted
+            .deliver(Intent::new("undo-branch", "syn.project.undo", json!({})))
+            .0
+    );
+    assert!(label(&mounted.screen.borrow(), "audio-branches.result").is_none());
+    let revised_candidate = button(&mounted.screen.borrow(), pin_key).unwrap().label;
+    assert_ne!(revised_candidate, prior_candidate);
+    let mut delayed = pre_branch_undo.params.clone();
+    delayed["command_id"] = json!("old-branch-revision");
+    assert!(
+        !mounted
+            .deliver(Intent::new(
+                "old-branch-revision",
+                "rvf.ui.command.v1",
+                delayed
+            ))
+            .0
+    );
+    assert!(mounted.refusal("old-branch-revision").contains("stale"));
+    assert!(
+        mounted
+            .deliver(Intent::new("redo-branch", "syn.project.redo", json!({})))
+            .0
+    );
+    assert!(
+        mounted
+            .deliver(Intent::new("redo-inspect", "syn.project.redo", json!({})))
+            .0
+    );
+    assert_eq!(mounted.info("redone")["name"], "sealed audio branches");
 }
 
 #[test]
@@ -102,8 +243,16 @@ fn mounted_audio_branch_compare_fixed_pins_readonly_and_stale_refusal() {
     assert!(mounted.screen.borrow().audio_branches.is_none());
     assert!(f.project.clips.contains_key(&f.foreign_clip));
     mounted.select(0);
-    assert!(label(&mounted.screen.borrow(), "audio-branches.selection").unwrap().contains(&f.clip.to_tagged()));
-    assert!(label(&mounted.screen.borrow(), "audio-branches.adopted").unwrap().contains(&f.adopted.branch.to_tagged()));
+    assert!(
+        label(&mounted.screen.borrow(), "audio-branches.selection")
+            .unwrap()
+            .contains(&f.clip.to_tagged())
+    );
+    assert!(
+        label(&mounted.screen.borrow(), "audio-branches.adopted")
+            .unwrap()
+            .contains(&f.adopted.branch.to_tagged())
+    );
     assert!(button(&mounted.screen.borrow(), "audio-branches.compare").is_none());
     let pin_key = format!("audio-branches.pin.{}", f.candidate.branch.to_tagged());
     let (ok, receipt, _) = mounted.invoke(&pin_key);
@@ -115,58 +264,54 @@ fn mounted_audio_branch_compare_fixed_pins_readonly_and_stale_refusal() {
     assert_eq!(receipt["status"], "applied");
     assert_eq!(receipt["left"], json!(f.adopted));
     assert_eq!(receipt["right"], json!(f.candidate));
-    let state = mounted.screen.borrow();
-    assert!(label(&state, "audio-branches.result").unwrap().contains("Signal not measured"));
-    assert!(label(&state, "audio-branches.variant-diff.semantic.equality").unwrap().contains("different"));
-    let field = label(&state, "audio-branches.first-change").unwrap();
-    assert!(field.contains("false") && field.contains("true"), "{field}");
-    assert!(label(&state, "audio-branches.variant-diff.signal.state").unwrap().contains("unavailable"));
-    assert!(button(&state, "variant-diff.action.adopt").is_none());
-    drop(state);
+    verify_canonical_result(&mounted.screen.borrow());
 
     assert!(mounted.invoke("audio-branches.clear").0);
     mounted.select(1);
     assert!(mounted.screen.borrow().audio_branches.is_none());
     let mut delayed = old_compare.params.clone();
     delayed["command_id"] = json!("retired-compare");
-    assert!(!mounted.deliver(Intent::new("retired-compare", "rvf.ui.command.v1", delayed)).0);
-    assert!(!mounted.deliver(Intent::new("direct-local-only", "syn.arrangement.audio-branches.action", json!({}))).0);
+    assert!(
+        !mounted
+            .deliver(Intent::new("retired-compare", "rvf.ui.command.v1", delayed))
+            .0
+    );
     mounted.select(0);
+    assert!(
+        !mounted
+            .deliver(Intent::new(
+                "direct-local-only",
+                "syn.arrangement.audio-branches.action",
+                json!({})
+            ))
+            .0
+    );
+    assert!(
+        mounted
+            .refusal("direct-local-only")
+            .contains("owning Arrangement window")
+    );
     assert!(button(&mounted.screen.borrow(), "audio-branches.compare").is_none());
     assert!(label(&mounted.screen.borrow(), "audio-branches.result").is_none());
 
     assert_eq!(mounted.info("after"), info);
     assert_eq!(f.engine.control_generation(), generation);
-    assert_eq!(f.engine.source_map().unwrap().project_revision, f.initial_revision);
+    assert_eq!(
+        f.engine.source_map().unwrap().project_revision,
+        f.initial_revision
+    );
     assert_pcm(&f.engine);
     assert_eq!(inventory(&f.bundle), before);
 
     // An explicit post-verification Save and reopen exposes the complete
     // live Project (including both original placements, branches and IDs).
-    assert!(mounted.deliver(Intent::new("save-inspect", "syn.project.save", json!({}))).0);
+    assert!(
+        mounted
+            .deliver(Intent::new("save-inspect", "syn.project.save", json!({})))
+            .0
+    );
     let mut reopened = SynvelisApp::new(super::BackendReport::available("test", "headless".into()));
     reopened.project_open(f.bundle.to_str().unwrap()).unwrap();
     assert_eq!(reopened.workspace().session().project(), &f.project);
-    assert!(mounted.invoke(&pin_key).0);
-    assert!(mounted.invoke("audio-branches.compare").0);
-    // The last explicit authoring operation before compare remains the next
-    // Undo unit. Compare and refusal have added no hidden history entries.
-    assert!(mounted.deliver(Intent::new("undo-inspect", "syn.project.undo", json!({}))).0);
-    assert_eq!(mounted.info("undone")["name"], "headless");
-    assert!(label(&mounted.screen.borrow(), "audio-branches.result").is_none());
-    assert!(label(&mounted.screen.borrow(), "audio-branches.feedback").unwrap().contains("Stale comparison"));
-    assert!(button(&mounted.screen.borrow(), "audio-branches.compare").is_none());
-    assert!(mounted.invoke(&pin_key).0);
-    let (_, _, pre_branch_undo) = mounted.invoke("audio-branches.compare");
-    let prior_candidate = button(&mounted.screen.borrow(), &pin_key).unwrap().label;
-    assert!(mounted.deliver(Intent::new("undo-branch", "syn.project.undo", json!({}))).0);
-    assert!(label(&mounted.screen.borrow(), "audio-branches.result").is_none());
-    let revised_candidate = button(&mounted.screen.borrow(), &pin_key).unwrap().label;
-    assert_ne!(revised_candidate, prior_candidate);
-    let mut delayed = pre_branch_undo.params.clone();
-    delayed["command_id"] = json!("old-branch-revision");
-    assert!(!mounted.deliver(Intent::new("old-branch-revision", "rvf.ui.command.v1", delayed)).0);
-    assert!(mounted.deliver(Intent::new("redo-branch", "syn.project.redo", json!({}))).0);
-    assert!(mounted.deliver(Intent::new("redo-inspect", "syn.project.redo", json!({}))).0);
-    assert_eq!(mounted.info("redone")["name"], "sealed audio branches");
+    verify_undo_history(&mut mounted, &pin_key);
 }

@@ -1059,6 +1059,7 @@ fn validate_audio_branch_action(w: &RvfActionIntent) -> Result<(), WireTranslate
 }
 
 fn validate_native_smf_branch_action(w: &RvfActionIntent) -> Result<bool, WireTranslateError> {
+    validate_audio_branch_action(w)?;
     use crate::ui_ops::native_smf_branch_surface::{owns_target, valid_command};
 
     let native = owns_target(&w.target);
@@ -1135,7 +1136,6 @@ pub fn decode_view_command(params: &Value) -> Result<ViewCommand, WireTranslateE
             let random_hold = validate_random_hold_action(&w)?;
             let clip_gain = validate_clip_gain_action(&w)?;
             let controller_learn = validate_controller_learn_action(&w)?;
-            validate_audio_branch_action(&w)?;
             let native_smf_branch = validate_native_smf_branch_action(&w)?;
             if w.params.is_some()
                 && !listing

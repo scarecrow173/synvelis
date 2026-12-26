@@ -523,7 +523,7 @@ pub struct MainScreenState {
     pub arrangement_rows: Vec<ArrangementRow>,
     /// Local Creative Branch tools, mounted on the same Arrangement host.
     pub native_smf_branches: Option<Rc<ComponentSpec>>,
-    /// Read-only comparison for the selected existing AudioClip variant set.
+    /// Read-only comparison for the selected existing `AudioClip` variant set.
     pub audio_branches: Option<Rc<ComponentSpec>>,
     /// Selected track Freeze authoring state and actual playback readiness.
     pub track_freeze_panel: Option<Rc<ComponentSpec>>,

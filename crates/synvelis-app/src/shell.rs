@@ -2016,8 +2016,7 @@ impl NativeShell {
             generation,
             command,
         });
-        let Some(delivery) = delivery.filter(|_| self.audio_branch_inbox.borrow().is_none())
-        else {
+        let Some(delivery) = delivery.filter(|_| self.audio_branch_inbox.borrow().is_none()) else {
             Self::reject_view_command(
                 driver,
                 window,
