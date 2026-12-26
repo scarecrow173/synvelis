@@ -1082,6 +1082,7 @@ impl Project {
                 return Err(Error::NotFound(format!("depth source param {ds}")));
             }
         }
+        crate::control::clip_gain::validate_all(self)?;
         // Regions on one target never overlap — competition is a
         // detected conflict, and load must not carry a silently
         // prioritized series.
