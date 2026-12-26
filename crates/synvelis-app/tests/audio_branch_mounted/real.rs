@@ -419,7 +419,12 @@ fn click(
         panic!("actual native pointer unavailable after preflight: {motion:?}");
     };
     assert!(commanded.0.abs_diff(cursor.0) <= 1 && commanded.1.abs_diff(cursor.1) <= 1);
-    verify_owned_point(hwnd, cursor);
+    verify_action_work_area(
+        hwnd,
+        cursor,
+        (f64::from(size.origin_x), f64::from(size.origin_y)),
+        [rect.x, rect.y, rect.width, rect.height],
+    );
     let current = gui.os_foreground_state(startup.window).unwrap();
     assert!(
         current.is_target
@@ -853,7 +858,7 @@ struct PointObservation {
     work_area: [i32; 4],
 }
 
-fn verify_owned_point(hwnd: u64, point: (i32, i32)) {
+fn verify_owned_point(hwnd: u64, point: (i32, i32)) -> [i32; 4] {
     let output = Command::new("powershell.exe")
         .creation_flags(0x0800_0000)
         .args([
@@ -882,4 +887,32 @@ fn verify_owned_point(hwnd: u64, point: (i32, i32)) {
         measured.owned,
         "real pointer point is not inside the selected owned HWND"
     );
+    let [x, y, width, height] = measured.work_area;
+    assert!(
+        point.0 >= x
+            && point.0 < x.saturating_add(width)
+            && point.1 >= y
+            && point.1 < y.saturating_add(height),
+        "actual owned point {point:?} outside measured work area {:?}",
+        measured.work_area
+    );
+    measured.work_area
 }
+
+fn verify_action_work_area(hwnd: u64, cursor: (i32, i32), origin: (f64, f64), rect: [f64; 4]) {
+    let [x, y, width, height] = verify_owned_point(hwnd, cursor);
+    let [left, top, w, h] = rect;
+    let left = origin.0 + left;
+    let top = origin.1 + top;
+    assert!(
+        left >= f64::from(x)
+            && top >= f64::from(y)
+            && left + w <= f64::from(x) + f64::from(width)
+            && top + h <= f64::from(y) + f64::from(height),
+        "actual action rectangle {rect:?} at {origin:?} clips measured work area {:?}",
+        [x, y, width, height]
+    );
+}
+
+#[path = "real_adopt.rs"]
+mod adopt;

@@ -1,5 +1,6 @@
-//! Read-only Difference Explorer for the selected Arrangement `AudioClip`.
-//! Pins and evidence are local to one attached view, never Project authority.
+//! Difference Explorer for the selected Arrangement `AudioClip`.
+//! Comparison is read-only; only a distinct locally rendered confirmation
+//! may adopt the narrowly previewed existing same-source candidate.
 
 use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
 
@@ -32,6 +33,10 @@ use crate::{
 
 use super::{variant_diff_capabilities, variant_diff_compare_err};
 
+#[path = "audio_branch_adoption.rs"]
+mod adoption;
+use adoption::Preview;
+
 pub(crate) const OP: &str = "syn.arrangement.audio-branches.action";
 const PREFIX: &str = "synvelis.arrangement.audio-branches.";
 const PAGE: usize = 4;
@@ -40,6 +45,9 @@ const PAGE: usize = 4;
 enum Action {
     Pin(BranchPin),
     Compare,
+    Preview,
+    Confirm,
+    Cancel,
     Clear,
     First,
     Next,
@@ -78,6 +86,9 @@ pub(crate) fn decode(
     let valid = matches!(
         control,
         "audio-branches.compare"
+            | "audio-branches.preview"
+            | "audio-branches.confirm"
+            | "audio-branches.cancel"
             | "audio-branches.clear"
             | "audio-branches.first"
             | "audio-branches.next"
@@ -154,6 +165,7 @@ pub(crate) struct Surface {
     page: usize,
     pinned: Option<BranchPin>,
     evidence: Option<VariantDiffInput>,
+    pending: Option<Preview>,
     feedback: String,
     offered: BTreeMap<String, Action>,
     rendered: Option<Rc<ComponentSpec>>,
@@ -221,6 +233,7 @@ impl Surface {
             return;
         }
         let retired = self.pinned.take().is_some() || self.evidence.is_some();
+        self.pending = None;
         self.evidence = None;
         self.page = 0;
         self.feedback = if retired {
@@ -366,32 +379,57 @@ impl Surface {
                 ),
             ),
         ];
-        self.candidate_buttons(set, &mut entries);
+        if self.pending.is_none() {
+            self.candidate_buttons(set, &mut entries);
+        }
         if let Some(right) = self.pinned.clone() {
-            entries.extend([
-                label(
-                    "audio-branches.pinned",
-                    format!(
-                        "Pinned: {} rev {}",
-                        right.branch.to_tagged(),
-                        right.revision.raw()
+            entries.push(label(
+                "audio-branches.pinned",
+                format!(
+                    "Pinned: {} rev {}",
+                    right.branch.to_tagged(),
+                    right.revision.raw()
+                ),
+            ));
+            if self.pending.is_none() {
+                entries.extend([
+                    self.button(
+                        "audio-branches.compare",
+                        "Compare fixed branches",
+                        Action::Compare,
                     ),
-                ),
-                self.button(
-                    "audio-branches.compare",
-                    "Compare fixed branches",
-                    Action::Compare,
-                ),
-                self.button("audio-branches.clear", "Clear comparison", Action::Clear),
-            ]);
+                    self.button("audio-branches.clear", "Clear comparison", Action::Clear),
+                ]);
+                if self.evidence.is_some() {
+                    entries.push(self.button(
+                        "audio-branches.preview",
+                        "Preview same-source adoption",
+                        Action::Preview,
+                    ));
+                }
+            }
         }
         if !self.feedback.is_empty() {
             entries.push(label("audio-branches.feedback", &self.feedback));
         }
-        self.result_entries(&mut entries);
+        if let Some(pending) = &self.pending {
+            entries.push(label(
+                "audio-branches.pending",
+                "Preview only. Confirm changes the selected clip in one Undo step. Source unchanged. Signal not measured.",
+            ));
+            entries.push(pending.table());
+            entries.push(self.button(
+                "audio-branches.confirm",
+                "Confirm adoption",
+                Action::Confirm,
+            ));
+            entries.push(self.button("audio-branches.cancel", "Cancel adoption", Action::Cancel));
+        } else {
+            self.result_entries(&mut entries);
+        }
         let result = Rc::new(panel(
             "audio-branches.panel",
-            Some("AudioClip Difference Explorer (read-only)"),
+            Some("AudioClip Difference Explorer"),
             entries,
         ));
         self.rendered = Some(Rc::clone(&result));
@@ -403,8 +441,12 @@ impl Surface {
         app: &mut SynvelisApp,
         basis: &Basis,
         action: Action,
+        epoch: u64,
     ) -> Result<Value, ErrorBody> {
         self.feedback.clear();
+        if !matches!(action, Action::Confirm) {
+            self.pending = None;
+        }
         match action {
             Action::Pin(candidate) => {
                 self.evidence = None;
@@ -432,6 +474,31 @@ impl Surface {
                 let receipt = json!({"status":"applied","compared":true,"set":basis.set,"left":basis.adopted,"right":right});
                 self.evidence = Some(evidence);
                 Ok(receipt)
+            }
+            Action::Preview => {
+                let input = self
+                    .evidence
+                    .as_ref()
+                    .ok_or_else(|| reject("Compare a candidate first."))?;
+                let pending = Preview::prepare(app, basis, input)?;
+                let receipt = json!({"status":"applied","previewed":true,"set":basis.set,"left":basis.adopted,"right":input.context.right});
+                self.pending = Some(pending);
+                Ok(receipt)
+            }
+            Action::Cancel => Ok(json!({"status":"applied","cancelled":true})),
+            Action::Confirm => {
+                let pending = self
+                    .pending
+                    .take()
+                    .ok_or_else(|| reject("There is no current preview to confirm."))?;
+                let input = self
+                    .evidence
+                    .as_ref()
+                    .ok_or_else(|| reject("The comparison is no longer current."))?;
+                let receipt = pending.confirm(app, basis, input, epoch)?;
+                self.evidence = None;
+                self.pinned = None;
+                Ok(json!({"status":"applied","adopted":true,"receipt":receipt}))
             }
             Action::Clear => {
                 self.pinned = None;
@@ -533,7 +600,7 @@ impl SynvelisApp {
         let result = if !surface.exhausted && surface.epoch == delivery.command.epoch {
             if let Some(action) = surface.offered.remove(&delivery.command.control) {
                 surface.advance();
-                surface.run(self, &basis, action)
+                surface.run(self, &basis, action, delivery.command.epoch)
             } else {
                 Err(reject(
                     "This AudioClip branch action is no longer rendered.",
