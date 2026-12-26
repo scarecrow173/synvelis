@@ -59,6 +59,10 @@ pub const OPS: &[OpInfo] = &[
         summary: "internal Arrangement MIDI branch dispatch; requires a live host action",
     },
     OpInfo {
+        name: crate::ui_ops::audio_branch_surface::OP,
+        summary: "internal read-only Arrangement AudioClip branch dispatch",
+    },
+    OpInfo {
         name: crate::picture_cut_surface::OP,
         summary: "consume one bound native Arrangement review action",
     },
@@ -925,6 +929,10 @@ impl Service for AppService {
         } else if op == crate::ui_ops::native_smf_branch_surface::OP {
             self.app
                 .call_native_branch(params, ctx.origin)
+                .map(CallOutcome::Result)
+        } else if op == crate::ui_ops::audio_branch_surface::OP {
+            self.app
+                .call_audio_branch(params, ctx.origin)
                 .map(CallOutcome::Result)
         } else if op == crate::library_connection_editor::OP {
             self.app
