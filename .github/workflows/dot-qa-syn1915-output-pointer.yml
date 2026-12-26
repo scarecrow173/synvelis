@@ -37,8 +37,8 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = '${{ github.event.pull_request.head.sha }}'
-          test "$(git diff --name-only 378d19978cb341f3b92ef259a8e0676d85218424 HEAD)" = '.github/workflows/dot-qa-syn1915-output-pointer.yml'
-          echo "Product source: 378d19978cb341f3b92ef259a8e0676d85218424"
+          test "$(git diff --name-only 163f0c1740ab00e4fba1ee95ca57db4c55365614 HEAD)" = '.github/workflows/dot-qa-syn1915-output-pointer.yml'
+          echo "Product source: 163f0c1740ab00e4fba1ee95ca57db4c55365614"
       - name: Set up locked CI tools
         uses: scarecrow173/actions/actions/setup-ci-toolchain@d6d1f54d19dac43678409b2626738dc922953ee1
         with:
