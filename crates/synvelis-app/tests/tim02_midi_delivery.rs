@@ -47,6 +47,9 @@ use ruviform_media_core::{InBlockTransportSupport, MidiEvent, MidiKind, Schedule
 #[path = "tim02_midi_delivery/receiver.rs"]
 mod receiver;
 
+#[path = "tim02_midi_delivery/recorded_projection.rs"]
+mod recorded_projection;
+
 #[path = "tim02_midi_delivery/smpte.rs"]
 mod smpte;
 
