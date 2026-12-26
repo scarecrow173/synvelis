@@ -969,6 +969,24 @@ pub struct ViewCommand {
     pub action_params: Option<Value>,
 }
 
+fn validate_library_listing_action(
+    w: &RvfActionIntent,
+    listing: bool,
+) -> Result<(), WireTranslateError> {
+    if w.target.starts_with("synvelis.library.entries.")
+        && !(listing
+            && w.control_id == "library.entries"
+            && w.action == "select"
+            && w.params
+                .as_ref()
+                .and_then(Value::as_object)
+                .is_some_and(|m| m.len() == 1 && m.get("row").is_some_and(Value::is_u64)))
+    {
+        return Err(werr("invalid library listing command"));
+    }
+    Ok(())
+}
+
 fn validate_picture_cut_action(w: &RvfActionIntent) -> Result<bool, WireTranslateError> {
     let picture_cut = crate::picture_cut_surface::owns_target(&w.target);
     if picture_cut
@@ -1102,17 +1120,7 @@ pub fn decode_view_command(params: &Value) -> Result<ViewCommand, WireTranslateE
             // admission here is not acceptance.
             let listing = listing_target(&w.target);
             let vcs_mounted = validate_vcs_mounted_action(&w)?;
-            if w.target.starts_with("synvelis.library.entries.")
-                && !(listing
-                    && w.control_id == "library.entries"
-                    && w.action == "select"
-                    && w.params
-                        .as_ref()
-                        .and_then(Value::as_object)
-                        .is_some_and(|m| m.len() == 1 && m.get("row").is_some_and(Value::is_u64)))
-            {
-                return Err(werr("invalid library listing command"));
-            }
+            validate_library_listing_action(&w, listing)?;
             let picture_cut = validate_picture_cut_action(&w)?;
             let random_hold = validate_random_hold_action(&w)?;
             let clip_gain = validate_clip_gain_action(&w)?;
