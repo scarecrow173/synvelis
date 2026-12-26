@@ -35,7 +35,8 @@ use std::sync::Arc;
 
 use ruviform_ui::view::{
     A11yRole, A11ySpec, ButtonSpec, CellValue, ComponentKey, ComponentSpec, ComponentVisualState,
-    LabelSpec, PanelSpec, TableSelectionSpec, TableSpec, ViewSpec,
+    LabelSpec, PanelSpec, TabSpec, TableSelectionSpec, TableSpec, TabsSelectionSpec, TabsSpec,
+    ViewSpec,
 };
 use serde::{Deserialize, Serialize};
 use synvelis_library::{
@@ -2696,13 +2697,7 @@ pub fn library_spec(model: &LibraryViewModel, jobs: &[LibraryJobWire]) -> ViewSp
             "window.open",
             serde_json::json!({}),
         ),
-        providers_panel(model),
-        browse_panel(model),
-        detail_panel(state),
-        preview_panel(state),
-        import_panel(state),
-        jobs_panel(jobs),
-        drag_panel(state),
+        job_summary(jobs),
     ];
     if let Some(fault) = &state.fault {
         children.push(panel(
@@ -2714,9 +2709,78 @@ pub fn library_spec(model: &LibraryViewModel, jobs: &[LibraryJobWire]) -> ViewSp
             )],
         ));
     }
+    children.push(ComponentSpec::Tabs(TabsSpec {
+        key: key("library.tabs"),
+        active: 0,
+        selection: Some(TabsSelectionSpec {
+            target: "view".to_string(),
+        }),
+        tabs: vec![
+            TabSpec {
+                key: key("library.tab.browse"),
+                title: "Browse".to_string(),
+                child: Box::new(panel(
+                    "library.page.browse",
+                    "Browse",
+                    vec![providers_panel(model), browse_panel(model)],
+                )),
+            },
+            TabSpec {
+                key: key("library.tab.details"),
+                title: "Details / Import".to_string(),
+                child: Box::new(panel(
+                    "library.page.details",
+                    "Details / Import",
+                    vec![
+                        detail_panel(state),
+                        import_panel(state),
+                        preview_panel(state),
+                        drag_panel(state),
+                    ],
+                )),
+            },
+            TabSpec {
+                key: key("library.tab.jobs"),
+                title: "Jobs".to_string(),
+                child: Box::new(jobs_panel(jobs)),
+            },
+        ],
+        visual: ComponentVisualState::default(),
+        a11y: a11y(A11yRole::TabList, "Library pages"),
+    }));
     ViewSpec {
         root: panel("library", "Asset Library", children),
     }
+}
+
+/// A compact, shared summary remains outside the page body. The complete
+/// ledger and its existing actions remain on the Jobs page.
+fn job_summary(jobs: &[LibraryJobWire]) -> ComponentSpec {
+    let active = jobs.iter().filter(|j| j.state != LibraryJobState::Done).count();
+    let latest = jobs.iter().max_by_key(|j| {
+        (
+            j.state != LibraryJobState::Done,
+            j.kind != LibraryJobKind::PreviewFetch,
+            j.epoch,
+        )
+    });
+    let mut status = format!("Jobs: {active} active / {}", jobs.len());
+    if let Some(j) = latest {
+        let stage = j.stage.as_deref().unwrap_or("—");
+        let progress = job_progress_label(j.progress.as_ref());
+        let terminal = job_terminal_label(j.terminal.as_ref());
+        status.push_str(&format!(
+            " | {} {} owner={} epoch={} {stage} {progress} {terminal}",
+            job_tag(&j.kind),
+            job_tag(&j.state),
+            j.view,
+            j.epoch,
+        ));
+        if matches!(j.terminal, Some(LibraryJobTerminal::CommittedLive { .. })) {
+            status.push_str(" (live receipt; Save is separate)");
+        }
+    }
+    label("library.jobs.summary", &status)
 }
 
 fn providers_panel(model: &LibraryViewModel) -> ComponentSpec {
