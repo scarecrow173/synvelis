@@ -1,0 +1,98 @@
+name: dot-qa-syn1860-authored-clap-midi1
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
+permissions:
+  contents: read
+jobs:
+  real-clap-midi1:
+    if: github.event.pull_request.head.ref == 'dot-qa/syn1860-authored-clap-midi1' && github.event.pull_request.draft
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    env:
+      MISE_ENV: ci
+      CARGO_INCREMENTAL: "0"
+      CARGO_BUILD_JOBS: "2"
+      RF_SHA: e23312cfe2036096bd4840ca31c1216a27f35745
+    steps:
+      - name: Checkout exact product
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 384ac3f370032816ad0dd22fa3fbb7ab854f6196
+          persist-credentials: false
+      - name: Verify product SHA
+        shell: bash
+        run: test "$(git rev-parse HEAD)" = 384ac3f370032816ad0dd22fa3fbb7ab854f6196
+      - name: Setup pinned tools
+        uses: scarecrow173/actions/actions/setup-ci-toolchain@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          tools: rust sccache node
+          cache_save: "false"
+          mise_version: '2026.12.13'
+      - name: Verify public Ruviform dependency contract
+        uses: scarecrow173/actions/actions/ruviform-dep-access@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          verify_lockfile: 'true'
+      - name: Read-only compiler cache
+        uses: scarecrow173/actions/actions/compiler-cache@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          mode: read-only
+      - name: Linux prerequisites
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          sudo apt-get -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- update
+          sudo apt-get -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- install --yes --no-install-recommends libasound2-dev
+      - name: Verify RF lock and checkout
+        shell: bash
+        run: |
+          mise run check-ruviform-rev
+          node -e 'const fs=require("node:fs"), s=fs.readFileSync("Cargo.lock","utf8"), r=[...s.matchAll(/git\+https:\/\/github\.com\/scarecrow173\/ruviform\.git#([0-9a-f]{40})/g)].map(m=>m[1]); if(r.length!==45 || !r.every(h=>h===process.env.RF_SHA)) process.exit(1); console.log("RF:",r.length, r[0]);'
+          git clone --no-checkout --filter=blob:none https://github.com/scarecrow173/ruviform.git "$RUNNER_TEMP/rf"
+          git -C "$RUNNER_TEMP/rf" checkout --detach "$RF_SHA"
+          test "$(git -C "$RUNNER_TEMP/rf" rev-parse HEAD)" = "$RF_SHA"
+          test -z "$(git -C "$RUNNER_TEMP/rf" status --porcelain)"
+      - name: Build locked stock CLAP test runner and fixture
+        shell: bash
+        run: |
+          export CARGO_TARGET_DIR="$RUNNER_TEMP/rf-clap-midi-target"
+          (cd "$RUNNER_TEMP/rf" && cargo build --locked --profile ci -p ruviform-plugin-test-clap --features l1-runner --lib --bin ruviform-plugin-test-clap-l1-runner --message-format=json-render-diagnostics) > "$RUNNER_TEMP/clap.jsonl"
+          test -z "$(git -C "$RUNNER_TEMP/rf" status --porcelain)"
+          node <<'NODE'
+          const fs = require("node:fs"), path = require("node:path"), crypto = require("node:crypto");
+          const tmp = process.env.RUNNER_TEMP, win = process.platform === "win32";
+          const records = fs.readFileSync(path.join(tmp,"clap.jsonl"),"utf8").split(/\r?\n/u).filter(Boolean).map(JSON.parse);
+          function select(kind, target, basename, key) {
+            const found = records.filter(x => x.reason==="compiler-artifact" && x.target?.name===target &&
+              (kind==="bin" ? x.target.kind?.includes("bin") : x.target.crate_types?.includes("cdylib")))
+              .flatMap(x => (kind==="bin" ? [x.executable] : x.filenames).filter(y=>typeof y==="string"&&path.basename(y)===basename));
+            if(found.length!==1) throw Error("expected exactly one compiler artifact "+key+", got "+found.length);
+            const real = fs.realpathSync(found[0]), digest=crypto.createHash("sha256").update(fs.readFileSync(real)).digest("hex");
+            fs.appendFileSync(process.env.GITHUB_ENV, key+"="+real+"\n"+key+"_SHA256="+digest+"\n");
+            console.log(key+"="+real+" sha256="+digest);
+          }
+          select("bin","ruviform-plugin-test-clap-l1-runner","ruviform-plugin-test-clap-l1-runner"+(win?".exe":""),"SYNVELIS_TIM03_L1_CLAP_RUNNER");
+          select("cdylib","ruviform_plugin_test_clap",win?"ruviform_plugin_test_clap.dll":"libruviform_plugin_test_clap.so","SYNVELIS_TIM03_REAL_ABI_CLAP");
+          NODE
+      - name: Exact strict authored MIDI test candidate
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then cargo fmt --all --check; fi
+          cargo clippy --locked --profile ci -p synvelis-app --test tim02_l1_authored_midi -- -D warnings
+      - name: Actual authored MIDI1 zero versus explicit release
+        if: success() || failure()
+        env:
+          RUVIFORM_RF2052_NOTE_DIALECT: "synvelis-1860"
+        shell: bash
+        run: |
+          unset RUVIFORM_L1_REAL_PLUGIN_DIR RUVIFORM_RF1332_PROBE RUVIFORM_RF1986_REPORT_ORDER
+          cargo test --locked --profile ci -p synvelis-app --test tim02_l1_authored_midi -- --ignored --list | tee "$RUNNER_TEMP/midi1-list.txt"
+          test "$(grep -c 'real_authored_clap_midi1_.*: test' "$RUNNER_TEMP/midi1-list.txt")" = 2
+          cargo test --locked --profile ci -p synvelis-app --test tim02_l1_authored_midi -- --ignored --nocapture --test-threads=1 | tee "$RUNNER_TEMP/midi1-result.txt"
+          grep -F 'test result: ok. 2 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/midi1-result.txt"
+          test "$(grep -c 'actual CLAP PCM attack=.*release=.*tail=.*reports per marked window=' "$RUNNER_TEMP/midi1-result.txt")" = 3
