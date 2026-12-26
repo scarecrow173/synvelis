@@ -1,5 +1,6 @@
-//! Narrow same-ID Saved picture verification; no display or playback
-//! ownership. Verified media belongs to the existing local CAS.
+//! Narrow bounded Saved picture verification and the classic AVI fork
+//! proof; no display or playback ownership. Verified media belongs
+//! to the existing local CAS.
 use std::collections::BTreeSet;
 
 use synvelis_player::{
@@ -40,6 +41,28 @@ impl PictureProof {
         project: &Project,
         cancelled: &dyn Fn() -> bool,
     ) -> Result<()> {
+        self.verify_container(root, project, cancelled, true)
+    }
+
+    pub(super) fn verify_classic(
+        &mut self,
+        root: &RootedDir,
+        project: &Project,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<()> {
+        if self.has_matroska {
+            return Err(Failure::new("unsupported-project-profile"));
+        }
+        self.verify_container(root, project, cancelled, false)
+    }
+
+    fn verify_container(
+        &mut self,
+        root: &RootedDir,
+        project: &Project,
+        cancelled: &dyn Fn() -> bool,
+        allow_matroska: bool,
+    ) -> Result<()> {
         let Some(picture) = &project.picture else {
             return Ok(());
         };
@@ -73,6 +96,9 @@ impl PictureProof {
             )?;
             let matroska = bytes.starts_with(&[0x1a, 0x45, 0xdf, 0xa3]);
             let verified = if matroska {
+                if !allow_matroska {
+                    return Err(Failure::new("unsupported-project-profile"));
+                }
                 verify_saved_cfr_matroska_reference(reference, bytes, MAX_STEPS, cancelled).is_ok()
             } else if bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"AVI ") {
                 verify_saved_cfr_avi_reference(reference, bytes, MAX_STEPS, cancelled).is_ok()

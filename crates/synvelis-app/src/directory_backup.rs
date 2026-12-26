@@ -274,6 +274,20 @@ impl Roots {
         self.add_for_profile(project, ledger, SavedProfile::Ordinary)
     }
 
+    /// Structural pre-admission only. The worker independently verifies
+    /// every referenced original before admitting a classic picture fork.
+    fn add_for_save_as(&mut self, project: &Project) -> Result<()> {
+        let profile = if project.picture.is_some() {
+            if !project.smpte_smf_imports.is_empty() {
+                return Err(Failure::new("unsupported-project-profile"));
+            }
+            SavedProfile::Picture
+        } else {
+            SavedProfile::Ordinary
+        };
+        self.add_for_profile(project, None, profile)
+    }
+
     fn add_for_profile(
         &mut self,
         project: &Project,
@@ -581,6 +595,7 @@ struct Plan {
     entries: Inventory,
     metadata: BTreeMap<String, FileProof>,
     content: BTreeMap<String, String>,
+    required_media: BTreeSet<String>,
     lengths: BTreeMap<String, u64>,
     retirement: Option<RecordingRetirementLedger>,
     plugin_state: Option<plugin_profile::PluginStateWitness>,
@@ -668,11 +683,12 @@ fn plan(
             return Err(Failure::new("foreign-snapshot"));
         }
         if fixed.projection.project().picture.is_some() {
-            if extra_live.is_some() {
-                return Err(Failure::new("unsupported-project-profile"));
-            }
             profile.include(SavedProfile::Picture)?;
-            pictures.verify(root, fixed.projection.project(), cancelled)?;
+            if extra_live.is_some() {
+                pictures.verify_classic(root, fixed.projection.project(), cancelled)?;
+            } else {
+                pictures.verify(root, fixed.projection.project(), cancelled)?;
+            }
         }
         if !fixed.projection.project().frozen_tracks.is_empty() {
             if extra_live.is_some() {
@@ -739,7 +755,25 @@ fn plan(
         if live.project_id != project_id {
             return Err(Failure::new("foreign-live-capture"));
         }
-        roots.add(live, retirement.as_ref())?;
+        // The historical and fixed Live readers are independent. A
+        // historical-only original must be proven even when the new
+        // bundle has no reference to it; Live cannot borrow a Saved
+        // verifier's memoized selected-stream result.
+        if profile == SavedProfile::Picture && !pictures.classic_avi_only() {
+            return Err(Failure::new("unsupported-project-profile"));
+        }
+        if live.picture.is_some() {
+            profile.include(SavedProfile::Picture)?;
+            let mut live_pictures = picture_profile::PictureProof::default();
+            live_pictures.verify_classic(root, live, cancelled)?;
+            if !live_pictures.classic_avi_only() {
+                return Err(Failure::new("unsupported-project-profile"));
+            }
+        }
+        if profile == SavedProfile::Picture && (has_smpte || !live.smpte_smf_imports.is_empty()) {
+            return Err(Failure::new("unsupported-project-profile"));
+        }
+        roots.add_for_save_as(live)?;
         verify_smpte_originals(root, live, cancelled)?;
     }
     // An orphan-only root is not a verified Saved branch profile.
@@ -832,6 +866,7 @@ fn plan(
         entries,
         metadata,
         content,
+        required_media: roots.media,
         lengths,
         retirement,
         plugin_state,
