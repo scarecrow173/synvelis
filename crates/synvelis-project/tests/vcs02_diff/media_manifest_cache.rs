@@ -190,7 +190,7 @@ fn assert_unresolved(cs: &ChangeSet, issue: ComparisonIssue) {
     assert_eq!(cs.overall, ComparisonEquality::Unknown(issue.clone()));
     assert_eq!(cs.completeness, ComparisonCompleteness::Partial);
     assert_eq!(cs.unresolved, [issue]);
-    assert!(cs.changes.is_empty());
+    assert_eq!(cs.changes, [] as [synvelis_project::diff::SemanticChange; 0]);
     assert_eq!(cs.summary.total, 0);
     assert_eq!(cs.summary.unresolved, 1);
 }
