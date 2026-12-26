@@ -13,7 +13,7 @@ use sha2::{Digest, Sha256};
 
 use crate::SynvelisApp;
 use crate::composition::{
-    ProductPluginRegistryRebuildError, ProductRoutingReattachPolicy,
+    ProductPluginComposition, ProductPluginRegistryRebuildError, ProductRoutingReattachPolicy,
     compose_product_routing_with_policy,
 };
 use crate::plugin_registry::{
@@ -229,6 +229,14 @@ fn drive_pcm(
     delay_blocks: usize,
 ) -> (u64, PluginHandle) {
     let engine = app.routing_engine.as_ref().unwrap();
+    let planned = engine.receipt().unwrap();
+    assert!(
+        matches!(
+            planned.state,
+            RoutingActivationState::Published { .. } | RoutingActivationState::Active { .. }
+        ),
+        "actual selected L1 publication: {planned:?}"
+    );
     let mut pcm = [Vec::new(), Vec::new()];
     for _ in 0..(LOOKAHEAD + 4) {
         // The real child is asynchronous. A short output, underrun or
@@ -334,27 +342,138 @@ fn assert_state_on_save(app: &mut SynvelisApp, bundle: &Path, generation: u64, e
     assert_eq!(format!("{:x}", Sha256::digest(&blob)), hex);
 }
 
-fn positive(fixture: &Fixture, selected_l1: bool) {
+fn assert_unavailable_graph(app: &SynvelisApp) -> RoutingActivationState {
+    let engine = app.routing_engine.as_ref().unwrap();
+    let receipt = engine.receipt().unwrap();
+    assert!(
+        matches!(
+            receipt.state,
+            RoutingActivationState::Blocked {
+                fault: synvelis_project::RoutingFault::PluginUnavailable,
+                last_good_generation: None
+            } | RoutingActivationState::Failed {
+                fault: synvelis_project::RoutingFault::PluginUnavailable,
+                last_good_generation: None
+            }
+        ),
+        "expected an honest graph refusal: {receipt:?}"
+    );
+    assert_eq!(receipt.published_generation, None);
+    // The boot receipt carries the raw runtime generation zero; the
+    // control surface treats it as never observed, not an active plan.
+    assert_eq!(receipt.observed_active_generation, Some(0));
+    assert_eq!(engine.control_generation(), None);
+    assert_eq!(engine.plugin_state_handles(0).len(), 0);
+    receipt.state
+}
+
+// An unselected external ABI still uses the unchanged L0 route. These
+// exact RF adapters deliberately do not furnish a Send L0 endpoint; the
+// old product graph refused it too. Separately prove actual L0 direct
+// host DSP and provenance, never call direct PCM a product graph pass.
+fn assert_l0_direct(host: &mut ruviform_plugin_host::PluginHost, fixture: &Fixture) {
+    use ruviform_audio_core::{PlanarBufferView, PlanarBufferViewMut, SampleRate};
+    use ruviform_plugin_core::{EventList, HostInput, HostOutput, ProcessConfig, ProcessResult};
+    use ruviform_plugin_host::{EndpointBounds, HostError};
+    let HostReply::Instantiated { handle } = host
+        .execute(HostCommand::Instantiate {
+            plugin_id: fixture.selected.descriptor.id.to_owned(),
+        })
+        .unwrap()
+    else {
+        panic!("actual default L0 instance");
+    };
+    host.execute(HostCommand::Initialize { handle }).unwrap();
+    assert_provenance(
+        host,
+        handle,
+        &fixture.selected,
+        &fixture.digest,
+        PluginHostMode::InProcess,
+    );
+    host.execute(HostCommand::Activate {
+        handle,
+        config: ProcessConfig::new(SampleRate::new(48_000).unwrap(), 1, 256).unwrap(),
+    })
+    .unwrap();
+    host.execute(HostCommand::StartProcessing { handle })
+        .unwrap();
+    assert_eq!(
+        host.prepare_endpoint(
+            handle,
+            EndpointBounds {
+                max_frames: 256,
+                channels: 2
+            }
+        )
+        .err(),
+        Some(HostError::EndpointUnavailable)
+    );
+    let left = [0.25_f32; BLOCK];
+    let right = [-0.5_f32; BLOCK];
+    let input = [&left[..], &right[..]];
+    let input_view = PlanarBufferView::new(&input).unwrap();
+    let inputs = [HostInput(&input_view)];
+    let mut out_left = [0.0_f32; BLOCK];
+    let mut out_right = [0.0_f32; BLOCK];
+    let mut output = [&mut out_left[..], &mut out_right[..]];
+    let mut output_view = PlanarBufferViewMut::new(&mut output).unwrap();
+    let mut outputs = [HostOutput(&mut output_view)];
+    assert_eq!(
+        host.process(handle, &inputs, &mut outputs, EventList::empty(256), None),
+        Ok(ProcessResult::CONTINUE)
+    );
+    assert_eq!(out_left.map(f32::to_bits), left.map(f32::to_bits));
+    assert_eq!(out_right.map(f32::to_bits), right.map(f32::to_bits));
+    host.execute(HostCommand::StopProcessing { handle })
+        .unwrap();
+    host.execute(HostCommand::Deactivate { handle }).unwrap();
+    host.execute(HostCommand::Destroy { handle }).unwrap();
+}
+
+fn default_l0(fixture: &Fixture, legacy: bool) -> RoutingActivationState {
+    let root = Scratch::new("default-l0");
+    let bundle = root.0.join("bundle");
+    let mut app = SynvelisApp::new(BackendReport::available("test", "sv1869".to_owned()));
+    app.project_new(bundle.to_str().unwrap(), None).unwrap();
+    let _ = add_audio_processor(&mut app, &root.0, &fixture.selected);
+    let original = app.workspace().session().project().clone();
+    let policy = if legacy {
+        // This is the old native composition policy verbatim.
+        let artifact = fixture.artifact.clone();
+        ProductRoutingReattachPolicy::new(move || {
+            let registry = ExplicitPluginRegistry::load([artifact.clone()])
+                .map_err(|error| ProductPluginRegistryRebuildError::new(error.to_string()))?;
+            Ok(ProductPluginComposition::in_process(
+                registry.into_product_plugins(),
+            ))
+        })
+    } else {
+        fixture.policy(ProductL1Routes::default())
+    };
+    compose_product_routing_with_policy(&mut app, Some(bundle), policy).unwrap();
+    assert_eq!(app.workspace().session().project(), &original);
+    let state = assert_unavailable_graph(&app);
+    let host = app.plugin_state_capture.as_ref().unwrap().preset_host();
+    assert_l0_direct(&mut host.borrow_mut(), fixture);
+    state
+}
+
+fn positive(fixture: &Fixture) {
     let root = Scratch::new(fixture.artifact.format.as_str());
     let bundle = root.0.join("bundle");
     let mut app = SynvelisApp::new(BackendReport::available("test", "sv1869".to_owned()));
     app.project_new(bundle.to_str().unwrap(), None).unwrap();
     let processor = add_audio_processor(&mut app, &root.0, &fixture.selected);
     let original = app.workspace().session().project().clone();
-    let routes = if selected_l1 {
-        fixture.config()
-    } else {
-        ProductL1Routes::default()
-    };
-    compose_product_routing_with_policy(&mut app, Some(bundle.clone()), fixture.policy(routes))
-        .unwrap();
+    compose_product_routing_with_policy(
+        &mut app,
+        Some(bundle.clone()),
+        fixture.policy(fixture.config()),
+    )
+    .unwrap();
     assert_eq!(app.workspace().session().project(), &original);
-    let mode = if selected_l1 {
-        PluginHostMode::OutOfProcess
-    } else {
-        PluginHostMode::InProcess
-    };
-    let (generation, handle) = drive_pcm(&app, processor, if selected_l1 { LOOKAHEAD } else { 0 });
+    let (generation, handle) = drive_pcm(&app, processor, LOOKAHEAD);
     let capture = app.plugin_state_capture.as_ref().unwrap();
     let host = capture.preset_host();
     assert!(app.composition_plugin_editor_host_installed());
@@ -364,7 +483,7 @@ fn positive(fixture: &Fixture, selected_l1: bool) {
         handle,
         &fixture.selected,
         &fixture.digest,
-        mode,
+        PluginHostMode::OutOfProcess,
     );
     // Unselected sibling from the very same explicitly registered module
     // must still instantiate as L0 on the actual composition-owned host.
@@ -389,24 +508,21 @@ fn positive(fixture: &Fixture, selected_l1: bool) {
     host_ref
         .execute(HostCommand::Destroy { handle: sibling })
         .unwrap();
-    if selected_l1 {
-        let expected = state_bytes(fixture.artifact.format);
-        let HostReply::State { bytes } =
-            host_ref.execute(HostCommand::SaveState { handle }).unwrap()
-        else {
-            panic!("selected instance state");
-        };
-        assert_eq!(bytes, expected);
-        drop(host_ref);
-        assert_state_on_save(&mut app, &bundle, generation, &expected);
-        let current = app
-            .routing_engine
-            .as_ref()
-            .unwrap()
-            .plugin_state_handles(generation);
-        assert_eq!(current[0].handle, handle);
-        assert_eq!(app.workspace().session().project(), &original);
-    }
+    let expected = state_bytes(fixture.artifact.format);
+    let HostReply::State { bytes } = host_ref.execute(HostCommand::SaveState { handle }).unwrap()
+    else {
+        panic!("selected instance state");
+    };
+    assert_eq!(bytes, expected);
+    drop(host_ref);
+    assert_state_on_save(&mut app, &bundle, generation, &expected);
+    let current = app
+        .routing_engine
+        .as_ref()
+        .unwrap()
+        .plugin_state_handles(generation);
+    assert_eq!(current[0].handle, handle);
+    assert_eq!(app.workspace().session().project(), &original);
 }
 
 fn refusals(fixture: &Fixture) {
@@ -499,27 +615,7 @@ fn wrong_abi_does_not_fallback(fixture: &Fixture) {
     let original = app.workspace().session().project().clone();
     compose_product_routing_with_policy(&mut app, Some(bundle), fixture.policy(parse(&row)))
         .unwrap();
-    let receipt = app.routing_engine.as_ref().unwrap().receipt().unwrap();
-    assert!(
-        matches!(
-            receipt.state,
-            RoutingActivationState::Blocked {
-                fault: synvelis_project::RoutingFault::PluginUnavailable,
-                last_good_generation: None
-            } | RoutingActivationState::Failed {
-                fault: synvelis_project::RoutingFault::PluginUnavailable,
-                last_good_generation: None
-            }
-        ),
-        "wrong ABI runner did not produce an honest refusal: {receipt:?}"
-    );
-    assert_eq!(receipt.published_generation, None);
-    // The boot receipt carries the raw runtime generation zero; the
-    // control surface treats it as never observed, not an active plan.
-    assert_eq!(receipt.observed_active_generation, Some(0));
-    let engine = app.routing_engine.as_ref().unwrap();
-    assert_eq!(engine.control_generation(), None);
-    assert_eq!(engine.plugin_state_handles(0).len(), 0);
+    let _ = assert_unavailable_graph(&app);
     assert_eq!(app.workspace().session().project(), &original);
 }
 
@@ -528,8 +624,8 @@ fn verify_format(format: PluginArtifactFormat) {
     refusals(&fixture);
     reattach_revalidates_runner(&fixture);
     wrong_abi_does_not_fallback(&fixture);
-    positive(&fixture, false);
-    positive(&fixture, true);
+    assert_eq!(default_l0(&fixture, true), default_l0(&fixture, false));
+    positive(&fixture);
 }
 
 #[test]
