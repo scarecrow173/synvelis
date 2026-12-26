@@ -1,0 +1,77 @@
+name: QA actual Windows output pointer (temporary)
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, reopened, synchronize]
+permissions:
+  contents: read
+concurrency:
+  group: qa-mounted-output-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+env:
+  MISE_ENV: ci
+  CARGO_INCREMENTAL: '0'
+  CARGO_BUILD_JOBS: '2'
+  CARGO_NET_GIT_FETCH_WITH_CLI: 'true'
+  GIT_LFS_SKIP_SMUDGE: '1'
+  GIT_TERMINAL_PROMPT: '0'
+jobs:
+  mounted:
+    if: github.event.pull_request.head.ref == 'dot-qa/syn1915-output-pointer' && github.event.pull_request.draft
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 50
+    steps:
+      - name: Checkout exact product source plus temporary workflow only
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+          lfs: false
+      - name: Verify exact source
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = '${{ github.event.pull_request.head.sha }}'
+          test "$(git diff --name-only 378d19978cb341f3b92ef259a8e0676d85218424 HEAD)" = '.github/workflows/dot-qa-syn1915-output-pointer.yml'
+          echo "Product source: 378d19978cb341f3b92ef259a8e0676d85218424"
+      - name: Set up locked CI tools
+        uses: scarecrow173/actions/actions/setup-ci-toolchain@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          tools: rust node sccache cargo-nextest git-lfs
+          mise_version: 2026.12.13
+          cache_save: false
+      - name: Verify locked dependency contract
+        uses: scarecrow173/actions/actions/ruviform-dep-access@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          verify_lockfile: 'true'
+      - name: Restore compiler cache read only
+        uses: scarecrow173/actions/actions/compiler-cache@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          namespace: synvelis-v1-${{ runner.os }}
+          mode: read-only
+      - name: Windows actual native selector with only mock MIDI endpoints
+        if: runner.os == 'Windows'
+        shell: bash
+        env:
+          SYNVELIS_TEST_TMP: C:/t/svoutput1915
+        run: |
+          set -euo pipefail
+          mise run fmt-check
+          mkdir -p /c/t/svoutput1915
+          cargo clippy --locked -p synvelis-app --features real-os-scenario --test controller_learn --bin synvelis-native --profile ci -- -D warnings
+          shared=(--locked -p synvelis-app --features real-os-scenario --profile ci --test controller_learn)
+          selected='playback::controller_screen::learn::output::real_window::real_windows_feedback_output_selector_uses_current_mounted_consent_and_mock_sink'
+          pointer='playback::controller_screen::learn::output::real_window::pointer::real_windows_feedback_output_pointer_requires_explicit_permission_and_refresh_confirmation'
+          cargo test "${shared[@]}" -- --list | tee selection.log
+          grep -Fx "$selected: test" selection.log
+          grep -Fx "$pointer: test" selection.log
+          cargo test "${shared[@]}" "$selected" -- --exact --ignored --nocapture 2>&1 | tee result.log
+          grep -F 'CONTROLLER_OUTPUT_REAL_WINDOW: PASS ' result.log
+          cargo test "${shared[@]}" "$pointer" -- --exact --ignored --nocapture 2>&1 | tee pointer.log
+          grep -F 'CONTROLLER_OUTPUT_POINTER: PASS ' pointer.log
+          git diff --exit-code -- Cargo.lock
