@@ -144,18 +144,21 @@ fn delayed_mounted_row_rejects_a_changed_history_page() {
 }
 
 fn minted(host: &mut ViewHost) -> Intent {
-    let mut intents = host.drain_events().into_iter().filter_map(|event| match event {
-        ViewEvent::Intent {
-            intent,
-            command_id,
-            expect_receipt,
-        } => Some(Intent::new(
-            command_id.clone(),
-            "rvf.ui.command.v1",
-            json!({"command_id": command_id, "expect_receipt": expect_receipt, "intent": intent}),
-        )),
-        _ => None,
-    });
+    let mut intents = host
+        .drain_events()
+        .into_iter()
+        .filter_map(|event| match event {
+            ViewEvent::Intent {
+                intent,
+                command_id,
+                expect_receipt,
+            } => Some(Intent::new(
+                command_id.clone(),
+                "rvf.ui.command.v1",
+                json!({"command_id": command_id, "expect_receipt": expect_receipt, "intent": intent}),
+            )),
+            _ => None,
+        });
     let command = intents.next().expect("one genuine mounted command");
     assert!(intents.next().is_none());
     command
@@ -190,7 +193,7 @@ impl Headless {
             .invoke(self.host.generation(), &key.into())
             .unwrap();
         let intent = minted(&mut self.host);
-        self.send(intent, true);
+        let _ = self.send(intent, true);
     }
 
     fn row(&mut self, oid: &str) {
@@ -207,7 +210,7 @@ impl Headless {
             .select_row(self.host.generation(), &key, row)
             .unwrap();
         let intent = minted(&mut self.host);
-        self.send(intent, true);
+        let _ = self.send(intent, true);
         assert_eq!(
             current(&self.screens, self.inst)
                 .view
@@ -244,7 +247,7 @@ fn changed_real_listing(ui: &mut Headless, fixture: &product::Fixture) {
     let replaced = current(&ui.screens, ui.inst).view.unwrap();
     assert_ne!(history.rows, replaced.rows);
     assert!(replaced.rows.iter().all(|row| row.commit_oid != fixture.merge));
-    ui.send(stale, false);
+    let _ = ui.send(stale, false);
     assert_eq!(
         current(&ui.screens, ui.inst).view.unwrap().selected,
         None
@@ -269,7 +272,7 @@ fn repin_real_pair(ui: &mut Headless, fixture: &product::Fixture) {
         .unwrap();
     let pending = minted(&mut ui.host);
     ui.row(&fixture.base);
-    ui.send(pending, false);
+    let _ = ui.send(pending, false);
     assert_eq!(
         fixture.assert_compare(
             &current(&ui.screens, ui.inst).view.unwrap(),
@@ -320,9 +323,9 @@ fn mounted_real_git_history_rejects_delayed_pin_and_keeps_live_authority() {
     fixture.assert_disk();
     // Explicit Undo after the read-only flow still undoes the fixture
     // edit, not a hidden History gesture or compare mutation.
-    ui.api("undo-fixture-edit", "syn.project.undo");
+    let _ = ui.api("undo-fixture-edit", "syn.project.undo");
     assert_eq!(ui.api("post-undo", "syn.project.info")["name"], "merge");
-    ui.api("redo-fixture-edit", "syn.project.redo");
+    let _ = ui.api("redo-fixture-edit", "syn.project.redo");
     assert_eq!(
         ui.api("post-redo", "syn.project.info")["name"],
         "live-not-saved"
