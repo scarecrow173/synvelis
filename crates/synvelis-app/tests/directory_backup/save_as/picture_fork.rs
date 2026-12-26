@@ -401,3 +401,198 @@ fn save_as_classic_avi_fixed_live_adopts_once_and_reopens_picture_and_pcm_withou
     assert_actual_frame(&fresh, &dest, new);
     assert_ordinary_pcm(&fresh, &dest, f.root.0.join("ordinary.wav"));
 }
+
+// Only the declared classic CFR reference is within the new profile.
+// Every failed worker leaves the current owner and source bytes unchanged.
+#[test]
+fn save_as_classic_avi_refuses_unqualified_or_changed_live_original_before_create() {
+    for case in ["stream", "clock", "end", "vfr", "missing", "corrupt"] {
+        let (mut f, _, new) = setup();
+        let mut next = f
+            .service
+            .borrow()
+            .app()
+            .workspace()
+            .session()
+            .project()
+            .picture
+            .clone()
+            .unwrap();
+        let PictureItem::Clip(clip) = &mut next.items[0] else {
+            unreachable!()
+        };
+        match case {
+            "stream" => clip.stream_id = 2,
+            "clock" => {
+                clip.source_time_base.den = 24;
+                next.sequence_clock.den = 24;
+            }
+            "end" => clip.source_end = 7,
+            "vfr" => clip.vfr = Some(vec![PtsInterval { start: 1, end: 5 }]),
+            "missing" => fs::remove_file(blob(&f.source, new)).unwrap(),
+            "corrupt" => {
+                let mut bytes = fs::read(blob(&f.source, new)).unwrap();
+                bytes[0] ^= 1;
+                fs::write(blob(&f.source, new), bytes).unwrap();
+            }
+            _ => unreachable!(),
+        }
+        if !matches!(case, "missing" | "corrupt") {
+            edit(&f, next);
+        }
+        let before = files(&f.source);
+        let scope = f.service.borrow().app().project_info();
+        let dest = f.root.0.join("refuse-live");
+        let job = begin(&mut f, &dest);
+        let outcome = wait_state(&mut f, job, "incomplete");
+        let reason = if case == "missing" {
+            "missing-or-nonregular-file"
+        } else {
+            "unqualified-picture-original"
+        };
+        assert_eq!(outcome["reason"], reason, "{case}: {outcome}");
+        assert_eq!(outcome["destination_created"], false);
+        assert!(!dest.exists());
+        assert_eq!(f.service.borrow().app().project_info(), scope);
+        assert_eq!(files(&f.source), before);
+    }
+}
+
+#[test]
+fn save_as_classic_avi_preserves_no_overwrite_cancel_and_stale_owner() {
+    let (mut f, _, _) = setup();
+    let original = f.service.borrow().app().project_info();
+    let before = files(&f.source);
+    let occupied = f.root.0.join("occupied");
+    fs::create_dir(&occupied).unwrap();
+    fs::write(occupied.join("keep"), b"existing unrelated directory").unwrap();
+    let job = begin(&mut f, &occupied);
+    let outcome = wait_state(&mut f, job, "incomplete");
+    assert_eq!(outcome["reason"], "destination-exists");
+    assert_eq!(outcome["destination_created"], false);
+    assert_eq!(
+        files(&occupied),
+        BTreeMap::from([("keep".into(), b"existing unrelated directory".to_vec())])
+    );
+
+    let dest = f.root.0.join("cancel-copy");
+    let job = begin(&mut f, &dest);
+    wait_state(&mut f, job, "verified-copy");
+    let cancelled = call(&mut f, "syn.project.save_as.cancel", json!({"job":job})).unwrap();
+    assert_eq!(cancelled["state"], "not-switched");
+    assert_eq!(cancelled["reason"], "cancelled");
+    assert!(dest.join("HEAD").is_file());
+    assert_eq!(f.service.borrow().app().project_info(), original);
+    assert_eq!(files(&f.source), before);
+
+    let dest = f.root.0.join("stale-copy");
+    let job = begin(&mut f, &dest);
+    wait_state(&mut f, job, "verified-copy");
+    rename(f.service.borrow_mut().app_mut(), "changed after prepared");
+    let changed = f.service.borrow().app().project_info();
+    assert!(call(&mut f, "syn.project.save_as.adopt", json!({"job":job})).is_err());
+    assert_eq!(
+        call(&mut f, "syn.project.save_as.status", json!({"job":job})).unwrap()["adoption_available"],
+        false
+    );
+    assert_eq!(f.service.borrow().app().project_info(), changed);
+    assert_eq!(files(&f.source), before);
+}
+
+#[test]
+fn save_as_classic_avi_never_adopts_changed_destination_or_new_saved_head() {
+    let (mut f, _, new) = setup();
+    let dest = f.root.0.join("changed-target");
+    let before = files(&f.source);
+    let info = f.service.borrow().app().project_info();
+    let job = begin(&mut f, &dest);
+    wait_state(&mut f, job, "verified-copy");
+    let mut wrong = fs::read(blob(&dest, new)).unwrap();
+    wrong[0] ^= 1;
+    fs::write(blob(&dest, new), &wrong).unwrap();
+    call(&mut f, "syn.project.save_as.adopt", json!({"job":job})).unwrap();
+    let outcome = wait_state(&mut f, job, "not-switched");
+    assert_eq!(outcome["reason"], "destination-content-changed");
+    assert_eq!(f.service.borrow().app().project_info(), info);
+    assert_eq!(files(&f.source), before);
+    assert_eq!(fs::read(blob(&dest, new)).unwrap(), wrong);
+
+    let dest = f.root.0.join("saved-head-changed");
+    let job = begin(&mut f, &dest);
+    wait_state(&mut f, job, "verified-copy");
+    let head = fs::read(f.source.join("HEAD")).unwrap();
+    f.service.borrow_mut().app_mut().project_save().unwrap();
+    assert_ne!(fs::read(f.source.join("HEAD")).unwrap(), head);
+    let changed = f.service.borrow().app().project_info();
+    let source_after_save = files(&f.source);
+    assert!(call(&mut f, "syn.project.save_as.adopt", json!({"job":job})).is_err());
+    assert_eq!(f.service.borrow().app().project_info(), changed);
+    assert_eq!(files(&f.source), source_after_save);
+    assert!(dest.join("HEAD").is_file());
+}
+
+fn import_smpte(f: &mut Fixture) {
+    let input = f.root.0.join("native-original.mid");
+    // Real SMPTE metadata plus EOT; no music.
+    let bytes = b"MThd\0\0\0\x06\0\0\0\x01\xe3\x50MTrk\0\0\0\x0a\0\xff\x01\x01A\x81\x70\xff\x2f\0";
+    fs::write(&input, bytes).unwrap();
+    let receipt = call(
+        f,
+        "syn.project.import_smpte_smf",
+        json!({"path":input, "absolute_origin":{"value":-137,"numerator":1,"denominator":1000}}),
+    )
+    .unwrap();
+    assert_eq!(receipt["state"], "registered-original");
+    assert_eq!(
+        fs::read(blob(&f.source, ContentDigest::sha256(bytes)))
+            .unwrap()
+            .as_slice(),
+        bytes
+    );
+    fs::remove_file(input).unwrap();
+}
+
+#[test]
+fn save_as_classic_avi_refuses_native_smf_in_live_or_saved_union() {
+    // Live-only native SMF mixed with an otherwise qualified picture.
+    let (mut f, _, _) = setup();
+    import_smpte(&mut f);
+    let before = files(&f.source);
+    let info = f.service.borrow().app().project_info();
+    let dest = f.root.0.join("live-native-mix");
+    let params = pending_params(&mut f, &dest);
+    let rejected = call(&mut f, "syn.project.save_as.begin", params).unwrap_err();
+    assert_eq!(
+        rejected.details.unwrap()["reason"],
+        "unsupported-project-profile"
+    );
+    assert!(!dest.exists());
+    assert_eq!(f.service.borrow().app().project_info(), info);
+    assert_eq!(files(&f.source), before);
+
+    // Native-only Saved history and a current classic Live picture: the
+    // fixed source history still cannot qualify the mixed profile.
+    let mut f = Fixture::new(false);
+    import_smpte(&mut f);
+    {
+        let mut service = f.service.borrow_mut();
+        let app = service.app_mut();
+        app.project_save().unwrap();
+        let session = app.workspace_mut().session_mut();
+        assert!(session.undo().unwrap());
+        assert_eq!(session.project().smpte_smf_imports.len(), 0);
+    }
+    let avi = register(&f, &video_avi(1, 25, 4, 40_000, [0; 4]));
+    edit(&f, edition(avi, 4, 0, 4, 4800));
+    establish_source_guard(&f);
+    let before = files(&f.source);
+    let info = f.service.borrow().app().project_info();
+    let dest = f.root.0.join("historical-native-mix");
+    let job = begin(&mut f, &dest);
+    let rejected = wait_state(&mut f, job, "incomplete");
+    assert_eq!(rejected["reason"], "unsupported-project-profile");
+    assert_eq!(rejected["destination_created"], false);
+    assert!(!dest.exists());
+    assert_eq!(f.service.borrow().app().project_info(), info);
+    assert_eq!(files(&f.source), before);
+}

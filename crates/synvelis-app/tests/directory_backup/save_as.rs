@@ -4,6 +4,8 @@ use super::*;
 
 #[path = "save_as/picture_fork.rs"]
 mod picture_fork;
+#[path = "save_as/picture_history.rs"]
+mod picture_history;
 
 fn call(f: &mut Fixture, op: &str, params: Value) -> Result<Value, ErrorBody> {
     f.rt.dispatch_op("save-as-id", op, params)

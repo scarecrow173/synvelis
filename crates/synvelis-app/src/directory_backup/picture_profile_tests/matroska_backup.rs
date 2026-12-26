@@ -292,3 +292,37 @@ fn picture_backup_native_matroska_missing_corrupt_original_never_publishes() {
     assert_eq!(fs::read(&path).unwrap(), corrupted);
     assert_eq!(fs::read(f.source.join("HEAD")).unwrap(), head);
 }
+
+#[test]
+fn picture_save_as_refuses_actual_matroska_in_saved_or_live_before_create() {
+    let root = Temp::new();
+    for native_first in [false, true] {
+        let f = NativeFixture::new(
+            &root.0,
+            &format!("refuse-native-{native_first}"),
+            MatroskaFacts::Exact,
+            native_first,
+        );
+        let original_head = fs::read(f.source.join("HEAD")).unwrap();
+        let source = super::super::open_backup_source(&f.source).unwrap();
+        let Err(failure) = super::super::plan(
+            &source,
+            f.id,
+            &f.current,
+            Some(f.controller.live()),
+            &|| false,
+        ) else {
+            panic!("native Matroska must remain excluded from the new-ID profile");
+        };
+        assert_eq!(failure.reason, "unsupported-project-profile");
+        assert_eq!(fs::read(f.source.join("HEAD")).unwrap(), original_head);
+        assert_eq!(
+            ContentDigest::sha256(&fs::read(blob(&f.source, f.mkv)).unwrap()),
+            f.mkv
+        );
+        assert_eq!(
+            ContentDigest::sha256(&fs::read(blob(&f.source, f.avi)).unwrap()),
+            f.avi
+        );
+    }
+}
