@@ -66,7 +66,7 @@ pub(crate) fn valid_action(
         return false;
     };
     match (action, params) {
-        ("select-source", Some(Value::Object(fields))) if control == "clip-gain.sources" => {
+        ("select", Some(Value::Object(fields))) if control == "clip-gain.sources" => {
             fields.len() == 1 && fields.get("row").is_some_and(Value::is_u64)
         }
         (action @ ("create-source" | "attach" | "preview"), Some(Value::Object(fields)))
@@ -619,7 +619,7 @@ impl Screen {
         }
         let (ids, more) = compatible_sources(project, basis.clip, self.page);
         match delivery.action.as_str() {
-            "select-source" => {
+            "select" => {
                 let row = delivery
                     .params
                     .as_ref()
@@ -895,6 +895,24 @@ mod tests {
     #[test]
     fn exact_clip_gain_form_refuses_wrong_control_and_extra_payload() {
         let target = "synvelis.clip-gain.12";
+        assert!(valid_action(
+            target,
+            "clip-gain.sources",
+            "select",
+            Some(&json!({"row":0}))
+        ));
+        assert!(!valid_action(
+            target,
+            "clip-gain.sources",
+            "select-source",
+            Some(&json!({"row":0}))
+        ));
+        assert!(!valid_action(
+            target,
+            "clip-gain.sources",
+            "select",
+            Some(&json!({"row":0,"source":"foreign"}))
+        ));
         assert!(valid_action(target, "clip-gain.create", "create", None));
         assert!(valid_action(
             target,
