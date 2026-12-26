@@ -1,5 +1,5 @@
 //! Actual mounted GPUI input and projection; no real desktop claim.
-use super::fixture::{assert_pcm, fixture, fixture_with_unedited, inventory, label};
+use super::fixture::{assert_pcm, fixture, fixture_with_unedited, inventory};
 use ruviform_ui::{WindowId, WindowSpec, behavior::CommandPhase, view::ComponentKey};
 use ruviform_ui_gpui::{DrawnPlan, GpuiGuiTest, ViewMount};
 use ruviform_ui_test::{SemanticGuiTest, TargetQuery};
@@ -191,7 +191,13 @@ fn gpui_arrangement_audio_branch_compare_renders_canonical_readonly_evidence() {
     );
     mounted.invoke("audio-branches.clear");
     mounted.select(1);
-    assert!(label(&mounted.screen.borrow(), "audio-branches.selection").is_none());
+    assert!(
+        mounted
+            .drawn_label("audio-branches.selection")
+            .contains(&f.foreign_clip.to_tagged())
+    );
+    assert!(has_drawn(&mounted, "audio-branches.create"));
+    assert!(!has_drawn(&mounted, "audio-branches.compare"));
     assert_eq!(
         f.engine.source_map().unwrap().project_revision,
         f.initial_revision
@@ -295,3 +301,6 @@ fn gpui_equal_unprobed_audio_is_unknown_and_switch_retires_drawn_evidence() {
 
 #[path = "adopt_gpui.rs"]
 mod adopt;
+
+#[path = "author_gpui.rs"]
+mod author;

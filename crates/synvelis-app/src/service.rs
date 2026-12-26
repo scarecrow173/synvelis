@@ -60,7 +60,7 @@ pub const OPS: &[OpInfo] = &[
     },
     OpInfo {
         name: crate::ui_ops::audio_branch_surface::OP,
-        summary: "internal Arrangement AudioClip comparison and rendered adoption",
+        summary: "internal Arrangement AudioClip alternative authoring, comparison and rendered adoption",
     },
     OpInfo {
         name: crate::picture_cut_surface::OP,
