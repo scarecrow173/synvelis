@@ -1449,3 +1449,6 @@ fn plugin_instance_change_is_on_apply_surface() {
     let fp_swapped = target_fingerprint(&swapped, &[object]).unwrap();
     assert_ne!(fp, fp_swapped);
 }
+
+#[path = "vcs02_diff/media_manifest_cache.rs"]
+mod media_manifest_cache;

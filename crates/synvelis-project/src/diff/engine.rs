@@ -905,14 +905,46 @@ pub fn compare_snapshots(
     })
 }
 
-/// Bounded derived cache of [`ChangeSet`]s keyed by comparison-key
-/// digest. A cache hit returns the identical result without recomputing;
-/// it is never a source of truth for project or media content.
+/// Private derived reuse discriminator. The canonical comparison key
+/// still identifies the exact Project bytes and policy, but Media
+/// availability is a separate observation made at snapshot resolution.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct CacheReuseKey {
+    comparison: ContentDigest,
+    media_evidence: Option<ContentDigest>,
+}
+
+impl CacheReuseKey {
+    fn from_views(
+        before: &ImmutableSnapshot,
+        after: &ImmutableSnapshot,
+        spec: &ComparisonSpec,
+    ) -> Option<Self> {
+        let media_evidence = if spec.domains.contains(ComparisonDomain::Media) {
+            // Preserve both complete manifests and their side/order. A
+            // missing/unknown observation cannot borrow a Complete result,
+            // nor can a restored object borrow an older Partial result.
+            let bytes = serde_json::to_vec(&(&before.assets, &after.assets)).ok()?;
+            Some(ContentDigest::sha256(&bytes))
+        } else {
+            None
+        };
+        Some(Self {
+            comparison: ComparisonKey::new(&before.identity, &after.identity, spec).digest(),
+            media_evidence,
+        })
+    }
+}
+
+/// Bounded derived cache of [`ChangeSet`]s keyed by the canonical comparison
+/// and relevant resolved Media evidence. A cache hit returns the identical
+/// result without recomputing; it is never a source of truth for project
+/// or media content.
 pub struct ChangeSetCache {
     capacity: usize,
     /// LRU order: front = oldest.
-    order: VecDeque<ContentDigest>,
-    entries: BTreeMap<ContentDigest, Arc<ChangeSet>>,
+    order: VecDeque<CacheReuseKey>,
+    entries: BTreeMap<CacheReuseKey, Arc<ChangeSet>>,
 }
 
 impl ChangeSetCache {
@@ -926,9 +958,9 @@ impl ChangeSetCache {
         }
     }
 
-    /// `true` when a [`ChangeSet`] for this exact comparison is already
-    /// cached. Does not refresh LRU order and never computes — a
-    /// read-only probe for callers that report hit/miss themselves.
+    /// `true` when a [`ChangeSet`] for this exact comparison and its
+    /// relevant Media observations is already cached. Does not refresh
+    /// LRU order or compute a diff — a read-only hit/miss probe.
     #[must_use]
     pub fn contains(
         &self,
@@ -936,8 +968,8 @@ impl ChangeSetCache {
         after: &ImmutableSnapshot,
         spec: &ComparisonSpec,
     ) -> bool {
-        let digest = ComparisonKey::new(&before.identity, &after.identity, spec).digest();
-        self.entries.contains_key(&digest)
+        CacheReuseKey::from_views(before, after, spec)
+            .is_some_and(|key| self.entries.contains_key(&key))
     }
 
     /// Returns the cached [`ChangeSet`] for this comparison or computes,
@@ -952,18 +984,24 @@ impl ChangeSetCache {
         spec: &ComparisonSpec,
         cancel: &SnapshotCancel,
     ) -> Result<Arc<ChangeSet>, DiffError> {
-        let digest = ComparisonKey::new(&before.identity, &after.identity, spec).digest();
-        if let Some(hit) = self.entries.get(&digest) {
-            if let Some(pos) = self.order.iter().position(|d| *d == digest) {
+        let reuse = CacheReuseKey::from_views(before, after, spec);
+        if let Some(key) = reuse
+            && let Some(hit) = self.entries.get(&key)
+        {
+            if let Some(pos) = self.order.iter().position(|entry| *entry == key) {
                 self.order.remove(pos);
             }
-            self.order.push_back(digest);
+            self.order.push_back(key);
             return Ok(Arc::clone(hit));
         }
         let change_set = Arc::new(compare_snapshots(before, after, spec, cancel)?);
-        if self.capacity > 0 {
-            self.entries.insert(digest, Arc::clone(&change_set));
-            self.order.push_back(digest);
+        // Failure to encode private observed evidence can never justify
+        // cache reuse or admission; the uncached comparison still applies.
+        if self.capacity > 0
+            && let Some(key) = reuse
+        {
+            self.entries.insert(key, Arc::clone(&change_set));
+            self.order.push_back(key);
             while self.order.len() > self.capacity {
                 if let Some(oldest) = self.order.pop_front() {
                     self.entries.remove(&oldest);
