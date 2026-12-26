@@ -435,3 +435,6 @@ fn mounted_unprobed_equal_audio_is_unknown_and_repin_retires_evidence() {
     reopened.project_open(f.bundle.to_str().unwrap()).unwrap();
     assert_eq!(reopened.workspace().session().project(), &f.project);
 }
+
+#[path = "adopt_headless.rs"]
+mod adopt;
