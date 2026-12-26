@@ -716,6 +716,47 @@ fn submit(
     )
 }
 
+// Undo/Redo have an independent plugin-state observation receipt even
+// for a project with no processors. Check its exact non-applicable result
+// rather than treating that receipt as an authored Project mutation.
+fn check_history_info(info: &mut Value, next: u8, expected: u64, generation: Option<u64>) {
+    let operation = if next == 6 { "undo" } else { "redo" };
+    let object = info.as_object_mut().unwrap();
+    let restore = object
+        .remove("plugin_state_restore")
+        .expect("actual history state restore receipt");
+    let history = object
+        .remove("plugin_state_undo_restore")
+        .expect("actual history content receipt");
+    assert_eq!(history["operation"], operation);
+    assert_eq!(history["before_revision"], json!(expected - 1));
+    assert_eq!(history["after_revision"], json!(expected));
+    assert_eq!(history["content_outcome"], "applied");
+    assert!(generation.is_some());
+    assert_eq!(history["after_generation"], json!(generation));
+    assert_eq!(
+        history["before_generation"]
+            .as_u64()
+            .and_then(|value| value.checked_add(1)),
+        generation
+    );
+    assert_eq!(history["recreation"]["kind"], "no_recreation_observed");
+    assert_eq!(history["endpoint_transitions"], json!([]));
+    assert_eq!(history["state_restore"], restore);
+    assert_eq!(restore["operation"], operation);
+    assert_eq!(restore["verdict"], "no_op");
+    assert_eq!(restore["selection"], "not_applicable");
+    assert_eq!(restore["admission"], "not_applicable");
+    assert_eq!(restore["execution"], "not_applicable");
+    assert_eq!(restore["atomicity"], "not_applicable");
+    assert_eq!(restore["failure_reason"], "no_project_processors");
+    assert_eq!(restore["records"], json!([]));
+    assert_eq!(restore["missing_states"], json!([]));
+    assert_eq!(restore["coverage_issues"], json!([]));
+    assert_eq!(restore["failure_causes"], json!([]));
+    assert_eq!(restore["coverage_issue_count"], json!(0));
+}
+
 fn check(
     gui: &mut RealOsGuiTest,
     start: &Startup,
@@ -727,12 +768,15 @@ fn check(
 ) -> Observation {
     request.store(next, Ordering::Release);
     let value = wait(gui, observed, |obs| obs.checkpoint == next);
-    let info = actual_receipt(
+    let mut info = actual_receipt(
         gui,
         receipts,
         start.window,
         &format!("native-gain-check-{next}"),
     );
+    if matches!(next, 6 | 7) {
+        check_history_info(&mut info, next, expected, value.generation);
+    }
     let mut want = start.info.clone();
     want["revision"] = json!(expected);
     assert_eq!(info, want);
