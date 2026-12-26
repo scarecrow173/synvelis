@@ -1,4 +1,4 @@
-//! Explicit Windows Hosted native pointer leg for the selected AudioClip
+//! Explicit Windows Hosted native pointer leg for the selected `AudioClip`
 //! read-only comparison. No semantic invoke/select fallback and no audio
 //! comparison Signal provider; the independent ordinary PCM is a guard.
 use std::{
