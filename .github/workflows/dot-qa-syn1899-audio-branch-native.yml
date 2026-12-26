@@ -1,0 +1,81 @@
+name: Read-only AudioClip Branch real Windows
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, reopened, synchronize]
+permissions:
+  contents: read
+concurrency:
+  group: syn1899-audio-branch-native-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+env:
+  MISE_ENV: ci
+  CARGO_INCREMENTAL: "0"
+  CARGO_BUILD_JOBS: "2"
+  CARGO_NET_GIT_FETCH_WITH_CLI: "true"
+  GIT_LFS_SKIP_SMUDGE: "1"
+  GIT_TERMINAL_PROMPT: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
+jobs:
+  native-windows-history:
+    if: ${{ github.event.pull_request.draft && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'dot-qa/syn1899-audio-branch-native' }}
+    runs-on: windows-latest
+    timeout-minutes: 50
+    env:
+      SYNVELIS_TEST_TMP: 'C:/t/sv1899'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 1efdefbe2864c1c7b24a43e8377c715e298c0211
+          persist-credentials: false
+      - shell: bash
+        run: test "$(git rev-parse HEAD)" = '1efdefbe2864c1c7b24a43e8377c715e298c0211'
+      - uses: scarecrow173/actions/actions/setup-ci-toolchain@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          tools: rust sccache git-lfs node
+          mise_version: 2026.12.13
+          cache_save: false
+      - uses: scarecrow173/actions/actions/ruviform-dep-access@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          verify_lockfile: 'true'
+      - uses: scarecrow173/actions/actions/compiler-cache@d6d1f54d19dac43678409b2626738dc922953ee1
+        with:
+          namespace: synvelis-v1-Windows
+          mode: read-only
+      - name: Strict actual Windows feature target
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: cargo clippy --locked -p synvelis-app --features real-os-scenario --test audio_branch_mounted --profile ci -- -D warnings
+      - name: Actual Windows owned AudioClip Branch comparison
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p /c/t/sv1899
+          evidence="$(cygpath -u "$RUNNER_TEMP")/branch1899"
+          mkdir -p "$evidence"
+          shared=(--locked -p synvelis-app --features real-os-scenario --profile ci --test audio_branch_mounted)
+          cargo test "${shared[@]}" -- --list | tee "$evidence/selection.log"
+          failed=0
+          run_case() {
+            local case="$1" marker="$2" log="$3"
+            if ! grep -Fx "$case: test" "$evidence/selection.log" || ! cargo test "${shared[@]}" "$case" -- --exact --ignored --nocapture 2>&1 | tee "$evidence/$log.log"; then
+              failed=1
+              return
+            fi
+            if ! grep -Fq "$marker verdict=PASS" "$evidence/$log.log"; then
+              echo "::notice::Missing actual native $log full pass; not accepted."
+              failed=1
+            fi
+          }
+          run_case real::real_windows_selected_audio_clip_compare_is_read_only AUDIO_BRANCH_REAL single
+          test "$failed" -eq 0
+          git diff --exit-code -- Cargo.lock
+      - name: Retain native synthetic evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: syn1899-audio-branch
+          path: ${{ runner.temp }}/branch1899
+          if-no-files-found: warn
