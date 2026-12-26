@@ -969,6 +969,24 @@ pub struct ViewCommand {
     pub action_params: Option<Value>,
 }
 
+fn validate_library_listing_action(
+    w: &RvfActionIntent,
+    listing: bool,
+) -> Result<(), WireTranslateError> {
+    if w.target.starts_with("synvelis.library.entries.")
+        && !(listing
+            && w.control_id == "library.entries"
+            && w.action == "select"
+            && w.params
+                .as_ref()
+                .and_then(Value::as_object)
+                .is_some_and(|m| m.len() == 1 && m.get("row").is_some_and(Value::is_u64)))
+    {
+        return Err(werr("invalid library listing command"));
+    }
+    Ok(())
+}
+
 fn validate_picture_cut_action(w: &RvfActionIntent) -> Result<bool, WireTranslateError> {
     let picture_cut = crate::picture_cut_surface::owns_target(&w.target);
     if picture_cut
@@ -998,6 +1016,15 @@ fn validate_random_hold_action(w: &RvfActionIntent) -> Result<bool, WireTranslat
         return Err(werr("invalid sample-and-hold view command"));
     }
     Ok(random_hold)
+}
+
+fn validate_clip_gain_action(w: &RvfActionIntent) -> Result<bool, WireTranslateError> {
+    use crate::clip_gain_screen::{owns_target, valid_action};
+    let clip_gain = owns_target(&w.target);
+    if clip_gain && !valid_action(&w.target, &w.control_id, &w.action, w.params.as_ref()) {
+        return Err(werr("invalid Clip Gain view command"));
+    }
+    Ok(clip_gain)
 }
 
 fn validate_controller_learn_action(w: &RvfActionIntent) -> Result<bool, WireTranslateError> {
@@ -1093,19 +1120,10 @@ pub fn decode_view_command(params: &Value) -> Result<ViewCommand, WireTranslateE
             // admission here is not acceptance.
             let listing = listing_target(&w.target);
             let vcs_mounted = validate_vcs_mounted_action(&w)?;
-            if w.target.starts_with("synvelis.library.entries.")
-                && !(listing
-                    && w.control_id == "library.entries"
-                    && w.action == "select"
-                    && w.params
-                        .as_ref()
-                        .and_then(Value::as_object)
-                        .is_some_and(|m| m.len() == 1 && m.get("row").is_some_and(Value::is_u64)))
-            {
-                return Err(werr("invalid library listing command"));
-            }
+            validate_library_listing_action(&w, listing)?;
             let picture_cut = validate_picture_cut_action(&w)?;
             let random_hold = validate_random_hold_action(&w)?;
+            let clip_gain = validate_clip_gain_action(&w)?;
             let controller_learn = validate_controller_learn_action(&w)?;
             let native_smf_branch = validate_native_smf_branch_action(&w)?;
             if w.params.is_some()
@@ -1113,6 +1131,7 @@ pub fn decode_view_command(params: &Value) -> Result<ViewCommand, WireTranslateE
                 && !vcs_mounted
                 && !picture_cut
                 && !random_hold
+                && !clip_gain
                 && !controller_learn
                 && !native_smf_branch
                 && w.target != VIEW_STATE_TARGET

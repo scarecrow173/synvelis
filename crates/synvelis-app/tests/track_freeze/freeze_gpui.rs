@@ -17,16 +17,16 @@ use synvelis_app::{
 use synvelis_project::{MASTER_FADER_RAW, ParameterTargetId, ProjectRevision};
 use synvelis_workspace::control::AutomationMode;
 
-struct Mounted {
-    gui: GpuiGuiTest,
-    shell: Rc<RefCell<NativeShell>>,
-    window: WindowId,
-    screen: Rc<RefCell<MainScreenState>>,
+pub(super) struct Mounted {
+    pub(super) gui: GpuiGuiTest,
+    pub(super) shell: Rc<RefCell<NativeShell>>,
+    pub(super) window: WindowId,
+    pub(super) screen: Rc<RefCell<MainScreenState>>,
     applied: MainScreenState,
 }
 
 impl Mounted {
-    fn new(app: SynvelisApp) -> Self {
+    pub(super) fn new(app: SynvelisApp) -> Self {
         let screen = app.main_screen_cell();
         let applied = screen.borrow().clone();
         let host = mount_main_view(&app.attach_epoch_allocator(), &applied).unwrap();
@@ -70,7 +70,7 @@ impl Mounted {
         });
     }
 
-    fn refresh(&mut self) {
+    pub(super) fn refresh(&mut self) {
         self.settle();
         let state = self.screen.borrow().clone();
         if state != self.applied {
@@ -84,14 +84,14 @@ impl Mounted {
         self.settle();
     }
 
-    fn tick(&mut self) {
+    pub(super) fn tick(&mut self) {
         self.shell
             .borrow_mut()
             .handle(DriverEvent::Tick, self.gui.observer_mut().driver_mut());
         self.refresh();
     }
 
-    fn target(&mut self, name: &str) -> (ScenarioTarget, ComponentKey) {
+    pub(super) fn target(&mut self, name: &str) -> (ScenarioTarget, ComponentKey) {
         let key = ComponentKey(name.into());
         let target = self
             .gui
@@ -102,19 +102,19 @@ impl Mounted {
         (target, key)
     }
 
-    fn choose_row(&mut self, row: usize) {
+    pub(super) fn choose_row(&mut self, row: usize) {
         let (target, key) = self.target("arrangement.table");
         self.gui.select_row(&target, &key, row).unwrap();
         self.refresh();
     }
 
-    fn tab(&mut self, index: usize) {
+    pub(super) fn tab(&mut self, index: usize) {
         let (target, key) = self.target("screen.tabs");
         self.gui.select_tab(&target, &key, index).unwrap();
         self.refresh();
     }
 
-    fn invoke(&mut self, name: &str) -> CommandPhase {
+    pub(super) fn invoke(&mut self, name: &str) -> CommandPhase {
         let (target, key) = self.target(name);
         self.gui.invoke(&target, &key).unwrap();
         self.settle();
@@ -122,6 +122,45 @@ impl Mounted {
         let phase = self.gui.observe(&target, &key).unwrap().phase;
         self.refresh();
         phase
+    }
+
+    pub(super) fn has(&self, name: &str) -> bool {
+        self.gui
+            .observer()
+            .drawn(self.window)
+            .unwrap()
+            .components
+            .iter()
+            .any(|component| component.key == ComponentKey(name.into()))
+    }
+
+    pub(super) fn submit(&mut self, prefix: &str, text: &str) -> CommandPhase {
+        let found: Vec<_> = self
+            .gui
+            .observer()
+            .drawn(self.window)
+            .unwrap()
+            .components
+            .iter()
+            .filter(|component| component.key.0.starts_with(prefix))
+            .map(|component| component.key.0.clone())
+            .collect();
+        let [name] = found.as_slice() else {
+            panic!("Expected one mounted input for {prefix}: {found:?}")
+        };
+        let (target, key) = self.target(name);
+        self.gui.submit_text(&target, &key, text).unwrap();
+        self.settle();
+        self.settle();
+        let phase = self.gui.observe(&target, &key).unwrap().phase;
+        self.refresh();
+        phase
+    }
+
+    pub(super) fn select_row(&mut self, name: &str, row: usize) {
+        let (target, key) = self.target(name);
+        self.gui.select_row(&target, &key, row).unwrap();
+        self.refresh();
     }
 
     fn fader(&mut self, value: f64) {
@@ -163,7 +202,7 @@ impl Mounted {
         self.tab(0);
     }
 
-    fn label(&self, name: &str) -> String {
+    pub(super) fn label(&self, name: &str) -> String {
         let key = ComponentKey(name.into());
         let plan = self
             .gui
