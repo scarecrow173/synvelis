@@ -399,10 +399,10 @@ fn real_windows_feedback_output_pointer_requires_explicit_permission_and_refresh
             "CONTROLLER_OUTPUT_POINTER: PASS owned Windows HWND and Win32 pointer, exact output consent and refresh, two RF mock sinks, physical WinMM NotRun"
         ),
         Ok(false) => {
-            println!("CONTROLLER_OUTPUT_POINTER: NOT_RUN interactive preflight unavailable")
+            println!("CONTROLLER_OUTPUT_POINTER: NOT_RUN interactive preflight unavailable");
         }
         Err(error) if !entered.get() => {
-            println!("CONTROLLER_OUTPUT_POINTER: NOT_RUN native session startup failed: {error}")
+            println!("CONTROLLER_OUTPUT_POINTER: NOT_RUN native session startup failed: {error}");
         }
         Err(error) => panic!("actual output pointer failed after startup: {error}"),
     }
