@@ -12,8 +12,8 @@ use synvelis_project::{
     ClipId, Project, ProjectRevision, SourceState,
     snapshot::{SnapshotCancel, SnapshotResolver},
     variant::{
-        AudioClipAdapter, BranchEditIntent, DirectoryBranchContentStore, VariantScope, edit_branch,
-        fork_variant_set,
+        AudioClipAdapter, BranchEditIntent, DirectoryBranchContentStore, VariantScope, add_branch,
+        edit_branch, fork_variant_set,
     },
 };
 use synvelis_workspace::variant_diff::BranchPin;
@@ -246,4 +246,48 @@ pub(super) fn first_change(state: &MainScreenState) -> Option<TableSpec> {
         }
         _ => None,
     })
+}
+
+// A second alternative captures the adopted clip unchanged. All authoring
+// here happens before mounting, through the existing test fixture only.
+pub(super) fn fixture_with_unedited(name: &str) -> (Fixture, BranchPin) {
+    let mut f = fixture(name);
+    let set = *f.project.variant_sets.keys().next().unwrap();
+    let mut store = DirectoryBranchContentStore::new(f.bundle.join("branch-content"));
+    let controller = f.app.workspace_mut().session_mut().controller_mut();
+    let added = add_branch(
+        controller,
+        &AudioClipAdapter::new(),
+        &mut store,
+        &SnapshotResolver::new(),
+        set,
+        f.adopted.branch,
+        &SnapshotCancel::new(),
+    )
+    .unwrap();
+    let unedited = BranchPin {
+        branch: added.branch,
+        revision: controller.live().variant_sets[&set].branches[&added.branch]
+            .content
+            .revision(),
+    };
+    // Re-stage the ordinary live graph via the normal session owner,
+    // then seal the complete three-branch fixture before any UI input.
+    apply_op(
+        &mut f.app,
+        ProjectOp::SetProjectName {
+            name: "sealed three audio branches".into(),
+        },
+    );
+    f.app.project_save().unwrap();
+    let session = f.app.workspace().session();
+    f.initial_revision = session.revision();
+    f.project = session.project().clone();
+    assert_eq!(f.project.variant_sets[&set].branches.len(), 3);
+    assert_eq!(
+        f.engine.source_map().unwrap().project_revision,
+        f.initial_revision
+    );
+    assert_pcm(&f.engine);
+    (f, unedited)
 }

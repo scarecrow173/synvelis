@@ -1,5 +1,7 @@
 //! `ViewHost` -> `NativeShell` -> real product service, no native claim.
-use super::fixture::{assert_pcm, button, first_change, fixture, inventory, label};
+use super::fixture::{
+    assert_pcm, button, first_change, fixture, fixture_with_unedited, inventory, label,
+};
 use ruviform_ui::{
     DriverEvent, WindowDriver, WindowId, WindowLifecycle, WindowSpec,
     behavior::{CommandReceipt, ReceiptStatus},
@@ -328,4 +330,108 @@ fn mounted_audio_branch_compare_fixed_pins_readonly_and_stale_refusal() {
     reopened.project_open(f.bundle.to_str().unwrap()).unwrap();
     assert_eq!(reopened.workspace().session().project(), &f.project);
     verify_undo_history(&mut mounted, &pin_key);
+}
+
+fn verify_unknown_result(state: &MainScreenState) {
+    assert!(
+        label(state, "audio-branches.result")
+            .unwrap()
+            .contains("Compared: unknown; 0 content change(s)")
+    );
+    assert_eq!(
+        label(state, "audio-branches.variant-diff.semantic.equality").as_deref(),
+        Some("equality: unknown")
+    );
+    assert_eq!(
+        label(state, "audio-branches.variant-diff.semantic.completeness").as_deref(),
+        Some("completeness: partial")
+    );
+    assert!(
+        label(state, "audio-branches.variant-diff.semantic.issue.0")
+            .unwrap()
+            .contains("unresolved-source")
+    );
+    assert!(
+        label(state, "audio-branches.variant-diff.signal.state")
+            .unwrap()
+            .contains("unavailable")
+    );
+    assert!(first_change(state).is_none());
+}
+
+fn repin(mounted: &mut Mounted, pin: &synvelis_workspace::variant_diff::BranchPin) {
+    let key = format!("audio-branches.pin.{}", pin.branch.to_tagged());
+    let (ok, receipt, _) = mounted.invoke(&key);
+    assert!(ok);
+    assert_eq!(receipt["pinned"], json!(pin));
+    let state = mounted.screen.borrow();
+    assert!(label(&state, "audio-branches.result").is_none());
+    assert!(first_change(&state).is_none());
+    assert!(
+        label(&state, "audio-branches.pinned")
+            .unwrap()
+            .contains(&pin.branch.to_tagged())
+    );
+}
+
+#[test]
+fn mounted_unprobed_equal_audio_is_unknown_and_repin_retires_evidence() {
+    // Standard mounted VariantPorts deliberately supplies no media
+    // probe. The real fixture CAS exists, but cannot be promoted to
+    // observed availability. Equal configured content remains Unknown.
+    let (f, unedited) = fixture_with_unedited("unknown");
+    let before = inventory(&f.bundle);
+    let mut mounted = Mounted::new(f.app);
+    let info = mounted.info("unknown-before");
+    let generation = f.engine.control_generation();
+    mounted.select(0);
+    repin(&mut mounted, &unedited);
+    let (ok, receipt, _) = mounted.invoke("audio-branches.compare");
+    assert!(ok);
+    assert_eq!(receipt["left"], json!(f.adopted));
+    assert_eq!(receipt["right"], json!(unedited));
+    verify_unknown_result(&mounted.screen.borrow());
+
+    repin(&mut mounted, &f.candidate);
+    let (ok, receipt, _) = mounted.invoke("audio-branches.compare");
+    assert!(ok);
+    assert_eq!(receipt["right"], json!(f.candidate));
+    verify_canonical_result(&mounted.screen.borrow());
+    assert_eq!(
+        label(
+            &mounted.screen.borrow(),
+            "audio-branches.variant-diff.semantic.completeness"
+        )
+        .as_deref(),
+        Some("completeness: partial")
+    );
+
+    repin(&mut mounted, &unedited);
+    let (ok, receipt, _) = mounted.invoke("audio-branches.compare");
+    assert!(ok);
+    assert_eq!(receipt["right"], json!(unedited));
+    verify_unknown_result(&mounted.screen.borrow());
+
+    assert_eq!(mounted.info("unknown-after"), info);
+    assert_eq!(f.engine.control_generation(), generation);
+    assert_eq!(
+        f.engine.source_map().unwrap().project_revision,
+        f.initial_revision
+    );
+    assert_pcm(&f.engine);
+    assert_eq!(inventory(&f.bundle), before);
+    // An explicit post-comparison Save/reopen observes complete live
+    // truth, including all three fixed branches and both placements.
+    assert!(
+        mounted
+            .deliver(Intent::new(
+                "inspect-unknown-project",
+                "syn.project.save",
+                json!({})
+            ))
+            .0
+    );
+    let mut reopened = SynvelisApp::new(super::BackendReport::available("test", "headless".into()));
+    reopened.project_open(f.bundle.to_str().unwrap()).unwrap();
+    assert_eq!(reopened.workspace().session().project(), &f.project);
 }

@@ -1,5 +1,5 @@
 //! Actual mounted GPUI input and projection; no real desktop claim.
-use super::fixture::{assert_pcm, fixture, inventory, label};
+use super::fixture::{assert_pcm, fixture, fixture_with_unedited, inventory, label};
 use ruviform_ui::{WindowId, WindowSpec, behavior::CommandPhase, view::ComponentKey};
 use ruviform_ui_gpui::{DrawnPlan, GpuiGuiTest, ViewMount};
 use ruviform_ui_test::{SemanticGuiTest, TargetQuery};
@@ -196,6 +196,100 @@ fn gpui_arrangement_audio_branch_compare_renders_canonical_readonly_evidence() {
         f.engine.source_map().unwrap().project_revision,
         f.initial_revision
     );
+    assert_pcm(&f.engine);
+    assert_eq!(inventory(&f.bundle), before);
+}
+
+fn has_drawn(mounted: &Mounted, name: &str) -> bool {
+    mounted
+        .gui
+        .observer()
+        .drawn(mounted.window)
+        .unwrap()
+        .components
+        .iter()
+        .any(|entry| entry.key.0 == name)
+}
+
+fn assert_drawn_unknown(mounted: &Mounted) {
+    assert_eq!(
+        mounted.drawn_label("audio-branches.variant-diff.semantic.equality"),
+        "equality: unknown"
+    );
+    assert_eq!(
+        mounted.drawn_label("audio-branches.variant-diff.semantic.completeness"),
+        "completeness: partial"
+    );
+    assert!(
+        mounted
+            .drawn_label("audio-branches.variant-diff.semantic.issue.0")
+            .contains("unresolved-source")
+    );
+    assert!(
+        mounted
+            .drawn_label("audio-branches.variant-diff.signal.state")
+            .contains("unavailable")
+    );
+    assert!(!has_drawn(mounted, "audio-branches.first-change"));
+}
+
+#[test]
+fn gpui_equal_unprobed_audio_is_unknown_and_switch_retires_drawn_evidence() {
+    let (f, unedited) = fixture_with_unedited("unknown-gpui");
+    let before = inventory(&f.bundle);
+    let mut mounted = Mounted::new(f.app);
+    let generation = f.engine.control_generation();
+    mounted.select(0);
+    let equal_key = format!("audio-branches.pin.{}", unedited.branch.to_tagged());
+    let changed_key = format!("audio-branches.pin.{}", f.candidate.branch.to_tagged());
+    mounted.invoke(&equal_key);
+    mounted.invoke("audio-branches.compare");
+    assert_drawn_unknown(&mounted);
+
+    mounted.invoke(&changed_key);
+    assert!(!has_drawn(&mounted, "audio-branches.result"));
+    assert!(!has_drawn(
+        &mounted,
+        "audio-branches.variant-diff.semantic.equality"
+    ));
+    mounted.invoke("audio-branches.compare");
+    assert_eq!(
+        mounted.drawn_label("audio-branches.variant-diff.semantic.equality"),
+        "equality: different"
+    );
+    assert_eq!(
+        mounted.drawn_label("audio-branches.variant-diff.semantic.completeness"),
+        "completeness: partial"
+    );
+    let drawn = mounted.gui.observer().drawn(mounted.window).unwrap();
+    let plan = &drawn
+        .components
+        .iter()
+        .find(|entry| entry.key.0 == "audio-branches.first-change")
+        .unwrap()
+        .plan;
+    let DrawnPlan::Table { rows, .. } = plan else {
+        panic!("actual change table")
+    };
+    assert_eq!(
+        rows,
+        &vec![vec![
+            Some("muted".into()),
+            Some("false".into()),
+            Some("true".into())
+        ]]
+    );
+
+    mounted.invoke(&equal_key);
+    assert!(!has_drawn(&mounted, "audio-branches.result"));
+    assert!(!has_drawn(&mounted, "audio-branches.first-change"));
+    mounted.invoke("audio-branches.compare");
+    assert_drawn_unknown(&mounted);
+    assert_eq!(
+        f.engine.source_map().unwrap().project_revision,
+        f.initial_revision
+    );
+    assert_eq!(f.engine.control_generation(), generation);
     assert_pcm(&f.engine);
     assert_eq!(inventory(&f.bundle), before);
 }
