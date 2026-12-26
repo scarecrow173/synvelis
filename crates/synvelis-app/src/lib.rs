@@ -83,6 +83,7 @@ mod smpte_delivery;
 pub mod ui_ops;
 #[cfg(feature = "uitest")]
 pub mod uitest;
+mod vcs_mounted_screen;
 pub mod vstpreset;
 
 pub use app::{

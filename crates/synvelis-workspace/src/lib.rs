@@ -228,7 +228,7 @@ pub use vcs_ui::{
     MAX_DIFF_CHANGES, MAX_DIFF_ISSUES, MAX_HISTORY_NODES, PinSide, PinnedEndpoint, VcsDiffView,
     VcsEndpointView, VcsEquality, VcsHistoryRow, VcsHistoryState, VcsHistoryView, VcsHistoryViews,
     VcsIssueRow, VcsSelectionView, VcsSession, VcsUiError, VcsViewMode, VcsViewStatus,
-    endpoint_freshness, vcs_history_view,
+    endpoint_freshness, vcs_endpoint_view, vcs_history_view,
 };
 pub use view::{HeadlessView, ViewDescriptor, ViewFactory, ViewRegistry, ViewType};
 pub use viz_ui::{

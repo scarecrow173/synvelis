@@ -117,7 +117,8 @@ fn prepared_app() -> (
         state.view.as_ref().map(|v| &v.status),
         Some(&VcsViewStatus::Ready)
     );
-    (app, view, inst, epochs, state)
+    let passive = VcsScreenState::from_view(state.view.unwrap());
+    (app, view, inst, epochs, passive)
 }
 
 /// Mount → resolve → read-only proof → honest report. The mounted
@@ -207,7 +208,7 @@ fn gpui_vcs_history_update_detach_and_second_window_remount() {
         &view,
         json!({ "action": "view_mode", "mode": "change_focus" }),
     );
-    let updated = published_state(&app, inst);
+    let updated = VcsScreenState::from_view(published_state(&app, inst).view.unwrap());
     let spec = history_screen_spec(&updated);
     gui.observer_mut()
         .driver_mut()
