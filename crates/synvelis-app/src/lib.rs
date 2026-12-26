@@ -37,6 +37,7 @@ pub mod automation;
 pub mod binding;
 pub mod bounce_copy;
 mod bundle_form;
+mod clip_gain_screen;
 pub mod composition;
 mod control_route;
 pub mod controller_input;
@@ -83,6 +84,7 @@ mod smpte_delivery;
 pub mod ui_ops;
 #[cfg(feature = "uitest")]
 pub mod uitest;
+mod vcs_mounted_screen;
 pub mod vstpreset;
 
 pub use app::{

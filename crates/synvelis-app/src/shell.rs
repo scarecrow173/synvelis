@@ -184,8 +184,10 @@ pub struct NativeShell {
     picture_cut_inbox: crate::picture_cut_surface::Inbox,
     random_hold_inbox: crate::random_hold_screen::Inbox,
     track_freeze_inbox: crate::freeze_track_screen::Inbox,
+    clip_gain_inbox: crate::clip_gain_screen::Inbox,
     controller_learn_inbox: crate::controller_screen::learn::Inbox,
     native_branch_inbox: crate::ui_ops::native_smf_branch_surface::Inbox,
+    vcs_mounted_inbox: crate::vcs_mounted_screen::Inbox,
     script_editor_mounts: BTreeMap<ViewInstanceId, ScriptEditorMount>,
     pending_script_launches: BTreeMap<ViewInstanceId, ScriptLaunch>,
     /// Boot app-state push — delivered to each window on `Ready`.
@@ -308,8 +310,10 @@ impl NativeShell {
         let picture_cut_inbox = Rc::clone(&app.picture_cut_inbox);
         let random_hold_inbox = Rc::clone(&app.random_hold_inbox);
         let track_freeze_inbox = Rc::clone(&app.track_freeze_inbox);
+        let clip_gain_inbox = Rc::clone(&app.clip_gain_inbox);
         let controller_learn_inbox = Rc::clone(&app.controller_learn_inbox);
         let native_branch_inbox = Rc::clone(&app.native_branch_inbox);
+        let vcs_mounted_inbox = Rc::clone(&app.vcs_mounted_inbox);
         let initial_notify = app.app_state_notify();
         let mut rt = UiRuntime::new(data);
         let service = AppService::new(app);
@@ -335,8 +339,10 @@ impl NativeShell {
             picture_cut_inbox,
             random_hold_inbox,
             track_freeze_inbox,
+            clip_gain_inbox,
             controller_learn_inbox,
             native_branch_inbox,
+            vcs_mounted_inbox,
             script_editor_mounts: BTreeMap::new(),
             pending_script_launches: BTreeMap::new(),
             initial_notify,
@@ -1483,8 +1489,7 @@ impl NativeShell {
                 self.dispatch_picture_cut_action(window, &view, &cmd, driver);
                 return;
             }
-            if crate::freeze_track_screen::owns_target(target) {
-                self.dispatch_track_freeze_action(window, &view, &cmd, driver);
+            if self.dispatch_arrangement_authoring(window, &view, &cmd, driver) {
                 return;
             }
             if crate::random_hold_screen::owns_target(target) {
@@ -1542,6 +1547,10 @@ impl NativeShell {
             // address `synvelis.library` — app-level surface commands
             // routed to `syn.library.action` like `autx.*` routes to
             // `syn.autx.action`, never through `syn.control.dispatch`.
+            if crate::vcs_mounted_screen::owns_target(target) {
+                self.dispatch_vcs_mounted_action(window, &view, &cmd, driver);
+                return;
+            }
             if target == LIBRARY_TARGET || listing_target(target) {
                 self.dispatch_library_action(window, &view, &cmd, driver);
                 return;
@@ -1687,6 +1696,75 @@ impl NativeShell {
         if let Err(e) = result {
             Self::reject_view_command(driver, window, cmd.command_id.clone(), e.to_string());
         }
+    }
+
+    fn dispatch_arrangement_authoring(
+        &mut self,
+        window: WindowId,
+        view: &str,
+        cmd: &ViewCommand,
+        driver: &mut dyn WindowDriver,
+    ) -> bool {
+        let CommandIntent::Action { target, .. } = &cmd.intent else {
+            return false;
+        };
+        if crate::freeze_track_screen::owns_target(target) {
+            self.dispatch_track_freeze_action(window, view, cmd, driver);
+            true
+        } else if crate::clip_gain_screen::owns_target(target) {
+            self.dispatch_clip_gain_action(window, view, cmd, driver);
+            true
+        } else {
+            false
+        }
+    }
+
+    fn dispatch_clip_gain_action(
+        &mut self,
+        window: WindowId,
+        view: &str,
+        cmd: &ViewCommand,
+        driver: &mut dyn WindowDriver,
+    ) {
+        use crate::clip_gain_screen::{Delivery, OP, valid_action};
+        let CommandIntent::Action {
+            target,
+            control_id,
+            action,
+            ..
+        } = &cmd.intent
+        else {
+            return;
+        };
+        let delivery = (view == crate::screens::main_view_id()
+            && cmd.origin_view.as_deref() == Some(view)
+            && cmd.expect_receipt
+            && self.is_ready(window)
+            && valid_action(target, control_id, action, cmd.action_params.as_ref()))
+        .then(|| self.view_generation.get(view).copied())
+        .flatten()
+        .map(|generation| Delivery {
+            window,
+            generation,
+            target: target.clone(),
+            action: action.clone(),
+            params: cmd.action_params.clone(),
+        });
+        let Some(delivery) = delivery.filter(|_| self.clip_gain_inbox.borrow().is_none()) else {
+            Self::reject_view_command(
+                driver,
+                window,
+                cmd.command_id.clone(),
+                "Clip Gain requires the attached Arrangement panel.".to_owned(),
+            );
+            return;
+        };
+        self.clip_gain_inbox.replace(Some(delivery));
+        let intent = ruviform_ui::ipc::Intent::new(cmd.command_id.clone(), OP, json!({}));
+        for result in self.rt.dispatch_window_intent(window, intent) {
+            self.post_routed(&result, driver);
+        }
+        self.clip_gain_inbox.replace(None);
     }
 
     fn dispatch_track_freeze_action(
@@ -2307,6 +2385,59 @@ impl NativeShell {
         if op == crate::library_connection_editor::OP {
             self.library_dirty = true;
         }
+    }
+
+    /// Delivers the current mounted VCS History action through the sealed App.
+    fn dispatch_vcs_mounted_action(
+        &mut self,
+        window: WindowId,
+        view: &str,
+        cmd: &ViewCommand,
+        driver: &mut dyn WindowDriver,
+    ) {
+        use crate::vcs_mounted_screen::{Delivery, OP, decode};
+        let CommandIntent::Action {
+            target,
+            control_id,
+            action,
+            ..
+        } = &cmd.intent
+        else {
+            return;
+        };
+        let delivery = (cmd.origin_view.as_deref() == Some(view)
+            && cmd.expect_receipt
+            && self.is_ready(window)
+            && self.view_window(view) == Some(window))
+        .then(|| self.view_generation.get(view).copied())
+        .flatten()
+        .zip(decode(
+            target,
+            control_id,
+            action,
+            cmd.action_params.as_ref(),
+        ))
+        .map(|(generation, command)| Delivery {
+            window,
+            generation,
+            view: view.to_owned(),
+            command,
+        });
+        let Some(delivery) = delivery.filter(|_| self.vcs_mounted_inbox.borrow().is_none()) else {
+            Self::reject_view_command(
+                driver,
+                window,
+                cmd.command_id.clone(),
+                "VCS History requires the current mounted view.".into(),
+            );
+            return;
+        };
+        self.vcs_mounted_inbox.replace(Some(delivery));
+        let intent = ruviform_ui::ipc::Intent::new(cmd.command_id.clone(), OP, json!({}));
+        for result in self.rt.dispatch_window_intent(window, intent) {
+            self.post_routed(&result, driver);
+        }
+        self.vcs_mounted_inbox.replace(None);
     }
 
     /// Routes a `synvelis.library` surface action to

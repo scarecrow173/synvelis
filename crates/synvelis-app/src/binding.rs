@@ -1000,6 +1000,15 @@ fn validate_random_hold_action(w: &RvfActionIntent) -> Result<bool, WireTranslat
     Ok(random_hold)
 }
 
+fn validate_clip_gain_action(w: &RvfActionIntent) -> Result<bool, WireTranslateError> {
+    use crate::clip_gain_screen::{owns_target, valid_action};
+    let clip_gain = owns_target(&w.target);
+    if clip_gain && !valid_action(&w.target, &w.control_id, &w.action, w.params.as_ref()) {
+        return Err(werr("invalid Clip Gain view command"));
+    }
+    Ok(clip_gain)
+}
+
 fn validate_controller_learn_action(w: &RvfActionIntent) -> Result<bool, WireTranslateError> {
     use crate::controller_screen::learn::{owns_target, valid_action};
 
@@ -1008,6 +1017,17 @@ fn validate_controller_learn_action(w: &RvfActionIntent) -> Result<bool, WireTra
         return Err(werr("invalid Controller Map Learn command"));
     }
     Ok(controller)
+}
+
+fn validate_vcs_mounted_action(w: &RvfActionIntent) -> Result<bool, WireTranslateError> {
+    let vcs_mounted = crate::vcs_mounted_screen::owns_target(&w.target);
+    if vcs_mounted
+        && crate::vcs_mounted_screen::decode(&w.target, &w.control_id, &w.action, w.params.as_ref())
+            .is_none()
+    {
+        return Err(werr("invalid mounted VCS History command"));
+    }
+    Ok(vcs_mounted)
 }
 
 fn validate_native_smf_branch_action(w: &RvfActionIntent) -> Result<bool, WireTranslateError> {
@@ -1081,6 +1101,7 @@ pub fn decode_view_command(params: &Value) -> Result<ViewCommand, WireTranslateE
             // library params the strict `LibraryAction` serde tag —
             // admission here is not acceptance.
             let listing = listing_target(&w.target);
+            let vcs_mounted = validate_vcs_mounted_action(&w)?;
             if w.target.starts_with("synvelis.library.entries.")
                 && !(listing
                     && w.control_id == "library.entries"
@@ -1094,12 +1115,15 @@ pub fn decode_view_command(params: &Value) -> Result<ViewCommand, WireTranslateE
             }
             let picture_cut = validate_picture_cut_action(&w)?;
             let random_hold = validate_random_hold_action(&w)?;
+            let clip_gain = validate_clip_gain_action(&w)?;
             let controller_learn = validate_controller_learn_action(&w)?;
             let native_smf_branch = validate_native_smf_branch_action(&w)?;
             if w.params.is_some()
                 && !listing
+                && !vcs_mounted
                 && !picture_cut
                 && !random_hold
+                && !clip_gain
                 && !controller_learn
                 && !native_smf_branch
                 && w.target != VIEW_STATE_TARGET

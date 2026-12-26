@@ -114,7 +114,7 @@ fn view_shaped_id_without_registration_is_refused_not_legacy_attached() {
 // ---------------------------------------------------------------------------
 
 #[test]
-fn vcs_screen_cell_publishes_and_mount_vcs_history_view_builds_read_only_host() {
+fn vcs_screen_cell_publishes_and_passive_projection_mounts_read_only_host() {
     let mut app = fixture();
     action(&mut app, json!({ "action": "refresh" }));
     action(&mut app, json!({ "action": "load_more" }));
@@ -136,9 +136,10 @@ fn vcs_screen_cell_publishes_and_mount_vcs_history_view_builds_read_only_host() 
     let selection = view.selection.as_ref().expect("A/B selection");
     assert!(selection.diff.is_some(), "compare must materialize a diff");
 
-    // The same helper the native binary calls — fresh host, epoch
-    // minted from the session-owned allocator.
-    let host = mount_vcs_history_view(&app.attach_epoch_allocator(), history_instance(), &state)
+    // The App publishes its interactive view; the standalone wire-derived
+    // projection remains intentionally passive on the same host helper.
+    let passive = synvelis_app::VcsScreenState::from_view(view.clone());
+    let host = mount_vcs_history_view(&app.attach_epoch_allocator(), history_instance(), &passive)
         .expect("mount vcs history view");
     assert_eq!(host.view_id(), history_instance());
     assert!(host.spec().is_some(), "host must carry the mounted spec");

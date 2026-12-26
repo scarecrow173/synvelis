@@ -497,10 +497,14 @@ pub struct SynvelisApp {
     pub(crate) random_hold_inbox: crate::random_hold_screen::Inbox,
     pub(crate) track_freeze_screen: RefCell<crate::freeze_track_screen::Screen>,
     pub(crate) track_freeze_inbox: crate::freeze_track_screen::Inbox,
+    pub(crate) clip_gain_screen: RefCell<crate::clip_gain_screen::Screen>,
+    pub(crate) clip_gain_inbox: crate::clip_gain_screen::Inbox,
     pub(crate) controller_learn_screen: RefCell<crate::controller_screen::learn::Screen>,
     pub(crate) controller_learn_inbox: crate::controller_screen::learn::Inbox,
     pub(crate) native_branch_surface: RefCell<crate::ui_ops::native_smf_branch_surface::Surface>,
     pub(crate) native_branch_inbox: crate::ui_ops::native_smf_branch_surface::Inbox,
+    /// Private mounted VCS History action, never a separate IPC operation.
+    pub(crate) vcs_mounted_inbox: crate::vcs_mounted_screen::Inbox,
     pub(crate) script_editor_authority:
         Option<synvelis_workspace::script_editor::ScriptEditorAuthority>,
     pub(crate) script_editor_documents:
@@ -775,10 +779,13 @@ impl SynvelisApp {
             random_hold_inbox: Rc::default(),
             track_freeze_screen: RefCell::default(),
             track_freeze_inbox: Rc::default(),
+            clip_gain_screen: RefCell::default(),
+            clip_gain_inbox: Rc::default(),
             controller_learn_screen: RefCell::default(),
             controller_learn_inbox: Rc::default(),
             native_branch_surface: RefCell::default(),
             native_branch_inbox: Rc::default(),
+            vcs_mounted_inbox: Rc::default(),
             store: None,
             frozen_saves: crate::frozen_save::FrozenSaves::default(),
             directory_save_as: directory_backup::save_as::DirectorySaveAs::default(),
@@ -1146,6 +1153,7 @@ impl SynvelisApp {
         screen.random_hold_entries = self.random_hold_projection();
         screen.native_smf_branches = self.native_branch_projection();
         screen.track_freeze_panel = Some(Rc::new(self.track_freeze_projection()));
+        screen.clip_gain_panel = Some(Rc::new(self.clip_gain_projection()));
         let anchor = screen.inspector.target.clone();
         screen.controller_map = Some(Rc::new(self.controller_map_projection()));
         screen.controller_inspector = self
@@ -1340,7 +1348,11 @@ impl SynvelisApp {
         screens.retain(|inst, _| vcs_ids.contains(inst));
         for inst in vcs_ids {
             let view = vcs_history_view(self.workspace.vcs(), inst, &ctx);
-            screens.insert(inst, VcsScreenState::from_view(view));
+            let mounted =
+                self.workspace.vcs().get(inst).and_then(|state| {
+                    crate::vcs_mounted_screen::MountedHistory::project(state, &ctx)
+                });
+            screens.insert(inst, VcsScreenState::from_mounted(view, mounted));
         }
     }
 
