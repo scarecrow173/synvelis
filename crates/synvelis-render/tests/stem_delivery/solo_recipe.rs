@@ -6,6 +6,9 @@ use synvelis_render::{
     Validity, evaluate_validity, recipe_record, resolve_recipe,
 };
 
+#[path = "solo_recipe/safe_relay.rs"]
+mod safe_relay;
+
 #[test]
 fn named_bus_recipe_includes_outside_solo_audibility() {
     let (root, mut controller, bus, _) = bounce_input("bounce-outside-solo");
