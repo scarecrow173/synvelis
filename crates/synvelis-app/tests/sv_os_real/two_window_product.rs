@@ -132,7 +132,10 @@ fn setup(
             }
         }
         applied = current;
-        *observation.lock().unwrap() = applied.transport.status.clone();
+        observation
+            .lock()
+            .unwrap()
+            .clone_from(&applied.transport.status);
     }))
 }
 
@@ -368,6 +371,7 @@ fn exercise(
     assert_ne!(main_xid, secondary_xid);
     let (old_head, old, old_raw) = snapshot(bundle);
     assert_eq!(old.project.name, "Before native Save");
+    wait_status(gui, observation, "Stopped");
     // Select the existing Transport tab as setup; the acceptance claims
     // real pointer input only for the three subsequent Button actions.
     let (main_tab, key) = target(gui, *main, main_view_instance(), "screen.tabs");
