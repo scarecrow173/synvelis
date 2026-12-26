@@ -27,11 +27,7 @@ struct Mount {
     attached: bool,
 }
 
-fn window(
-    driver: &mut GpuiDriver,
-    title: &str,
-    host: ViewHost,
-) -> Result<WindowId, UiError> {
+fn window(driver: &mut GpuiDriver, title: &str, host: ViewHost) -> Result<WindowId, UiError> {
     // Exact single-window fixture dimensions and position, no resize or
     // desktop-position workaround. Focus alternates between owned HWNDs.
     driver.create_mounted_window(
@@ -54,8 +50,7 @@ fn setup(
     let mut app = fixture.app();
     let revision = app.workspace().session().revision().0;
     let (first_view, first_inst, screens, first_host, first_state) = prepare(&mut app);
-    let (second_view, second_inst, second_screens, second_host, second_state) =
-        prepare(&mut app);
+    let (second_view, second_inst, second_screens, second_host, second_state) = prepare(&mut app);
     assert_ne!(first_inst, second_inst);
     assert!(Rc::ptr_eq(&screens, &second_screens));
     let first = window(driver, "Synvelis native VCS History A", first_host)?;
@@ -194,7 +189,10 @@ fn assert_native_command(
                     && params.as_ref() == Some(expected))
         })
         .count();
-    assert_eq!(matches, 1, "native command must identify exactly {origin} {control}");
+    assert_eq!(
+        matches, 1,
+        "native command must identify exactly {origin} {control}"
+    );
 }
 
 fn button(
@@ -248,7 +246,10 @@ fn row_with_receipt(
         ),
         "unexpected native History row phase: {phase:?}"
     );
-    eprintln!("VCS-real two-window row receipt {:?} {phase:?}", start.window);
+    eprintln!(
+        "VCS-real two-window row receipt {:?} {phase:?}",
+        start.window
+    );
     // Reconciliation can replace the displayed binding. Only a
     // directly observed Applied phase counts as native terminal proof.
     Ok(phase == CommandPhase::Applied)
@@ -282,7 +283,9 @@ fn pin_pair(
     )?;
     let parent_control = format!("vcs.parent.{parent}");
     wait(gui, latest, |_, spec| {
-        serde_json::to_string(spec).unwrap().contains(&parent_control)
+        serde_json::to_string(spec)
+            .unwrap()
+            .contains(&parent_control)
     });
     button(
         gui,
@@ -333,7 +336,9 @@ fn actual(
 ) -> Result<(), String> {
     let preflight = gui.os_input_preflight(PreflightScope::Pointer);
     if !preflight.effective {
-        return Err(format!("native pointer preflight unavailable: {preflight:?}"));
+        return Err(format!(
+            "native pointer preflight unavailable: {preflight:?}"
+        ));
     }
     for observation in latest {
         wait(gui, observation, |_, _| true);
@@ -349,9 +354,17 @@ fn actual(
     let second = pin_pair(gui, &starts[1], &latest[1], fixture, &fixture.left)?;
     assert_ne!(first.key, second.key);
     assert_eq!(view(&latest[0]), first_frozen);
-    button(gui, &starts[1], "vcs.mode.focus", "change_focus", &json!({}))?;
+    button(
+        gui,
+        &starts[1],
+        "vcs.mode.focus",
+        "change_focus",
+        &json!({}),
+    )?;
     wait(gui, &latest[1], |v, _| {
-        v.selection.as_ref().is_some_and(|s| s.view_mode == VcsViewMode::ChangeFocus)
+        v.selection
+            .as_ref()
+            .is_some_and(|s| s.view_mode == VcsViewMode::ChangeFocus)
     });
     // New local row selection alone must leave the chosen parent A and
     // B pair unchanged while the sibling remains pinned to its own parent.
@@ -360,7 +373,10 @@ fn actual(
         fixture.assert_compare(&view(&latest[1]), &fixture.left, VcsViewMode::ChangeFocus),
         second.key
     );
-    assert_eq!(view(&latest[1]).selection.unwrap().chosen_parent.as_deref(), Some(&fixture.left[..12]));
+    assert_eq!(
+        view(&latest[1]).selection.unwrap().chosen_parent.as_deref(),
+        Some(&fixture.left[..12])
+    );
     assert_eq!(view(&latest[0]), first_frozen);
     let second_frozen = view(&latest[1]);
 
@@ -371,8 +387,14 @@ fn actual(
     for (start, observed) in starts.iter().zip(latest) {
         assert_eq!(view(observed).project_revision.0, start.revision);
     }
-    assert_eq!(first_frozen.selected.as_deref(), Some(fixture.merge.as_str()));
-    assert_eq!(second_frozen.selected.as_deref(), Some(fixture.base.as_str()));
+    assert_eq!(
+        first_frozen.selected.as_deref(),
+        Some(fixture.merge.as_str())
+    );
+    assert_eq!(
+        second_frozen.selected.as_deref(),
+        Some(fixture.base.as_str())
+    );
     fixture.assert_disk();
     eprintln!(
         "VCS_REAL_TWO_WINDOWS PASS: independent HWNDs {:?}/{:?}, immutable distinct parent comparisons, pixels {}/{}, native row Applied phases {}/{}/{next_receipt}",
@@ -390,7 +412,10 @@ fn actual(
 #[ignore = "requires explicit Windows native desktop qualification"]
 fn real_windows_two_history_views_keep_independent_fixed_pairs() {
     let fixture = Arc::new(Fixture::new());
-    let latest = [Arc::new(Observation::default()), Arc::new(Observation::default())];
+    let latest = [
+        Arc::new(Observation::default()),
+        Arc::new(Observation::default()),
+    ];
     let (tx, rx) = mpsc::channel();
     let setup_fixture = Arc::clone(&fixture);
     let setup_latest = latest.clone();

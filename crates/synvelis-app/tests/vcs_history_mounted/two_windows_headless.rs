@@ -7,7 +7,7 @@ use ruviform_ui::ipc::Intent;
 use ruviform_ui::view::ViewHost;
 use ruviform_ui::{DriverEvent, WindowDriver, WindowId, WindowLifecycle, WindowSpec};
 use ruviform_ui_test::FakeDriver;
-use serde_json::{Value, json};
+use serde_json::json;
 use synvelis_app::{NativeShell, history_screen_spec};
 use synvelis_workspace::{VcsHistoryView, VcsViewMode};
 
@@ -75,7 +75,9 @@ impl Pair {
     }
 
     fn view(&self, index: usize) -> VcsHistoryView {
-        current(&self.screens, self.mounts[index].inst).view.unwrap()
+        current(&self.screens, self.mounts[index].inst)
+            .view
+            .unwrap()
     }
 
     fn send(&mut self, index: usize, intent: Intent, expected: bool) {
