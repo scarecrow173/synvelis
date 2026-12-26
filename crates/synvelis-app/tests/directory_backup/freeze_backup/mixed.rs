@@ -209,6 +209,16 @@ fn verified_copy(mut f: Fixture) -> (OwnedRoot, PathBuf, SynvelisApp) {
         .session()
         .project()
         .clone();
+    let history: Vec<_> = f
+        .service
+        .borrow()
+        .app()
+        .workspace()
+        .session()
+        .controller()
+        .history_states()
+        .cloned()
+        .collect();
     let before = files(&f.source);
     let params = f.params(&dest);
     let receipt = f.backup(params.clone()).unwrap();
@@ -230,6 +240,18 @@ fn verified_copy(mut f: Fixture) -> (OwnedRoot, PathBuf, SynvelisApp) {
     assert_save_as_refused(&mut f);
     assert_eq!(files(&f.source), before);
     assert_eq!(f.service.borrow().app().project_info(), live);
+    assert_eq!(
+        f.service
+            .borrow()
+            .app()
+            .workspace()
+            .session()
+            .controller()
+            .history_states()
+            .cloned()
+            .collect::<Vec<_>>(),
+        history
+    );
     assert_eq!(
         f.service.borrow().app().workspace().session().project(),
         &project_before
@@ -456,4 +478,60 @@ fn mixed_refuses_third_processor_root_even_with_exact_picture_and_freeze() {
         app.project_save().unwrap();
     }
     refusal(&mut fixture, "third-root", "unsupported-project-profile");
+}
+
+#[test]
+fn mixed_refuses_third_actual_native_smf_original_without_new_identity() {
+    let (FrozenSaves { mut fixture, .. }, _, _) = paired();
+    let input = fixture.root.0.join("third-original.mid");
+    // A non-musical text metadata event and EOT, genuine native SMPTE division.
+    let bytes = b"MThd\0\0\0\x06\0\0\0\x01\xe3\x50MTrk\0\0\0\x0a\0\xff\x01\x01A\x81\x70\xff\x2f\0";
+    fs::write(&input, bytes).unwrap();
+    let imported = fixture
+        .rt
+        .dispatch_op(
+            "mixed-import",
+            "syn.project.import_smpte_smf",
+            json!({
+                "path": input,
+                "absolute_origin": {"value": -137, "numerator": 1, "denominator": 1000},
+            }),
+        )
+        .into_iter()
+        .find_map(|event| {
+            if let Event::Result {
+                id,
+                ok,
+                data,
+                error,
+                ..
+            } = event
+                && id == "mixed-import"
+            {
+                assert!(ok, "{error:?}");
+                return data;
+            }
+            None
+        })
+        .unwrap();
+    assert_eq!(imported["state"], "registered-original");
+    assert_eq!(imported["division_raw"], 0xe350);
+    assert_eq!(
+        fs::read(cas(&fixture.source, ContentDigest::sha256(bytes)))
+            .unwrap()
+            .as_slice(),
+        bytes
+    );
+    fs::remove_file(&input).unwrap();
+    fixture
+        .service
+        .borrow_mut()
+        .app_mut()
+        .project_save()
+        .unwrap();
+    refusal(
+        &mut fixture,
+        "third-native-smf",
+        "unsupported-project-profile",
+    );
 }
