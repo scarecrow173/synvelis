@@ -36,8 +36,8 @@ use std::sync::Arc;
 
 use ruviform_ui::view::{
     A11yRole, A11ySpec, ButtonSpec, CellValue, ComponentKey, ComponentSpec, ComponentVisualState,
-    LabelSpec, PanelSpec, TabSpec, TableSelectionSpec, TableSpec, TabsSelectionSpec, TabsSpec,
-    ViewSpec,
+    LabelSpec, PanelSpec, SplitSpec, TabSpec, TableSelectionSpec, TableSpec, TabsSelectionSpec,
+    TabsSpec, ViewSpec,
 };
 use serde::{Deserialize, Serialize};
 use synvelis_library::{
@@ -2722,11 +2722,18 @@ pub fn library_spec(model: &LibraryViewModel, jobs: &[LibraryJobWire]) -> ViewSp
             TabSpec {
                 key: key("library.tab.browse"),
                 title: "Browse".to_string(),
-                child: Box::new(panel(
-                    "library.page.browse",
-                    "Browse",
-                    vec![providers_panel(model), browse_panel(model)],
-                )),
+                // Two full-height stacked Panels otherwise share the
+                // entire body equally, pushing Browse inputs below the
+                // actual secondary-window desktop. Reserve a bounded
+                // connection pane, without a new resize action.
+                child: Box::new(ComponentSpec::Split(SplitSpec {
+                    key: key("library.page.browse"),
+                    axis: ruviform_ui::dock::Axis::Vertical,
+                    ratio: 0.3,
+                    children: vec![providers_panel(model), browse_panel(model)],
+                    visual: ComponentVisualState::default(),
+                    a11y: a11y(A11yRole::Group, "Browse"),
+                })),
             },
             TabSpec {
                 key: key("library.tab.details"),
@@ -5540,6 +5547,13 @@ mod tests {
                 .collect::<Vec<_>>(),
             ["Browse", "Details / Import", "Jobs"]
         );
+        let ComponentSpec::Split(browse) = tabs.tabs[0].child.as_ref() else {
+            panic!("bounded Browse panes");
+        };
+        assert_eq!(browse.axis, ruviform_ui::dock::Axis::Vertical);
+        assert_eq!(browse.ratio.to_bits(), 0.3_f64.to_bits());
+        assert_eq!(browse.children[0].key().0, "library.providers.panel");
+        assert_eq!(browse.children[1].key().0, "library.browse");
         let ComponentSpec::Panel(details) = tabs.tabs[1].child.as_ref() else {
             panic!("Details page");
         };
