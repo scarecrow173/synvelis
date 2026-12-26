@@ -617,13 +617,13 @@ fn action_receipt(
     name: &str,
     expected_target: Option<&str>,
     action: &str,
-    params: Option<Value>,
+    params: Option<&Value>,
 ) -> Value {
     let minted = gui.drain_intents();
     let actual:Vec<_>=minted.iter().filter(|entry| entry.expect_receipt && matches!(&entry.intent,
         CommandIntent::Action{control_id,target,action:kind,params:value,origin_view,..}
         if control_id==name && expected_target.is_none_or(|expected|target==expected) &&
-        kind==action && value==&params && origin_view.as_deref()==Some(main_view_id().as_str())
+        kind==action && value.as_ref()==params && origin_view.as_deref()==Some(main_view_id().as_str())
     )).collect();
     assert_eq!(
         actual.len(),
@@ -664,7 +664,7 @@ fn table(
         name,
         target,
         "select",
-        Some(json!({"row":0})),
+        Some(&json!({"row":0})),
     )
 }
 
@@ -712,7 +712,7 @@ fn submit(
         &offer.name,
         Some(&offer.target),
         &offer.action,
-        Some(json!({"text":text})),
+        Some(&json!({"text":text})),
     )
 }
 
@@ -930,7 +930,7 @@ fn actual(
     );
     toolbar(gui, start, receipts, "project.undo", "undo");
     let undone = wait(gui, observed, |o| o.offer("clip-gain.preview.").is_some());
-    assert!(undone.label("clip-gain.baked").is_empty());
+    assert_eq!(undone.label("clip-gain.baked"), "");
     let _ = check(gui, start, observed, receipts, request, 6, initial + 5);
     toolbar(gui, start, receipts, "project.redo", "redo");
     let _ = wait(gui, observed, |o| {
