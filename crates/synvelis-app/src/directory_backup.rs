@@ -539,6 +539,8 @@ enum SavedProfile {
     Picture,
     Freeze,
     PictureFreeze,
+    // Terminal label selected only after the complete Picture/Freeze proof.
+    MatroskaFreeze,
     Recording,
     Branch,
 }
@@ -551,8 +553,9 @@ impl SavedProfile {
             (Self::Picture, Self::Freeze)
             | (Self::Freeze, Self::Picture)
             | (Self::PictureFreeze, Self::Picture | Self::Freeze) => Self::PictureFreeze,
-            // No general union: only the separately verified classic AVI
-            // and Freeze V1 content-addressed profiles may compose.
+            // No general union: only Picture and Freeze V1 can enter
+            // this pair, whose actual container proof is checked after all
+            // Saved snapshots have been independently examined.
             _ => return Err(Failure::new("unsupported-project-profile")),
         };
         Ok(())
@@ -566,6 +569,7 @@ impl SavedProfile {
             Self::Picture => "picture-saved-directory/1",
             Self::Freeze => "freeze-saved-directory/1",
             Self::PictureFreeze => "picture-freeze-saved-directory/1",
+            Self::MatroskaFreeze => "matroska-freeze-saved-directory/1",
             Self::Recording => "finalized-recording-directory/1",
             Self::Branch => "branch-saved-directory/1",
         }
@@ -717,11 +721,19 @@ fn plan(
         }
         metadata.insert(format!("snapshots/{name}"), proof);
     }
-    // This exact composition is based on the union of *all* Saved
+    // The exact composition is based on the union of *all* Saved
     // snapshots, not merely today's picture or the currently frozen track.
-    // Even a valid historical Matroska or a native SMF is outside this pair.
-    if profile == SavedProfile::PictureFreeze && (!pictures.classic_avi_only() || has_smpte) {
-        return Err(Failure::new("unsupported-project-profile"));
+    // Require one verified container kind; a valid AVI + native Matroska +
+    // Freeze or an additional native SMF is still outside either pair.
+    if profile == SavedProfile::PictureFreeze {
+        if has_smpte {
+            return Err(Failure::new("unsupported-project-profile"));
+        }
+        if pictures.native_matroska_only() {
+            profile = SavedProfile::MatroskaFreeze;
+        } else if !pictures.classic_avi_only() {
+            return Err(Failure::new("unsupported-project-profile"));
+        }
     }
     if let Some(live) = extra_live {
         if live.project_id != project_id {
