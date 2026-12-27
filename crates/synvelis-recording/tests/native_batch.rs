@@ -25,8 +25,8 @@ use sha2::{Digest as _, Sha256};
 use std::{fs, sync::Arc};
 use synvelis_project::{CounterIdGenerator, LaneId, ProjectController};
 use synvelis_recording::{
-    BufferBudget, ChannelMap, FAULT_EPOCH_DISCONTINUITY, StagingArea,
-    native::{NativeCaptureReceipt, NativeCaptureStatus, inspect_native},
+    BufferBudget, ChannelMap, FAULT_EPOCH_DISCONTINUITY, InputBindError, StagingArea,
+    native::{NativeCaptureError, NativeCaptureReceipt, NativeCaptureStatus, inspect_native},
     native_batch::{NativeBatchManifest, NativeCaptureBatch, NativeInputSelection},
 };
 
@@ -352,16 +352,22 @@ fn native_batch_failed_second_open_never_authorizes_first_input() {
     second.fail_open(DeviceError::Unsupported);
     let f = format(48_000, 1);
     let batch_id = synvelis_project::RecordingSessionId::new(c.peek_raw_id());
+    let Err(error) = NativeCaptureBatch::open(
+        &mut c,
+        &root,
+        &[
+            selection(&first, lanes[0], f, 200),
+            selection(&second, lanes[1], f, 200),
+        ],
+    ) else {
+        panic!("the second device must reject open");
+    };
     assert!(
-        NativeCaptureBatch::open(
-            &mut c,
-            &root,
-            &[
-                selection(&first, lanes[0], f, 200),
-                selection(&second, lanes[1], f, 200)
-            ]
-        )
-        .is_err()
+        matches!(
+            error,
+            NativeCaptureError::Input(InputBindError::Device(DeviceError::Unsupported))
+        ),
+        "expected the second device's open error, got {error:?}"
     );
     // The fake port can deliver an already queued callback after close.
     // Its first worker never had explicit Record authorization.
@@ -372,7 +378,10 @@ fn native_batch_failed_second_open_never_authorizes_first_input() {
         .join("stream-0000");
     let area = synvelis_recording::StagingArea::open(&stream_root, batch_id).unwrap();
     assert_eq!(fs::metadata(area.media_path(0)).unwrap().len(), 0);
-    assert!(NativeBatchManifest::load(&root, batch_id).is_err());
+    assert!(matches!(
+        NativeBatchManifest::load(&root, batch_id),
+        Err(NativeCaptureError::Io(error)) if error.kind() == std::io::ErrorKind::NotFound
+    ));
     assert_eq!(*c.live(), before);
     fs::remove_dir_all(root).unwrap();
 }
