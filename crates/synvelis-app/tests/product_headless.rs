@@ -401,6 +401,40 @@ mod offscreen {
         }
     }
 
+    fn select_picture_tab(mounted: &mut Mounted, strip: &ComponentKey) {
+        use ruviform_ui_test::scenario::inspect::SemanticId;
+
+        let main = mounted.main;
+        let target = mounted.target(main);
+        let picture = SemanticId::Tab {
+            strip: strip.clone(),
+            key: "tab.picture".into(),
+        };
+        let headers = |ui: &mut GpuiObserver| {
+            let tree = ui.inspect_frame(&target).unwrap().semantic;
+            tree.visible
+                .children
+                .into_iter()
+                .find(|node| matches!(&node.id, SemanticId::Component { key } if key == strip))
+                .expect("mounted main tab strip")
+                .children
+        };
+        let steps_left = headers(&mut mounted.ui)
+            .iter()
+            .rev()
+            .position(|tab| tab.id == picture)
+            .expect("mounted Picture tab");
+        for key in std::iter::once("end").chain(std::iter::repeat_n("left", steps_left)) {
+            mounted.ui.press_tab_key(main, strip, key).unwrap();
+            mounted.settle();
+        }
+        let selected = headers(&mut mounted.ui)
+            .into_iter()
+            .find(|tab| tab.selected == Some(true))
+            .expect("selected main tab");
+        assert_eq!(selected.id, picture);
+    }
+
     #[test]
     #[ignore = "requires real offscreen GPU readback; this is not a physical window assertion"]
     fn real_avi_reaches_the_product_picture_tab_from_the_project_blob_store() {
@@ -486,10 +520,8 @@ mod offscreen {
             !visible(&mut mounted),
             "Arrangement must not show the picture slot"
         );
-        mounted
-            .ui
-            .press_tab_key(main, &ComponentKey::from("screen.tabs"), "end")
-            .unwrap();
+        let strip = ComponentKey::from("screen.tabs");
+        select_picture_tab(&mut mounted, &strip);
         let deadline = std::time::Instant::now() + Duration::from_secs(5);
         loop {
             mounted
@@ -506,10 +538,7 @@ mod offscreen {
             );
             std::thread::park_timeout(Duration::from_millis(5));
         }
-        mounted
-            .ui
-            .press_tab_key(main, &ComponentKey::from("screen.tabs"), "home")
-            .unwrap();
+        mounted.ui.press_tab_key(main, &strip, "home").unwrap();
         mounted.settle();
         assert!(!visible(&mut mounted), "hidden tab must not paint");
     }
