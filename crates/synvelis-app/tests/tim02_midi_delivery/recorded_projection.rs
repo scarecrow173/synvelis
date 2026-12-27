@@ -22,6 +22,9 @@ use synvelis_project::{
     smf::SmfEventKind,
 };
 
+#[path = "recorded_projection/new_grid.rs"]
+mod new_grid;
+
 const DOMAIN: ClockDomainId = ClockDomainId::new(42);
 const ORIGIN: u64 = 256;
 const ANCHOR: MusicalTick = MusicalTick::new(20);
