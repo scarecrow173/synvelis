@@ -1,5 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { runFixtureTest } from "./run-fixture-test.mjs";
 
@@ -153,6 +154,28 @@ describe("CI workflow: Linux-only shared lint with native OS-L1 coverage", () =>
       assert.ok(!step.includes("--skip"), j + " guard must not gain a skip filter");
     }
   });
+
+  for (const useCi of [true, false]) {
+    it(`keeps the uitest and product builds on the ${useCi ? "CI" : "local"} Cargo profile`, () => {
+      const env = { ...process.env, MISE_TASK_SHOW_FULL_CMD: "1", MISE_OFFLINE: "1", MISE_ENABLE_TOOLS: "node" };
+      if (useCi) env.MISE_ENV = "ci";
+      else delete env.MISE_ENV;
+      const plan = spawnSync("mise", [
+        "run", "--dry-run", "lint-app-uitest", ":::", "test-app-uitest",
+        ":::", "test-app-product-headless", ":::", "test-app-product-offscreen",
+      ], { cwd: new URL("../", import.meta.url), env, encoding: "utf8" });
+      assert.equal(plan.status, 0, plan.error?.message ?? plan.stderr);
+      const commands = plan.stdout + plan.stderr;
+      // The wrapper's profile token selects both the locked fixtures and the tests.
+      const lane = useCi ? "app ci" : "app";
+      assert.ok(commands.includes(`node tools/run-fixture-test.mjs ${lane} --features uitest`), commands);
+      const direct = commands.match(/cargo (?:clippy|test) [^\r\n]+/gu) ?? [];
+      assert.equal(direct.length, 4, "expected lint, headless, offscreen list and offscreen run");
+      for (const command of direct) {
+        assert.equal(command.split(" -- ")[0].includes(" --profile ci"), useCi, command);
+      }
+    });
+  }
 
   it("keeps the MSRV workspace test on the CI profile only under MISE_ENV=ci", () => {
     const mise = readFileSync(new URL("../mise.toml", import.meta.url), "utf8");
