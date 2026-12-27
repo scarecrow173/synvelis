@@ -882,14 +882,14 @@ fn tab_press_switches_the_displayed_tab_through_the_shell() {
 // SV-GUI-03 slice 1 (synvelis#112): Transport actions + Inspector display
 // ---------------------------------------------------------------------
 
-/// Finds a component by key anywhere in the spec tree — Panels recurse
-/// through `children`, Tabs through each tab's `child`.
+/// Finds a component by key through panel and split children and tab pages.
 fn find_component<'a>(spec: &'a ComponentSpec, name: &str) -> Option<&'a ComponentSpec> {
     if spec.key().0 == name {
         return Some(spec);
     }
     match spec {
         ComponentSpec::Panel(p) => p.children.iter().find_map(|c| find_component(c, name)),
+        ComponentSpec::Split(s) => s.children.iter().find_map(|c| find_component(c, name)),
         ComponentSpec::Tabs(t) => t
             .tabs
             .iter()
