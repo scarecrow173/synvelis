@@ -142,6 +142,16 @@ describe("CI workflow: Linux-only shared lint with native OS-L1 coverage", () =>
     assert.ok(!v.includes("target/ci still exists after cleanup"), "obsolete cleanup failure contract remains");
   });
 
+  it("reclaims only the completed app builds between Linux GPUI and uitest", () => {
+    const v = job("verify");
+    const cleanup = stepBlock(v, "Reclaim completed synvelis-app builds");
+    const at = v.indexOf(cleanup);
+    assert.ok(v.slice(0, at).includes("run: mise run test-app-gpui"));
+    assert.ok(v.slice(at).includes("run: mise run lint-app-uitest"));
+    assert.match(cleanup, /^        if: matrix\.os == 'ubuntu-latest'$/m);
+    assert.match(cleanup, /^        run: cargo clean --locked --profile ci -p synvelis-app$/m);
+  });
+
   it("keeps gpui-test guard selection unchanged while aligning the cargo profile", () => {
     for (const j of ["verify", "verify-macos"]) {
       const block = job(j);
