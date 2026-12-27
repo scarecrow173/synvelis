@@ -22,13 +22,21 @@ use ruviform_audio_test::{
 };
 use ruviform_media_core::ClockDomainId;
 use sha2::{Digest as _, Sha256};
-use std::{fs, sync::Arc};
+use std::{fs, path::PathBuf, sync::Arc};
 use synvelis_project::{CounterIdGenerator, LaneId, ProjectController};
 use synvelis_recording::{
     BufferBudget, ChannelMap, FAULT_EPOCH_DISCONTINUITY, InputBindError, StagingArea,
     native::{NativeCaptureError, NativeCaptureReceipt, NativeCaptureStatus, inspect_native},
     native_batch::{NativeBatchManifest, NativeCaptureBatch, NativeInputSelection},
 };
+
+fn batch_root(name: &str) -> PathBuf {
+    let root = common::tmp_dir(name);
+    fs::create_dir(&root).unwrap();
+    // On Windows the staged manifest's temporary name can exceed MAX_PATH.
+    // Canonicalization gives the fixture a verbatim path for atomic publication.
+    fs::canonicalize(root).unwrap()
+}
 
 fn format(rate: u32, channels: u32) -> AudioFormat {
     AudioFormat {
@@ -171,7 +179,7 @@ fn check_complete_capture(
 
 #[test]
 fn native_batch_real_selected_streams_reopen_with_independent_native_pcm() {
-    let root = common::tmp_dir("native-batch-worker");
+    let root = batch_root("native-batch-worker");
     let (mut c, lanes) = controller();
     let before = c.live().clone();
     let a = format(44_100, 1);
@@ -268,7 +276,7 @@ fn native_batch_real_selected_streams_reopen_with_independent_native_pcm() {
 
 #[test]
 fn native_batch_stream_fault_does_not_poison_the_other_device() {
-    let root = common::tmp_dir("native-batch-worker-partial");
+    let root = batch_root("native-batch-worker-partial");
     let (mut c, lanes) = controller();
     let a = format(44_100, 1);
     let b = format(48_000, 1);
@@ -344,7 +352,7 @@ fn native_batch_stream_fault_does_not_poison_the_other_device() {
 
 #[test]
 fn native_batch_failed_second_open_never_authorizes_first_input() {
-    let root = common::tmp_dir("native-batch-worker-failed-open");
+    let root = batch_root("native-batch-worker-failed-open");
     let (mut c, lanes) = controller();
     let before = c.live().clone();
     let first = common::FakeInputDevice::new(1, ClockDomainId::SAMPLE_CLOCK);
@@ -389,7 +397,7 @@ fn native_batch_failed_second_open_never_authorizes_first_input() {
 #[test]
 fn native_batch_disables_every_input_before_first_stream_stops() {
     use std::sync::atomic::{AtomicU32, Ordering};
-    let root = common::tmp_dir("native-batch-stop-order");
+    let root = batch_root("native-batch-stop-order");
     let (mut c, lanes) = controller();
     let first = common::FakeInputDevice::new(1, ClockDomainId::SAMPLE_CLOCK);
     let second = common::FakeInputDevice::new(1, ClockDomainId::MONOTONIC).with_seed(92);
