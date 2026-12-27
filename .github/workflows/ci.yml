@@ -276,6 +276,12 @@ jobs:
         shell: bash
         run: mise run test-vcs-write-timeout
 
+      # uitest links a new set of test executables. Keep the dependencies
+      # in target/ci, but release the app's default and gpui-test builds.
+      - name: Reclaim completed synvelis-app builds
+        if: matrix.os == 'ubuntu-latest'
+        run: cargo clean --locked --profile ci -p synvelis-app
+
       - name: Lint synvelis-app uitest feature
         if: matrix.os == 'ubuntu-latest'
         shell: bash
