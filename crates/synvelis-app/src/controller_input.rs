@@ -13,6 +13,7 @@ pub use app::{
     ControllerAppError, ControllerLearnApplied, ControllerLearnChoice, ControllerLearnProgress,
     ControllerLearnReview, ControllerReadObservation, ControllerSlotStatus,
 };
+pub(crate) use feedback::OutputGrantStamp;
 pub use feedback::{
     FeedbackOutcome as ControllerFeedbackOutcome, OutputChoice as ControllerOutputChoice,
     OutputFault as ControllerOutputFault,
@@ -59,7 +60,7 @@ pub(crate) struct ControllerClockWitness {
 }
 
 impl ControllerClockWitness {
-    fn same_owner(&self, current: &Self) -> bool {
+    pub(crate) fn same_owner(&self, current: &Self) -> bool {
         self.baseline == current.baseline
             && self.runtime == current.runtime
             && self.geometry == current.geometry

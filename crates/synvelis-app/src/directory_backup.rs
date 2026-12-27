@@ -274,6 +274,20 @@ impl Roots {
         self.add_for_profile(project, ledger, SavedProfile::Ordinary)
     }
 
+    /// Structural pre-admission only. The worker independently verifies
+    /// every referenced original before admitting an exclusive picture fork.
+    fn add_for_save_as(&mut self, project: &Project) -> Result<()> {
+        let profile = if project.picture.is_some() {
+            if !project.smpte_smf_imports.is_empty() {
+                return Err(Failure::new("unsupported-project-profile"));
+            }
+            SavedProfile::Picture
+        } else {
+            SavedProfile::Ordinary
+        };
+        self.add_for_profile(project, None, profile)
+    }
+
     fn add_for_profile(
         &mut self,
         project: &Project,
@@ -539,6 +553,8 @@ enum SavedProfile {
     Picture,
     Freeze,
     PictureFreeze,
+    // Terminal label selected only after the complete Picture/Freeze proof.
+    MatroskaFreeze,
     Recording,
     Branch,
 }
@@ -551,8 +567,9 @@ impl SavedProfile {
             (Self::Picture, Self::Freeze)
             | (Self::Freeze, Self::Picture)
             | (Self::PictureFreeze, Self::Picture | Self::Freeze) => Self::PictureFreeze,
-            // No general union: only the separately verified classic AVI
-            // and Freeze V1 content-addressed profiles may compose.
+            // No general union: only Picture and Freeze V1 can enter
+            // this pair, whose actual container proof is checked after all
+            // Saved snapshots have been independently examined.
             _ => return Err(Failure::new("unsupported-project-profile")),
         };
         Ok(())
@@ -566,6 +583,7 @@ impl SavedProfile {
             Self::Picture => "picture-saved-directory/1",
             Self::Freeze => "freeze-saved-directory/1",
             Self::PictureFreeze => "picture-freeze-saved-directory/1",
+            Self::MatroskaFreeze => "matroska-freeze-saved-directory/1",
             Self::Recording => "finalized-recording-directory/1",
             Self::Branch => "branch-saved-directory/1",
         }
@@ -574,9 +592,11 @@ impl SavedProfile {
 
 struct Plan {
     profile: SavedProfile,
+    picture_fork_kind: Option<picture_profile::ForkPictureKind>,
     entries: Inventory,
     metadata: BTreeMap<String, FileProof>,
     content: BTreeMap<String, String>,
+    required_media: BTreeSet<String>,
     lengths: BTreeMap<String, u64>,
     retirement: Option<RecordingRetirementLedger>,
     plugin_state: Option<plugin_profile::PluginStateWitness>,
@@ -664,9 +684,6 @@ fn plan(
             return Err(Failure::new("foreign-snapshot"));
         }
         if fixed.projection.project().picture.is_some() {
-            if extra_live.is_some() {
-                return Err(Failure::new("unsupported-project-profile"));
-            }
             profile.include(SavedProfile::Picture)?;
             pictures.verify(root, fixed.projection.project(), cancelled)?;
         }
@@ -717,17 +734,52 @@ fn plan(
         }
         metadata.insert(format!("snapshots/{name}"), proof);
     }
-    // This exact composition is based on the union of *all* Saved
+    // The exact composition is based on the union of *all* Saved
     // snapshots, not merely today's picture or the currently frozen track.
-    // Even a valid historical Matroska or a native SMF is outside this pair.
-    if profile == SavedProfile::PictureFreeze && (!pictures.classic_avi_only() || has_smpte) {
-        return Err(Failure::new("unsupported-project-profile"));
+    // Require one verified container kind; a valid AVI + native Matroska +
+    // Freeze or an additional native SMF is still outside either pair.
+    if profile == SavedProfile::PictureFreeze {
+        if has_smpte {
+            return Err(Failure::new("unsupported-project-profile"));
+        }
+        if pictures.native_matroska_only() {
+            profile = SavedProfile::MatroskaFreeze;
+        } else if !pictures.classic_avi_only() {
+            return Err(Failure::new("unsupported-project-profile"));
+        }
     }
+    let mut picture_fork_kind = None;
     if let Some(live) = extra_live {
         if live.project_id != project_id {
             return Err(Failure::new("foreign-live-capture"));
         }
-        roots.add(live, retirement.as_ref())?;
+        // The historical and fixed Live readers are independent. A
+        // historical-only original must be proven even when the new
+        // bundle has no reference to it; Live cannot borrow a Saved
+        // verifier's memoized selected-stream result.
+        if profile == SavedProfile::Picture {
+            picture_fork_kind = Some(
+                pictures
+                    .fork_kind()
+                    .ok_or(Failure::new("unsupported-project-profile"))?,
+            );
+        }
+        if live.picture.is_some() {
+            profile.include(SavedProfile::Picture)?;
+            let mut live_pictures = picture_profile::PictureProof::default();
+            live_pictures.verify(root, live, cancelled)?;
+            let kind = live_pictures
+                .fork_kind()
+                .ok_or(Failure::new("unsupported-project-profile"))?;
+            if picture_fork_kind.is_some_and(|saved_kind| saved_kind != kind) {
+                return Err(Failure::new("unsupported-project-profile"));
+            }
+            picture_fork_kind = Some(kind);
+        }
+        if profile == SavedProfile::Picture && (has_smpte || !live.smpte_smf_imports.is_empty()) {
+            return Err(Failure::new("unsupported-project-profile"));
+        }
+        roots.add_for_save_as(live)?;
         verify_smpte_originals(root, live, cancelled)?;
     }
     // An orphan-only root is not a verified Saved branch profile.
@@ -817,9 +869,11 @@ fn plan(
     }
     Ok(Plan {
         profile,
+        picture_fork_kind,
         entries,
         metadata,
         content,
+        required_media: roots.media,
         lengths,
         retirement,
         plugin_state,

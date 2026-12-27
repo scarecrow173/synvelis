@@ -15,8 +15,8 @@ use synvelis_workspace::{AutomationMode, PlaybackStatus, ProjectSession};
 
 use super::{
     ControllerClockWitness, ControllerGrantId, FeedbackContext, FeedbackOutcome, MAX_FEEDBACK_ROWS,
-    ObservedReference, OutputChoice, OutputFault, OutputOwner, ReferenceCause, ReferenceSource,
-    eligible_address, internal_reference_target, plugin_feedback_target,
+    ObservedReference, OutputChoice, OutputFault, OutputGrantStamp, OutputOwner, ReferenceCause,
+    ReferenceSource, eligible_address, internal_reference_target, plugin_feedback_target,
 };
 
 // A marker comes exclusively from a synchronous, accepted domain
@@ -106,6 +106,18 @@ impl AppFeedback {
 
     pub(in crate::controller_input) fn clear_origins(&mut self) {
         self.origins.clear();
+    }
+
+    pub(in crate::controller_input) fn grant_stamps(&self) -> Vec<OutputGrantStamp> {
+        self.owner
+            .grants
+            .iter()
+            .map(|(slot, grant)| OutputGrantStamp {
+                slot: *slot,
+                backend: grant.backend.clone(),
+                id: grant.id,
+            })
+            .collect()
     }
 
     pub(in crate::controller_input) fn has_grants(&self) -> bool {

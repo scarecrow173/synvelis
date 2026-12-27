@@ -2027,7 +2027,9 @@ mod native_wire {
     #[allow(clippy::too_many_lines)] // Full actual App recording, separately measured derivation and reload.
     fn native_wire_explicit_measured_derive_preserves_originals_and_plays_absolute_source() {
         use synvelis_project::{ClipExtent, MediaDuration, MediaTimeValue, TimeAnchor};
-        let dir = tmp_dir("native-wire-measured-derive");
+        // Nested manifest paths include two recording session names. This
+        // fixture tests measured derivation, not long-path admission.
+        let dir = tmp_dir("native-derive");
         let bundle = dir.join("project");
         let media = bundle.join("media");
         let staging = dir.join("native");

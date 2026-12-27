@@ -307,21 +307,21 @@ fn picture_backup_refuses_unqualified_historical_stream_clock_end_or_vfr() {
 }
 
 #[test]
-fn picture_backup_cancel_and_new_identity_stay_unqualified() {
+fn picture_backup_cancel_keeps_source_and_classic_fork_plan_is_read_only() {
     let root = Temp::new();
     let f = Fixture::new(&root.0, "source", HistoricalFacts::Exact);
     let original_head = fs::read(f.source.join("HEAD")).unwrap();
     let source = super::open_backup_source(&f.source).unwrap();
-    let Err(failure) = super::plan(
+    let candidate = super::plan(
         &source,
         f.id,
         &f.current,
         Some(f.controller.live()),
         &|| false,
-    ) else {
-        panic!("same-ID Picture proof was treated as a new identity profile");
-    };
-    assert_eq!(failure.reason, "unsupported-project-profile");
+    )
+    .unwrap();
+    assert_eq!(candidate.profile.label(), "picture-saved-directory/1");
+    assert_eq!(candidate.required_media.len(), 2);
     let target = root.0.join("cancelled");
     let failure = backup(&f.source, &target, f.id, &f.current, &|| target.exists()).unwrap_err();
     assert_eq!(failure.reason, "cancelled");

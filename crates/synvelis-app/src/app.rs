@@ -503,6 +503,8 @@ pub struct SynvelisApp {
     pub(crate) controller_learn_inbox: crate::controller_screen::learn::Inbox,
     pub(crate) native_branch_surface: RefCell<crate::ui_ops::native_smf_branch_surface::Surface>,
     pub(crate) native_branch_inbox: crate::ui_ops::native_smf_branch_surface::Inbox,
+    pub(crate) audio_branch_surface: RefCell<crate::ui_ops::audio_branch_surface::Surface>,
+    pub(crate) audio_branch_inbox: crate::ui_ops::audio_branch_surface::Inbox,
     /// Private mounted VCS History action, never a separate IPC operation.
     pub(crate) vcs_mounted_inbox: crate::vcs_mounted_screen::Inbox,
     pub(crate) script_editor_authority:
@@ -785,6 +787,8 @@ impl SynvelisApp {
             controller_learn_inbox: Rc::default(),
             native_branch_surface: RefCell::default(),
             native_branch_inbox: Rc::default(),
+            audio_branch_surface: RefCell::default(),
+            audio_branch_inbox: Rc::default(),
             vcs_mounted_inbox: Rc::default(),
             store: None,
             frozen_saves: crate::frozen_save::FrozenSaves::default(),
@@ -1152,6 +1156,7 @@ impl SynvelisApp {
         screen.picture_cut_review = self.picture_cut_projection();
         screen.random_hold_entries = self.random_hold_projection();
         screen.native_smf_branches = self.native_branch_projection();
+        screen.audio_branches = self.audio_branch_projection();
         screen.track_freeze_panel = Some(Rc::new(self.track_freeze_projection()));
         screen.clip_gain_panel = Some(Rc::new(self.clip_gain_projection()));
         let anchor = screen.inspector.target.clone();

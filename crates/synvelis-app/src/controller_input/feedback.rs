@@ -82,6 +82,15 @@ impl std::error::Error for OutputFault {}
 #[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 struct OutputGrantId(u64);
 
+/// Process-local observation of an existing output grant for mounted UI.
+/// Its token is never serialized or accepted as caller-supplied authority.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct OutputGrantStamp {
+    pub(crate) slot: ControllerSourceId,
+    pub(crate) backend: String,
+    id: OutputGrantId,
+}
+
 /// Opaque exact output selection from the current explicit catalog.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OutputChoice {

@@ -523,6 +523,8 @@ pub struct MainScreenState {
     pub arrangement_rows: Vec<ArrangementRow>,
     /// Local Creative Branch tools, mounted on the same Arrangement host.
     pub native_smf_branches: Option<Rc<ComponentSpec>>,
+    /// Read-only comparison for the selected existing `AudioClip` variant set.
+    pub audio_branches: Option<Rc<ComponentSpec>>,
     /// Selected track Freeze authoring state and actual playback readiness.
     pub track_freeze_panel: Option<Rc<ComponentSpec>>,
     /// Selected placement Clip Gain authoring and non-destructive Bake.
@@ -2103,6 +2105,7 @@ fn arrangement_panel(state: &MainScreenState) -> ComponentSpec {
             .as_deref()
             .cloned()
             .into_iter()
+            .chain(state.audio_branches.as_deref().cloned())
             .chain([arrangement_table(&state.arrangement_rows)])
             .chain(state.track_freeze_panel.as_deref().cloned())
             .chain(state.clip_gain_panel.as_deref().cloned())

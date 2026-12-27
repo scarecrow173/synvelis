@@ -1,4 +1,5 @@
-//! Explicit new-identity Save As for ordinary and verified native SMF media,
+//! Explicit new-identity Save As for ordinary media, verified native SMF
+//! originals, and independently qualified exclusive picture profiles,
 //! without recording retirement or other project-bound opaque roots.
 //! Copy/revalidation workers never hold live App authority. Only the
 //! existing owner-thread project switch may adopt a verified independent copy.
@@ -23,8 +24,14 @@ use super::{
     RECORDING_RETIREMENTS_SIDECAR, RecordingRegistry, Result, RootedDir, Roots, SavedState,
     SnapshotCancel, SnapshotResolver, SynvelisApp, Value, check_proof, codes, copy_file,
     destination, ensure_destination_parent, file_proof, fs, interrupted, inventory, json,
-    open_backup_source, plan, relative, rooted, same_directory,
+    open_backup_source,
+    picture_profile::{ForkPictureKind, PictureProof},
+    plan, relative, rooted, same_directory,
 };
+
+#[path = "save_as/picture_source.rs"]
+mod picture_source;
+use picture_source::PictureSourceProof;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -122,6 +129,7 @@ struct PreparedFork {
     source_saved_name: String,
     source_saved_proof: FileProof,
     source_saved_stamp: Option<FileStamp>,
+    picture_source: Option<(PictureSourceProof, ForkPictureKind)>,
     destination: RootedDir,
     destination_path: PathBuf,
     project: Project,
@@ -158,6 +166,9 @@ impl PreparedFork {
         // appearing with an unchanged HEAD retires this adoption.
         require_no_retirement(&self.source)?;
         require_no_project_bound_roots(&self.source)?;
+        if let Some((picture, _)) = &mut self.picture_source {
+            picture.verify(&self.source, cancelled)?;
+        }
         Ok(())
     }
 
@@ -197,6 +208,15 @@ impl PreparedFork {
             || controller.history_states().next().is_some()
         {
             return Err(Failure::new("reopen-mismatch"));
+        }
+        if let Some((_, kind)) = &self.picture_source
+            && controller.live().picture.is_some()
+        {
+            let mut picture = PictureProof::default();
+            picture.verify(&self.destination, controller.live(), cancelled)?;
+            if picture.fork_kind() != Some(*kind) {
+                return Err(Failure::new("unsupported-project-profile"));
+            }
         }
         Ok(())
     }
@@ -246,6 +266,9 @@ impl PreparedFork {
         }
         require_no_retirement(&self.source)?;
         require_no_project_bound_roots(&self.source)?;
+        if let Some((picture, _)) = &self.picture_source {
+            picture.check_stamps(&self.source)?;
+        }
         require_no_project_bound_roots(&self.destination)?;
         if !same_directory(&self.destination, &self.destination_path)?
             || inventory(&self.destination, false, &|| false)? != self.entries
@@ -327,7 +350,7 @@ fn prepare_fork(
         return Err(Failure::new("foreign-live-capture"));
     }
     let mut live_roots = Roots::default();
-    live_roots.add(&envelope.project, None)?;
+    live_roots.add_for_save_as(&envelope.project)?;
     // Use the same fixed source root validator. It includes the captured
     // Live roots when preparing a fork, so an already committed but
     // not-yet-saved local import can be copied without claiming old stage
@@ -348,6 +371,15 @@ fn prepare_fork(
     if plan.retirement.is_some() {
         return Err(Failure::new("unsupported-retirement-profile"));
     }
+    // An exclusive picture fork independently certifies source Saved and
+    // captured Live, without copying the historical-only bytes. Retain
+    // that exact source evidence and actual container kind through Adopt.
+    let mut picture_source = plan
+        .picture_fork_kind
+        .map(|kind| {
+            PictureSourceProof::capture(&source, &plan, cancelled).map(|proof| (proof, kind))
+        })
+        .transpose()?;
     let source_head = plan
         .metadata
         .get("HEAD")
@@ -412,6 +444,9 @@ fn prepare_fork(
         require_no_retirement(&source)?;
         require_no_project_bound_roots(&source)?;
         require_no_project_bound_roots(&dest)?;
+        if let Some((picture, _)) = &mut picture_source {
+            picture.verify(&source, cancelled)?;
+        }
         interrupted(cancelled)?;
         // The new store's own immutable save publishes the new HEAD only
         // after all required media copied and independently read back.
@@ -450,6 +485,7 @@ fn prepare_fork(
             source_saved_name,
             source_saved_proof,
             source_saved_stamp: None,
+            picture_source,
             destination: dest,
             destination_path,
             project,
@@ -570,7 +606,7 @@ impl SynvelisApp {
             return Err(Failure::new("unsupported-retirement-profile").wire());
         }
         Roots::default()
-            .add(controller.live(), None)
+            .add_for_save_as(controller.live())
             .map_err(Failure::wire)?;
         if session.transport().playing
             || session.control().recording().is_some()
@@ -642,7 +678,7 @@ impl SynvelisApp {
                 "expected_saved_revision":controller.saved().map(|state| state.revision.0),
                 "candidate_available":self.store.is_some()
                     && !controller.has_recording_retirement_authority()
-                    && Roots::default().add(controller.live(), None).is_ok(),
+                    && Roots::default().add_for_save_as(controller.live()).is_ok(),
             }));
         }
         let id = job_id(params)?;

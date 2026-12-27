@@ -9,8 +9,13 @@
 //! stale generationが app layer経由で backendや channelを生かし続けることは
 //! ない。
 
+mod metrical;
 mod persist;
 mod staging;
+pub use metrical::{
+    PreparedRecordedMidiMetrical, RecordedMidiMetricalError, RecordedMidiMetricalReceipt,
+    RecordedMidiMetricalSummary,
+};
 pub use persist::{MidiTakeCommitError, PreparedMidiTake};
 use staging::{ActiveStage, ObservedRead};
 use std::collections::BTreeMap;

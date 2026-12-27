@@ -2,6 +2,7 @@
 //! review. Actual MIDI observations, mapping writes and Undo remain with
 //! the existing controller App owner.
 
+mod output;
 mod unlearn;
 
 use std::{cell::RefCell, rc::Rc};
@@ -63,7 +64,10 @@ pub(crate) fn valid_action(
         (action @ ("begin" | "cancel" | "confirm" | "replace"), None) => {
             control == format!("controller.learn.{action}")
         }
-        _ => unlearn::valid_action(control, action, params),
+        _ => {
+            unlearn::valid_action(control, action, params)
+                || output::valid_action(control, action, params)
+        }
     }
 }
 
@@ -149,6 +153,7 @@ pub(crate) struct Screen {
     target: Option<ParameterTargetId>,
     pending: Option<Pending>,
     unlearn: Option<ControllerMapping>,
+    output: output::Screen,
     serial: u64,
     exhausted: bool,
     notice: String,
@@ -197,6 +202,10 @@ impl Screen {
             self.source = None;
             self.target = None;
         }
+        self.output.retire_context(
+            same_owner,
+            next.as_ref().map_or(&[], |b| b.sources.as_slice()),
+        );
         self.source = self.source.filter(|id| {
             next.as_ref()
                 .is_some_and(|basis| basis.sources.contains(id))
@@ -211,6 +220,9 @@ impl Screen {
 
     fn observe(&mut self, app: &mut SynvelisApp) {
         self.synchronize_basis(app);
+        if self.output.observe(app) {
+            self.bump();
+        }
         let Some(pending) = self.pending.as_mut() else {
             return;
         };
@@ -256,6 +268,14 @@ impl Screen {
                 "Controller Map changed; use its current controls.",
             ));
         }
+        if output::owns_control(&delivery.control) {
+            return self.apply_output(app, delivery);
+        }
+        if self.output.is_open() {
+            return Err(rejected(
+                "Return to controller mappings before using Learn or Unlearn.",
+            ));
+        }
         if unlearn::owns_control(&delivery.control) {
             self.apply_unlearn(app, delivery)?;
         } else {
@@ -264,6 +284,43 @@ impl Screen {
         self.bump();
         self.synchronize_basis(app);
         Ok(json!({"status": "applied"}))
+    }
+
+    fn apply_output(
+        &mut self,
+        app: &mut SynvelisApp,
+        delivery: &Delivery,
+    ) -> Result<Value, ErrorBody> {
+        let learn_idle =
+            self.pending.is_none() && active_id(&app.controller_learn_progress()).is_none();
+        let basis = self.basis.as_ref().expect("mounted basis");
+        let result = self.output.apply(app, delivery, &basis.sources, learn_idle);
+        // A failed explicit refresh may already have retired old outputs.
+        // Recompute the view instead of leaving a stale usable command.
+        self.bump();
+        self.synchronize_basis(app);
+        result.map(|()| json!({"status": "applied"}))
+    }
+
+    pub(super) fn output_launcher(&self, app: &SynvelisApp) -> Option<ComponentSpec> {
+        if self.exhausted
+            || self.basis.is_none()
+            || self.basis != Basis::current(app)
+            || self.pending.is_some()
+            || active_id(&app.controller_learn_progress()).is_some()
+        {
+            return None;
+        }
+        self.output.launcher(&self.action_target())
+    }
+
+    pub(super) fn output_page(&self, app: &SynvelisApp) -> Option<ComponentSpec> {
+        let basis = self.basis.as_ref()?;
+        if self.exhausted || self.basis != Basis::current(app) {
+            return None;
+        }
+        self.output
+            .projection(app, &basis.sources, &self.action_target())
     }
 
     fn apply_learn(&mut self, app: &mut SynvelisApp, delivery: &Delivery) -> Result<(), ErrorBody> {
