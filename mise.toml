@@ -878,8 +878,9 @@ set -euo pipefail
 . tools/test-tmp.bash
 test_tmp_parse ${1+"$@"}
 set -- ${TEST_TMP_ARGS[@]+"${TEST_TMP_ARGS[@]}"}
-cargo test --locked -p synvelis-app --features gpui-test,uitest --test product_headless ${1+"$@"}
+cargo test --locked -p synvelis-app --features gpui-test,uitest --test product_headless{% if env.MISE_ENV is defined and env.MISE_ENV == "ci" %} --profile ci{% endif %} ${1+"$@"}
 '''
+env = { CARGO_INCREMENTAL = '{% if env.MISE_ENV is defined and env.MISE_ENV == "ci" %}0{% else %}{{ env.CARGO_INCREMENTAL | default(value="1") }}{% endif %}' }
 
 [tasks.test-app-product-offscreen]
 description = "Synvelis product views with true offscreen framebuffer (Linux Vulkan / macOS Metal)"
@@ -891,13 +892,14 @@ set -euo pipefail
 test_tmp_parse ${1+"$@"}
 set -- ${TEST_TMP_ARGS[@]+"${TEST_TMP_ARGS[@]}"}
 # Fail closed when the build no longer exposes the real framebuffer suite.
-selection=$(cargo test --locked -p synvelis-app --features gpui-offscreen-test --test product_headless -- offscreen:: --list)
+selection=$(cargo test --locked -p synvelis-app --features gpui-offscreen-test --test product_headless{% if env.MISE_ENV is defined and env.MISE_ENV == "ci" %} --profile ci{% endif %} -- offscreen:: --list)
 printf '%s\n' "$selection" | grep -Fx 'offscreen::two_product_windows_draw_for_each_theme_density_and_viewport: test' >/dev/null
 printf '%s\n' "$selection" | grep -Fx 'offscreen::live_transport_motion_changes_the_visible_deck_without_remount: test' >/dev/null
 printf '%s\n' "$selection" | grep -Fx 'offscreen::real_avi_reaches_the_product_picture_tab_from_the_project_blob_store: test' >/dev/null
 printf '%s\n' "$selection" | grep -Fx 'offscreen::user_theme_commands_apply_to_both_fixed_mounts_and_persist_without_touching_transport: test' >/dev/null
-cargo test --locked -p synvelis-app --features gpui-offscreen-test --test product_headless -- --include-ignored --test-threads=1 ${1+"$@"}
+cargo test --locked -p synvelis-app --features gpui-offscreen-test --test product_headless{% if env.MISE_ENV is defined and env.MISE_ENV == "ci" %} --profile ci{% endif %} -- --include-ignored --test-threads=1 ${1+"$@"}
 '''
+env = { CARGO_INCREMENTAL = '{% if env.MISE_ENV is defined and env.MISE_ENV == "ci" %}0{% else %}{{ env.CARGO_INCREMENTAL | default(value="1") }}{% endif %}' }
 
 [tasks.check-app-uitest]
 description = "synvelis-app uitest feature 型チェック(rvf.uitest.v1 seam 含む)"
@@ -905,7 +907,8 @@ run = "cargo check -p synvelis-app --features uitest --all-targets"
 
 [tasks.lint-app-uitest]
 description = "synvelis-app uitest feature lint"
-run = "cargo clippy -p synvelis-app --all-targets --features uitest -- -D warnings"
+run = 'cargo clippy -p synvelis-app --all-targets --features uitest{% if env.MISE_ENV is defined and env.MISE_ENV == "ci" %} --profile ci{% endif %} -- -D warnings'
+env = { CARGO_INCREMENTAL = '{% if env.MISE_ENV is defined and env.MISE_ENV == "ci" %}0{% else %}{{ env.CARGO_INCREMENTAL | default(value="1") }}{% endif %}' }
 
 [tasks.test-app-uitest]
 description = "synvelis-app uitest feature テスト(headless rvf.uitest.v1 seam)"
@@ -916,8 +919,9 @@ set -euo pipefail
 . tools/test-tmp.bash
 test_tmp_parse ${1+"$@"}
 set -- ${TEST_TMP_ARGS[@]+"${TEST_TMP_ARGS[@]}"}
-node tools/run-fixture-test.mjs app --features uitest ${1+"$@"}
+node tools/run-fixture-test.mjs app{% if env.MISE_ENV is defined and env.MISE_ENV == "ci" %} ci{% endif %} --features uitest ${1+"$@"}
 '''
+env = { CARGO_INCREMENTAL = '{% if env.MISE_ENV is defined and env.MISE_ENV == "ci" %}0{% else %}{{ env.CARGO_INCREMENTAL | default(value="1") }}{% endif %}' }
 
 [tasks.build-app-uitest]
 description = "synvelis-app uitest feature bin ビルド(rvf.uitest.v1 seam 付き実窓)"
