@@ -439,10 +439,11 @@ fn click(
     let release = gui
         .resolve_target(&TargetQuery::new(startup.window, main_view_instance()))
         .unwrap();
-    assert!(matches!(
-        gui.os_mouse_up(&release).unwrap(),
-        OsInputOutcome::Injected { .. }
-    ));
+    let outcome = gui.os_mouse_up(&release).unwrap();
+    assert!(
+        matches!(&outcome, OsInputOutcome::Injected { .. }),
+        "actual mouse-up {outcome:?}"
+    );
     gui.settle().unwrap();
     let minted = gui.drain_intents();
     let actions: Vec<_> = minted

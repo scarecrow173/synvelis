@@ -269,10 +269,49 @@ fn target(gui: &mut RealOsGuiTest, window: WindowId, name: &str) -> (ScenarioTar
 }
 
 fn click(gui: &mut RealOsGuiTest, window: WindowId, name: &str, fraction: (f64, f64)) {
+    gui.settle().unwrap();
     let (target, key) = target(gui, window, name);
     let painted = gui.painted_component(&target, &key).unwrap();
+    assert_eq!(
+        painted.status,
+        ruviform_ui_gpui::PaintedComponentStatus::Ready
+    );
     assert!(painted.visible && painted.enabled, "{painted:?}");
-    assert!(painted.bounds.is_some(), "{painted:?}");
+    let rect = painted
+        .bounds
+        .expect("actual native painted bounds")
+        .capture_physical;
+    let geo = gui.window_geometry(window).unwrap();
+    assert!(
+        rect.x >= 0.0
+            && rect.y >= 0.0
+            && rect.width > 0.0
+            && rect.height > 0.0
+            && rect.x + rect.width <= f64::from(geo.width)
+            && rect.y + rect.height <= f64::from(geo.height),
+        "actual Freeze control {name} clips client: {rect:?}, {geo:?}"
+    );
+    let fg = gui.os_foreground_state(window).unwrap();
+    assert!(
+        fg.is_target && fg.foreground_process_id == Some(std::process::id()),
+        "{fg:?}"
+    );
+    let hwnd = fg.target_os_handle.expect("actual owned HWND");
+    let left = f64::from(geo.origin_x) + rect.x;
+    let top = f64::from(geo.origin_y) + rect.y;
+    let center = (
+        format!("{:.0}", left + rect.width / 2.0).parse().unwrap(),
+        format!("{:.0}", top + rect.height / 2.0).parse().unwrap(),
+    );
+    let area = super::clip_gain_real::owned_workarea(hwnd, center);
+    let [x, y, w, h] = area;
+    assert!(
+        left >= f64::from(x)
+            && top >= f64::from(y)
+            && left + rect.width <= f64::from(x) + f64::from(w)
+            && top + rect.height <= f64::from(y) + f64::from(h),
+        "actual Freeze control {name} clips workarea before pointer: {rect:?}, {geo:?}, {area:?}"
+    );
     let move_outcome = gui.os_pointer_move_to(&target, &key, fraction).unwrap();
     let OsInputOutcome::Injected {
         commanded: Some(commanded),
@@ -284,6 +323,14 @@ fn click(gui: &mut RealOsGuiTest, window: WindowId, name: &str, fraction: (f64, 
     };
     assert!(commanded.0.abs_diff(cursor.0) <= 1);
     assert!(commanded.1.abs_diff(cursor.1) <= 1);
+    assert_eq!(super::clip_gain_real::owned_workarea(hwnd, cursor), area);
+    let current = gui.os_foreground_state(window).unwrap();
+    assert!(
+        current.is_target
+            && current.target_os_handle == Some(hwnd)
+            && current.foreground_process_id == Some(std::process::id()),
+        "{current:?}"
+    );
     assert!(matches!(
         gui.os_mouse_down(&target).unwrap(),
         OsInputOutcome::Injected { .. }
@@ -293,12 +340,15 @@ fn click(gui: &mut RealOsGuiTest, window: WindowId, name: &str, fraction: (f64, 
     let released = gui
         .resolve_target(&TargetQuery::new(window, main_view_instance()))
         .unwrap();
-    assert!(matches!(
-        gui.os_mouse_up(&released).unwrap(),
-        OsInputOutcome::Injected { .. }
-    ));
+    let outcome = gui.os_mouse_up(&released).unwrap();
+    assert!(
+        matches!(&outcome, OsInputOutcome::Injected { .. }),
+        "actual mouse-up {outcome:?}"
+    );
     gui.settle().unwrap();
-    println!("REAL pointer {name}: commanded={commanded:?} cursor={cursor:?}");
+    println!(
+        "REAL pointer {name}: commanded={commanded:?} cursor={cursor:?}, HWND={hwnd}, rect {rect:?} inside workarea {area:?}"
+    );
 }
 
 fn expect_action(gui: &mut RealOsGuiTest, action: &str) {
