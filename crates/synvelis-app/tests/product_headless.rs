@@ -352,6 +352,12 @@ mod offscreen {
     use ruviform_ui_test::golden::{CapturePath, RgbaImage};
     use synvelis_theme::{ThemeCatalog, ThemeSelection};
 
+    fn rgba_pixels(image: &RgbaImage) -> &[[u8; 4]] {
+        let (pixels, remainder) = image.pixels().as_chunks::<4>();
+        assert_eq!(remainder, b"");
+        pixels
+    }
+
     #[test]
     #[ignore = "requires a real offscreen GPU backend (Linux software Vulkan is sufficient)"]
     fn two_product_windows_draw_for_each_theme_density_and_viewport() {
@@ -385,11 +391,9 @@ mod offscreen {
                         assert_eq!(OffscreenFrame::CAPTURE_PATH, CapturePath::Offscreen);
                         let image = frame.frame.image;
                         assert_eq!((image.width(), image.height()), dimensions);
+                        let pixels = rgba_pixels(&image);
                         assert!(
-                            image
-                                .pixels()
-                                .chunks_exact(4)
-                                .any(|p| p[3] > 0 && p != &image.pixels()[..4]),
+                            pixels.iter().any(|p| p[3] > 0 && *p != pixels[0]),
                             "non-flat visible production framebuffer: {mode}/{density}, {window}, {scale}"
                         );
                         let decoded = RgbaImage::from_png(&image.to_png().expect("encode capture"))
@@ -509,10 +513,9 @@ mod offscreen {
         // label, a synthetic drawing, or an echo of the CPU bytes.
         let visible = |m: &mut Mounted| {
             let image = m.ui.capture_offscreen(main).unwrap().frame.image;
-            image
-                .pixels()
-                .chunks_exact(4)
-                .filter(|rgba| *rgba == [21, 7, 3, 255])
+            rgba_pixels(&image)
+                .iter()
+                .filter(|&&rgba| rgba == [21, 7, 3, 255])
                 .count()
                 >= 1024
         };
