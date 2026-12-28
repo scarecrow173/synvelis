@@ -1074,7 +1074,7 @@ impl PluginParameterSnapshotEndpoint {
     }
 
     pub(crate) fn is_report_source(&self, drain: &PluginReportDrain, handle: PluginHandle) -> bool {
-        handle == self.handle && Rc::ptr_eq(&self.host, &drain.host)
+        handle == self.handle && drain.is_for_host(&self.host)
     }
 
     /// Reads the published registry state without invoking the plugin's scan hook.
@@ -1124,6 +1124,13 @@ pub struct PluginReportDrain {
 }
 
 impl PluginReportDrain {
+    /// Handles are local to a host. Equal slots and generations alone
+    /// cannot identify the source of parameter notices or reports.
+    #[must_use]
+    pub fn is_for_host(&self, host: &Rc<RefCell<PluginHost>>) -> bool {
+        Rc::ptr_eq(&self.host, host)
+    }
+
     pub(crate) fn pull_output_reports(
         &self,
         handle: PluginHandle,

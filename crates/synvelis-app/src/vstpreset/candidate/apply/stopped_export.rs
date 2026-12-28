@@ -22,38 +22,6 @@ use crate::{
 };
 
 impl SynvelisApp {
-    // Export's shared-reference API must not silently consume the regular
-    // App-owned observation drains. Require their honest current reports
-    // in addition to the independent physical-call ledger checked below.
-    fn stopped_export_observations_ready(&self, generation: u64) -> bool {
-        let report = &self.ui.last_control_drain;
-        report.attached
-            && report.generation == generation
-            && !report.generation_gated
-            && !report.inactive_gated
-            && report.drained == 1
-            && report.failed == 0
-            && report.unavailable == 0
-            && report.unrouted == 0
-            && report.errors.is_empty()
-            && self
-                .ui
-                .last_control_notice_drain
-                .as_ref()
-                .is_some_and(|notice| {
-                    notice.attached
-                        && notice.generation == generation
-                        && !notice.generation_gated
-                        && !notice.inactive_gated
-                        && notice.drained == 1
-                        && notice.failed == 0
-                        && notice.unavailable == 0
-                        && notice.unrouted == 0
-                        && notice.errors.is_empty()
-                        && notice.authority_changed.is_empty()
-                })
-    }
-
     // The selected graph and Project belong to one manual owner. Do not
     // call bind_vst3_preset_target here: an ordinary host target command
     // after capture would invalidate the very proof this export requires.
@@ -71,7 +39,7 @@ impl SynvelisApp {
             || session.revision() != target.base_revision
             || &session.controller().baseline_identity() != owner
             || engine.plugin_state_handles(generation).len() != 1
-            || !self.stopped_export_observations_ready(generation)
+            || !self.stopped_preset_observations_ready(generation)
             || !session
                 .project()
                 .plugin_instances
@@ -102,8 +70,9 @@ impl SynvelisApp {
                 target.processor,
                 target.handle,
             )
-            .is_ok_and(|control| {
-                control.endpoint == capture.proof().endpoint()
+            .is_ok_and(|(owner, control)| {
+                owner.cursor == 0
+                    && control.endpoint == capture.proof().endpoint()
                     && settled_host_watermark(control.physical_calls, capture.proof().watermark())
             })
             && old.unchanged().is_ok()
@@ -122,8 +91,9 @@ impl SynvelisApp {
         // manual stopped origin, not a live/split rendering transaction.
         let engine = self.manual_preset_boundary().map_err(|_| E::NotQuiescent)?;
         let generation = target.binding.graph_generation;
-        if engine.plugin_state_handles(generation).len() != 1
-            || !self.stopped_export_observations_ready(generation)
+        if !engine.stopped_at_origin()
+            || engine.plugin_state_handles(generation).len() != 1
+            || !self.stopped_preset_observations_ready(generation)
         {
             return Err(E::NotQuiescent);
         }

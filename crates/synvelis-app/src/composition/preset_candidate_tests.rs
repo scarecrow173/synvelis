@@ -11,6 +11,7 @@ use ruviform_plugin_core::{AdapterIdentity, ArtifactSha256, L1ArtifactLaunch, sh
 use ruviform_plugin_host::L1ArtifactLauncher;
 use ruviform_plugin_vst3::preset::{PresetClassId, PresetLayout, encode_v1};
 use ruviform_ui::BackendReport;
+use std::time::{Duration, Instant};
 use synvelis_player::driver::PumpPolicy;
 use synvelis_project::{Command, PluginInstanceId, PluginRef, ProjectOp};
 
@@ -409,6 +410,7 @@ fn real_vst3_distributed_candidate_isolated_and_stale_refused() {
 // from this actual finite manual owner boundary (#1461/#1454).
 const PRESET_BLOCK: usize = 256;
 const PRESET_LOOKAHEAD: usize = 2;
+const PRESET_SPAN: usize = (PRESET_LOOKAHEAD + 4) * PRESET_BLOCK;
 const PRESET_SOURCE_FRAMES: usize = 65_536;
 
 fn apply_project(c: &mut synvelis_project::ProjectController, op: ProjectOp) {
@@ -602,14 +604,28 @@ fn render_preset_blocks(app: &SynvelisApp) -> [Vec<f32>; 2] {
 }
 
 fn drive_new_generation_pcm(app: &SynvelisApp, processor: ProcessorId, gain: f32) -> PluginHandle {
+    drive_generation_pcm_at(app, processor, gain, 0)
+}
+
+fn drive_generation_pcm_at(
+    app: &SynvelisApp,
+    processor: ProcessorId,
+    gain: f32,
+    first: usize,
+) -> PluginHandle {
     let pcm = render_preset_blocks(app);
+    assert_preset_pcm(&pcm, PRESET_SPAN, first, first, gain);
+    active_preset_endpoint(app, processor).1.handle
+}
+
+fn assert_preset_pcm(pcm: &[Vec<f32>; 2], frames: usize, first: usize, cursor: usize, gain: f32) {
     for (channel, plane) in pcm.iter().enumerate() {
-        assert_eq!(plane.len(), (PRESET_LOOKAHEAD + 4) * PRESET_BLOCK);
+        assert_eq!(plane.len(), frames);
         for (frame, actual) in plane.iter().enumerate() {
-            let expected = frame
+            let expected = (cursor - first + frame)
                 .checked_sub(PRESET_LOOKAHEAD * PRESET_BLOCK)
                 .map_or(0.0, |source| {
-                    synvelis_player::fixture::fixture_sample_f32(channel, source) * gain
+                    synvelis_player::fixture::fixture_sample_f32(channel, first + source) * gain
                 });
             assert_eq!(
                 actual.to_bits(),
@@ -618,8 +634,25 @@ fn drive_new_generation_pcm(app: &SynvelisApp, processor: ProcessorId, gain: f32
             );
         }
     }
-    let (_, endpoint) = active_preset_endpoint(app, processor);
-    endpoint.handle
+}
+
+// The independent control readback must not race the last block, even
+// when a rejection happened before the product queried the host.
+fn settle_before_readback(host: &PluginHost, handle: PluginHandle) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let audio = host.audio_counters(handle).unwrap();
+        assert_eq!(audio.dropped_submits, 0);
+        assert_eq!(audio.child_rejected_completions, 0);
+        if audio.completed_blocks == audio.submitted_blocks {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "unsettled before save: {audio:?}"
+        );
+        std::thread::sleep(Duration::from_millis(1));
+    }
 }
 
 fn stop_at_origin(app: &SynvelisApp) {
@@ -721,6 +754,7 @@ fn check_adoption(
     bindings: usize,
     state: &[u8],
     gain: f32,
+    first: usize,
 ) -> PluginHandle {
     let engine = app.routing_engine.as_ref().unwrap();
     let receipt = engine.receipt().unwrap();
@@ -764,7 +798,7 @@ fn check_adoption(
         host.borrow_mut().execute(HostCommand::SaveState { handle: pending.handle }),
         Ok(HostReply::State { bytes }) if bytes == state
     ));
-    let live = drive_new_generation_pcm(app, processor, gain);
+    let live = drive_generation_pcm_at(app, processor, gain, first);
     assert_eq!(live, pending.handle);
     assert_eq!(active_preset_endpoint(app, processor).0, generation);
     if let Some(old) = old {
@@ -791,6 +825,9 @@ impl std::io::Read for CancelDuringRead<'_> {
 
 #[path = "preset_candidate_tests/refusal.rs"]
 mod refusal;
+
+#[path = "preset_candidate_tests/transport.rs"]
+mod transport;
 
 fn bundled_sibling(
     host: &mut PluginHost,
@@ -1017,7 +1054,7 @@ fn run_preset_transaction(
         app.routing_engine.as_ref().unwrap().receipt(),
         Some(receipt.graph.clone())
     );
-    let applied = check_adoption(&app, processor, Some(old), bindings, &after, 0.5);
+    let applied = check_adoption(&app, processor, Some(old), bindings, &after, 0.5, 0);
 
     // Undo and Redo use the real App command paths, not direct
     // ProjectController history manipulation or the old generic rebuild.
@@ -1033,7 +1070,7 @@ fn run_preset_transaction(
     );
     assert_eq!(saved_ref_digest(&app, processor), receipt.previous_digest);
     assert!(app.op_project_redo().is_err());
-    let restored = check_adoption(&app, processor, Some(applied), bindings, &before, 1.0);
+    let restored = check_adoption(&app, processor, Some(applied), bindings, &before, 1.0, 0);
     stop_at_origin(&app);
     refusal::check_retired_preview(&mut app, &entry, &preview, &file);
     let redone = app.op_project_redo().unwrap();
@@ -1054,7 +1091,7 @@ fn run_preset_transaction(
             .count(),
         history + 1
     );
-    check_adoption(&app, processor, Some(restored), bindings, &after, 0.5);
+    check_adoption(&app, processor, Some(restored), bindings, &after, 0.5, 0);
     if let Some((sibling, bytes)) = sibling {
         assert_eq!(
             host.borrow().lifecycle_state(sibling),
@@ -1080,7 +1117,7 @@ fn run_preset_transaction(
         saved_ref_digest(&reopened, processor),
         receipt.adopted_digest
     );
-    check_adoption(&reopened, processor, None, bindings, &after, 0.5);
+    check_adoption(&reopened, processor, None, bindings, &after, 0.5, 0);
 }
 
 #[test]

@@ -18,7 +18,7 @@ use ruviform_plugin_host::{HostError, QuiescedCaptureError};
 use ruviform_plugin_vst3::preset::{
     PresetClassId, PresetError, PresetLayout, decode_v1, encode_v1,
 };
-use synvelis_player::plugin_state::PluginStateHost;
+use synvelis_player::plugin_state::{PluginStateEndpoint, PluginStateHost};
 use synvelis_project::{
     CaptureMode, PluginInstanceId, PluginStateBinding, PluginStateCapture, PluginStateCaptureError,
     PluginStatePort, ProcessorId, ProjectRevision,
@@ -51,6 +51,8 @@ pub enum Vst3PresetPreviewError {
     InvalidSelection,
     /// Live provenance query refused.
     Host(HostError),
+    /// The manual owner's L1 child still has an unanswered audio submit.
+    ProcessPending,
     /// The file reader failed.
     Read(io::Error),
     /// The complete input exceeded the product limit.
@@ -254,6 +256,23 @@ impl SynvelisApp {
         })
     }
 
+    fn wait_for_manual_preset_audio(
+        &self,
+        endpoint: PluginStateEndpoint,
+    ) -> Result<(), Vst3PresetPreviewError> {
+        if self.routing_engine.is_none() {
+            return Ok(());
+        }
+        let capture = self
+            .plugin_state_capture
+            .as_ref()
+            .ok_or(Vst3PresetPreviewError::NotAttached)?;
+        if !capture.wait_for_audio_completion(endpoint) {
+            return Err(Vst3PresetPreviewError::ProcessPending);
+        }
+        Ok(())
+    }
+
     fn bind_vst3_preset_target(
         &self,
         selected: PluginInstanceId,
@@ -297,6 +316,7 @@ impl SynvelisApp {
         {
             return Err(E::SelectionMismatch);
         }
+        self.wait_for_manual_preset_audio(endpoint)?;
         let provenance = composition
             .preset_target_provenance(bound.generation, endpoint)
             .map_err(E::Host)?;

@@ -1248,6 +1248,27 @@ impl PluginStateCaptureComposition {
         Some(self.bind_with_endpoints(project, generation, endpoints))
     }
 
+    /// Non-RT only. The manual pump cannot add work while the owner is
+    /// here. Sending a synchronous command before the last L1 reply
+    /// can reject that completion or time out the command channel.
+    /// Counters can only veto a read. They never qualify the result.
+    pub(crate) fn wait_for_audio_completion(&self, endpoint: PluginStateEndpoint) -> bool {
+        use std::time::{Duration, Instant};
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while self
+            .host
+            .borrow()
+            .audio_counters(endpoint.handle)
+            .is_some_and(|audio| audio.completed_blocks != audio.submitted_blocks)
+        {
+            if Instant::now() >= deadline {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        true
+    }
+
     /// Returns an already-registered route, forced to a separate child.
     pub(crate) fn preset_candidate_route(&self, descriptor: &str) -> Option<OutOfProcessSpec> {
         self.preset_candidate_routes
