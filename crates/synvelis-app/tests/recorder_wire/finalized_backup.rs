@@ -1,4 +1,4 @@
-//! Actual ordinary writer -> committed canonical media -> fixed Saved
+//! Actual recorder -> committed canonical media -> fixed Saved
 //! Directory Backup. Synthetic input only; external recovery stage excluded.
 use super::*;
 use std::{
@@ -36,7 +36,7 @@ fn files(root: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
     result
 }
 
-fn seed(f: &Fixture) -> synvelis_project::LaneId {
+pub(super) fn seed(f: &Fixture) -> synvelis_project::LaneId {
     apply_project(
         f,
         ProjectOp::AddTrack {
@@ -270,6 +270,33 @@ fn assert_authored_copy(mut expected: BTreeMap<PathBuf, Vec<u8>>, target: &Path,
     }
 }
 
+pub(super) fn reopen_copy(mut f: Fixture, dir: &Path, stage: &Path, profile: &str) -> Fixture {
+    let target = dir.join("backup");
+    let source = dir.join("project");
+    let live = with_live(&f, Clone::clone);
+    let original = files(&source);
+    let staging = files(stage);
+    let held = dir.join("stage-held");
+    fs::rename(stage, &held).unwrap();
+    let request = params(&mut f, &target);
+    let receipt = backup(&mut f, request).unwrap();
+    assert_eq!(receipt["state"], "verified");
+    assert_eq!(receipt["profile"], profile);
+    assert_eq!(receipt["project_id"], live.project_id.to_tagged());
+    assert_eq!(receipt["switched"], false);
+    assert_eq!(with_live(&f, Clone::clone), live);
+    assert_eq!(files(&source), original);
+    assert_eq!(files(&held), staging);
+    assert_authored_copy(original, &target, &receipt);
+    drop(f);
+
+    fs::rename(source, dir.join("source-held")).unwrap();
+    let mut fresh = bundle_fixture();
+    ok(&mut fresh.rt, "syn.project.open", json!({"path": target}));
+    assert_eq!(with_live(&fresh, Clone::clone), live);
+    fresh
+}
+
 #[test]
 fn finalized_recording_directory_backup_reopens_actual_canonical_pcm_without_original_stage() {
     for channels in [1_u32, 2] {
@@ -354,18 +381,335 @@ fn finalized_recording_directory_backup_reopens_actual_canonical_pcm_without_ori
     }
 }
 
-fn assert_refusal(f: &mut Fixture, source: &Path, stage: &Path, target: &Path, reason: &str) {
+pub(super) fn assert_refusal(
+    f: &mut Fixture,
+    source: &Path,
+    stage: &Path,
+    target: &Path,
+    reason: &str,
+) {
     let source_before = files(source);
     let stage_before = files(stage);
     let live = with_live(f, Clone::clone);
     let request = params(f, target);
     let error = backup(f, request).unwrap_err();
     assert_eq!(error.message, reason);
-    assert_eq!(error.details.unwrap()["destination_created"], false);
+    let details = error.details.unwrap();
+    assert_eq!(details["state"], "incomplete");
+    assert_eq!(details["destination_created"], false);
     assert!(!target.exists());
     assert_eq!(files(source), source_before);
     assert_eq!(files(stage), stage_before);
     assert_eq!(with_live(f, Clone::clone), live);
+}
+
+/// Preserve a valid current HEAD while changing a structurally valid older
+/// receipt. A matching digest in another snapshot cannot certify its claims.
+pub(super) fn reject_history(
+    f: &mut Fixture,
+    dir: &Path,
+    stage: &Path,
+    reason: &str,
+    change: impl FnOnce(&mut Project),
+) {
+    let source = dir.join("project");
+    let saved = fs::read_to_string(source.join("HEAD")).unwrap();
+    let history = source.join("snapshots").join(saved.trim());
+    let original = fs::read(&history).unwrap();
+    let mut snapshot: synvelis_project::SnapshotEnvelope =
+        serde_json::from_slice(&original).unwrap();
+    change(&mut snapshot.project);
+    snapshot.project.validate_references().unwrap();
+    apply_project(
+        f,
+        ProjectOp::SetProjectName {
+            name: "current".into(),
+        },
+    );
+    ok(&mut f.rt, "syn.project.save", json!({}));
+    assert_ne!(fs::read_to_string(source.join("HEAD")).unwrap(), saved);
+    fs::write(&history, serde_json::to_vec(&snapshot).unwrap()).unwrap();
+    assert_refusal(f, &source, stage, &dir.join("rejected"), reason);
+    fs::write(history, original).unwrap();
+}
+
+#[test]
+fn directory_backup_rejects_conflicting_commit_receipts_for_one_saved_session() {
+    let Recorded {
+        mut f,
+        dir,
+        stage,
+        id,
+        ..
+    } = recorded("backup-conflicting-session", 2);
+    reject_history(&mut f, &dir, &stage, "conflicting-recording-history", |p| {
+        let applied = p.recording.applied_commits.get_mut(&id).unwrap();
+        let other = "0123456789abcdef";
+        assert_ne!(applied.content_hash, other);
+        applied.content_hash = other.into();
+    });
+    let fresh = reopen_copy(f, &dir, &stage, "finalized-recording-directory/1");
+    assert_actual_master(&fresh, &dir.join("backup/media"));
+}
+
+#[test]
+fn directory_backup_rejects_a_different_valid_wav_under_the_same_commit() {
+    let Recorded {
+        mut f,
+        dir,
+        stage,
+        source_id,
+        blob,
+        mut wav,
+        ..
+    } = recorded("backup-conflicting-media", 2);
+    let middle = wav.len() / 2;
+    wav[middle] ^= 1;
+    assert_ne!(
+        recording_wav_pcm(&wav),
+        recording_wav_pcm(&fs::read(&blob).unwrap())
+    );
+    let hex = format!("{:x}", Sha256::digest(&wav));
+    fs::write(blob.with_file_name(&hex), &wav).unwrap();
+    reject_history(&mut f, &dir, &stage, "conflicting-recording-history", |p| {
+        let source = p.sources.get_mut(&source_id).unwrap();
+        source.content_digest = format!("sha256:{hex}");
+        p.assets
+            .get_mut(&source.asset_id)
+            .unwrap()
+            .digest
+            .clone_from(&source.content_digest);
+    });
+}
+
+#[test]
+fn directory_backup_reopens_recording_picture_and_native_smf_from_one_saved_history() {
+    use synvelis_player::picture::PictureFollower;
+    use synvelis_project::{
+        ContentDigest,
+        picture::{
+            PictureClock, PictureEditV1, PictureItem, PictureOrigin, PictureRef, PictureReview,
+        },
+    };
+
+    let Recorded {
+        mut f,
+        dir,
+        source,
+        stage,
+        ..
+    } = recorded("backup-media", 2);
+    let video = synvelis_test_support::picture_avi::video_avi(1, 25, 4, 40_000, [0; 4]);
+    let digest = ContentDigest::sha256(&video);
+    let path = source
+        .join("media/blobs/sha256")
+        .join(format!("{:x}", Sha256::digest(&video)));
+    fs::write(&path, &video).unwrap();
+    apply_project(
+        &f,
+        ProjectOp::RegisterAsset {
+            digest: digest.to_string(),
+        },
+    );
+    let clock = PictureClock { num: 1, den: 25 };
+    let picture = PictureEditV1 {
+        origin: PictureOrigin::Sample {
+            frame: 0,
+            rate: 48_000,
+        },
+        sequence_clock: clock,
+        items: vec![PictureItem::Clip(PictureRef {
+            asset_id: with_live(&f, |p| *p.assets.keys().next_back().unwrap()),
+            asset_digest: digest,
+            stream_id: 0,
+            source_time_base: clock,
+            source_in: 0,
+            duration: 4,
+            source_end: 4,
+            vfr: None,
+        })],
+    };
+    {
+        let mut service = f.svc.borrow_mut();
+        let session = service.app_mut().workspace_mut().session_mut();
+        let review = PictureReview::prepare(session.controller(), Some(picture)).unwrap();
+        review.accept(session.controller_mut()).unwrap();
+        session.notify_committed_change();
+    }
+    let smf = b"MThd\0\0\0\x06\0\0\0\x01\xe3\x50MTrk\0\0\0\x0a\0\xff\x01\x01A\x81\x70\xff\x2f\0";
+    let input = dir.join("original.mid");
+    fs::write(&input, smf).unwrap();
+    let imported = ok(
+        &mut f.rt,
+        "syn.project.import_smpte_smf",
+        json!({
+            "path": input, "absolute_origin":{"value":0, "numerator":1, "denominator":1000},
+        }),
+    );
+    fs::remove_file(input).unwrap();
+    ok(&mut f.rt, "syn.project.save", json!({}));
+    fs::write(&path, vec![0; video.len()]).unwrap();
+    assert_refusal(
+        &mut f,
+        &source,
+        &stage,
+        &dir.join("corrupt"),
+        "unqualified-picture-original",
+    );
+    fs::write(&path, &video).unwrap();
+    let mut fresh = reopen_copy(f, &dir, &stage, "media-saved-directory/1");
+    let media = dir.join("backup/media");
+    assert_actual_master(&fresh, &media);
+    let inspected = ok(
+        &mut fresh.rt,
+        "syn.project.inspect_smpte_smf",
+        json!({"import_id":imported["import_id"],"frame_rate":48_000}),
+    );
+    let export = dir.join("restored.mid");
+    ok(
+        &mut fresh.rt,
+        "syn.project.export_smpte_original",
+        json!({"basis":inspected["basis"], "path":export}),
+    );
+    assert_eq!(fs::read(export).unwrap(), smf);
+    let service = fresh.svc.borrow();
+    let owner = service.app().workspace().session().controller();
+    let mut follower = PictureFollower::bind(owner).unwrap();
+    let request = follower.request(owner, 5760, 48_000).unwrap().unwrap();
+    let bytes = fs::read(dir.join("backup").join(path.strip_prefix(source).unwrap())).unwrap();
+    let result = request.decode_avi(bytes, 64, &|| false).unwrap();
+    follower.receive(owner, result).unwrap();
+    let frame = follower.present(owner, 5760, 48_000).unwrap().unwrap();
+    assert_eq!(
+        frame.plane(0).unwrap().row(0).unwrap()[..4],
+        [24, 7, 3, 255]
+    );
+}
+
+#[test]
+fn directory_backup_preserves_only_the_selected_retirement_ledger_with_recorded_media() {
+    use synvelis_project::{
+        ContentDigest, DirectoryBundleStore,
+        store::recording_reservations::{
+            MAX_LEDGER_BYTES, RECORDING_RETIREMENTS_SIDECAR, RecordingRetirementLedger,
+            RetiredRecordingReservation,
+        },
+    };
+
+    let Recorded {
+        mut f,
+        dir,
+        source,
+        stage,
+        ..
+    } = recorded("backup-recorded-retired", 2);
+    apply_recording(
+        &f,
+        RecordingOp::CreateSession {
+            name: "cancelled".into(),
+        },
+    );
+    let session_id = with_live(&f, |p| *p.recording.sessions.keys().next_back().unwrap());
+    apply_recording(&f, RecordingOp::OpenSession { session_id });
+    apply_recording(&f, RecordingOp::CloseSession { session_id });
+    ok(&mut f.rt, "syn.project.save", json!({}));
+    let receipt = {
+        let mut service = f.svc.borrow_mut();
+        let owner = service
+            .app_mut()
+            .workspace_mut()
+            .session_mut()
+            .controller_mut();
+        let entry = RetiredRecordingReservation::new(
+            session_id,
+            "1234567890abcdef".into(),
+            ContentDigest::sha256(b"reservation"),
+            vec![owner.draw_raw_id(), owner.draw_raw_id()],
+        )
+        .unwrap();
+        let revision = owner.live_revision();
+        DirectoryBundleStore::open_existing(&source)
+            .unwrap()
+            .persist_recording_retirement(owner, &source, revision, &entry)
+            .unwrap()
+    };
+    let path = source.join(RECORDING_RETIREMENTS_SIDECAR);
+    let original = fs::read(&path).unwrap();
+    let mut oversized = original.clone();
+    oversized.resize(MAX_LEDGER_BYTES + 1, b' ');
+    fs::write(&path, oversized).unwrap();
+    assert_refusal(
+        &mut f,
+        &source,
+        &stage,
+        &dir.join("too-big"),
+        "metadata-limit",
+    );
+    let other = String::from_utf8(original.clone())
+        .unwrap()
+        .replace("1234567890abcdef", "abcdef1234567890");
+    let alternate =
+        RecordingRetirementLedger::from_bytes(other.as_bytes(), with_live(&f, |p| p.project_id))
+            .unwrap();
+    assert_eq!(alternate.allocator_floor(), receipt.allocator_floor);
+    assert_ne!(
+        alternate.entries(),
+        std::slice::from_ref(&receipt.reservation)
+    );
+    fs::write(&path, other).unwrap();
+    assert_refusal(
+        &mut f,
+        &source,
+        &stage,
+        &dir.join("alternate"),
+        "retirement-ledger-changed",
+    );
+    fs::write(&path, &original).unwrap();
+    let fresh = reopen_copy(f, &dir, &stage, "media-saved-directory/1");
+    assert_eq!(
+        fs::read(dir.join("backup").join(RECORDING_RETIREMENTS_SIDECAR)).unwrap(),
+        original
+    );
+    let service = fresh.svc.borrow();
+    let controller = service.app().workspace().session().controller();
+    assert!(controller.recording_reservation_retired(session_id, "1234567890abcdef"));
+    assert!(controller.peek_raw_id() >= receipt.allocator_floor);
+    assert_actual_master(&fresh, &dir.join("backup/media"));
+}
+
+#[test]
+fn directory_backup_refuses_active_stopped_and_external_only_raw_recordings() {
+    let dir = tmp_dir("backup-stage-only");
+    let source = dir.join("project");
+    let stage = dir.join("capture");
+    let mut f = bundle_fixture();
+    project_new(&mut f, &dir);
+    let lane = seed(&f);
+    ok(&mut f.rt, "syn.project.save", json!({}));
+    let device = inject_device(&f, 4);
+    let mut request = start_params(lane, &stage);
+    request["targets"][0]["channels"] = json!(4);
+    request["streams"][0]["channels"] = json!(4);
+    request["streams"][0]["taps"][0]["channel_map"] = json!([0, 1, 2, 3]);
+    ok(&mut f.rt, "syn.recorder.start", request);
+    let target = dir.join("refused");
+    assert_refusal(&mut f, &source, &stage, &target, "uncommitted-recording");
+    device.stream(0).lock().unwrap().deliver(512);
+    ok(&mut f.rt, "syn.recorder.pump", json!({}));
+    ok(&mut f.rt, "syn.recorder.stop", json!({}));
+    assert_refusal(&mut f, &source, &stage, &target, "uncommitted-recording");
+    assert_eq!(
+        ok(&mut f.rt, "syn.recorder.commit", json!({}))["outcome"],
+        "applied"
+    );
+    ok(&mut f.rt, "syn.project.save", json!({}));
+    assert_refusal(
+        &mut f,
+        &source,
+        &stage,
+        &target,
+        "unsupported-project-profile",
+    );
 }
 
 #[test]
@@ -490,6 +834,40 @@ fn finalized_recording_directory_backup_refuses_actual_partially_adopted_session
         &stage,
         &dir.join("refused"),
         "unsupported-project-profile",
+    );
+}
+
+#[test]
+fn finalized_recording_profile_hashes_interleaved_pcm_bits_across_decode_chunks() {
+    // Two distinct planes, including negative zero, subnormals and NaN payloads.
+    let pcm: Vec<_> = (0_u32..4097)
+        .flat_map(|index| [0x8000_0000 | index, 0x7fc0_0000 | index])
+        .flat_map(u32::to_le_bytes)
+        .collect();
+    let size = u32::try_from(pcm.len()).unwrap();
+    let mut wav = b"RIFF".to_vec();
+    wav.extend((36 + size).to_le_bytes());
+    wav.extend(b"WAVEfmt \x10\0\0\0\x03\0\x02\0");
+    wav.extend(RATE.to_le_bytes());
+    wav.extend((8 * RATE).to_le_bytes());
+    wav.extend(b"\x08\0\x20\0data");
+    wav.extend(size.to_le_bytes());
+    wav.extend(&pcm);
+    let path = tmp_dir("backup-pcm-bits").join("recording.wav");
+    fs::write(&path, &wav).unwrap();
+    let measured = synvelis_player::resolver::inspect_finalized_recording_wav(
+        fs::File::open(path).unwrap(),
+        wav.len() as u64,
+        &format!("sha256:{:x}", Sha256::digest(&wav)),
+        &|| false,
+    )
+    .unwrap();
+    assert_eq!(measured.frames, 4097);
+    assert_eq!(measured.sample_rate, RATE);
+    assert_eq!(measured.channels, 2);
+    assert_eq!(
+        measured.raw_sha256,
+        format!("sha256:{:x}", Sha256::digest(&pcm))
     );
 }
 
