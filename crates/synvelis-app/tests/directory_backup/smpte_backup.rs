@@ -240,6 +240,48 @@ fn directory_backup_smpte_actual_saved_originals_and_absolute_clip_reopen_exact(
 }
 
 #[test]
+fn directory_backup_checks_embedded_smf_originals_in_saved_history() {
+    let mut f = Fixture::new(false);
+    let bytes = original(0, 960);
+    let path = f.root.0.join("metrical.mid");
+    fs::write(&path, &bytes).unwrap();
+    let imported = ok(&mut f.rt, "syn.project.import_smf", json!({"path":path}));
+    fs::remove_file(path).unwrap();
+    save(&mut f);
+    let head = fs::read_to_string(f.source.join("HEAD")).unwrap();
+    let old = f.source.join("snapshots").join(head.trim());
+    let saved = fs::read(&old).unwrap();
+    let _ = import(&mut f, 1, 0xe250);
+    save(&mut f);
+    let dest = f.root.0.join("copy");
+    let params = f.params(&dest);
+    let mut foreign: Value = serde_json::from_slice(&saved).unwrap();
+    let source = imported["source_id"].as_str().unwrap();
+    let raw = &mut foreign["project"]["smf_documents"][source]["provenance"]["bytes"];
+    assert_eq!(*raw, json!(bytes));
+    let mut other = bytes.clone();
+    *other.iter_mut().find(|byte| **byte == b'A').unwrap() = b'B';
+    synvelis_project::smf::parse_smf(&other).unwrap();
+    *raw = json!(other);
+    fs::write(&old, serde_json::to_vec(&foreign).unwrap()).unwrap();
+    let error = f.backup(params.clone()).unwrap_err();
+    assert_eq!(error.message, "invalid-smf-original");
+    assert_eq!(error.details.unwrap()["destination_created"], false);
+    assert!(!dest.exists());
+    let fork = f.root.0.join("fork");
+    let job = crate::save_as::begin(&mut f, &fork);
+    let failed = crate::save_as::wait_state(&mut f, job, "incomplete");
+    assert_eq!(failed["reason"], "invalid-smf-original");
+    assert!(!fork.exists());
+    fs::write(&old, &saved).unwrap();
+    assert_eq!(f.backup(params).unwrap()["state"], "verified");
+    assert_eq!(
+        fs::read(dest.join("snapshots").join(head.trim())).unwrap(),
+        saved
+    );
+}
+
+#[test]
 fn directory_backup_smpte_refuses_missing_corrupt_and_historical_native_mismatch_before_copy() {
     let mut f = Fixture::new(false);
     let (id, bytes, blob) = import(&mut f, 0, 0xe350);

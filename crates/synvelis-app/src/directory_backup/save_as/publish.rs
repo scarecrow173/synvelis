@@ -149,7 +149,7 @@ impl Draft {
         destination.expect("HEAD".into(), FileProof::of(saved.head.as_bytes()));
         destination.expect(snapshot_path, snapshot);
         let project = self.controller.live().clone();
-        let retirements = self.controller.recording_retirements().clone();
+        let retirements = super::confirmed_retirements(&self.controller)?.clone();
         let receipt = json!({
             "state":"verified-copy",
             "switched":false,

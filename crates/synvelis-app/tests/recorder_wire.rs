@@ -1915,6 +1915,97 @@ mod native_wire {
         }
     }
 
+    #[test]
+    fn directory_backup_rejects_a_native_batch_without_complete_canonical_media() {
+        let dir = tmp_dir("backup-empty-native");
+        let stage = dir.join("native");
+        let mut f = bundle_fixture();
+        project_new(&mut f, &dir);
+        let lane = finalized_backup::seed(&f);
+        let clock = clock(44_100, 10, 120);
+        let mut backend = ScriptedBackend::new(Arc::clone(&clock));
+        let (device, _) = input(&mut backend, clock, 44_100, 1, 31, 17);
+        f.svc
+            .borrow_mut()
+            .app_mut()
+            .set_recorder_devices(vec![Box::new(device)]);
+        let mut request = params(lane, &stage);
+        request["inputs"].as_array_mut().unwrap().truncate(1);
+        ok(&mut f.rt, "syn.recorder.native.start", request);
+        ok(&mut f.rt, "syn.recorder.stop", json!({}));
+        let committed = ok(&mut f.rt, "syn.recorder.commit", json!({}));
+        assert_eq!(committed["sources_committed"], 0);
+        ok(&mut f.rt, "syn.project.save", json!({}));
+        finalized_backup::assert_refusal(
+            &mut f,
+            &dir.join("project"),
+            &stage,
+            &dir.join("rejected"),
+            "unsupported-project-profile",
+        );
+    }
+
+    #[test]
+    fn directory_backup_native_only_verifies_each_unplaced_stream_and_its_saved_clock() {
+        let dir = tmp_dir("backup-native-only");
+        let stage = dir.join("native");
+        let mut f = bundle_fixture();
+        project_new(&mut f, &dir);
+        let lane = finalized_backup::seed(&f);
+        let before = with_live(&f, Clone::clone);
+        let ca = clock(44_100, 10, 120);
+        let cb = clock(48_000, 11, -120);
+        let mut backend = ScriptedBackend::new(Arc::clone(&ca));
+        let (a, fa) = input(&mut backend, Arc::clone(&ca), 44_100, 1, 31, 17);
+        let (b, fb) = input(&mut backend, Arc::clone(&cb), 48_000, 2, 32, 31);
+        f.svc
+            .borrow_mut()
+            .app_mut()
+            .set_recorder_devices(vec![Box::new(a.clone()), Box::new(b.clone())]);
+        let start = ok(&mut f.rt, "syn.recorder.native.start", params(lane, &stage));
+        let session =
+            RecordingSessionId::from_tagged(start["session_id"].as_str().unwrap()).unwrap();
+        feed(
+            &mut f,
+            &a,
+            &b,
+            &mut VirtualClockDriver::new(ca),
+            &mut VirtualClockDriver::new(cb),
+        );
+        ok(&mut f.rt, "syn.recorder.stop", json!({}));
+        ok(&mut f.rt, "syn.recorder.commit", json!({}));
+        ok(&mut f.rt, "syn.project.save", json!({}));
+        let expected = [pcm(&fa, 17, 501, 1), pcm(&fb, 31, 701, 2)];
+        assert_unplaced_sources(&f, &before, session, &dir.join("project/media"), &expected);
+        finalized_backup::reject_history(
+            &mut f,
+            &dir,
+            &stage,
+            "invalid-finalized-recording-profile",
+            |p| {
+                let recording = p.recording.native_recordings.get_mut(&session).unwrap();
+                recording.streams[0].observation.sample_rate = 48_000;
+                let observations: Vec<_> =
+                    recording.streams.iter().map(|s| &s.observation).collect();
+                let bytes = serde_json::to_vec(&(session, observations)).unwrap();
+                p.recording
+                    .applied_commits
+                    .get_mut(&session)
+                    .unwrap()
+                    .content_hash = format!("{:x}", Sha256::digest(bytes));
+            },
+        );
+        let fresh =
+            finalized_backup::reopen_copy(f, &dir, &stage, "finalized-recording-directory/1");
+        assert_unplaced_sources(
+            &fresh,
+            &before,
+            session,
+            &dir.join("backup/media"),
+            &expected,
+        );
+    }
+
     fn measured_derive_request(
         f: &Fixture,
         session: RecordingSessionId,
@@ -2981,6 +3072,51 @@ mod punch_handle_wire {
             std::fs::read(short_area.media_path(0)).unwrap(),
             raw(200, 550)
         );
+    }
+
+    #[test]
+    fn directory_backup_punch_verifies_raw_handles_and_reopens_the_actual_body() {
+        let dir = tmp_dir("backup-punch");
+        let stage = dir.join("captures");
+        let mut f = bundle_fixture();
+        project_new(&mut f, &dir);
+        let lane = seed(&f);
+        let (session, device) = start(&mut f, lane, &stage);
+        feed(&mut f, &device, &[750]);
+        ok(&mut f.rt, "syn.recorder.stop", json!({}));
+        ok(&mut f.rt, "syn.recorder.commit", json!({}));
+        ok(&mut f.rt, "syn.project.save", json!({}));
+        let clip = assert_source(&f, session, &dir.join("project/media"), 550);
+        finalized_backup::reject_history(
+            &mut f,
+            &dir,
+            &stage,
+            "invalid-finalized-recording-profile",
+            |p| {
+                let record = p
+                    .recording
+                    .punch_handle_recordings
+                    .get_mut(&session)
+                    .unwrap();
+                // An internally consistent receipt for Body alone omits the handles.
+                record.streams[0].origin.raw_sha256 =
+                    format!("sha256:{:x}", Sha256::digest(raw(300, 400)));
+                let bytes =
+                    serde_json::to_vec(&(session, record.capture, &record.streams)).unwrap();
+                record.provenance_sha256 = format!("sha256:{:x}", Sha256::digest(bytes));
+            },
+        );
+        let mut fresh =
+            finalized_backup::reopen_copy(f, &dir, &stage, "finalized-recording-directory/1");
+        let media = dir.join("backup/media");
+        assert_eq!(assert_source(&fresh, session, &media, 550), clip);
+        assert_player_pcm(&fresh, &media, 300..700);
+        ok(
+            &mut fresh.rt,
+            "syn.recorder.handles.select",
+            edit_params(clip, 0, 550, 8, 22),
+        );
+        assert_player_pcm(&fresh, &media, 200..750);
     }
 
     fn retained_comp_group(

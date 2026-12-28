@@ -220,7 +220,7 @@ impl PreparedFork {
             || controller.saved() != Some(&self.saved)
             || controller.live_revision() != self.saved.revision
             || controller.peek_raw_id() != self.project.id_watermark
-            || controller.recording_retirements() != &self.retirements
+            || confirmed_retirements(controller)? != &self.retirements
             || controller.history_states().next().is_some()
         {
             return Err(Failure::new("destination-changed"));
@@ -269,6 +269,21 @@ impl Adoption {
             json!({"state":"switched","switched":true,"project":project,"receipt":self.prepared.receipt}),
         )
     }
+}
+
+fn check_without_migration(controller: &ProjectController) -> Result<()> {
+    if controller.has_recording_retirement_authority()
+        || controller.live().recording != RecordingRegistry::default()
+    {
+        return Err(Failure::new("unsupported-retirement-profile"));
+    }
+    Roots::default().add_for_save_as(controller.live())
+}
+
+fn confirmed_retirements(controller: &ProjectController) -> Result<&RecordingRetirementLedger> {
+    controller
+        .resolved_recording_retirements()
+        .map_err(|_| Failure::new("unconfirmed-retirement-ledger"))
 }
 
 fn require_absent_root(root: &RootedDir, name: &str, reason: &'static str) -> Result<()> {
@@ -478,16 +493,16 @@ impl SynvelisApp {
         {
             return Err(invalid("another Save As copy or adoption remains active"));
         }
-        if !input.migrate_identity {
-            if controller.has_recording_retirement_authority()
-                || controller.live().recording != RecordingRegistry::default()
-            {
-                return Err(Failure::new("unsupported-retirement-profile").wire());
-            }
-            Roots::default()
-                .add_for_save_as(controller.live())
-                .map_err(Failure::wire)?;
-        }
+        let migration = if input.migrate_identity {
+            Some(Migration {
+                retirements: confirmed_retirements(controller)
+                    .map_err(Failure::wire)?
+                    .clone(),
+            })
+        } else {
+            check_without_migration(controller).map_err(Failure::wire)?;
+            None
+        };
         if !controller.live().routing.processors.is_empty() && self.plugin_state_capture.is_some() {
             return Err(Failure::new("unverified-runtime-plugin-state").wire());
         }
@@ -517,9 +532,7 @@ impl SynvelisApp {
             saved: saved.clone(),
             live: capture,
             new_id,
-            migration: input.migrate_identity.then(|| Migration {
-                retirements: controller.recording_retirements().clone(),
-            }),
+            migration,
             owner: lease.clone(),
         };
         let id = self
@@ -551,8 +564,7 @@ impl SynvelisApp {
         if params.as_object().is_some_and(serde_json::Map::is_empty) {
             let controller = self.workspace.session().controller();
             let scope = self.frozen_save_status(&json!({}))?;
-            let requires_migration = controller.has_recording_retirement_authority()
-                || Roots::default().add_for_save_as(controller.live()).is_err();
+            let requires_migration = check_without_migration(controller).is_err();
             return Ok(json!({
                 "owner_epoch":scope["owner_epoch"],
                 "project_id":controller.live().project_id.to_tagged(),
@@ -816,7 +828,11 @@ mod tests {
                     .unwrap(),
                 new_id: ProjectId::new(2),
                 migration: Some(Migration {
-                    retirements: selected.owner.recording_retirements().clone(),
+                    retirements: selected
+                        .owner
+                        .resolved_recording_retirements()
+                        .unwrap()
+                        .clone(),
                 }),
                 owner: selected.owner.revision_lease(),
             };

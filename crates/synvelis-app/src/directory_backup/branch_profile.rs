@@ -227,7 +227,7 @@ impl BranchProof {
                 // Ordinary-only candidate admission deliberately rejects
                 // other independently persisted/unknown profiles.
                 roots.add(&candidate, None)?;
-                verify_smpte_originals(root, &candidate, cancelled)?;
+                verify_smf_originals(root, &candidate, cancelled)?;
                 self.has_payload = true;
             }
         }

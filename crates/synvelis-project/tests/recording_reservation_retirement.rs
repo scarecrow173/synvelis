@@ -233,7 +233,10 @@ fn live_fork_reissues_only_negative_claims_under_a_new_owner_before_the_first_he
     assert_ne!(bytes, before);
     assert!(RecordingRetirementLedger::from_bytes(&bytes, original_id).is_err());
     let bound = RecordingRetirementLedger::from_bytes(&bytes, new_id).unwrap();
-    assert_eq!(bound.entries(), owner.recording_retirements().entries());
+    assert_eq!(
+        bound.entries(),
+        owner.resolved_recording_retirements().unwrap().entries()
+    );
     let mut reopened = controller();
     reopened
         .load(&DirectoryBundleStore::open_existing(&target).unwrap())

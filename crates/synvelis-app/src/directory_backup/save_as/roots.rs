@@ -2,7 +2,7 @@
 
 use super::super::{
     Plan, RecordingRetirementLedger, SavedProfile, branch_profile::BranchProof,
-    freeze_profile::FreezeProof, plan_with_roots, recording_profile, verify_smpte_originals,
+    freeze_profile::FreezeProof, plan_with_roots, verify_smf_originals,
 };
 use super::{
     DirectoryBundleStore, Failure, FileProof, ForkPictureKind, Inventory, PictureProof, Project,
@@ -48,8 +48,14 @@ impl ForkPlan {
             } else {
                 SavedProfile::Ordinary
             };
-            include_live(&mut profile, live, ledger.is_some())?;
+            include_live(&mut profile, live)?;
             roots.add_for_profile(live, ledger, profile)?;
+            if live.recording != RecordingRegistry::default() {
+                // The same session must agree across fixed Live and every Saved body.
+                roots
+                    .recordings
+                    .verify_snapshot(root, live, ledger, cancelled)?;
+            }
             let mut branches = BranchProof::default();
             if !live.variant_sets.is_empty() {
                 let revision = fixed
@@ -115,7 +121,7 @@ pub(super) fn verify_reopened_branches(
 ) -> Result<()> {
     let mut roots = Roots::default();
     roots.add_for_profile(project, None, SavedProfile::Branch)?;
-    verify_smpte_originals(&dest.root, project, cancelled)?;
+    verify_smf_originals(&dest.root, project, cancelled)?;
     let mut branches = BranchProof::default();
     branches.verify_payloads(&dest.root, &dest.entries, project, &mut roots, cancelled)?;
     if !branches.has_payload
@@ -129,7 +135,7 @@ pub(super) fn verify_reopened_branches(
     Ok(())
 }
 
-fn include_live(profile: &mut SavedProfile, live: &Project, retired: bool) -> Result<()> {
+fn include_live(profile: &mut SavedProfile, live: &Project) -> Result<()> {
     if !live.frozen_tracks.is_empty() {
         profile.include(SavedProfile::Freeze)?;
     }
@@ -139,11 +145,16 @@ fn include_live(profile: &mut SavedProfile, live: &Project, retired: bool) -> Re
     if !live.variant_sets.is_empty() {
         profile.include(SavedProfile::Branch)?;
     }
-    if live.recording != RecordingRegistry::default() && !retired {
+    if !live.recording.applied_commits.is_empty() {
         profile.include(SavedProfile::Recording)?;
     }
     if !live.routing.processors.is_empty() {
         profile.include(SavedProfile::Opaque)?;
+    }
+    // The mixed media profile proves a same-ID backup only. It cannot
+    // authorize the migration of multiple Project-bound roots into a fork.
+    if *profile == SavedProfile::Media {
+        return Err(Failure::new("unsupported-project-profile"));
     }
     Ok(())
 }
@@ -184,17 +195,14 @@ fn verify_live(
         SavedProfile::OpaquePinned => SavedProfile::Opaque,
         other => other,
     };
-    include_live(&mut profile, live, source.retirement.is_some())?;
+    include_live(&mut profile, live)?;
     if !live.frozen_tracks.is_empty() {
         FreezeProof::default().verify(root, live, cancelled)?;
-    }
-    if live.recording != RecordingRegistry::default() && source.retirement.is_none() {
-        recording_profile::Verifier::default().verify_snapshot(root, live, cancelled)?;
     }
     if matches!(profile, SavedProfile::Picture | SavedProfile::PictureFreeze) {
         source.picture_fork_kind = Some(verify_picture_history(root, source, live, cancelled)?);
     }
-    verify_smpte_originals(root, live, cancelled)
+    verify_smf_originals(root, live, cancelled)
 }
 
 fn verify_picture_history(
@@ -274,7 +282,7 @@ pub(super) fn migrate_retirements(
     }
     let proof = file_proof(dest, RECORDING_RETIREMENTS_SIDECAR, cancelled, None)?;
     if last.is_none_or(|digest| digest.to_string() != proof.sha256)
-        || fork.recording_retirements().entries() != ledger.entries()
+        || super::confirmed_retirements(fork)?.entries() != ledger.entries()
         || fork.peek_raw_id() < ledger.allocator_floor()
     {
         return Err(Failure::new("retirement-migration-failed"));

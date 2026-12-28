@@ -260,6 +260,43 @@ fn picture_backup_keeps_current_historical_avi_and_actual_picture_frames() {
 }
 
 #[test]
+fn picture_backup_rechecks_both_copies_of_historical_media_after_head_publication() {
+    let root = Temp::new();
+    let f = Fixture::new(&root.0, "source", HistoricalFacts::Exact);
+    for (kind, path) in [
+        ("picture", blob(&f.source, f.old.1)),
+        ("snapshot", f.source.join("snapshots").join(&f.first.head)),
+    ] {
+        let original = fs::read(&path).unwrap();
+        let mut changed = original.clone();
+        *changed.last_mut().unwrap() ^= 1;
+        for at_source in [true, false] {
+            let dest = root.0.join(format!("changed-{kind}-{at_source}"));
+            let replace = if at_source {
+                path.clone()
+            } else {
+                dest.join(path.strip_prefix(&f.source).unwrap())
+            };
+            let injected = std::cell::Cell::new(false);
+            let result = backup(&f.source, &dest, f.id, &f.current, &|| {
+                if dest.join("HEAD").is_file() && !injected.replace(true) {
+                    fs::write(&replace, &changed).unwrap();
+                }
+                false
+            });
+            assert!(injected.get());
+            let error = result.unwrap_err();
+            assert_eq!(error.reason, "content-changed");
+            assert!(error.destination_created);
+            assert_eq!(fs::read(replace).unwrap(), changed);
+            if at_source {
+                fs::write(&path, &original).unwrap();
+            }
+        }
+    }
+}
+
+#[test]
 fn picture_backup_refuses_missing_or_corrupt_historical_original() {
     let root = Temp::new();
     let f = Fixture::new(&root.0, "source", HistoricalFacts::Exact);

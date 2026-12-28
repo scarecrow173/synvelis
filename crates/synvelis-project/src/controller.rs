@@ -367,11 +367,17 @@ impl ProjectController {
             || self.pending_recording_retirements.is_some()
     }
 
-    /// Durable negative claims for the selected identity. A fork must compare
-    /// these to the bundle under its maintenance lease. Only a successful
-    /// [`Self::freeze_save`] rules out an indeterminate publication.
-    #[must_use]
-    pub fn recording_retirements(&self) -> &RecordingRetirementLedger {
+    /// The selected owner's confirmed reservations for same-identity copies.
+    /// The caller must still compare this with the selected bundle's ledger.
+    ///
+    /// # Errors
+    /// A writer has an indeterminate publication awaiting reconciliation.
+    pub fn resolved_recording_retirements(&self) -> Result<&RecordingRetirementLedger, Error> {
+        self.require_resolved_retirements()?;
+        Ok(&self.recording_retirements)
+    }
+
+    pub(crate) fn recording_retirements(&self) -> &RecordingRetirementLedger {
         &self.recording_retirements
     }
 

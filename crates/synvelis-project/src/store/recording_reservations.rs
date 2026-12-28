@@ -26,7 +26,8 @@ use crate::{
 pub const RECORDING_RETIREMENTS_SIDECAR: &str = "recording-reservation-retirements.json";
 
 const LEDGER_VERSION: u32 = 1;
-pub(super) const MAX_LEDGER_BYTES: usize = 8 * 1024 * 1024;
+/// Maximum size of a persisted ledger, also used for bounded rooted reads.
+pub const MAX_LEDGER_BYTES: usize = 8 * 1024 * 1024;
 const MAX_ENTRIES: usize = 1024;
 const MAX_IDS: usize = 65_536;
 const MAX_SNAPSHOTS: usize = 4096;
@@ -521,4 +522,32 @@ impl DirectoryBundleStore {
             ledger_digest: ContentDigest::sha256(&bytes),
         })
     }
+}
+
+#[test]
+fn unresolved_retirement_fences_ids_but_cannot_authorize_a_copy() {
+    let id = ProjectId::new(1);
+    let mut owner = ProjectController::new(
+        Project::new(id, "pending"),
+        Box::new(crate::CounterIdGenerator::new(10)),
+    );
+    let entry = RetiredRecordingReservation::new(
+        RecordingSessionId::new(2),
+        "0123456789abcdef".into(),
+        ContentDigest::sha256(b"reservation"),
+        vec![101, 102],
+    )
+    .unwrap();
+    let pending = owner
+        .resolved_recording_retirements()
+        .unwrap()
+        .with_entry(&entry)
+        .unwrap();
+    owner.fence_pending_recording_retirements(pending.clone());
+    assert!(owner.peek_raw_id() >= pending.allocator_floor());
+    assert!(owner.recording_session_has_retirement(entry.session_id()));
+    assert!(owner.resolved_recording_retirements().is_err());
+
+    owner.install_recording_retirements(pending.clone());
+    assert_eq!(owner.resolved_recording_retirements().unwrap(), &pending);
 }
