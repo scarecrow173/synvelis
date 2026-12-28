@@ -47,7 +47,7 @@ impl Owner {
         let agent = adapter.agent("note-agent").unwrap();
         let human = adapter.human("reviewer").unwrap();
         let clock = Arc::new(ManualClock::new(PolicyInstant::new(1_000)));
-        let (mut ui, gate) = review_gateway(session, root.path(), &clock, human);
+        let (mut ui, gate) = review_gateway(session, root.path(), &clock, human, Arc::default());
         gate.issue_task(&AuthorizedTask {
             task: TaskRef::new(TASK).unwrap(),
             principal: agent.principal().clone(),
