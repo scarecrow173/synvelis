@@ -271,6 +271,68 @@ fn assert_pcm(
 }
 
 #[test]
+fn save_as_rebinds_freeze_v1_and_plays_verified_pcm_after_the_source_goes_offline() {
+    let _ = fork_frozen(frozen_saves());
+}
+
+fn fork_frozen(frozen: FrozenSaves) -> (OwnedRoot, PathBuf, SynvelisApp) {
+    use crate::save_as::wire;
+    let FrozenSaves {
+        mut fixture,
+        track,
+        current,
+        raw,
+        ..
+    } = frozen;
+    rename(
+        fixture.service.borrow_mut().app_mut(),
+        "unsaved with Freeze",
+    );
+    let before = files(&fixture.source);
+    let original = fixture.service.borrow().app().project_info();
+    let target = fixture.root.0.join("forked-freeze");
+    let job = wire::begin_migration(&mut fixture.rt, &target);
+    let verified = wire::wait(&mut fixture.rt, &fixture.service, job, "verified-copy");
+    assert_eq!(fixture.service.borrow().app().project_info(), original);
+    assert_eq!(files(&fixture.source), before);
+    for digest in [raw, current.artifact_digest] {
+        assert_eq!(
+            fs::read(cas(&target, digest)).unwrap(),
+            fs::read(cas(&fixture.source, digest)).unwrap()
+        );
+    }
+    wire::call(
+        &mut fixture.rt,
+        "syn.project.save_as.adopt",
+        json!({"job":job}),
+    )
+    .unwrap();
+    wire::wait(&mut fixture.rt, &fixture.service, job, "switched");
+    assert_eq!(files(&fixture.source), before);
+    fs::rename(&fixture.source, fixture.root.0.join("original-offline")).unwrap();
+    let mut app = make_app();
+    let opened = app.project_open(target.to_str().unwrap()).unwrap();
+    assert_eq!(opened["project_id"], verified["project_id"]);
+    assert_eq!(opened["name"], "unsaved with Freeze");
+    let controller = app.workspace().session().controller();
+    let binding = &controller.live().frozen_tracks[&track];
+    assert_eq!(binding.cut.project, controller.live().project_id);
+    assert_ne!(binding.cut.project, current.cut.project);
+    assert_ne!(binding.authoring, current.authoring);
+    assert_ne!(binding.recipe, current.recipe);
+    assert_eq!(binding.output, current.output);
+    assert_eq!(binding.inputs, current.inputs);
+    assert_pcm(
+        controller,
+        &target,
+        track,
+        16,
+        fixture.root.0.join("fork.wav"),
+    );
+    (fixture.root, target, app)
+}
+
+#[test]
 #[allow(clippy::too_many_lines)] // Actual saved current/historical Freeze backup lifecycle.
 fn directory_backup_frozen_current_and_historic_pcm_reopen_exact() {
     let FrozenSaves {
@@ -318,9 +380,8 @@ fn directory_backup_frozen_current_and_historic_pcm_reopen_exact() {
     }
     assert_eq!(files(&fixture.source), original);
     assert_eq!(fixture.service.borrow().app().project_info(), live);
-    // New-ID Save As still cannot carry historical or current Frozen
-    // product identities into a newly minted owner.
-    let save_as = fixture.root.0.join("freeze-new-id-not-supported");
+    // The legacy request lacks approval to rebind Project-owned Freeze cuts.
+    let save_as = fixture.root.0.join("freeze-without-migration");
     let save_as_params = pending_params(&mut fixture, &save_as);
     let refused = fixture
         .rt
@@ -345,7 +406,7 @@ fn directory_backup_frozen_current_and_historic_pcm_reopen_exact() {
             }
             None
         })
-        .expect("Frozen Save As must be refused before creating a job");
+        .expect("Freeze migration requires explicit approval");
     assert_eq!(refused.code, "service_error");
     assert_eq!(refused.message, "unsupported-project-profile");
     let details = refused.details.unwrap();

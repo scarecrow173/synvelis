@@ -52,9 +52,9 @@ fn object_name(digest: &ContentDigest) -> std::result::Result<String, VariantErr
     Ok(format!("branch-content/{hex}"))
 }
 
-struct RootedRead<'a> {
-    root: &'a RootedDir,
-    cancelled: &'a dyn Fn() -> bool,
+pub(super) struct RootedRead<'a> {
+    pub(super) root: &'a RootedDir,
+    pub(super) cancelled: &'a dyn Fn() -> bool,
 }
 
 impl BranchContentStore for RootedRead<'_> {
@@ -157,10 +157,28 @@ impl BranchProof {
         roots: &mut Roots,
         cancelled: &dyn Fn() -> bool,
     ) -> Result<()> {
-        let store = RootedRead { root, cancelled };
         for set in project.variant_sets.values() {
             interrupted(cancelled)?;
             self.check_origin(&set.origin, project.project_id, revision, entries)?;
+            for branch in set.branches.values() {
+                interrupted(cancelled)?;
+                self.check_origin(&branch.created_from, project.project_id, revision, entries)?;
+            }
+        }
+        self.verify_payloads(root, entries, project, roots, cancelled)
+    }
+
+    pub(super) fn verify_payloads(
+        &mut self,
+        root: &RootedDir,
+        entries: &Inventory,
+        project: &Project,
+        roots: &mut Roots,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<()> {
+        let store = RootedRead { root, cancelled };
+        for set in project.variant_sets.values() {
+            interrupted(cancelled)?;
             if !matches!(
                 &set.scope,
                 VariantScope::AudioClip { .. }
@@ -172,7 +190,6 @@ impl BranchProof {
             }
             for branch in set.branches.values() {
                 interrupted(cancelled)?;
-                self.check_origin(&branch.created_from, project.project_id, revision, entries)?;
                 let BranchContentRef::Captured {
                     payload_digest,
                     scope_digest,
@@ -210,7 +227,7 @@ impl BranchProof {
                 // Ordinary-only candidate admission deliberately rejects
                 // other independently persisted/unknown profiles.
                 roots.add(&candidate, None)?;
-                verify_smpte_originals(root, &candidate, cancelled)?;
+                verify_smf_originals(root, &candidate, cancelled)?;
                 self.has_payload = true;
             }
         }

@@ -65,6 +65,60 @@ fn retained_bytes(paths: &[PathBuf]) -> Vec<Vec<u8>> {
 }
 
 #[test]
+fn save_as_refuses_a_retired_writer_with_retained_stream_roots() {
+    let dir = tmp_dir("retired-live-fork");
+    let source = dir.join("project");
+    let dest = dir.join("fork");
+    let mut f = bundle_fixture();
+    project_new(&mut f, &dir);
+    let lane = finalized_backup::seed(&f);
+    let device = inject_device(&f, 2);
+    let staging = dir.join("capture");
+    let started = ok(
+        &mut f.rt,
+        "syn.recorder.start",
+        start_params(lane, &staging),
+    );
+    let id = RecordingSessionId::from_tagged(started["session_id"].as_str().unwrap()).unwrap();
+    let stage = StagingArea::open(&staging, id).unwrap();
+    stop_capture(&mut f, &device, id);
+    let _manifest = reserve(&f, &stage);
+    let reserved = ok(&mut f.rt, "syn.recorder.reservation", json!({}));
+    let retired = ok(
+        &mut f.rt,
+        "syn.recorder.cancel_reservation",
+        confirmed(&reserved),
+    );
+    assert_eq!(retired["state"], "cancelled");
+    ok(&mut f.rt, "syn.recorder.discard", json!({}));
+    let pinned = [
+        stage.media_path(0),
+        stage.journal_path(0),
+        stage.finalized_path(0),
+        synvelis_recording::commit_manifest_path(&stage),
+        source.join("HEAD"),
+        source.join(RECORDING_RETIREMENTS_SIDECAR),
+    ];
+    let before = retained_bytes(&pinned);
+    let live = with_live(&f, Clone::clone);
+    assert!(!live.recording.streams.is_empty());
+    let original = save_as::request(&mut f.rt, &dest);
+    assert_eq!(
+        err(&mut f.rt, "syn.project.save_as.begin", original.clone()).message,
+        "unsupported-retirement-profile"
+    );
+    assert!(!dest.exists());
+    let job = save_as::begin_migration(&mut f.rt, &dest);
+    let refused = save_as::wait(&mut f.rt, &f.svc, job, "incomplete");
+    assert_eq!(refused["reason"], "unsupported-project-profile");
+    assert_eq!(refused["switched"], false);
+    assert!(!dest.exists());
+    assert_eq!(retained_bytes(&pinned), before);
+    assert_eq!(with_live(&f, Clone::clone), live);
+    assert!(!synvelis_recording::commit_marker_path(&stage).exists());
+}
+
+#[test]
 #[allow(clippy::too_many_lines)] // Whole stopped owner/retirement/replay/reopen lifecycle.
 fn explicit_stopped_reservation_retirement_preserves_all_bytes_and_refuses_reapply() {
     let dir = tmp_dir("retirement-wire");

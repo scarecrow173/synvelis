@@ -20,6 +20,11 @@ use synvelis_project::{
     variant::{BranchContentRef, BranchContentStore, decode_candidate, scope_digest},
 };
 
+#[path = "branch_save_as.rs"]
+mod save_as;
+#[path = "../common/save_as.rs"]
+mod save_as_wire;
+
 const END: usize = 200;
 const OUT: usize = 256;
 
@@ -177,6 +182,10 @@ struct SavedBranch {
 }
 
 fn saved_branch(name: &str) -> SavedBranch {
+    fork_branch(name, true)
+}
+
+fn fork_branch(name: &str, save: bool) -> SavedBranch {
     let root = Scratch(bundle_dir(name));
     let bundle = root.0.join("project");
     let media = bundle.join("media");
@@ -216,7 +225,9 @@ fn saved_branch(name: &str) -> SavedBranch {
     let old_ref = app.workspace().session().project().variant_sets[&set].branches[&candidate]
         .content
         .clone();
-    app.project_save().unwrap();
+    if save {
+        app.project_save().unwrap();
+    }
     let old_snapshot = bundle
         .join("snapshots")
         .join(&app.workspace().session().controller().saved().unwrap().head);
@@ -239,7 +250,9 @@ fn saved_branch(name: &str) -> SavedBranch {
         .content
         .clone();
     assert_ne!(captured_digest(&old_ref), captured_digest(&current_ref));
-    app.project_save().unwrap();
+    if save {
+        app.project_save().unwrap();
+    }
     SavedBranch {
         root,
         bundle,

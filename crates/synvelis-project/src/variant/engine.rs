@@ -1445,6 +1445,53 @@ fn verified_candidate(
     Ok(candidate)
 }
 
+/// Adopt compares object membership and validates the candidate's owner.
+/// Rebind both, preserving the immutable origin identities and scoped content.
+pub(crate) fn fork_candidates(
+    fork: &mut Project,
+    original: crate::ProjectId,
+    source: &dyn BranchContentStore,
+    target: &mut dyn BranchContentStore,
+) -> Result<(), VariantError> {
+    for set in fork.variant_sets.values_mut() {
+        for object in &mut set.origin_objects {
+            if object.project_id != original {
+                return Err(Error::WrongOwner("branch object".into()).into());
+            }
+            object.project_id = fork.project_id;
+        }
+        for branch in set.branches.values_mut() {
+            if !matches!(branch.content, BranchContentRef::Captured { .. }) {
+                continue;
+            }
+            let mut candidate = verified_candidate(source, &branch.content, &set.scope)?;
+            if candidate.project_id != original || !candidate.variant_sets.is_empty() {
+                return Err(Error::WrongOwner("branch candidate".into()).into());
+            }
+            candidate.project_id = fork.project_id;
+            candidate.validate_references()?;
+            let bytes = store::encode_candidate(&candidate)?;
+            let digest = ContentDigest::sha256(&bytes);
+            target.put(&digest, &bytes)?;
+            if let BranchContentRef::Captured {
+                payload_digest,
+                schema_version,
+                ..
+            } = &mut branch.content
+            {
+                *payload_digest = digest;
+                *schema_version = SCHEMA_VERSION;
+            }
+            if verified_candidate(target, &branch.content, &set.scope)? != candidate {
+                return Err(VariantError::CandidateUnavailable {
+                    detail: "forked candidate readback mismatch".into(),
+                });
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Captures the pre-adopt live scope as the outgoing adopted branch's
 /// immutable payload. Runs *before* the adopt CAS mutates live.
 fn freeze_adopted_branch(
