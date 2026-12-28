@@ -28,6 +28,9 @@ use appearance::LiveAppearance;
 #[path = "common/picture_cut_review.rs"]
 mod picture_cut_review;
 
+#[path = "product_headless/dock.rs"]
+mod dock;
+
 const DECK_PLAY: &str = "transport2.play";
 const DECK_STOP: &str = "transport2.stop";
 const STATUS: &str = "transport.status";
@@ -94,10 +97,20 @@ impl Mounted {
     }
 
     fn compose_app(
+        ui: GpuiObserver,
+        app: SynvelisApp,
+        theme: Option<&ResolvedTheme>,
+        appearance: Option<LiveAppearance>,
+    ) -> Self {
+        Self::compose_views(ui, app, theme, appearance, false)
+    }
+
+    fn compose_views(
         mut ui: GpuiObserver,
         app: SynvelisApp,
         theme: Option<&ResolvedTheme>,
         appearance: Option<LiveAppearance>,
+        docked: bool,
     ) -> Self {
         let screen = app.main_screen_cell();
         let vcs = app.vcs_screen_cell();
@@ -110,8 +123,6 @@ impl Mounted {
             main_host.attach_epoch(),
             main_host.generation(),
         );
-        let deck_host =
-            mount_secondary_view(&epochs, &screen.borrow()).expect("production deck spec");
         let spec = WindowSpec {
             logical_size: VIEWPORT,
             ..WindowSpec::default()
@@ -131,7 +142,13 @@ impl Mounted {
             }
         };
         let main = mount(main_host).expect("mount main");
-        let deck = mount(deck_host).expect("mount deck");
+        let deck = if docked {
+            main
+        } else {
+            let host =
+                mount_secondary_view(&epochs, &screen.borrow()).expect("production deck spec");
+            mount(host).expect("mount deck")
+        };
         let mut shell = NativeShell::new(app, Duration::from_millis(16)).expect("seal app service");
         shell.install_picture_mount(
             ui.driver().clone(),

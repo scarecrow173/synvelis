@@ -39,7 +39,8 @@
 //! installations must stay stable; no per-spawn runner hash is implied),
 //! `SYNVELIS_SECOND_WINDOW` (SV-GUI-04 slice 1 — `1`/`true`/`yes`/`on`
 //! mounts a second window carrying the transport-deck view `view-2`
-//! on the same app/session; unset keeps the single-window boot),
+//! on the same app/session), `SYNVELIS_DOCK_TABS` (start the deck in a
+//! draggable main-window tab, taking precedence over a second window),
 //! `SYNVELIS_VCS_HISTORY` (VCS-04 native mount — same truthy values
 //! opens a `VcsHistory` view through `syn.vcs.visual{action:"open"}`
 //! and mounts its read-only History/A-B spec on its own window;
@@ -370,12 +371,6 @@ fn env_flag(name: &str) -> bool {
     })
 }
 
-/// `SYNVELIS_SECOND_WINDOW` — the SV-GUI-04 slice-1 gate for the
-/// second native window (synvelis#113).
-fn second_window_enabled() -> bool {
-    env_flag("SYNVELIS_SECOND_WINDOW")
-}
-
 /// `SYNVELIS_VCS_HISTORY` — the VCS-04 native-mount gate
 /// (synvelis#95): opens a `VcsHistory` view through
 /// `syn.vcs.visual{action:"open"}` and mounts its read-only
@@ -554,31 +549,35 @@ fn compose_library_backend(app: &mut SynvelisApp) -> Result<(), &'static str> {
     Ok(())
 }
 
-/// Mounts the product view hosts while the app is still
-/// composition-owned — each `AttachEpoch` comes from the session
-/// allocator handle, never a second allocator, and the shared
-/// [`MainScreenState`] cell is what the loop below pushes into the
-/// mounted specs. Returns the main host plus the env-gated secondary
-/// host (`SYNVELIS_SECOND_WINDOW`, SV-GUI-04 slice 1 — a mount failure
-/// under the explicit gate is a composition defect, never a silent
-/// degrade).
+enum SecondaryBoot {
+    Docked { fixture: bool },
+    Window(Box<ViewHost>),
+}
+
+/// Mint one host per physical window using the app's session allocator.
 fn mount_views(
     attach_epochs: &Rc<RefCell<AttachEpochAllocator>>,
     screen_state: &Rc<RefCell<MainScreenState>>,
-) -> Result<(ViewHost, Option<ViewHost>), ExitCode> {
+) -> Result<(ViewHost, Option<SecondaryBoot>), ExitCode> {
     let main = mount_main_view(attach_epochs, &screen_state.borrow()).map_err(|e| {
         eprintln!("synvelis-native: view mount failed: {e}");
         tracing::error!(error = %e, "view mount failed");
         ExitCode::from(3)
     })?;
-    let secondary = if second_window_enabled() {
-        Some(
-            mount_secondary_view(attach_epochs, &screen_state.borrow()).map_err(|e| {
-                eprintln!("synvelis-native: secondary view mount failed: {e}");
-                tracing::error!(error = %e, "secondary view mount failed");
-                ExitCode::from(3)
-            })?,
-        )
+    let separate = env_flag("SYNVELIS_SECOND_WINDOW");
+    let fixture = separate
+        && cfg!(feature = "uitest")
+        && std::env::var_os("RVF_TEST_CONTROL").is_some()
+        && std::env::var_os("SYNVELIS_TEST_DOCK_TABS").is_some();
+    let secondary = if env_flag("SYNVELIS_DOCK_TABS") || fixture {
+        Some(SecondaryBoot::Docked { fixture })
+    } else if separate {
+        let host = mount_secondary_view(attach_epochs, &screen_state.borrow()).map_err(|e| {
+            eprintln!("synvelis-native: secondary view mount failed: {e}");
+            tracing::error!(error = %e, "secondary view mount failed");
+            ExitCode::from(3)
+        })?;
+        Some(SecondaryBoot::Window(Box::new(host)))
     } else {
         None
     };
@@ -826,7 +825,7 @@ fn open_library_window(
 fn open_windows(
     boot: &mut BootWindows<'_>,
     main_host: ViewHost,
-    secondary_host: Option<ViewHost>,
+    secondary: Option<SecondaryBoot>,
     vcs_host: Option<(String, ViewInstanceId, ViewHost)>,
     autx_hosts: Vec<(String, ViewInstanceId, ViewHost, &'static str)>,
     library_host: Option<(String, ViewInstanceId, ViewHost, ViewSpec)>,
@@ -847,27 +846,27 @@ fn open_windows(
         attached: false,
     }];
 
-    if let Some(host) = secondary_host {
-        let spec = WindowSpec {
-            title: "Synvelis — Secondary".to_string(),
-            logical_size: LogicalSize::new(960, 600),
-            position: Some(LogicalPosition::new(80, 80)),
-            resizable: true,
-        };
-        // Explicit test-control fixture: adopt both logical views into
-        // the same genuine mounted main window through normal Ready
-        // attachment. This does not simulate a cross-window move.
-        let dock_fixture = cfg!(feature = "uitest")
-            && std::env::var_os("RVF_TEST_CONTROL").is_some()
-            && std::env::var_os("SYNVELIS_TEST_DOCK_TABS").is_some();
-        let window = if dock_fixture {
-            drop(host);
-            tracing::info!(window = %window, "secondary view reserved in main Dock fixture");
-            window
-        } else {
-            let secondary = boot.create(&spec, host, "secondary window creation")?;
-            tracing::info!(window = %secondary, "secondary window reserved");
-            secondary
+    if let Some(secondary) = secondary {
+        let window = match secondary {
+            SecondaryBoot::Docked { fixture } => {
+                if fixture {
+                    tracing::info!(%window, "secondary view reserved in main Dock fixture");
+                } else {
+                    tracing::info!(%window, "secondary view reserved in main Dock");
+                }
+                window
+            }
+            SecondaryBoot::Window(host) => {
+                let spec = WindowSpec {
+                    title: "Synvelis — Secondary".to_string(),
+                    logical_size: LogicalSize::new(960, 600),
+                    position: Some(LogicalPosition::new(80, 80)),
+                    resizable: true,
+                };
+                let secondary = boot.create(&spec, *host, "secondary window creation")?;
+                tracing::info!(window = %secondary, "secondary window reserved");
+                secondary
+            }
         };
         mounts.push(PendingMount {
             window,
@@ -1184,7 +1183,7 @@ fn compose_app(
     let vcs_screens = app.vcs_screen_cell();
     let autx_screens = app.automation_screen_cell();
     let attach_epochs = app.attach_epoch_allocator();
-    let (main_host, secondary_host) = mount_views(&attach_epochs, &screen_state)?;
+    let (main_host, secondary) = mount_views(&attach_epochs, &screen_state)?;
     let picture_output = app.picture_output();
     let picture_origin = (
         main_host.view_id(),
@@ -1219,7 +1218,7 @@ fn compose_app(
             app: &mut app,
         },
         main_host,
-        secondary_host,
+        secondary,
         vcs_host,
         autx_hosts,
         library_host,

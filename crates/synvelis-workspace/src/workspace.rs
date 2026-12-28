@@ -12,6 +12,11 @@ use ruviform_ui::dock::{
 };
 use ruviform_ui::event::HostEvent;
 use ruviform_ui::window::{MonitorInfo, WindowConfig, WindowHandle, WindowId};
+use ruviform_ui::{
+    DockExternalAuthority, DockExternalDecision, DockExternalFailure, DockExternalMount,
+    DockExternalRelocator, DockExternalRequest, DockRelocationError, DockView, ValidatedDockDrop,
+    WindowSpec, view::ViewHost,
+};
 use synvelis_project::{
     ControlEntityRef, ExplicitChannelMap, PortRole, ProjectOp, ProjectRevision, SemanticPortId,
     TimeAnchor, Transform, port_capability_generation,
@@ -342,6 +347,29 @@ impl<H: WindowHandle> WorkspaceManager<H> {
         Ok(())
     }
 
+    /// Record the driver's requested client geometry until actual lifecycle
+    /// events arrive. A request does not establish a monitor or physical scale.
+    ///
+    /// # Errors
+    /// The driver must have reserved a fresh window id.
+    pub fn adopt_reserved_window(
+        &mut self,
+        id: WindowId,
+        spec: &WindowSpec,
+    ) -> Result<(), WorkspaceError> {
+        self.adopt_window(
+            id,
+            &spec.title,
+            WindowGeometry {
+                x: spec.position.map_or(0, |pos| pos.x),
+                y: spec.position.map_or(0, |pos| pos.y),
+                width: spec.logical_size.width,
+                height: spec.logical_size.height,
+                monitor: None,
+            },
+        )
+    }
+
     /// Sets whether `window` vetoes close requests.
     pub fn set_close_veto(&mut self, window: WindowId, veto: bool) {
         if let Some(rec) = self.window_record_mut(window) {
@@ -534,6 +562,54 @@ impl<H: WindowHandle> WorkspaceManager<H> {
         target: DockTarget,
     ) -> Result<MoveToken, WorkspaceError> {
         Ok(self.dock.begin_move(view, target)?)
+    }
+
+    /// Prepare both ordinary hosts for a token from [`Self::begin_transfer`].
+    /// Pointer moves must supply the originating controller's validated release.
+    ///
+    /// # Errors
+    /// The SDK reports whether it accepted and rolled back the token. An
+    /// unaccepted token remains the caller's responsibility.
+    pub fn prepare_dock_relocation(
+        &mut self,
+        controller: &mut DockExternalRelocator,
+        request: DockExternalRequest,
+        release: Option<ValidatedDockDrop>,
+        host: impl FnMut(WindowId) -> ViewHost,
+        lookup: impl FnMut(ViewInstanceId) -> Option<DockView>,
+    ) -> Result<DockExternalMount, DockExternalFailure> {
+        match release {
+            Some(drop) => controller.prepare_drop(&mut self.dock, drop, request, host, lookup),
+            None => controller.prepare(&mut self.dock, request, host, lookup),
+        }
+    }
+
+    /// Consume the adapter's one-shot permission against the original layout.
+    /// No driver calls, notifications or view rebinding occur during staging.
+    ///
+    /// # Errors
+    /// Rejects stale permissions, lost windows and invalidated transfers.
+    pub fn resolve_dock_relocation(
+        &mut self,
+        controller: &mut DockExternalRelocator,
+        permission: DockExternalAuthority,
+    ) -> Result<DockExternalDecision, DockRelocationError> {
+        match permission {
+            DockExternalAuthority::Commit(permit) => {
+                let focused = self.focus.native_window;
+                let previous = focused.and_then(|window| self.active_view_in(window));
+                let proof = controller.commit(&mut self.dock, permit)?;
+                let active = focused.and_then(|window| self.active_view_in(window));
+                if active != previous {
+                    self.focus.active_view = active;
+                }
+                Ok(DockExternalDecision::Committed(proof))
+            }
+            DockExternalAuthority::Abort(permit) => controller
+                .abort(&mut self.dock, permit)
+                .map(DockExternalDecision::Aborted),
+            _ => Err(DockRelocationError::Unsupported),
+        }
     }
 
     /// Commits a pending transfer.

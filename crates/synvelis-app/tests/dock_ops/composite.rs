@@ -13,6 +13,9 @@ use synvelis_app::{
     main_view_targets, mount_main_view, secondary_view_id, secondary_view_targets,
 };
 
+#[path = "composite/drag.rs"]
+mod drag;
+
 struct Product {
     shell: NativeShell,
     mounts: Rc<RefCell<Vec<PendingMount>>>,

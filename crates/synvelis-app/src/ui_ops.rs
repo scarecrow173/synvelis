@@ -4481,7 +4481,11 @@ impl SynvelisApp {
     /// Rejects `view` when a dock move is pending for it — the
     /// `dock_moves` (app pending) and `is_transferring` (dock
     /// in-flight) locks are separate layers; both reject.
-    fn check_dock_view_free(&self, view: &str, inst: ViewInstanceId) -> Result<(), ErrorBody> {
+    pub(crate) fn check_dock_view_free(
+        &self,
+        view: &str,
+        inst: ViewInstanceId,
+    ) -> Result<(), ErrorBody> {
         if self.ui.dock_moves.contains_key(view) {
             return Err(invalid(format!("view {view} has a pending dock move")));
         }
@@ -4773,18 +4777,29 @@ impl SynvelisApp {
             },
             DockMove::AwaitingWindow { window: None, .. } => unreachable!("checked above"),
         };
-        let to = report.to.to_string();
         // SV176: the view's surface slot/editor re-parent to the
         // committed owner (cross-window moves mint a fresh
         // generation-checked lease).
         self.plugin_dock_relocate(inst, report.to);
+        Ok(self.publish_dock_move(&view, report, awaiting))
+    }
+
+    /// Reconcile gateways only once the owner is committed. For a native
+    /// paired move the GPUI publication receipt precedes this step.
+    pub(crate) fn publish_dock_move(
+        &mut self,
+        view: &str,
+        report: ruviform_ui::MoveReport,
+        awaiting: bool,
+    ) -> Value {
+        let to = report.to.to_string();
         // The AwaitingWindow path already bound the UI to the
         // destination via the exception attach — bind only when the
         // recorded owner differs (Prepared path, or an attach that
         // never landed).
-        let bound = self.ui.views.get(&view).and_then(|e| e.window.as_deref());
+        let bound = self.ui.views.get(view).and_then(|e| e.window.as_deref());
         if !awaiting || bound != Some(to.as_str()) {
-            self.ui_bind_view(&view, &to);
+            self.ui_bind_view(view, &to);
         }
         self.ui_pump();
         self.push_notify(
@@ -4797,17 +4812,17 @@ impl SynvelisApp {
             }),
         );
         let (gen_c, gen_v) = (
-            self.ui.controls.view_state(&view).map_or(0, |(_, g, _)| g),
-            self.ui.viz.generation(&view).unwrap_or(0),
+            self.ui.controls.view_state(view).map_or(0, |(_, g, _)| g),
+            self.ui.viz.generation(view).unwrap_or(0),
         );
-        Ok(json!({
+        json!({
             "view_id": view,
             "committed": true,
             "from": report.from.map(|w| w.to_string()),
             "to": to,
             "generation": gen_c,
             "viz_generation": gen_v,
-        }))
+        })
     }
 
     /// `syn.window.dock_abort` — aborts the pending move; the view

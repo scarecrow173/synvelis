@@ -89,6 +89,13 @@ pub struct SynvelisTestApp {
 }
 
 impl SynvelisTestApp {
+    /// Read the same mounted shell that receives the simulated input.
+    #[cfg(feature = "gpui-test")]
+    #[must_use]
+    pub const fn shell(&self) -> &NativeShell {
+        &self.shell
+    }
+
     /// Composes the AUT from the same parts `synvelis-native` hands
     /// its run loop — the sealed shell plus one mount record per
     /// reserved window.
