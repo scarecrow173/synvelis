@@ -48,17 +48,21 @@ fn state_at(project: &Project, processor: ProcessorId) -> Result<&PluginPresetSt
 }
 
 fn verify_pair(
-    original: &Project,
-    candidate: &Project,
+    controller: &ProjectController,
+    entry: &HistoryEntry,
     processor: ProcessorId,
     store: &dyn PluginStateStore,
 ) -> Result<(), Error> {
-    let old = state_at(original, processor)?;
-    let new = state_at(candidate, processor)?;
+    let old = state_at(controller.live(), processor)?;
+    let new = state_at(&entry.project, processor)?;
     if !old.same_binding(new) {
         return Err(Error::Validation("preset history binding changed".into()));
     }
-    for state in [old, new] {
+    for (state, provenance) in [
+        (old, controller.live_content_provenance()),
+        (new, &entry.provenance),
+    ] {
+        state.check_saved_state(provenance, store)?;
         state
             .read_verified(store)
             .map_err(|error| Error::Validation(error.to_string()))?;
@@ -146,7 +150,7 @@ impl ProjectController {
         let Some(processor) = entry.preset_processor else {
             return Ok(None);
         };
-        verify_pair(&self.live, &entry.project, processor, store)?;
+        verify_pair(self, entry, processor, store)?;
         let next_revision =
             ProjectRevision(self.live_revision.checked_add(1).ok_or_else(|| {
                 Error::Validation("preset history project revision exhausted".into())
@@ -190,7 +194,7 @@ impl ProjectController {
         {
             return Err(Error::Validation("prepared preset history changed".into()));
         }
-        verify_pair(&self.live, &entry.project, prepared.processor, store)?;
+        verify_pair(self, entry, prepared.processor, store)?;
         self.validate_recording_retirements(&entry.project)?;
         let restored = match prepared.direction {
             PresetHistoryDirection::Undo => self.undo.pop(),

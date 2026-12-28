@@ -407,7 +407,6 @@ pub struct McpHost {
     clock: Arc<dyn PolicyClock>,
     ops: Mutex<OpBook>,
     adapter: AdapterId,
-    seal: crate::request::AdapterSeal,
     bounds: McpBounds,
     enabled: bool,
     request_seq: AtomicU64,
@@ -438,7 +437,6 @@ impl McpHost {
                 cap: config.bounds.max_ops,
             }),
             adapter: config.adapter,
-            seal: crate::request::AdapterSeal::issue(config.adapter),
             bounds: config.bounds,
             enabled: config.enabled,
             request_seq: AtomicU64::new(0),
@@ -732,15 +730,16 @@ impl McpHost {
                 None,
             );
         };
-        let verified = self.permits.lock().expect("permit store poisoned").verify(
+        let verified = mcp_permit::verify_caller(
+            self.permits.lock().expect("permit store poisoned").as_ref(),
             permit,
             session.channel,
             self.clock.now(),
+            self.adapter,
         );
-        let Some(record) = verified else {
+        let Some((record, caller)) = verified else {
             return rpc_error(id, PERMIT_INVALID, "invalid connection permit", None);
         };
-        let caller = mcp_permit::caller_for(&record, &self.seal);
         let result = json!({
             "status": "bound",
             "channel": record.channel,

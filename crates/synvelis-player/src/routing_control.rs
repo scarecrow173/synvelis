@@ -957,6 +957,8 @@ pub struct QuiescentPresetControlEvidence {
     pub observed_calls: u64,
     /// Explicit latency warmup; never counted as an observed plugin outcome.
     pub latency_warmup_calls: u64,
+    /// The scheduler and process receipts end on the same physical frame.
+    pub window_confirmed: bool,
 }
 
 /// Constant-space cumulative evidence across ordinary production drains.
@@ -985,13 +987,15 @@ impl PresetOutcomeLedger {
             }
             let counter = match outcome.provenance {
                 ProcessOutcomeProvenance::Observed
-                    if outcome.result.status != ProcessStatus::Error && outcome.frames > 0 =>
+                    if outcome.result.status != ProcessStatus::Error
+                        && outcome.result.tail_frames == 0
+                        && outcome.frames > 0 =>
                 {
                     &mut self.observed
                 }
                 ProcessOutcomeProvenance::Substituted(
                     ProcessOutcomeSubstitution::LatencyWarmup,
-                ) if outcome.frames > 0 => &mut self.latency_warmup,
+                ) if self.observed == 0 && outcome.frames > 0 => &mut self.latency_warmup,
                 _ => {
                     self.invalid = true;
                     continue;
@@ -1006,39 +1010,9 @@ impl PresetOutcomeLedger {
     }
 
     fn fully_observed(self, status: &NodeStatusSnapshot) -> bool {
-        let losses = [
-            status.undeliverable_spans,
-            status.endpoint_errors,
-            status.event_scratch_overflows,
-            status.control_overflows,
-            status.report_overflows,
-            status.outcome_overflows,
-            status.vault_overflows,
-            status.plan_generation_conflicts,
-            status.plan_retire_overflows,
-            status.chunk_plan_retire_overflows,
-            status.chase_overflows,
-            status.ledger_overflows,
-            status.stale_epoch_controls,
-            status.event_merge_truncated,
-            status.event_merge_ordering_overflow,
-            status.event_merge_fail_safe_sacrificed,
-            status.stale_param_events,
-            status.param_stamp_conflicts,
-            status.param_stamp_overflows,
-            status.chunk_calls_rejected,
-            status.chunk_vault_overflows,
-            status.chunk_stale_segments,
-            status.chunk_unsupported_domain_segments,
-            status.chunk_unsupported_law_segments,
-            status.chunk_unrepresentable_segments,
-            status.chunk_degenerate_segments,
-            status.chunk_unmaterializable_segments,
-            status.chunk_capacity_dropped_segments,
-            status.chunk_values_skipped,
-        ];
         !self.invalid
-            && losses.iter().all(|loss| *loss == 0)
+            && !self.physical_discontinuous
+            && crate::routing_engine::targeted_preset::lossless_node(status)
             && self.observed != 0
             && self.observed.checked_add(self.latency_warmup) == Some(status.physical_calls)
     }
@@ -1500,6 +1474,7 @@ impl RoutingControlDispatch {
             physical_calls: status.physical_calls,
             observed_calls: outcome_ledger.observed,
             latency_warmup_calls: outcome_ledger.latency_warmup,
+            window_confirmed: node.observed_end == Some(outcome_ledger.physical_end),
         })
     }
 
@@ -4829,7 +4804,8 @@ mod preset_outcome_ledger_tests {
             ProcessOutcomeProvenance::Substituted(ProcessOutcomeSubstitution::LatencyWarmup),
             ProcessStatus::Continue,
         );
-        let actual = outcome(ProcessOutcomeProvenance::Observed, ProcessStatus::Continue);
+        let mut actual = outcome(ProcessOutcomeProvenance::Observed, ProcessStatus::Continue);
+        actual.start = 256;
         ledger.observe(&batch(vec![warmup]));
         let mut status = NodeStatusSnapshot {
             physical_calls: 1,
@@ -4846,8 +4822,28 @@ mod preset_outcome_ledger_tests {
         status.physical_calls = 3;
         assert!(!ledger.fully_observed(&status), "new undrained actual call");
         status.physical_calls = 2;
+        status.param_capability_invalidated_through = 1;
+        assert!(!ledger.fully_observed(&status), "stale parameter authority");
+        status.param_capability_invalidated_through = 0;
         status.report_overflows = 1;
         assert!(!ledger.fully_observed(&status), "lost scheduler evidence");
+    }
+
+    #[test]
+    fn duplicate_or_missing_windows_and_outstanding_tails_refuse_preset_capture() {
+        let status = NodeStatusSnapshot {
+            physical_calls: 2,
+            ..NodeStatusSnapshot::default()
+        };
+        let first = outcome(ProcessOutcomeProvenance::Observed, ProcessStatus::Continue);
+        for (start, tail) in [(0, 0), (512, 0), (256, 1), (256, u32::MAX)] {
+            let mut second = first;
+            second.start = start;
+            second.result.tail_frames = tail;
+            let mut ledger = PresetOutcomeLedger::default();
+            ledger.observe(&batch(vec![first, second]));
+            assert!(!ledger.fully_observed(&status), "start={start} tail={tail}");
+        }
     }
 
     #[test]
@@ -4856,7 +4852,8 @@ mod preset_outcome_ledger_tests {
             physical_calls: 2,
             ..NodeStatusSnapshot::default()
         };
-        let actual = outcome(ProcessOutcomeProvenance::Observed, ProcessStatus::Continue);
+        let mut actual = outcome(ProcessOutcomeProvenance::Observed, ProcessStatus::Continue);
+        actual.start = 256;
         for bad in [
             outcome(
                 ProcessOutcomeProvenance::Unobservable(ProcessOutcomeUnobservability::Missing),
@@ -4876,7 +4873,10 @@ mod preset_outcome_ledger_tests {
         let mut lost = batch(vec![]);
         lost.outcome_overflows_after = 1;
         ledger.observe(&lost);
-        ledger.observe(&batch(vec![actual, actual]));
+        ledger.observe(&batch(vec![
+            outcome(ProcessOutcomeProvenance::Observed, ProcessStatus::Continue),
+            actual,
+        ]));
         assert!(
             !ledger.fully_observed(&status),
             "cumulative loss cannot be erased"

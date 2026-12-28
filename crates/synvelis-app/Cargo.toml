@@ -21,6 +21,7 @@ synvelis-recording = { path = "../synvelis-recording" }
 synvelis-render = { path = "../synvelis-render" }
 synvelis-script-luau = { path = "../synvelis-script-luau" }
 synvelis-workspace = { path = "../synvelis-workspace" }
+synvelis-gateway = { path = "../synvelis-gateway", optional = true }
 ruviform-audio.workspace = true
 ruviform-audio-core.workspace = true
 ruviform-audio-plugin-bridge.workspace = true
@@ -53,6 +54,8 @@ synvelis-theme = { workspace = true, optional = true }
 keyring.workspace = true
 
 [dev-dependencies]
+synvelis-gateway = { path = "../synvelis-gateway" }
+tempfile = "3"
 # Per-thread measurement only for tests/obs_noninterference.rs.
 allocation-counter = "=0.8.1"
 synvelis-test-support.workspace = true
@@ -89,6 +92,7 @@ ruviform-midi-device.workspace = true
 # OS-window types enter the tree. Non-default so `cargo check
 # --workspace` stays headless.
 native = [
+  "dep:synvelis-gateway",
   "dep:ruviform-ui-gpui",
   "dep:ruviform-midi-device",
   "ruviform-ui-gpui/gpui",

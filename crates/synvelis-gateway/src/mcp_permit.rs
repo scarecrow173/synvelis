@@ -424,24 +424,23 @@ impl PermitStore for FilePermitStore {
     }
 }
 
-/// Maps a presented permit record into the channel's attestation —
-/// the only place a permit becomes adapter trust. `Client` attests
-/// [`crate::OriginKind::ExternalAdapter`]; `Control` attests
-/// [`crate::OriginKind::ManualUi`] — the `PoC`'s stand-in for the
-/// Synvelis-side trusted approval surface GW-09's UI will own.
-///
-/// `seal` is `pub(crate)`-minted, so trusted identity can only be
-/// produced inside this crate even though the record is serializable.
-#[must_use]
-pub(crate) fn caller_for(
-    record: &PermitRecord,
-    seal: &crate::request::AdapterSeal,
-) -> crate::CallerIdentity {
+/// The sole permit attestation boundary, shared by the transport and
+/// in-process review. Neither a caller nor a serialized record is proof.
+pub(crate) fn verify_caller(
+    store: &dyn PermitStore,
+    secret: &str,
+    channel: McpChannel,
+    now: PolicyInstant,
+    adapter: crate::AdapterId,
+) -> Option<(PermitRecord, crate::CallerIdentity)> {
+    let record = store.verify(secret, channel, now)?;
     let origin = match record.channel {
         McpChannel::Client => crate::request::OriginKind::ExternalAdapter,
         McpChannel::Control => crate::request::OriginKind::ManualUi,
     };
-    crate::CallerIdentity::new(record.principal.clone(), origin, seal)
+    let seal = crate::request::AdapterSeal::issue(adapter);
+    let caller = crate::CallerIdentity::new(record.principal.clone(), origin, &seal);
+    Some((record, caller))
 }
 
 /// Validates that a permit's declared principal is consistent with

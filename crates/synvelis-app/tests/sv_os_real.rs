@@ -14,6 +14,10 @@ mod common;
 #[path = "sv_os_real/dock_tab_drag.rs"]
 mod dock_tab_drag;
 
+#[cfg(windows)]
+#[path = "sv_os_real/grant_review.rs"]
+mod grant_review;
+
 #[cfg(target_os = "linux")]
 #[path = "sv_os_real/two_window_product.rs"]
 mod two_window_product;
@@ -333,7 +337,7 @@ fn project_save_focus_json(gui: &mut RealOsGuiTest, window: WindowId) -> Value {
     })
 }
 
-fn inject_project_save_pointer(
+fn inject_button_pointer(
     gui: &mut RealOsGuiTest,
     target: &ScenarioTarget,
     key: &ComponentKey,
@@ -417,7 +421,7 @@ fn collect_sv_os_01_input_pixel(
     let focus = project_save_focus_json(gui, window);
     let before = gui.observe(&target, &key)?;
     let _ = gui.drain_intents();
-    let ops = inject_project_save_pointer(gui, &target, &key)?;
+    let ops = inject_button_pointer(gui, &target, &key)?;
 
     gui.settle()?;
     let intents = gui.drain_intents();
@@ -628,11 +632,8 @@ fn report_json(report: &ScenarioReport) -> Value {
     })
 }
 
-fn write_evidence(reports: &[ScenarioReport], session: &Value) {
-    let Ok(path) = std::env::var(REAL_EVIDENCE_ENV) else {
-        return;
-    };
-    let path = PathBuf::from(path);
+fn evidence_path() -> Option<PathBuf> {
+    let path = PathBuf::from(std::env::var_os(REAL_EVIDENCE_ENV)?);
     let path = if path.is_absolute() {
         path
     } else {
@@ -645,6 +646,13 @@ fn write_evidence(reports: &[ScenarioReport], session: &Value) {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).expect("create evidence directory");
     }
+    Some(path)
+}
+
+fn write_evidence(reports: &[ScenarioReport], session: &Value) {
+    let Some(path) = evidence_path() else {
+        return;
+    };
     let mut file = OpenOptions::new()
         .create(true)
         .append(true)

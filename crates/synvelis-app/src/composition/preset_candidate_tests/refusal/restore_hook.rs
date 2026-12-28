@@ -121,20 +121,7 @@ fn save_stopped_owner(app: &mut SynvelisApp, processor: ProcessorId) -> PluginHa
     // The manual seek submits a final drain block. A BestEffort save
     // racing that block can make the child reject it before Apply starts.
     let host = app.plugin_state_capture.as_ref().unwrap().preset_host();
-    let deadline = Instant::now() + Duration::from_secs(5);
-    loop {
-        let audio = host.borrow().audio_counters(old).unwrap();
-        assert_eq!(audio.dropped_submits, 0);
-        assert_eq!(audio.child_rejected_completions, 0);
-        if audio.completed_blocks == audio.submitted_blocks {
-            break;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "unsettled before save: {audio:?}"
-        );
-        std::thread::sleep(Duration::from_millis(1));
-    }
+    settle_before_readback(&host.borrow(), old);
     app.project_save().unwrap();
     old
 }
@@ -245,7 +232,7 @@ fn run_refusal(gate: &RestoreGate, fault: RestoreFault) {
         .apply_selected_vst3_preset(selected, &entry, &preview, file.as_slice())
         .unwrap();
     assert_eq!(applied.adopted_digest, ContentDigest::sha256(&bytes));
-    let live = check_adoption(&app, processor, Some(old), 1, &bytes, 0.5);
+    let live = check_adoption(&app, processor, Some(old), 1, &bytes, 0.5, 0);
     assert_eq!(
         host.borrow().runner_sharing(live),
         Ok(RunnerSharing::Dedicated)

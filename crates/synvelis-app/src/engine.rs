@@ -155,6 +155,14 @@ pub enum FrozenReadiness {
     },
 }
 
+/// The manual engine's frame cursor is independent of each attachment's
+/// node-local process windows, which restart at zero on activation.
+#[derive(Clone, Copy)]
+pub(crate) struct StoppedPresetOwner {
+    pub endpoint: PluginStateEndpoint,
+    pub cursor: u64,
+}
+
 /// Failure of the finite, manual preset publication lane. The old
 /// engine and Project remain live for every returned rejection.
 #[derive(Debug)]
@@ -642,6 +650,9 @@ struct Inner<B> {
 /// production callers use the concrete session wrapper methods, never
 /// a type-erased engine.
 pub trait SessionRoutingBackend {
+    /// Only the manual pump owns its driver's clock. A split control
+    /// half cannot stop or reposition the callback.
+    fn on_transport_stopped(&mut self) {}
     /// Latest activation receipt.
     fn receipt(&self) -> Option<RoutingActivationReceipt>;
     /// Point-in-time RT status snapshot.
@@ -713,6 +724,10 @@ pub trait SessionRoutingBackend {
 }
 
 impl SessionRoutingBackend for ProbeTraceBridge {
+    fn on_transport_stopped(&mut self) {
+        self.engine_mut().stop();
+    }
+
     fn receipt(&self) -> Option<RoutingActivationReceipt> {
         self.engine().receipt().cloned()
     }
@@ -1048,7 +1063,151 @@ pub struct SessionRoutingSplit {
     pub callback: SessionRoutingCallback,
 }
 
+// Resolve media once against the active format pins. Both preparation
+// paths lower with exactly those formats and independent clip producers.
+fn preset_inputs<B>(
+    inner: &mut Inner<B>,
+    candidate: &Project,
+    next_revision: ProjectRevision,
+) -> Result<(RoutingCompileRequest, Vec<PreparedClip>), PresetPublicationError> {
+    let cache: RefCell<BTreeMap<SourceId, Option<AudioFormat>>> = RefCell::new(BTreeMap::new());
+    let media_root = inner.config.media_root.clone();
+    let canonical_of = |source_id: SourceId| -> Option<AudioFormat> {
+        let mut cache = cache.borrow_mut();
+        *cache
+            .entry(source_id)
+            .or_insert_with(|| resolver::canonical_format(candidate, source_id, &media_root).ok())
+    };
+    let canonical_of: &dyn Fn(SourceId) -> Option<AudioFormat> = &canonical_of;
+    let (plans, skipped) = plan_playbacks(candidate, canonical_of, &inner.config.engine);
+    // At most one ordinary audio clip. A comp, loop, fade, missing
+    // playback or hidden replacement would have different cursor state.
+    if !skipped.is_empty()
+        || plans.len() != candidate.clips.len()
+        || plans.iter().any(|plan| {
+            !matches!(&plan.content, NodeContent::Clip(_))
+                || plan.loop_window.is_some()
+                || plan.fade.is_some()
+        })
+    {
+        return Err(PresetPublicationError::Boundary(
+            "only zero or one directly playable non-looping audio clip is supported",
+        ));
+    }
+    let consulted: BTreeMap<SourceId, AudioFormat> = cache
+        .borrow()
+        .iter()
+        .filter_map(|(source_id, format)| format.map(|format| (*source_id, format)))
+        .collect();
+    if consulted != inner.source_formats {
+        return Err(PresetPublicationError::Boundary(
+            "source format pin changed",
+        ));
+    }
+    let clips = plans
+        .iter()
+        .map(|plan| {
+            resolver::prepare(
+                candidate,
+                plan.source_id,
+                &media_root,
+                &inner.config.prefetch,
+            )
+            .map_err(|error| {
+                PresetPublicationError::Clip(SessionEngineError::ClipResolve {
+                    source_id: plan.source_id,
+                    error: error.to_string(),
+                })
+            })
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let request = RoutingCompileRequest {
+        request_id: RoutingBuildRequestId(inner.next_request_id),
+        expected_project_revision: next_revision,
+        mode: inner.config.mode,
+        resource_budget: inner.config.budget,
+        runtime_instance: inner.config.runtime_instance,
+        device_clock_epoch: inner.config.device_clock_epoch,
+    };
+    inner.next_request_id =
+        inner
+            .next_request_id
+            .checked_add(1)
+            .ok_or(PresetPublicationError::Boundary(
+                "routing request identity exhausted",
+            ))?;
+    Ok((request, clips))
+}
+
 impl SessionRoutingEngine<ProbeTraceControlBridge> {
+    pub(crate) fn check_split_preset_graph(
+        &self,
+        controller: &synvelis_project::ProjectController,
+        generation: u64,
+        previous: PluginStateEndpoint,
+        candidate: &Project,
+        host: &Rc<RefCell<ruviform_plugin_host::PluginHost>>,
+    ) -> Result<u64, PresetPublicationError> {
+        let current = controller.live();
+        let revision = controller.live_revision();
+        let owner = controller.baseline_identity();
+        let next = ProjectRevision(revision.0.checked_add(1).ok_or(
+            PresetPublicationError::Boundary("preset revision exhausted"),
+        )?);
+        validate_preset_project_pair(current, revision, previous.processor, candidate, next)?;
+        let mut inner = self.inner.borrow_mut();
+        let inner = &mut *inner;
+        if inner.last_control_error.is_some()
+            || inner.last_prepare_error.is_some()
+            || !inner.inputs.is_empty()
+            || !inner
+                .published_baseline
+                .as_ref()
+                .is_some_and(|(baseline, accepted)| *baseline == owner && *accepted == revision)
+            || !inner.bridge.source_map().is_some_and(|map| {
+                map.generation == generation
+                    && map.project_id == current.project_id
+                    && map.project_revision == revision
+                    && map.build_key.routing_fingerprint
+                        == synvelis_project::routing_fingerprint(current)
+                    && map.build_key.source_format_generation == inner.source_format_generation
+                    && map.build_key.engine_config_generation
+                        == inner.config.engine_config_generation
+            })
+        {
+            return Err(PresetPublicationError::Boundary(
+                "split preset graph changed",
+            ));
+        }
+        let (request, clips) = preset_inputs(inner, candidate, next)?;
+        let dispatch = inner
+            .dispatch
+            .as_mut()
+            .ok_or(PresetPublicationError::Boundary(
+                "no split preset control surface",
+            ))?;
+        let deps = RoutingDeps {
+            canonical_of: &|id| inner.source_formats.get(&id).copied(),
+            clips,
+            inputs: Vec::new(),
+            engine_config_generation: inner.config.engine_config_generation,
+            source_format_generation: inner.source_format_generation,
+        };
+        let catalog_before = inner
+            .param_catalog
+            .as_ref()
+            .map(|cell| (Rc::clone(cell), cell.borrow().clone()));
+        let result = inner
+            .bridge
+            .control_mut()
+            .check_split_preset(dispatch, &request, candidate, deps, previous, host);
+        if let Some((cell, prior)) = catalog_before {
+            *cell.borrow_mut() = prior;
+        }
+        result
+            .map_err(|fault| PresetPublicationError::Routing(RoutingPrecommitError::Routing(fault)))
+    }
+
     pub(crate) fn controller_device_clock(
         &self,
     ) -> Option<synvelis_player::routing_engine::DeviceReservationClock> {
@@ -1167,6 +1326,13 @@ impl SessionRoutingEngine<ProbeTraceBridge> {
         }
     }
 
+    /// File export and non-Processing qualification still require the origin.
+    pub(crate) fn stopped_at_origin(&self) -> bool {
+        let inner = self.inner.borrow();
+        let engine = inner.bridge.engine();
+        engine.state() == DriverState::Stopped && engine.cursor() == 0
+    }
+
     // One shared old-generation/Project ownership gate: used before the
     // capture hook and again before the graph transaction.
     fn check_preset_owner_boundary(
@@ -1181,7 +1347,7 @@ impl SessionRoutingEngine<ProbeTraceBridge> {
         if prior_generation == 0
             || inner.bridge.rt_status().active_generation != prior_generation
             || inner.bridge.engine().state() != DriverState::Stopped
-            || inner.bridge.engine().cursor() != 0
+            || (targeted && inner.bridge.engine().cursor() != 0)
             || inner.config.mode != BuildMode::Realtime
             || !inner.inputs.is_empty()
             || !inner.bridge.input_bindings().is_empty()
@@ -1191,7 +1357,7 @@ impl SessionRoutingEngine<ProbeTraceBridge> {
                 .is_some_and(|(baseline, accepted)| baseline == owner && *accepted == revision)
         {
             return Err(PresetPublicationError::Boundary(
-                "manual stopped origin, live generation and accepted baseline required",
+                "stopped manual owner, live generation and accepted baseline required",
             ));
         }
         let Some(map) = inner.bridge.source_map() else {
@@ -1270,7 +1436,10 @@ impl SessionRoutingEngine<ProbeTraceBridge> {
         processor: ProcessorId,
         handle: ruviform_plugin_host::PluginHandle,
     ) -> Result<
-        synvelis_player::routing_control::QuiescentPresetControlEvidence,
+        (
+            StoppedPresetOwner,
+            synvelis_player::routing_control::QuiescentPresetControlEvidence,
+        ),
         PresetPublicationError,
     > {
         let targeted = RoutingControlDispatch::supports_stopped_targeted_preset(current, processor);
@@ -1301,7 +1470,7 @@ impl SessionRoutingEngine<ProbeTraceBridge> {
             ));
         }
         let active = observed_active_generation(&inner.bridge.rt_status());
-        inner
+        let control = inner
             .dispatch
             .as_mut()
             .and_then(|dispatch| {
@@ -1317,13 +1486,20 @@ impl SessionRoutingEngine<ProbeTraceBridge> {
             })
             .ok_or(PresetPublicationError::Boundary(
                 "current attach has missing, failed or incomplete process/control observations",
-            ))
+            ))?;
+        let cursor = inner.bridge.engine().cursor();
+        if cursor != 0 && !control.window_confirmed {
+            return Err(PresetPublicationError::Boundary(
+                "the stopped transport has an unobserved process window",
+            ));
+        }
+        Ok((StoppedPresetOwner { endpoint, cursor }, control))
     }
 
     /// Publishes one prepared preset Project image without first committing
     /// the Project or replacing any of the old live graph fields.
     ///
-    /// Only the manual, stopped, original-cursor lane is supported. The
+    /// Only the manual, stopped, cursor-pinned lane is supported. The
     /// caller separately proves the workspace transport is stopped, its
     /// captured state and prepared history token are still valid, and that
     /// no out-of-band dispatcher can enqueue work. The callback must commit
@@ -1343,14 +1519,14 @@ impl SessionRoutingEngine<ProbeTraceBridge> {
         revision: ProjectRevision,
         owner: &ProjectBaselineIdentity,
         prior_generation: u64,
-        previous: PluginStateEndpoint,
+        previous: StoppedPresetOwner,
         candidate: &Project,
         next_revision: ProjectRevision,
         host: &Rc<RefCell<ruviform_plugin_host::PluginHost>>,
         parameters: &ruviform_plugin_core::ParameterSnapshot,
         precommit: impl FnOnce() -> Result<(), synvelis_project::Error>,
     ) -> Result<RoutingActivationReceipt, PresetPublicationError> {
-        let processor = previous.processor;
+        let processor = previous.endpoint.processor;
         validate_preset_project_pair(current, revision, processor, candidate, next_revision)?;
         let mut inner = self.inner.borrow_mut();
         let inner = &mut *inner;
@@ -1363,77 +1539,15 @@ impl SessionRoutingEngine<ProbeTraceBridge> {
             processor,
         )?;
 
-        if endpoint.handle != previous.handle {
+        if endpoint.handle != previous.endpoint.handle
+            || inner.bridge.engine().cursor() != previous.cursor
+        {
             return Err(PresetPublicationError::Boundary(
                 "captured preset owner changed",
             ));
         }
-        let cache: RefCell<BTreeMap<SourceId, Option<AudioFormat>>> = RefCell::new(BTreeMap::new());
-        let media_root = inner.config.media_root.clone();
-        let canonical_of = |source_id: SourceId| -> Option<AudioFormat> {
-            let mut cache = cache.borrow_mut();
-            *cache.entry(source_id).or_insert_with(|| {
-                resolver::canonical_format(candidate, source_id, &media_root).ok()
-            })
-        };
-        let canonical_of: &dyn Fn(SourceId) -> Option<AudioFormat> = &canonical_of;
-        let (plans, skipped) = plan_playbacks(candidate, canonical_of, &inner.config.engine);
-        // At most one ordinary audio clip. A comp, loop, fade, missing
-        // playback or hidden replacement would have different cursor state.
-        if !skipped.is_empty()
-            || plans.len() != candidate.clips.len()
-            || plans.iter().any(|plan| {
-                !matches!(&plan.content, NodeContent::Clip(_))
-                    || plan.loop_window.is_some()
-                    || plan.fade.is_some()
-            })
-        {
-            return Err(PresetPublicationError::Boundary(
-                "only zero or one directly playable non-looping audio clip is supported",
-            ));
-        }
-        let consulted: BTreeMap<SourceId, AudioFormat> = cache
-            .borrow()
-            .iter()
-            .filter_map(|(source_id, format)| format.map(|format| (*source_id, format)))
-            .collect();
-        if consulted != inner.source_formats {
-            return Err(PresetPublicationError::Boundary(
-                "source format pin changed",
-            ));
-        }
-        let clips = plans
-            .iter()
-            .map(|plan| {
-                resolver::prepare(
-                    candidate,
-                    plan.source_id,
-                    &media_root,
-                    &inner.config.prefetch,
-                )
-                .map_err(|error| {
-                    PresetPublicationError::Clip(SessionEngineError::ClipResolve {
-                        source_id: plan.source_id,
-                        error: error.to_string(),
-                    })
-                })
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        let request = RoutingCompileRequest {
-            request_id: RoutingBuildRequestId(inner.next_request_id),
-            expected_project_revision: next_revision,
-            mode: inner.config.mode,
-            resource_budget: inner.config.budget,
-            runtime_instance: inner.config.runtime_instance,
-            device_clock_epoch: inner.config.device_clock_epoch,
-        };
-        inner.next_request_id =
-            inner
-                .next_request_id
-                .checked_add(1)
-                .ok_or(PresetPublicationError::Boundary(
-                    "routing request identity exhausted",
-                ))?;
+        let (request, clips) = preset_inputs(inner, candidate, next_revision)?;
+        let canonical_of = &|id| inner.source_formats.get(&id).copied();
         let deps = RoutingDeps {
             canonical_of,
             clips,
@@ -1472,6 +1586,8 @@ impl SessionRoutingEngine<ProbeTraceBridge> {
                     ));
                 }
             };
+            #[cfg(test)]
+            let prepared = preset_publication_tests::inject_command_overflow(prepared);
             inner
                 .dispatch
                 .as_mut()
@@ -2691,6 +2807,10 @@ fn observed_active_generation(status: &SharedStatusSnapshot) -> Option<u64> {
 }
 
 impl<B: SessionRoutingBackend + ProbeTracePort> EnginePort for SessionRoutingEngine<B> {
+    fn on_transport_stopped(&mut self) {
+        self.inner.borrow_mut().bridge.on_transport_stopped();
+    }
+
     fn on_project_revision(&mut self, project: &Project, revision: ProjectRevision) {
         rebuild(&mut self.inner.borrow_mut(), project, revision, None);
     }
@@ -3192,7 +3312,7 @@ fn sync_control_dispatch<B: SessionRoutingBackend>(inner: &mut Inner<B>, project
 }
 
 #[cfg(test)]
-mod preset_publication_tests {
+pub(crate) mod preset_publication_tests {
     use super::*;
     use synvelis_project::plugin_state::InMemoryPluginStateStore;
     use synvelis_project::preset_state::{
@@ -3202,6 +3322,27 @@ mod preset_publication_tests {
         Command, ContentDigest, CounterIdGenerator, PluginRef, ProcessorBinding, ProjectController,
         ProjectId, ProjectOp,
     };
+
+    thread_local! {
+        pub(crate) static OVERSIZE_NEXT_PRESET: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+
+    pub(super) fn inject_command_overflow(
+        mut prepared: Box<synvelis_player::routing_engine::PreparedRouting>,
+    ) -> Box<synvelis_player::routing_engine::PreparedRouting> {
+        if OVERSIZE_NEXT_PRESET.replace(false) {
+            // Reach the actual 64-entry SDK reservation, as in sf03_l1.
+            let removal = prepared
+                .compiled
+                .plan
+                .schedule
+                .iter()
+                .find_map(|step| Some((step.node, step.pslot?)))
+                .unwrap();
+            prepared.compiled.removes.resize(65, removal);
+        }
+        prepared
+    }
 
     fn pair() -> (Project, Project, ProjectRevision, ProcessorId) {
         let mut controller = ProjectController::new(

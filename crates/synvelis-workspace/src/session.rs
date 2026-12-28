@@ -9,6 +9,11 @@
 //! routing engine when the composition root injects one. Dock/
 //! layout/focus operations never touch either.
 
+use synvelis_gateway::{
+    CallerIdentity, CommitFence, CommitGate, CommitReceipt, ErrorEnvelope, GatewayError,
+    OperationId,
+};
+use synvelis_project::controller::ProjectBaselineIdentity;
 use synvelis_project::controller::history_provenance::{
     HistoryContentProvenance, PluginStateProvenanceAnnotation, ProvenanceAnnotationOutcome,
 };
@@ -28,6 +33,13 @@ use crate::control::{
     ControlSession, GestureEnd, PreparedRecordingCommit, RecordCommitError, RecordingOutcome,
     RecordingTransactionId,
 };
+use crate::gateway_ui::ApprovalSurface;
+
+#[derive(Clone, Copy)]
+pub(crate) enum ReviewStep {
+    Undo(OperationId),
+    Redo,
+}
 
 /// Transport playback state — a stub, but a real concept that view
 /// commands must not confuse with project mutations.
@@ -47,6 +59,10 @@ pub struct TransportState {
 /// evidence; they must not propagate into the session (the project
 /// commit already succeeded and the engine's last-good stays live).
 pub trait EnginePort {
+    /// A caller-driven engine can latch its current frame on an explicit
+    /// Stop without a graph rebuild. Independently clocked outputs continue.
+    fn on_transport_stopped(&mut self) {}
+
     /// A committed project revision advanced. Called after every
     /// successful apply/undo/redo — synchronously, on the session's
     /// thread.
@@ -766,6 +782,74 @@ impl ProjectSession {
         self.control.note_project_changed(self.controller.live());
     }
 
+    /// Lend this session's writer to the gate for one already approved
+    /// and accepted review. This non-RT path cannot grant approval.
+    ///
+    /// # Errors
+    /// Missing review receipt, wrong owner, or a commit-gate refusal.
+    #[allow(clippy::result_large_err)]
+    pub fn commit_gateway_review<F: CommitFence>(
+        &mut self,
+        gate: &CommitGate<F, ProjectBaselineIdentity>,
+        surface: &ApprovalSurface,
+        operation: OperationId,
+    ) -> Result<CommitReceipt, ErrorEnvelope> {
+        let reviewed = surface.approval_for(gate)?;
+        self.with_gateway_writer(|writer| gate.commit_review(writer, operation, reviewed))
+    }
+
+    /// Undo only the named, still-current review through the same gate.
+    ///
+    /// # Errors
+    /// History preflight failure or the gate's authority, tip or journal error.
+    #[allow(clippy::result_large_err)]
+    pub fn undo_gateway_review<F: CommitFence>(
+        &mut self,
+        gate: &CommitGate<F, ProjectBaselineIdentity>,
+        surface: &ApprovalSurface,
+        caller: &CallerIdentity,
+        operation: OperationId,
+    ) -> Result<bool, ErrorEnvelope> {
+        let reviewed = surface.approval_for(gate)?;
+        self.preflight_undo()
+            .map_err(|error| GatewayError::Internal {
+                reason: format!("history preflight failed: {error}"),
+            })?;
+        self.with_gateway_writer(|writer| {
+            gate.undo_review(writer, caller, operation, &reviewed.proposal)
+        })
+    }
+
+    #[allow(clippy::result_large_err)] // Preserves the gate's typed failure.
+    pub(crate) fn step_note_history(
+        &mut self,
+        review: &mut synvelis_gateway::commit::LocalReview,
+        step: ReviewStep,
+    ) -> Result<bool, ErrorEnvelope> {
+        match step {
+            ReviewStep::Undo(_) => self.preflight_undo(),
+            ReviewStep::Redo => self.preflight_redo(),
+        }
+        .map_err(|error| GatewayError::Internal {
+            reason: format!("history preflight failed: {error}"),
+        })?;
+        self.with_gateway_writer(|writer| match step {
+            ReviewStep::Undo(operation) => review.undo(writer, operation),
+            ReviewStep::Redo => review.redo(writer),
+        })
+    }
+
+    fn with_gateway_writer<R>(&mut self, run: impl FnOnce(&mut ProjectController) -> R) -> R {
+        let before = self.revision();
+        let result = run(&mut self.controller);
+        // A replay returns the original receipt without a new edit. A
+        // journal error can instead follow a real change to live content.
+        if self.revision() != before {
+            self.notify_committed_change();
+        }
+        result
+    }
+
     /// Capture an owned native picture-cut request without reading media.
     /// Run it on a non-RT worker, then admit its result against the current
     /// controller and seek epoch before presenting the review.
@@ -808,6 +892,25 @@ impl ProjectSession {
     /// Sets transport rolling/stopped. Never touches the project.
     pub fn set_playing(&mut self, playing: bool) {
         self.transport.playing = playing;
+        if !playing && self.control.playback().status == crate::control::PlaybackStatus::Stopped {
+            self.engine.on_transport_stopped();
+        }
+    }
+
+    fn preflight_undo(&self) -> Result<(), Error> {
+        if let Some(candidate) = self.controller.undo_candidate() {
+            self.engine
+                .preflight_frozen_history(self.controller.live(), candidate)?;
+        }
+        Ok(())
+    }
+
+    fn preflight_redo(&self) -> Result<(), Error> {
+        if let Some(candidate) = self.controller.redo_candidate() {
+            self.engine
+                .preflight_frozen_history(self.controller.live(), candidate)?;
+        }
+        Ok(())
     }
 
     /// Undoes the last project command and notifies the engine port —
@@ -818,10 +921,7 @@ impl ProjectSession {
     /// # Errors
     /// Propagates controller errors (none in practice).
     pub fn undo(&mut self) -> Result<bool, Error> {
-        if let Some(candidate) = self.controller.undo_candidate() {
-            self.engine
-                .preflight_frozen_history(self.controller.live(), candidate)?;
-        }
+        self.preflight_undo()?;
         if self.controller.undo()? {
             let revision = self.controller.live_revision();
             self.notify_engine_revision(revision);
@@ -838,10 +938,7 @@ impl ProjectSession {
     /// # Errors
     /// Propagates controller errors (none in practice).
     pub fn redo(&mut self) -> Result<bool, Error> {
-        if let Some(candidate) = self.controller.redo_candidate() {
-            self.engine
-                .preflight_frozen_history(self.controller.live(), candidate)?;
-        }
+        self.preflight_redo()?;
         if self.controller.redo()? {
             let revision = self.controller.live_revision();
             self.notify_engine_revision(revision);
