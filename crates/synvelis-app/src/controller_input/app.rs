@@ -17,12 +17,12 @@ use synvelis_project::{
     controller::ProjectBaselineIdentity,
 };
 
-use synvelis_workspace::ProjectSession;
+use synvelis_workspace::{GestureEnd, ProjectSession};
 
 use super::{
     ControllerClockWitness, ControllerGrantId, ControllerInputFault, ControllerInputOwner,
     ControllerLearnCandidate, ControllerLearnId, ControllerLearnStatus, ControllerPortChoice,
-    ControllerRead,
+    ControllerRead, PendingAdmission,
     feedback::{AppFeedback, FeedbackOutcome, OutputChoice, OutputFault, OutputGrantStamp},
     playback::{ControllerPlayback, LiveAccess, PlaybackBlock, ReadOwner, SampleOutcome},
 };
@@ -116,7 +116,7 @@ pub struct ControllerReadObservation {
     pub feedback_suppressed: usize,
     /// Qualified normal candidates waiting for one next actual device reservation.
     pub future_held: usize,
-    /// Candidates retired by a changed intent, watermark or explicit Learn boundary.
+    /// Candidates retired by a changed intent, target ownership, watermark or Learn boundary.
     pub future_retired: usize,
 }
 
@@ -222,6 +222,13 @@ enum ClockRoute {
 }
 
 impl ClockRoute {
+    fn control_generation(&self) -> Option<u64> {
+        match self {
+            Self::Legacy(engine) => engine.control_generation(),
+            Self::Split(engine) => engine.control_generation(),
+        }
+    }
+
     /// Query only the attached actual engine against its observed
     /// active graph, never the workspace's estimated report channel.
     fn current_plugin_feedback(
@@ -453,9 +460,15 @@ impl ControllerInputApp {
             let reserved =
                 self.feedback
                     .reservations(session, &clock, generation, &self.slots, now_ms);
+            let admission = PendingAdmission {
+                revision,
+                generation,
+                reserved: &reserved,
+                binding: &|sample| self.playback.pending_binding(session, slot, sample),
+            };
             match self
                 .owner
-                .pump_with_reservations(grant, &clock, revision, generation, now_ms, &reserved)
+                .pump_with_reservations(grant, &clock, now_ms, admission)
             {
                 Ok(read) => reads.push(QualifiedRead {
                     slot,
@@ -478,14 +491,25 @@ impl ControllerInputApp {
         &mut self,
         session: &mut ProjectSession,
         clock: &ControllerClockWitness,
+        active_generation: u64,
         now_ms: u64,
     ) {
         let access = LiveAccess {
             slots: &self.slots,
             owner: &self.owner,
             clock: Some(clock),
+            active_generation,
         };
-        for outcome in self.playback.poll(session, &access, now_ms) {
+        let outcomes = self.playback.poll(session, &access, now_ms);
+        if outcomes
+            .iter()
+            .any(|outcome| matches!(outcome.result, Ok(GestureEnd::BaseEdit { .. })))
+        {
+            self.playback.note_stopped_off_plan(
+                self.route.as_ref().and_then(ClockRoute::control_generation),
+            );
+        }
+        for outcome in outcomes {
             if let Some(mapping) = session
                 .project()
                 .control
@@ -551,6 +575,7 @@ impl ControllerInputApp {
                 slots: &self.slots,
                 owner: &self.owner,
                 clock: Some(&current),
+                active_generation: generation,
             };
             let status =
                 self.playback
@@ -581,11 +606,13 @@ impl ControllerInputApp {
         // These owned read batches live only on this non-RT stack; no queued
         // sample may survive a revision change at the group end boundary.
         let reads = self.collect_reads(session, now_ms);
-        let Some(clock) = self.witness(session.controller().baseline_identity()) else {
+        let Some((clock, generation)) =
+            self.witness_with_generation(session.controller().baseline_identity())
+        else {
             self.retire_untrusted_clock(session);
             return;
         };
-        self.poll_domain(session, &clock, now_ms);
+        self.poll_domain(session, &clock, generation, now_ms);
         for batch in reads {
             self.process_read(session, batch, now_ms);
         }

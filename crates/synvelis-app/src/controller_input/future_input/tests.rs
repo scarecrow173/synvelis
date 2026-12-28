@@ -57,6 +57,7 @@ fn context<'a>(
         witness: clock,
         anchor: anchor(clock),
         purpose: Purpose::Normal,
+        binding: &|_| Some(PendingBinding::Unmapped),
         accept_after: 100,
         // Explicit fixture bound, not a measured physical OS geometry.
         lookahead_frames: 8,

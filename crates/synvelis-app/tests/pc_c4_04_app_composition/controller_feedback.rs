@@ -22,8 +22,8 @@ use ruviform_media_core::{
 use synvelis_app::{
     ProductPlugin, compose_routing_engine,
     controller_input::{
-        ControllerFeedbackOutcome, ControllerLearnProgress, ControllerOutputChoice,
-        ControllerOutputFault,
+        ControllerDomainBlock, ControllerDomainStatus, ControllerFeedbackOutcome,
+        ControllerLearnProgress, ControllerOutputChoice, ControllerOutputFault,
     },
 };
 use synvelis_project::{
@@ -320,6 +320,81 @@ impl PluginFeedbackFixture {
     fn status(&self) -> Option<Result<ControllerFeedbackOutcome, ControllerOutputFault>> {
         self.app.controller_last_feedback(self.mapping)
     }
+}
+
+#[test]
+fn unproven_cc_cannot_enter_the_active_plugin_queue_or_replace_automation() {
+    let mut f = PluginFeedbackFixture::new();
+    let domain = ClockDomainId::new(79);
+    let input = f.attach_input(f.slot, "plugin-controller", domain);
+    let before = f.app.workspace().session().project().clone();
+    let revision = f.app.workspace().session().revision();
+    let generation = active_generation(&f.engine).unwrap();
+    let (now, base) = f.app.controller_observed_clock().unwrap();
+    for (offset, raw) in [(1, 0), (257, 127)] {
+        input.push(TimedMidiInput {
+            stamp: InputStamp {
+                ticks: now.frame() + offset,
+                base,
+                domain,
+                provenance: TimestampProvenance::Carried,
+            },
+            event: cc(INPUT_CC, raw),
+        });
+    }
+    for ms in [1, 2] {
+        f.engine.run(1, PumpPolicy::Every(1)).unwrap();
+        f.app.set_ui_now(ms);
+        f.app.ui_pump();
+        let read = f.app.controller_last_read(f.slot).unwrap();
+        assert_eq!(read.future_held, usize::from(ms == 1));
+        assert_eq!(read.not_routed, 1);
+        assert_eq!(
+            f.app.controller_last_domain_status(f.slot),
+            Some(ControllerDomainStatus::Blocked(
+                ControllerDomainBlock::DeliveryUnproven
+            ))
+        );
+        let tick = f.app.last_control_tick().unwrap();
+        assert!(tick.attached && !tick.gated && !tick.stale);
+        assert_eq!(tick.generation, generation);
+        assert_eq!(
+            (tick.evaluated, tick.events, tick.nodes_dispatched),
+            (1, 1, 1)
+        );
+        assert_eq!(
+            (
+                tick.queue_delivered,
+                tick.queue_dropped,
+                tick.queue_retained
+            ),
+            (0, 0, 0)
+        );
+        assert_eq!(
+            f.engine
+                .with_control_dispatch(|dispatch| dispatch.queue_depth()),
+            Some(0)
+        );
+    }
+    f.engine.run(3, PumpPolicy::Every(1)).unwrap();
+    let cycles = f.engine.control_drain_observations();
+    let values: Vec<_> = cycles
+        .iter()
+        .flat_map(|cycle| &cycle.observations)
+        .filter(|(target, _)| *target == f.target)
+        .filter_map(|(_, observation)| observation.value.map(ParamValue::get))
+        .collect();
+    // The authored lane starts at 0.2. Both CC endpoints are distinct.
+    assert!(!values.is_empty(), "{cycles:?}");
+    assert!(
+        values.iter().all(|v| v.to_bits() == 0.2_f64.to_bits()),
+        "{values:?}"
+    );
+    f.app.set_ui_now(252);
+    f.app.ui_pump();
+    assert_eq!(f.app.workspace().session().revision(), revision);
+    assert_eq!(f.app.workspace().session().project(), &before);
+    assert!(!f.port.is_open());
 }
 
 #[test]

@@ -140,6 +140,143 @@ fn actual_future_normal_sample_cannot_enter_new_learn_ownership() {
 }
 
 #[test]
+fn a_seek_to_the_same_beat_or_stop_cannot_reassign_a_retained_cc_to_a_new_run() {
+    for rolling in [false, true] {
+        let mut f = DomainFixture::new(AutomationMode::Off);
+        let before = f.app.workspace().session().project().clone();
+        let rev = revision(&f.app);
+        if rolling {
+            f.app
+                .workspace_mut()
+                .session_mut()
+                .control_with(ControlSession::transport_play);
+        }
+        beyond_next(&f, 64, 0);
+        callback_at(&mut f, 1, BLOCK);
+        assert_eq!(f.app.controller_last_read(f.a).unwrap().future_held, 1);
+        f.app
+            .workspace_mut()
+            .session_mut()
+            .control_with(|control, project| {
+                if rolling {
+                    control.transport_stop(project);
+                } else {
+                    control.transport_seek(project, synvelis_project::BeatPoint::ZERO);
+                }
+            });
+        // The fresh event shares the retained event's device stamp. Only the
+        // fresh event belongs to this transport run.
+        let stamp = f.app.controller_observed_clock().unwrap().0.frame() + 64;
+        f.pa.push(cc(&f.app, DOMAIN, stamp, 127));
+        callback_at(&mut f, 2, BLOCK);
+        let read = f.app.controller_last_read(f.a).unwrap();
+        assert_eq!(f.status(f.a), Some(ControllerDomainStatus::PickupWaiting));
+        assert_eq!(read.future_retired, 1);
+        assert_eq!(read.not_routed, 1);
+        assert_eq!(read.future_held, 0);
+        f.tick(253, None, None);
+        assert_eq!(revision(&f.app), rev);
+        assert_eq!(f.app.workspace().session().project(), &before);
+    }
+}
+
+#[test]
+fn restored_mode_retires_only_its_pending_input_even_between_pumps() {
+    for poll_in_read in [false, true] {
+        let mut f = DomainFixture::new(AutomationMode::Off);
+        let rev = revision(&f.app);
+        let stamp = f.app.controller_observed_clock().unwrap().0.frame() + BLOCK as u64 + 1;
+        f.pa.push(cc(&f.app, DOMAIN, stamp, 0));
+        f.pb.push(cc(&f.app, OTHER, stamp, 0));
+        callback_at(&mut f, 1, BLOCK);
+        for slot in [f.a, f.b] {
+            assert_eq!(f.app.controller_last_read(slot).unwrap().future_held, 1);
+        }
+        f.app
+            .workspace_mut()
+            .session_mut()
+            .control_with(|c, p| c.set_mode(p, f.ta, AutomationMode::Read))
+            .unwrap();
+        if poll_in_read {
+            f.app.ui_pump();
+            let a = f.app.controller_last_read(f.a).unwrap();
+            assert!(!a.read_performed);
+            assert_eq!((a.future_held, a.future_retired), (0, 1));
+            assert_eq!(f.app.controller_last_read(f.b).unwrap().future_held, 1);
+        }
+        f.app
+            .workspace_mut()
+            .session_mut()
+            .control_with(|c, p| c.set_mode(p, f.ta, AutomationMode::Off))
+            .unwrap();
+        f.tick(2, Some(127), Some(127));
+        assert_eq!(
+            f.app.controller_last_read(f.a).unwrap().future_retired,
+            usize::from(!poll_in_read)
+        );
+        assert_eq!(f.status(f.a), Some(ControllerDomainStatus::PickupWaiting));
+        assert_eq!(f.reference(f.ta), 0.5_f64.to_bits());
+        assert_eq!(f.reference(f.tb), 1.0_f64.to_bits());
+        f.tick(252, None, None);
+        assert_eq!(revision(&f.app).0, rev.0 + 1);
+        assert_eq!(f.base_value(f.ta), 0.5_f64.to_bits());
+        assert_eq!(f.base_value(f.tb), 1.0_f64.to_bits());
+    }
+}
+
+#[test]
+fn the_same_owner_can_use_a_deferred_sample_in_the_open_off_group() {
+    let mut f = DomainFixture::new(AutomationMode::Off);
+    let rev = revision(&f.app);
+    f.tick(0, Some(0), None);
+    f.tick(1, Some(127), None);
+    assert_eq!(f.reference(f.ta), 1.0_f64.to_bits());
+    beyond_next(&f, 1, 64);
+    callback_at(&mut f, 2, BLOCK);
+    assert_eq!(f.app.controller_last_read(f.a).unwrap().future_held, 1);
+    assert_eq!(f.reference(f.ta), 1.0_f64.to_bits());
+    callback_at(&mut f, 3, BLOCK);
+    let expected = (64.0_f64 / 127.0).to_bits();
+    assert_eq!(f.reference(f.ta), expected);
+    f.tick(252, None, None);
+    assert_eq!(revision(&f.app), rev);
+    f.tick(253, None, None);
+    assert_eq!(revision(&f.app).0, rev.0 + 1);
+    assert_eq!(f.base_value(f.ta), expected);
+    assert!(f.app.workspace_mut().session_mut().undo().unwrap());
+    assert_eq!(f.base_value(f.ta), 0.5_f64.to_bits());
+}
+
+#[test]
+fn a_foreign_ui_gesture_cannot_lend_its_cc_to_a_later_controller_gesture() {
+    let mut f = DomainFixture::new(AutomationMode::Off);
+    let rev = revision(&f.app);
+    let at = synvelis_project::BeatPoint::ZERO;
+    f.app
+        .workspace_mut()
+        .session_mut()
+        .control_with(|control, project| {
+            control.gesture_begin(project, f.ta, at, rev).unwrap();
+            control.gesture_update(f.ta, at, 0.25).unwrap();
+        });
+    beyond_next(&f, 1, 0);
+    callback_at(&mut f, 1, BLOCK);
+    assert_eq!(f.reference(f.ta), 0.25_f64.to_bits());
+    f.app
+        .workspace_mut()
+        .session_mut()
+        .control_mut()
+        .gesture_cancel(f.ta)
+        .unwrap();
+    f.tick(2, Some(127), None);
+    assert_eq!(f.status(f.a), Some(ControllerDomainStatus::PickupWaiting));
+    assert_eq!(f.reference(f.ta), 0.5_f64.to_bits());
+    f.tick(252, None, None);
+    assert_eq!(revision(&f.app), rev);
+    assert!(f.pa.is_open());
+}
+
+#[test]
 fn actual_feedback_reservation_prevents_future_echo_before_hold_and_at_release() {
     use ruviform_audio_core::midi_output::{
         MidiOutputInfo, MidiPortCapabilities, MidiPortOrigin, mock::MockBackend as OutputBackend,

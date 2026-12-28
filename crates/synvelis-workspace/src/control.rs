@@ -1158,6 +1158,7 @@ pub struct ControlSession {
     transport_generation: Option<u64>,
     gestures: BTreeMap<ParameterTargetId, ControlGesture>,
     controller_owners: BTreeMap<ParameterTargetId, std::sync::Arc<()>>,
+    pickup_generations: controller_gesture::PickupGenerations,
     manual_overrides: BTreeMap<ParameterTargetId, f64>,
     latch_held: BTreeMap<ParameterTargetId, f64>,
     recording: Option<RecordingTransaction>,
@@ -1214,6 +1215,7 @@ impl ControlSession {
             transport_generation: Some(0),
             gestures: BTreeMap::new(),
             controller_owners: BTreeMap::new(),
+            pickup_generations: controller_gesture::PickupGenerations::default(),
             manual_overrides: BTreeMap::new(),
             latch_held: BTreeMap::new(),
             recording: None,
@@ -1286,6 +1288,7 @@ impl ControlSession {
     ) -> Result<(), Error> {
         Self::target(project, target)?;
         if self.mode(target) != mode {
+            self.pickup_generations.invalidate(target);
             // A fixed target's mode change mid-recording closes the
             // write range permanently — the transaction's captured
             // context no longer holds. The close runs before the new
@@ -1334,6 +1337,7 @@ impl ControlSession {
     ) -> Result<(), Error> {
         Self::target(project, target)?;
         if self.arm(target) != arm {
+            self.pickup_generations.invalidate(target);
             self.arms.insert(target, arm);
             self.seal_fixed_target(project, target, SealReason::ArmChanged);
             if self.controller_owners.contains_key(&target) {
@@ -1898,6 +1902,7 @@ impl ControlSession {
         revision: ProjectRevision,
     ) -> Result<(), Error> {
         self.gesture_begin_inner(project, target, at, revision)?;
+        self.pickup_generations.invalidate(target);
         // A successful UI retouch may take over a previously held runtime
         // value, but an in-flight gesture already fails in the inner gate.
         // The previous controller's held value cannot reappear if the new

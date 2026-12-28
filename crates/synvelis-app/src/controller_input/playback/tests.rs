@@ -197,6 +197,7 @@ impl Fixture {
             slots: &self.slots,
             owner: &self.owner,
             clock: Some(&clock),
+            active_generation: 1,
         };
         self.playback.poll(&mut self.session, &access, now_ms)
     }
@@ -235,6 +236,7 @@ impl Fixture {
             slots: &self.slots,
             owner: &self.owner,
             clock: Some(&clock),
+            active_generation: 1,
         };
         let read = ReadOwner {
             source,

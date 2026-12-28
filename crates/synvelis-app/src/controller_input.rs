@@ -211,8 +211,8 @@ struct Grant {
 struct PendingAdmission<'a> {
     revision: ProjectRevision,
     generation: u64,
-    purpose: Purpose,
     reserved: &'a BTreeSet<ControllerCcAddress>,
+    binding: &'a dyn Fn(ControllerCcSample) -> Option<playback::PendingBinding>,
 }
 
 impl From<Refused> for ControllerInputFault {
@@ -342,6 +342,7 @@ impl Grant {
         &mut self,
         id: ControllerGrantId,
         clock: &ControllerClockWitness,
+        purpose: Purpose,
         admission: PendingAdmission<'_>,
     ) -> Result<ControllerRead, ControllerInputFault> {
         if !self.owner.same_owner(clock) {
@@ -363,7 +364,7 @@ impl Grant {
                 read_performed: false,
             }
         } else {
-            self.read(id, clock, admission.purpose == Purpose::Normal)?
+            self.read(id, clock, purpose == Purpose::Normal)?
         };
         let context = ReadContext {
             grant: id,
@@ -371,7 +372,8 @@ impl Grant {
             generation: admission.generation,
             witness: clock,
             anchor: self.anchor,
-            purpose: admission.purpose,
+            purpose,
+            binding: admission.binding,
             accept_after: self.accept_after,
             lookahead_frames: clock.max_callback_frames,
         };
@@ -771,24 +773,32 @@ impl ControllerInputOwner {
         revision: ProjectRevision,
         now_ms: u64,
     ) -> Result<ControllerRead, ControllerInputFault> {
-        self.pump_with_reservations(grant, clock, revision, 1, now_ms, &BTreeSet::new())
+        self.pump_with_reservations(
+            grant,
+            clock,
+            now_ms,
+            PendingAdmission {
+                revision,
+                generation: 1,
+                reserved: &BTreeSet::new(),
+                binding: &|_| Some(playback::PendingBinding::Unmapped),
+            },
+        )
     }
 
-    pub(crate) fn pump_with_reservations(
+    fn pump_with_reservations(
         &mut self,
         grant: ControllerGrantId,
         clock: &ControllerClockWitness,
-        revision: ProjectRevision,
-        generation: u64,
         now_ms: u64,
-        reserved: &BTreeSet<ControllerCcAddress>,
+        admission: PendingAdmission<'_>,
     ) -> Result<ControllerRead, ControllerInputFault> {
         let purpose = self
             .arm
             .as_ref()
             .filter(|arm| arm.grant == grant)
             .map_or(Purpose::Normal, |arm| Purpose::Learn(arm.id));
-        self.tick_learn(clock, revision, now_ms);
+        self.tick_learn(clock, admission.revision, now_ms);
         // Recheck retained candidates even on the same witness; no
         // backend read or ready sample is manufactured without progress.
         // Preserve the prior Learn phase across timeout/cancel in this
@@ -797,16 +807,7 @@ impl ControllerInputOwner {
             .grants
             .get_mut(&grant)
             .ok_or(ControllerInputFault::StaleGrant)?
-            .read_for_pump(
-                grant,
-                clock,
-                PendingAdmission {
-                    revision,
-                    generation,
-                    purpose,
-                    reserved,
-                },
-            );
+            .read_for_pump(grant, clock, purpose, admission);
         let mut read = self.finish_read(grant, result)?;
         if purpose != Purpose::Normal {
             if let Some(arm) = self.arm.as_ref()
