@@ -146,8 +146,17 @@ fn rt_rolling_current_same_frame_writes_once_and_held_revoke_returns_to_authored
         for record in [false, true] {
             let mut f = ready(mode, record);
             let start = beat(PREROLL + device(&f));
+            if record && mode != AutomationMode::Write {
+                // The writer checks the budget before same-position dedup.
+                // Write also has independent control-rate held columns.
+                let c = f.app.workspace_mut().session_mut().control_mut();
+                let mut limits = c.record_budgets();
+                limits.max_points = 1;
+                c.set_record_budgets(limits);
+            }
             pump(&mut f, 1, &[64, 100, 127]);
             drive(&mut f, |_, _| 1.0);
+            assert_eq!(f.app.controller_last_read(f.a).unwrap().not_routed, 2);
             assert!(matches!(
                 f.status(f.a),
                 Some(ControllerDomainStatus::Delivered { .. })
@@ -157,6 +166,15 @@ fn rt_rolling_current_same_frame_writes_once_and_held_revoke_returns_to_authored
             pump(&mut f, 251, &[]);
             let control = f.app.workspace().session().control();
             if record {
+                let end = if mode == AutomationMode::Latch {
+                    GestureEnd::Latched { value: 1.0 }
+                } else {
+                    GestureEnd::Written { points: 1 }
+                };
+                assert_eq!(
+                    f.status(f.a),
+                    Some(ControllerDomainStatus::Ended { mapping: f.ma, end })
+                );
                 let tx = control.recording().unwrap();
                 let points = &tx.segments[&tx.fixed_lanes[&f.ta]];
                 assert_eq!(
@@ -184,6 +202,89 @@ fn rt_rolling_current_same_frame_writes_once_and_held_revoke_returns_to_authored
             drive(&mut f, |_, _| 0.5);
         }
     }
+}
+
+#[test]
+fn rt_rolling_current_same_owner_can_retouch_on_the_exact_release_boundary() {
+    for mode in [
+        AutomationMode::Touch,
+        AutomationMode::Latch,
+        AutomationMode::Write,
+    ] {
+        let mut f = ready(mode, true);
+        let first = beat(PREROLL + device(&f));
+        pump(&mut f, 1, &[127]);
+        drive(&mut f, |_, _| 1.0);
+        let second = beat(PREROLL + device(&f));
+        pump(&mut f, 251, &[64, 0]);
+        assert!(
+            matches!(f.status(f.a), Some(ControllerDomainStatus::Queued { .. })),
+            "{mode:?} {:?}",
+            f.status(f.a)
+        );
+        drive(&mut f, |_, _| 0.0);
+        assert!(matches!(
+            f.status(f.a),
+            Some(ControllerDomainStatus::Delivered { beat, .. }) if beat == second
+        ));
+        pump(&mut f, 501, &[]);
+        let tx = f.app.workspace().session().control().recording().unwrap();
+        let points = &tx.segments[&tx.fixed_lanes[&f.ta]];
+        for (pos, value) in [(first, 1.0), (second, 0.0)] {
+            assert_eq!(
+                points
+                    .iter()
+                    .filter(|p| p.pos == pos)
+                    .copied()
+                    .collect::<Vec<_>>(),
+                [AutomationPoint { pos, value }]
+            );
+        }
+    }
+}
+
+#[test]
+fn rt_rolling_current_a_second_grant_cannot_share_the_writer_or_inherit_its_pickup() {
+    let mut f = rolling_with(AutomationMode::Touch, |_| {
+        ParameterTargetId::new(MASTER_FADER_RAW)
+    });
+    process(&mut f, N);
+    f.pb.push(cc(&f.app, OTHER, device(&f) as u64, 127));
+    pump(&mut f, 0, &[0]);
+    drive(&mut f, |_, _| 0.5);
+    assert_eq!(f.status(f.b), Some(ControllerDomainStatus::PickupWaiting));
+    f.pb.push(cc(&f.app, OTHER, device(&f) as u64, 0));
+    pump(&mut f, 1, &[127]);
+    drive(&mut f, |_, _| 1.0);
+    assert!(matches!(
+        f.status(f.a),
+        Some(ControllerDomainStatus::Delivered { .. })
+    ));
+    assert_eq!(
+        f.status(f.b),
+        Some(ControllerDomainStatus::Discarded { mapping: f.mb })
+    );
+    f.pb.push(cc(&f.app, OTHER, device(&f) as u64, 0));
+    pump(&mut f, 251, &[]);
+    drive(&mut f, |_, _| 1.0);
+    assert_eq!(
+        f.status(f.b),
+        Some(ControllerDomainStatus::Blocked(ControllerDomainBlock::Busy))
+    );
+    assert!(f.app.revoke_controller_input(f.a));
+    pump(&mut f, 252, &[]);
+    drive(&mut f, |_, _| 0.5);
+    f.pb.push(cc(&f.app, OTHER, device(&f) as u64, 0));
+    pump(&mut f, 253, &[]);
+    drive(&mut f, |_, _| 0.5);
+    assert_eq!(f.status(f.b), Some(ControllerDomainStatus::PickupWaiting));
+    f.pb.push(cc(&f.app, OTHER, device(&f) as u64, 127));
+    pump(&mut f, 254, &[]);
+    drive(&mut f, |_, _| 1.0);
+    assert!(matches!(
+        f.status(f.b),
+        Some(ControllerDomainStatus::Delivered { .. })
+    ));
 }
 
 #[test]

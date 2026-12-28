@@ -66,7 +66,28 @@ impl BindingState {
 }
 
 impl ControllerPlayback {
-    pub(in crate::controller_input) fn can_write(
+    // A release invalidates every competing pickup, but the verified
+    // binding that ended the group retains its own pickup interval.
+    pub(in crate::controller_input) fn pickup_origin(
+        &self,
+        session: &ProjectSession,
+        mapping: ControllerMappingId,
+        target: ParameterTargetId,
+    ) -> Option<u64> {
+        let generation = session.control().controller_pickup_generation(target)?;
+        if !self.can_write(session, mapping, target) {
+            return None;
+        }
+        match self.bindings.get(&mapping) {
+            None => Some(generation),
+            Some(state) if state.basis.transport.pickup_generation == Some(generation) => {
+                state.pickup_origin
+            }
+            Some(_) => None,
+        }
+    }
+
+    fn can_write(
         &self,
         session: &ProjectSession,
         mapping: ControllerMappingId,

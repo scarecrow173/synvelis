@@ -290,6 +290,9 @@ impl BindingOwner {
 
 struct BindingState {
     basis: BindingOwner,
+    // Stable across this mapping's own successful release only. The
+    // basis still checks the current generation on every admission.
+    pickup_origin: Option<u64>,
     pickup: PickupState,
     idle: GestureIdle,
     lease: Option<ControllerGestureLease>,
@@ -299,6 +302,7 @@ struct BindingState {
 impl BindingState {
     fn new(basis: BindingOwner) -> Self {
         Self {
+            pickup_origin: basis.transport.pickup_generation,
             basis,
             pickup: PickupState::default(),
             idle: GestureIdle::default(),

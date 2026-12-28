@@ -123,7 +123,6 @@ impl RollingBoundary {
         playback: &ControllerPlayback,
     ) -> Option<Self> {
         let project = session.project();
-        let control = session.control();
         let master = project.routing.buses.get(&project.routing.master)?.strip;
         let targets = [ParameterRole::Fader, ParameterRole::Pan]
             .map(|role| strip_channel_target_id(project, master, role));
@@ -138,8 +137,7 @@ impl RollingBoundary {
                 && targets.contains(&Some(target.id))
                 && target.time_scope == AutomationTimeScope::ProjectMusical
                 && target.capability.is_none()
-                && playback.can_write(session, mapping.id, target.id)
-                && let Some(pickup) = control.controller_pickup_generation(target.id)
+                && let Some(pickup) = playback.pickup_origin(session, mapping.id, target.id)
             {
                 self.owners.insert(mapping.id, (grant, pickup));
             }
