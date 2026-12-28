@@ -535,6 +535,7 @@ fn rt_nonfinite_boundary_process_does_not_allocate() {
 
     rt.process(BLOCK_FRAMES).unwrap();
     control.poll_activation();
+    let first = control.observed_callback().unwrap();
     assert_no_alloc(|| {
         rt.process(BLOCK_FRAMES).unwrap();
         let output = rt.output_reader(device_in).unwrap();
@@ -552,6 +553,8 @@ fn rt_nonfinite_boundary_process_does_not_allocate() {
     let stats = control.non_finite_stats();
     assert_eq!(stats.affected_blocks, 2);
     assert_eq!(stats.affected_samples, 2);
+    let second = control.observed_callback().unwrap();
+    assert!(!second.follows(&first));
     assert_eq!(
         control.non_finite_output_frames(),
         (2 * BLOCK_FRAMES) as u64

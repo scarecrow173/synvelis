@@ -243,9 +243,10 @@ impl Fixture {
             grant: sample.sample.grant,
             revision: sample.revision,
             clock: &sample.clock,
+            rolling: None,
         };
         self.playback
-            .sample_stopped(&mut self.session, &read, &access, sample.sample, now_ms)
+            .sample(&mut self.session, &read, &access, sample.sample, now_ms)
     }
 
     fn sample(&mut self, source: ControllerSourceId, raw: u8, now_ms: u64) -> SampleOutcome {

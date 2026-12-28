@@ -38,6 +38,11 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+mod callback_clock;
+use callback_clock::CallbackClock;
+pub(crate) use callback_clock::MasterCursor;
+pub use callback_clock::ObservedCallback;
+
 use ruviform_audio::typed::probe::{ProbeConfig, ProbeCounts, ProbeEvent};
 use ruviform_audio::typed::{
     ActivationError, CompileError, CompiledPlan, Compiler, CompilerConfig, FactoryError,
@@ -481,6 +486,7 @@ pub struct RoutingEngine {
     rt: Option<RtRuntime>,
     ctx: Option<RtContext>,
     clock: Arc<AtomicU64>,
+    callback_clock: Arc<CallbackClock>,
     strip_control_faults: Arc<AtomicU64>,
     strip_control_unqualified_frames: Arc<AtomicU64>,
     strip_control_epoch: Arc<AtomicU64>,
@@ -577,6 +583,7 @@ pub struct RoutingRt {
     rt: RtRuntime,
     ctx: RtContext,
     clock: Arc<AtomicU64>,
+    callback_clock: Arc<CallbackClock>,
     strip_control_faults: Arc<AtomicU64>,
     strip_control_unqualified_frames: Arc<AtomicU64>,
     processed_frames: Arc<AtomicU64>,
@@ -596,14 +603,16 @@ impl RoutingRt {
     /// # Errors
     /// [`ProcessError`] from the runtime.
     pub fn process(&mut self, frames: usize) -> Result<(), ProcessError> {
+        let ticket = self.callback_clock.begin();
         self.clock.store(self.cursor, Ordering::Relaxed);
-        self.rt.process(frames, &self.ctx)?;
-        if frames > 0 {
+        let result = self.rt.process(frames, &self.ctx);
+        if result.is_ok() && frames > 0 {
             self.processed_frames
                 .fetch_add(frames as u64, Ordering::Relaxed);
             self.cursor = self.cursor.saturating_add(frames as u64);
         }
-        Ok(())
+        self.callback_clock.finish(ticket, result.is_ok(), frames);
+        result
     }
 
     /// Count of dynamic strip blocks with unrepresentable or
@@ -697,6 +706,7 @@ impl RoutingEngine {
             rt: Some(rt),
             ctx: Some(RtContext::mint()),
             clock: Arc::new(AtomicU64::new(0)),
+            callback_clock: Arc::default(),
             strip_control_faults: Arc::new(AtomicU64::new(0)),
             strip_control_unqualified_frames: Arc::new(AtomicU64::new(0)),
             strip_control_epoch: Arc::new(AtomicU64::new(0)),
@@ -1162,15 +1172,15 @@ impl RoutingEngine {
             match role {
                 SemanticNodeRole::Playback(_) => {}
                 SemanticNodeRole::StripFader { strip, gains } => {
-                    pending.insert(
-                        *node,
-                        Box::new(StripProcessor::live(
-                            *gains,
-                            strip_controls.as_ref(),
-                            *strip,
-                            Arc::clone(&self.clock),
-                        )),
+                    let mut processor = StripProcessor::live(
+                        *gains,
+                        strip_controls.as_ref(),
+                        *strip,
+                        Arc::clone(&self.clock),
                     );
+                    processor.master_cursor =
+                        MasterCursor::for_strip(&self.callback_clock, project, *strip, generation);
+                    pending.insert(*node, Box::new(processor));
                 }
                 SemanticNodeRole::SendGain { gain, .. } => {
                     pending.insert(*node, Box::new(GainProcessor::new(*gain)));
@@ -2659,6 +2669,7 @@ impl RoutingEngine {
             rt,
             ctx,
             clock: Arc::clone(&self.clock),
+            callback_clock: Arc::clone(&self.callback_clock),
             strip_control_faults: Arc::clone(&self.strip_control_faults),
             strip_control_unqualified_frames: Arc::clone(&self.strip_control_unqualified_frames),
             processed_frames: Arc::clone(&self.processed_frames),

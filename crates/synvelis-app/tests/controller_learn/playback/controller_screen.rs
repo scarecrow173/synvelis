@@ -133,6 +133,23 @@ fn assert_map_identity(view: &ViewSpec, f: &DomainFixture) {
 }
 
 #[test]
+fn controller_map_labels_a_late_rolling_cc_as_blocked() {
+    let mut f = rolling::rolling();
+    inspect_master(&mut f);
+    f.enqueue_cc(Some(127), None);
+    rolling::advance(&mut f, 32);
+    let sources = rows(&spec(&f.app), "controller.map.sources");
+    assert_eq!(
+        row_for(&sources, &f.a.to_tagged())[4],
+        "Blocked late CC at project frame 274"
+    );
+    assert_eq!(
+        row_for(&sources, &f.b.to_tagged())[4],
+        "No current observation"
+    );
+}
+
+#[test]
 fn controller_map_and_inspector_use_same_authored_rows_and_directional_current_observations() {
     let mut f = DomainFixture::new(AutomationMode::Off);
     inspect_master(&mut f);

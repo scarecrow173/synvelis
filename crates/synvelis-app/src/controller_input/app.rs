@@ -25,6 +25,7 @@ use super::{
     ControllerRead, PendingAdmission,
     feedback::{AppFeedback, FeedbackOutcome, OutputChoice, OutputFault, OutputGrantStamp},
     playback::{ControllerPlayback, LiveAccess, PlaybackBlock, ReadOwner, SampleOutcome},
+    rolling::{RollingBoundary, RollingWindow},
 };
 use crate::{
     SessionRoutingControl, SessionRoutingEngine, SynvelisApp, midi_input::ControllerPortConflict,
@@ -303,12 +304,14 @@ pub(crate) struct ControllerInputApp {
     last_reads: BTreeMap<ControllerSourceId, ControllerReadObservation>,
     last_domain: BTreeMap<ControllerSourceId, (ProjectRevision, SampleOutcome)>,
     playback: ControllerPlayback,
+    rolling: Option<RollingBoundary>,
     feedback: AppFeedback,
     route: Option<ClockRoute>,
 }
 
 impl ControllerInputApp {
     pub(crate) fn clear(&mut self, session: &mut ProjectSession) {
+        self.rolling = None;
         self.playback.clear(session);
         self.last_domain.clear();
         self.feedback.clear();
@@ -320,6 +323,7 @@ impl ControllerInputApp {
     }
 
     pub(crate) fn clear_grants(&mut self, session: &mut ProjectSession) {
+        self.rolling = None;
         self.playback.clear(session);
         self.last_domain.clear();
         self.feedback.clear_origins();
@@ -441,6 +445,7 @@ impl ControllerInputApp {
     }
 
     fn retire_untrusted_clock(&mut self, session: &mut ProjectSession) {
+        self.rolling = None;
         let removed = std::mem::take(&mut self.slots);
         self.feedback.clear();
         self.owner.clear();
@@ -504,7 +509,7 @@ impl ControllerInputApp {
         clock: &ControllerClockWitness,
         active_generation: u64,
         now_ms: u64,
-    ) {
+    ) -> Option<RollingBoundary> {
         let access = LiveAccess {
             slots: &self.slots,
             owner: &self.owner,
@@ -540,9 +545,21 @@ impl ControllerInputApp {
                     .insert(mapping.source, (session.revision(), status));
             }
         }
+        match &self.route {
+            Some(ClockRoute::Split(engine)) if !self.slots.is_empty() => {
+                RollingBoundary::capture(session, engine, &access, self.rolling.as_ref())
+            }
+            _ => None,
+        }
     }
 
-    fn process_read(&mut self, session: &mut ProjectSession, batch: QualifiedRead, now_ms: u64) {
+    fn process_read(
+        &mut self,
+        session: &mut ProjectSession,
+        batch: QualifiedRead,
+        now_ms: u64,
+        rolling: Option<RollingWindow<'_>>,
+    ) {
         if self.slots.get(&batch.slot) != Some(&batch.grant) {
             return;
         }
@@ -561,6 +578,7 @@ impl ControllerInputApp {
             grant: batch.grant,
             revision: batch.revision,
             clock: &batch.clock,
+            rolling,
         };
         for sample in batch.read.samples {
             // No deferred host queue: each actual sample is checked again
@@ -590,9 +608,9 @@ impl ControllerInputApp {
                 clock: Some(&current),
                 active_generation: generation,
             };
-            let status =
-                self.playback
-                    .sample_stopped(session, &read_owner, &access, sample, now_ms);
+            let status = self
+                .playback
+                .sample(session, &read_owner, &access, sample, now_ms);
             if let SampleOutcome::Previewed { mapping, value } = &status {
                 self.feedback
                     .note_preview(session, &current, *mapping, batch.grant, *value);
@@ -610,6 +628,7 @@ impl ControllerInputApp {
         self.retire_inactive(session);
         self.last_reads.clear();
         if self.slots.is_empty() {
+            self.rolling = None;
             self.playback.clear(session);
             if !self.feedback.has_grants() {
                 return;
@@ -625,9 +644,11 @@ impl ControllerInputApp {
             self.retire_untrusted_clock(session);
             return;
         };
-        self.poll_domain(session, &clock, generation, now_ms);
+        let current = self.poll_domain(session, &clock, generation, now_ms);
+        let prior = self.rolling.take();
+        let window = current.as_ref().and_then(|end| end.after(prior.as_ref()?));
         for batch in reads {
-            self.process_read(session, batch, now_ms);
+            self.process_read(session, batch, now_ms, window);
         }
         // Input may have changed the Project or runtime since read.
         // Re-observe current actual generation before pulling feedback.
@@ -637,6 +658,9 @@ impl ControllerInputApp {
             self.feedback.clear();
             return;
         };
+        if !self.slots.is_empty() {
+            self.rolling = current;
+        }
         let route = self.route.as_ref();
         self.feedback
             .publish(session, &clock, generation, &self.slots, now_ms, |target| {
@@ -849,7 +873,7 @@ impl SynvelisApp {
         self.controller_input.last_reads.get(&slot).copied()
     }
 
-    /// Latest stopped domain observation for this source slot. The live
+    /// Latest domain observation for this source slot. The live
     /// input owner and current project revision, not an old read, govern
     /// this read-only display value. Never an applied plugin/RT receipt.
     #[must_use]

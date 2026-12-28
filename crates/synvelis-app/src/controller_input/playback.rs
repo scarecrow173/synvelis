@@ -15,6 +15,7 @@ use synvelis_workspace::{
     control::{ControllerGestureError, ControllerGestureLease},
 };
 
+use super::rolling::{ControllerRollingPosition, RollingWindow};
 use super::{ControllerCcSample, ControllerClockWitness, ControllerGrantId, ControllerInputOwner};
 use pickup::{GestureIdle, IdleBoundary, PickupDecision, PickupState};
 
@@ -25,6 +26,7 @@ pub(super) struct ReadOwner<'a> {
     pub grant: ControllerGrantId,
     pub revision: ProjectRevision,
     pub clock: &'a ControllerClockWitness,
+    pub rolling: Option<RollingWindow<'a>>,
 }
 
 /// Current live App state, not an externally constructible permission.
@@ -44,7 +46,7 @@ impl LiveAccess<'_> {
     }
 }
 
-/// Why an actual read was refused by the stopped controller domain path.
+/// Why an actual read was refused by the controller domain path.
 #[derive(Clone, Debug, PartialEq)]
 pub enum PlaybackBlock {
     /// The grant, authored owner, revision or clock changed.
@@ -60,6 +62,9 @@ pub enum PlaybackBlock {
     /// A rolling position must come from an actual qualified transport
     /// span, not the device reservation cursor or a GUI poll time.
     RollingClockUnproven,
+    /// The sample belongs to an already completed graph callback.
+    /// No gesture, control write or replay was issued.
+    RollingLate(Box<ControllerRollingPosition>),
     /// This finite domain bridge cannot establish actual RT delivery.
     /// Never persist a plugin value as a substitute for that delivery.
     DeliveryUnproven,
@@ -91,7 +96,7 @@ impl From<ControllerGestureError> for PlaybackBlock {
     }
 }
 
-/// Latest stopped controller domain observation, never an RT receipt.
+/// Latest controller domain observation, never an RT delivery receipt.
 #[derive(Clone, Debug, PartialEq)]
 pub enum SampleOutcome {
     /// No authored mapping at the qualified slot and address.
@@ -579,10 +584,9 @@ impl ControllerPlayback {
     }
 
     /// Accept only an already-read sample from the current grant owner.
-    /// This is deliberately the stopped/internal finite path: any
-    /// unsupported runtime configuration is blocked *before* preview,
-    /// Undo or automation writer mutation.
-    pub fn sample_stopped(
+    /// Only the stopped/internal path may preview or commit. A measured
+    /// rolling position is already late for the observed callback.
+    pub fn sample(
         &mut self,
         session: &mut ProjectSession,
         read: &ReadOwner<'_>,
@@ -618,7 +622,7 @@ impl ControllerPlayback {
         };
         let mapping_id = mapping.id;
         let mut previous = self.bindings.remove(&mapping_id);
-        let result = Self::admit_stopped(session, read, access, mapping);
+        let result = Self::admit_stopped(session, read, access, mapping, sample);
         let basis = match result {
             Ok(basis) => basis,
             Err(reason) => {
@@ -655,6 +659,7 @@ impl ControllerPlayback {
         read: &ReadOwner<'_>,
         access: &LiveAccess<'_>,
         mapping: ControllerMapping,
+        sample: ControllerCcSample,
     ) -> Result<BindingOwner, PlaybackBlock> {
         if !mapping.enabled {
             return Err(PlaybackBlock::Disabled);
@@ -670,6 +675,12 @@ impl ControllerPlayback {
             return Err(PlaybackBlock::ReadOnly);
         }
         let transport = TransportOwner::current(session, &target);
+        if transport.status == PlaybackStatus::Playing
+            && let Some(window) = read.rolling
+            && let Some(position) = window.resolve(read, access, mapping.id, sample)
+        {
+            return Err(PlaybackBlock::RollingLate(Box::new(position)));
+        }
         transport.check_stopped(&target)?;
         let basis = BindingOwner {
             mapping,

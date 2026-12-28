@@ -17,7 +17,7 @@ use synvelis_player::fixture::{fixture_sample_f32, write_fixture};
 use synvelis_player::import::{ImportRequest, import_local};
 use synvelis_player::lowering::EngineConfig;
 use synvelis_player::resolver::prepare;
-use synvelis_player::routing_engine::{RoutingDeps, RoutingEngine, RoutingRt};
+use synvelis_player::routing_engine::{RoutingControl, RoutingDeps, RoutingEngine, RoutingRt};
 use synvelis_project::{
     BuildBudget, BuildMode, ClipExtent, ClipId, ClipPlacement, ClipPlayback, Command,
     CounterIdGenerator, MediaDuration, MediaTimeValue, PlaybackMapping, Project, ProjectController,
@@ -212,6 +212,164 @@ fn process_captured_block(
 }
 
 #[test]
+fn rt_callback_joins_only_adjacent_master_graph_and_terminal_windows() {
+    let mut project = controller();
+    let engine = RoutingEngine::new(engine(), RuntimeInstanceId(1), RuntimeClockEpochRef(1));
+    let (mut control, mut rt) = engine.split_rt_ownership();
+    // The graph clock already advances while the terminal is absent.
+    rt.process(17).unwrap();
+    assert!(control.observed_callback().is_none());
+    let mut publish = |id: u64, control: &mut RoutingControl| {
+        if id > 1 {
+            add_track_strip(&mut project);
+        }
+        let revision = project.live_revision();
+        let prepared = control
+            .prepare(
+                &request(id, revision),
+                project.live(),
+                revision,
+                deps_for(project.live(), Path::new(".")),
+            )
+            .unwrap()
+            .expect_built();
+        control.publish(prepared, project.live(), revision).unwrap();
+    };
+    publish(1, &mut control);
+    assert!(control.observed_callback().is_none());
+    assert_no_alloc::assert_no_alloc(|| rt.process(23).unwrap());
+    let first = control.observed_callback().unwrap();
+    assert_eq!(
+        (first.block.call_start_frame, first.block.call_frames),
+        (0, 23)
+    );
+    assert_eq!(first.device_end.frame(), 23);
+    assert_eq!(first.graph.start.value(), 17);
+    assert_eq!(first.graph.end.value(), 40);
+    assert_eq!(
+        first.graph.start.base(),
+        ruviform_media_core::TimeBase::sample_rate(48_000).unwrap()
+    );
+    assert!(first.is_latest());
+    assert!(!first.follows(&first));
+    rt.process(31).unwrap();
+    let next = control.observed_callback().unwrap();
+    assert!(next.follows(&first));
+    assert_eq!(
+        (next.block.call_start_frame, next.block.call_frames),
+        (23, 31)
+    );
+    assert_eq!(next.device_end.frame(), 54);
+    assert_eq!(next.graph.start.value(), 40);
+    assert!(!first.is_latest());
+    control.collect();
+    publish(2, &mut control);
+    assert!(control.observed_callback().is_none());
+    rt.process(3).unwrap();
+    let switched = control.observed_callback().unwrap();
+    assert_ne!(switched.block.generation, next.block.generation);
+    assert_eq!(
+        switched.block.generation,
+        control.rt_status().active_generation
+    );
+    assert_eq!(
+        (switched.block.call_start_frame, switched.block.call_frames),
+        (0, 3)
+    );
+    assert_eq!(switched.device_end.frame(), 57);
+    assert_eq!(switched.graph.start.value(), 71);
+    assert!(!switched.follows(&next));
+    rt.process(0).unwrap();
+    assert!(!switched.is_latest());
+    assert!(control.observed_callback().is_none());
+    rt.process(1).unwrap();
+    let after_zero = control.observed_callback().unwrap();
+    assert!(!after_zero.follows(&switched));
+    assert!(rt.process(BLOCK_FRAMES + 1).is_err());
+    assert!(!after_zero.is_latest());
+    assert!(control.observed_callback().is_none());
+    rt.process(7).unwrap();
+    let after_error = control.observed_callback().unwrap();
+    assert!(!after_error.follows(&after_zero));
+    assert_eq!(after_error.block.call_start_frame, 4);
+    assert_eq!(after_error.device_end.frame(), 65);
+    control.collect();
+    rt.process(3).unwrap();
+    rt.process(5).unwrap();
+    let skipped = control.observed_callback().unwrap();
+    assert!(!skipped.follows(&after_error));
+    assert_eq!(skipped.block.call_start_frame, 14);
+    assert_eq!(skipped.device_end.frame(), 73);
+}
+
+fn split_at(frame: u64) -> (RoutingControl, RoutingRt) {
+    let c = controller();
+    let mut engine = RoutingEngine::new(engine(), RuntimeInstanceId(1), RuntimeClockEpochRef(1));
+    engine.seek(frame);
+    let (mut control, rt) = engine.split_rt_ownership();
+    let revision = c.live_revision();
+    let prepared = control
+        .prepare(
+            &request(1, revision),
+            c.live(),
+            revision,
+            deps_for(c.live(), Path::new(".")),
+        )
+        .unwrap()
+        .expect_built();
+    control.publish(prepared, c.live(), revision).unwrap();
+    (control, rt)
+}
+
+#[test]
+fn rt_callback_retains_the_real_seek_origin_and_refuses_foreign_or_overflowing_spans() {
+    let (a, mut rt_a) = split_at(72_003);
+    let (b, mut rt_b) = split_at(72_003);
+    rt_a.process(17).unwrap();
+    rt_b.process(17).unwrap();
+    let first = a.observed_callback().unwrap();
+    assert_eq!(first.graph_epoch, 1);
+    assert_eq!(first.graph.start.value(), 72_003);
+    assert_eq!(first.graph.end.value(), 72_020);
+    assert_eq!(first.block.call_start_frame, 0);
+    assert_eq!(first.device_end.frame(), 17);
+    let foreign = b.observed_callback().unwrap();
+    assert_eq!(first.key, foreign.key);
+    assert_eq!(first.block, foreign.block);
+    assert!(!first.same_graph(&foreign));
+    rt_a.process(31).unwrap();
+    let next = a.observed_callback().unwrap();
+    assert!(next.follows(&first));
+    assert!(!next.follows(&foreign));
+
+    let (overflow, mut rt) = split_at(i64::MAX as u64 - 31);
+    assert_no_alloc::assert_no_alloc(|| rt.process(32).unwrap());
+    assert_eq!(overflow.non_finite_output_frames(), 32);
+    assert!(overflow.observed_callback().is_none());
+    rt.process(1).unwrap();
+    assert!(overflow.observed_callback().is_none());
+}
+
+#[test]
+fn rt_callback_rejects_plan_retirement_loss_before_and_after_collection() {
+    let (mut control, mut rt) = split_at(0);
+    rt.process(17).unwrap();
+    assert!(control.observed_callback().is_some());
+    // Deliberately withhold non-RT collection beyond the plan guard capacity.
+    assert_no_alloc::assert_no_alloc(|| {
+        for _ in 0..8 {
+            rt.process(11).unwrap();
+        }
+    });
+    assert_eq!(control.non_finite_output_frames(), 17 + 8 * 11);
+    assert_eq!(control.rt_status().plan_retire_overflows, 0);
+    assert!(control.observed_callback().is_none());
+    control.collect();
+    assert!(control.rt_status().plan_retire_overflows > 0);
+    assert!(control.observed_callback().is_none());
+}
+
+#[test]
 fn rt_split_control_and_callback_halves_have_independent_oracles() {
     let root = scratch("split");
     let mut c = controller();
@@ -254,6 +412,7 @@ fn rt_split_control_and_callback_halves_have_independent_oracles() {
     let mut pcm = vec![vec![0.0_f32; TOTAL_FRAMES]; CHANNELS];
     let mut collect_during_callback = 0_usize;
     let mut pump_during_callback = 0_usize;
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
     thread::scope(|scope| {
         let worker = scope.spawn(|| {
             assert_no_alloc::permit_alloc(|| {});
@@ -263,6 +422,10 @@ fn rt_split_control_and_callback_halves_have_independent_oracles() {
             }
             warm_done.store(true, Ordering::Release);
             while !release.load(Ordering::Acquire) {
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "control did not release the callback"
+                );
                 thread::yield_now();
             }
             assert_no_alloc::assert_no_alloc(|| {
@@ -273,7 +436,6 @@ fn rt_split_control_and_callback_halves_have_independent_oracles() {
             TOTAL_BLOCKS
         });
 
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
         while !warm_done.load(Ordering::Acquire) {
             assert!(
                 std::time::Instant::now() < deadline,
@@ -293,13 +455,14 @@ fn rt_split_control_and_callback_halves_have_independent_oracles() {
         collect_during_callback += control.collect();
         let blocks = worker.join().expect("callback worker joins");
         assert_eq!(blocks, TOTAL_BLOCKS);
+        assert_eq!(control.non_finite_output_frames(), TOTAL_FRAMES as u64);
     });
 
     for (channel, samples) in pcm.iter().enumerate() {
         for (frame, &actual) in samples.iter().enumerate() {
             assert_eq!(
-                actual,
-                fixture_sample_f32(channel, frame),
+                actual.to_bits(),
+                fixture_sample_f32(channel, frame).to_bits(),
                 "PCM mismatch channel={channel} frame={frame}"
             );
         }
