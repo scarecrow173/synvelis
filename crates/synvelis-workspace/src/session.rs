@@ -35,6 +35,12 @@ use crate::control::{
 };
 use crate::gateway_ui::ApprovalSurface;
 
+#[derive(Clone, Copy)]
+pub(crate) enum ReviewStep {
+    Undo(OperationId),
+    Redo,
+}
+
 /// Transport playback state — a stub, but a real concept that view
 /// commands must not confuse with project mutations.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -814,6 +820,25 @@ impl ProjectSession {
         })
     }
 
+    #[allow(clippy::result_large_err)] // Preserves the gate's typed failure.
+    pub(crate) fn step_note_history(
+        &mut self,
+        review: &mut synvelis_gateway::commit::LocalReview,
+        step: ReviewStep,
+    ) -> Result<bool, ErrorEnvelope> {
+        match step {
+            ReviewStep::Undo(_) => self.preflight_undo(),
+            ReviewStep::Redo => self.preflight_redo(),
+        }
+        .map_err(|error| GatewayError::Internal {
+            reason: format!("history preflight failed: {error}"),
+        })?;
+        self.with_gateway_writer(|writer| match step {
+            ReviewStep::Undo(operation) => review.undo(writer, operation),
+            ReviewStep::Redo => review.redo(writer),
+        })
+    }
+
     fn with_gateway_writer<R>(&mut self, run: impl FnOnce(&mut ProjectController) -> R) -> R {
         let before = self.revision();
         let result = run(&mut self.controller);
@@ -880,6 +905,14 @@ impl ProjectSession {
         Ok(())
     }
 
+    fn preflight_redo(&self) -> Result<(), Error> {
+        if let Some(candidate) = self.controller.redo_candidate() {
+            self.engine
+                .preflight_frozen_history(self.controller.live(), candidate)?;
+        }
+        Ok(())
+    }
+
     /// Undoes the last project command and notifies the engine port —
     /// the project changed, so the engine must rebuild. A successful
     /// undo is a foreign project change: it seals an open recording
@@ -905,10 +938,7 @@ impl ProjectSession {
     /// # Errors
     /// Propagates controller errors (none in practice).
     pub fn redo(&mut self) -> Result<bool, Error> {
-        if let Some(candidate) = self.controller.redo_candidate() {
-            self.engine
-                .preflight_frozen_history(self.controller.live(), candidate)?;
-        }
+        self.preflight_redo()?;
         if self.controller.redo()? {
             let revision = self.controller.live_revision();
             self.notify_engine_revision(revision);

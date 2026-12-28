@@ -2092,6 +2092,8 @@ pub fn main_screen_spec(state: &MainScreenState) -> ViewSpec {
                         project_button("project.undo", "Undo", "undo"),
                         project_button("project.redo", "Redo", "redo"),
                         script_editor_launcher(),
+                        #[cfg(feature = "native")]
+                        project_button("project.grant-review", "Grant Review", "grant-review"),
                     ],
                 ),
                 ComponentSpec::Tabs(TabsSpec {

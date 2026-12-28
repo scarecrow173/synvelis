@@ -64,6 +64,9 @@ use synvelis_project::{ProjectId, ProjectRevision};
 
 use crate::state::{EditingSelection, SemanticTarget};
 
+mod note_review;
+pub use note_review::GatewayNoteReview;
+
 // ══════════════════════════════════════════════════════════════════
 // errors
 // ══════════════════════════════════════════════════════════════════
@@ -793,11 +796,15 @@ pub struct ApprovalSurface {
 }
 
 impl ApprovalSurface {
+    fn originates_from(&self, gate: &dyn CommitPort) -> bool {
+        std::ptr::addr_eq(self.origin.as_ptr(), gate)
+    }
+
     pub(crate) fn approval_for(
         &self,
         gate: &dyn CommitPort,
     ) -> Result<&ApprovalReceipt, ErrorEnvelope> {
-        if std::ptr::addr_eq(self.origin.as_ptr(), gate)
+        if self.originates_from(gate)
             && let SurfaceDecision::Granted(record) = &self.decision
             && let Some(receipt) = &record.receipt
         {
@@ -1120,7 +1127,7 @@ pub struct GatewayUi {
     gateway: Gateway,
     policy: Arc<dyn PolicyStore>,
     admin: Arc<dyn AdminPort>,
-    permits: Mutex<Box<dyn PermitStore>>,
+    permits: Arc<Mutex<Box<dyn PermitStore>>>,
     proposals: Arc<ProposalStore>,
     proposal_engine: Arc<ProposalEngine>,
     committer: Arc<dyn CommitPort>,
@@ -1150,7 +1157,7 @@ impl GatewayUi {
             gateway,
             policy: deps.policy,
             admin: deps.admin,
-            permits: Mutex::new(deps.permits),
+            permits: Arc::new(Mutex::new(deps.permits)),
             proposals: deps.proposals,
             proposal_engine: deps.proposal_engine,
             committer: deps.committer,
