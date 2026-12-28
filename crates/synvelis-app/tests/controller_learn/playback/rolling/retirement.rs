@@ -55,6 +55,10 @@ fn rt_unread_rolling_cc_after_stop_or_pause_cannot_enter_off_or_read() {
             let before = f.app.workspace().session().project().clone();
             let start = device(&f);
             advance(&mut f, N);
+            let control = f.app.workspace().session().control();
+            let run = control.transport_generation().unwrap();
+            let pass = control.playback().pass;
+            let generation = f.control.rt_status().active_generation;
             f.app.workspace_mut().session_mut().control_with(|c, p| {
                 if pause {
                     c.transport_pause();
@@ -63,14 +67,40 @@ fn rt_unread_rolling_cc_after_stop_or_pause_cannot_enter_off_or_read() {
                 }
             });
             enqueue(&f, start + 1, 0);
-            enqueue(&f, start + 2, 127);
+            let late = cc(&f.app, DOMAIN, (start + 2) as u64, 127);
+            let stamp = late.stamp;
+            f.pa.push(late);
             stopped_pump(&mut f, 1);
-            assert_eq!(f.app.controller_last_read(f.a).unwrap().discarded, 2);
+            let status = f.status(f.a);
+            let Some(ControllerDomainStatus::Blocked(ControllerDomainBlock::RollingLate(pos))) =
+                status
+            else {
+                panic!("missing late receipt for {mode:?}, pause={pause}: {status:?}");
+            };
+            let frame = |v: usize| EngineFrame::new(ClockEpochId::new(4), v as u64);
+            assert_eq!(pos.mapping, f.ma);
+            assert_eq!((pos.stamp, pos.value), (stamp, 127));
+            assert_eq!(pos.frame, frame(start + 2));
+            assert_eq!(pos.device, frame(start)..frame(start + N));
+            assert_eq!(pos.node.generation, generation);
+            assert_eq!(pos.node.call_start_frame, start as u64);
+            assert_eq!(pos.node.call_frames as usize, N);
             assert_eq!(
-                f.status(f.a),
-                Some(ControllerDomainStatus::Discarded { mapping: f.ma }),
-                "{mode:?}, pause={pause}"
+                pos.graph.start.value(),
+                i64::try_from(PREROLL + start).unwrap()
             );
+            assert_eq!(
+                pos.graph.end.value(),
+                i64::try_from(PREROLL + start + N).unwrap()
+            );
+            assert_eq!(
+                pos.position.value(),
+                i64::try_from(PREROLL + start + 2).unwrap()
+            );
+            assert_eq!(pos.beat, beat(PREROLL + start + 2));
+            assert_eq!((pos.transport_generation, pos.pass), (run, pass));
+            assert_eq!(pos.revision, revision(&f.app));
+            assert_eq!(f.app.controller_last_read(f.a).unwrap().not_routed, 2);
             assert_eq!(f.reference(f.ta), 0.5_f64.to_bits());
             assert_eq!(
                 f.app.workspace().session().control().writer_state(f.ta),
