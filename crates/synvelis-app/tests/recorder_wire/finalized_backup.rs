@@ -298,6 +298,117 @@ pub(super) fn reopen_copy(mut f: Fixture, dir: &Path, stage: &Path, profile: &st
 }
 
 #[test]
+fn save_as_finalized_recording_reopens_actual_pcm_with_the_original_stage_offline() {
+    let Recorded {
+        mut f,
+        dir,
+        source,
+        stage,
+        project,
+        blob,
+        wav,
+        ..
+    } = recorded("save-as-finalized", 2);
+    apply_project(
+        &f,
+        ProjectOp::SetProjectName {
+            name: "unsaved after recording".into(),
+        },
+    );
+    let current = with_live(&f, Clone::clone);
+    let before = files(&source);
+    let stage_before = files(&stage);
+    let target = dir.join("fork");
+    let job = save_as::begin_migration(&mut f.rt, &target);
+    let verified = save_as::wait(&mut f.rt, &f.svc, job, "verified-copy");
+    assert_eq!(with_live(&f, Clone::clone), current);
+    assert_ne!(verified["project_id"], project.project_id.to_tagged());
+    assert_eq!(verified["migrated_retirements"], 0);
+    assert_eq!(
+        fs::read(target.join(blob.strip_prefix(&source).unwrap())).unwrap(),
+        wav
+    );
+    assert!(!target.join("capture").exists());
+    ok(&mut f.rt, "syn.project.save_as.adopt", json!({"job":job}));
+    save_as::wait(&mut f.rt, &f.svc, job, "switched");
+    let mut expected = current;
+    expected.project_id = serde_json::from_value(verified["project_id"].clone()).unwrap();
+    assert_eq!(with_live(&f, Clone::clone), expected);
+    assert_eq!(files(&source), before);
+    assert_eq!(files(&stage), stage_before);
+    drop(f);
+    fs::rename(&source, dir.join("old-project")).unwrap();
+    fs::rename(&stage, dir.join("old-stage")).unwrap();
+    let mut fresh = bundle_fixture();
+    ok(&mut fresh.rt, "syn.project.open", json!({"path":target}));
+    assert_eq!(with_live(&fresh, Clone::clone), expected);
+    assert_actual_master(&fresh, &target.join("media"));
+}
+
+fn assert_fork_refused(f: &mut Fixture, dir: &Path, reason: &str) {
+    let source = dir.join("project");
+    let stage = dir.join("capture");
+    let target = dir.join("fork");
+    let before = files(&source);
+    let stage_before = files(&stage);
+    let captured = with_live(f, Clone::clone);
+    let scope = save_as::request(&mut f.rt, &target);
+    let job = save_as::begin_migration(&mut f.rt, &target);
+    let result = save_as::wait(&mut f.rt, &f.svc, job, "incomplete");
+    assert_eq!(result["reason"], reason);
+    assert_eq!(result["switched"], false);
+    assert!(!target.exists());
+    assert_eq!(save_as::request(&mut f.rt, &target), scope);
+    assert_eq!(with_live(f, Clone::clone), captured);
+    assert_eq!(files(&source), before);
+    assert_eq!(files(&stage), stage_before);
+}
+
+#[test]
+fn save_as_compares_recording_receipts_across_saved_history_and_fixed_live() {
+    for all_saved in [false, true] {
+        let Recorded {
+            mut f,
+            dir,
+            source,
+            older,
+            id,
+            ..
+        } = recorded("save-as-history", 2);
+        apply_project(
+            &f,
+            ProjectOp::SetProjectName {
+                name: "unsaved after recording".into(),
+            },
+        );
+        let replace_receipt = |path: &Path| {
+            let mut snapshot: synvelis_project::SnapshotEnvelope =
+                serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+            let receipt = snapshot
+                .project
+                .recording
+                .applied_commits
+                .get_mut(&id)
+                .unwrap();
+            let other = "0123456789abcdef";
+            assert_ne!(receipt.content_hash, other);
+            receipt.content_hash = other.into();
+            snapshot.project.validate_references().unwrap();
+            fs::write(path, serde_json::to_vec(&snapshot).unwrap()).unwrap();
+        };
+        replace_receipt(&older);
+        if all_saved {
+            let head = fs::read_to_string(source.join("HEAD")).unwrap();
+            replace_receipt(&source.join("snapshots").join(head.trim()));
+            replace_receipt(&source.join("main.json"));
+            let request = params(&mut f, &dir.join("saved-only"));
+            assert_eq!(backup(&mut f, request).unwrap()["state"], "verified");
+        }
+        assert_fork_refused(&mut f, &dir, "conflicting-recording-history");
+    }
+}
+
+#[test]
 fn finalized_recording_directory_backup_reopens_actual_canonical_pcm_without_original_stage() {
     for channels in [1_u32, 2] {
         let Recorded {
@@ -557,6 +668,7 @@ fn directory_backup_reopens_recording_picture_and_native_smf_from_one_saved_hist
         "unqualified-picture-original",
     );
     fs::write(&path, &video).unwrap();
+    assert_fork_refused(&mut f, &dir, "unsupported-project-profile");
     let mut fresh = reopen_copy(f, &dir, &stage, "media-saved-directory/1");
     let media = dir.join("backup/media");
     assert_actual_master(&fresh, &media);

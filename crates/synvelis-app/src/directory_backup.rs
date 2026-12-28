@@ -269,6 +269,7 @@ impl ProjectStore for ReadOnlyStore<'_> {
 struct Roots {
     media: BTreeSet<String>,
     imports: BTreeMap<ImportId, AppliedImport>,
+    recordings: recording_profile::Verifier,
 }
 
 impl Roots {
@@ -367,15 +368,14 @@ fn verify_embedded_smf(project: &Project, cancelled: &dyn Fn() -> bool) -> Resul
     Ok(())
 }
 
-/// Saved and fixed-Live native references must describe the original bytes,
-/// not just a structurally valid Asset row. The existing native importer
-/// stores each whole original in the ordinary media CAS; use its own
-/// bounded parser and metadata verifier before reserving a destination.
-fn verify_smpte_originals(
+/// Metrical originals live in the snapshot. Native SMPTE originals live
+/// in the media CAS. Verify both before reserving the destination.
+fn verify_smf_originals(
     root: &RootedDir,
     project: &Project,
     cancelled: &dyn Fn() -> bool,
 ) -> Result<()> {
+    verify_embedded_smf(project, cancelled)?;
     for source in project.smpte_smf_imports.values() {
         interrupted(cancelled)?;
         let digest = source.original_digest().to_string();
@@ -616,12 +616,32 @@ struct Plan {
     plugin_state: Option<plugin_profile::PluginStateWitness>,
 }
 
-#[allow(clippy::too_many_lines)] // ordered validation of the single fixed inventory
 fn plan(
     root: &RootedDir,
     project_id: ProjectId,
     saved: &SavedState,
     extra_live: Option<&Project>,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<Plan> {
+    plan_with_roots(
+        root,
+        project_id,
+        saved,
+        extra_live,
+        Roots::default(),
+        branch_profile::BranchProof::default(),
+        cancelled,
+    )
+}
+
+#[allow(clippy::too_many_lines)] // ordered validation of the single fixed inventory
+fn plan_with_roots(
+    root: &RootedDir,
+    project_id: ProjectId,
+    saved: &SavedState,
+    extra_live: Option<&Project>,
+    mut roots: Roots,
+    mut branches: branch_profile::BranchProof,
     cancelled: &dyn Fn() -> bool,
 ) -> Result<Plan> {
     let entries = inventory(root, true, cancelled)?;
@@ -649,8 +669,8 @@ fn plan(
         None
     };
     let mut plugin_state = if extra_live.is_none() {
-        // Same-ID Saved only. New-ID Save As must not inherit opaque
-        // owners or mutable plugin-state authority.
+        // This proof belongs to the Saved identity. Save As separately
+        // correlates the fixed Live capture and reissues the selected manifest.
         if retirement.is_some() && plugin_profile::present(&entries) {
             return Err(Failure::new("unsupported-project-profile"));
         }
@@ -671,10 +691,10 @@ fn plan(
     let mut pictures = picture_profile::PictureProof::default();
     let mut has_smpte = false;
     let mut freezes = freeze_profile::FreezeProof::default();
-    let mut recordings = recording_profile::Verifier::default();
     let has_branch_root = entries.contains_key("branch-content");
-    let mut branches = branch_profile::BranchProof::default();
-    let mut roots = Roots::default();
+    if branches.has_payload {
+        profile.include(SavedProfile::Branch)?;
+    }
     let resolver = SnapshotResolver::new();
     let view = ReadOnlyStore { root, cancelled };
     let mut actual_head = None;
@@ -722,7 +742,9 @@ fn plan(
             if !project.recording.applied_commits.is_empty() {
                 profile.include(SavedProfile::Recording)?;
             }
-            recordings.verify_snapshot(root, project, retirement.as_ref(), cancelled)?;
+            roots
+                .recordings
+                .verify_snapshot(root, project, retirement.as_ref(), cancelled)?;
         }
         if has_branch_root {
             branches.bind_snapshot(revision, &fixed.identity)?;
@@ -742,10 +764,7 @@ fn plan(
             )?;
         }
         roots.add_for_profile(project, retirement.as_ref(), profile)?;
-        if extra_live.is_none() {
-            verify_embedded_smf(project, cancelled)?;
-        }
-        verify_smpte_originals(root, project, cancelled)?;
+        verify_smf_originals(root, project, cancelled)?;
         has_smpte |= !project.smpte_smf_imports.is_empty();
         if let Some(profile) = &mut plugin_state {
             profile.add_snapshot(fixed.projection.project(), revision, name, cancelled)?;
@@ -808,7 +827,7 @@ fn plan(
             return Err(Failure::new("unsupported-project-profile"));
         }
         roots.add_for_save_as(live)?;
-        verify_smpte_originals(root, live, cancelled)?;
+        verify_smf_originals(root, live, cancelled)?;
     }
     // An orphan-only root is not a verified Saved branch profile.
     if (profile == SavedProfile::Branch && !branches.has_payload)

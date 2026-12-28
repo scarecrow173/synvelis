@@ -1,37 +1,42 @@
-//! Explicit new-identity Save As for ordinary media, verified native SMF
-//! originals, and independently qualified exclusive picture profiles,
-//! without recording retirement or other project-bound opaque roots.
+//! Explicit new-identity Save As. Project-bound state requires opt-in
+//! migration and evidence for both the original and the independent fork.
 //! Copy/revalidation workers never hold live App authority. Only the
 //! existing owner-thread project switch may adopt a verified independent copy.
 
 use std::{
     sync::mpsc::{self, Receiver, TryRecvError},
     thread,
-    time::SystemTime,
 };
 
-use ruviform_io_file::rooted::NodeId;
+use rand::{RngCore, rngs::OsRng};
 
 use serde::Deserialize;
 use synvelis_project::{
     CounterIdGenerator, FrozenSaveInput, ProjectController, SnapshotEnvelope,
-    controller::ProjectRevisionLease,
+    controller::ProjectRevisionLease, store::raw_asset_roots::RawAssetMaintenanceLease,
 };
 
 use super::{
-    BTreeMap, DirectoryBundleStore, ErrorBody, Failure, FileErrorKind, FileProof, FollowMode,
-    Inventory, NodeKind, Path, PathBuf, Project, ProjectId, ProjectRevision,
-    RECORDING_RETIREMENTS_SIDECAR, RecordingRegistry, Result, RootedDir, Roots, SavedState,
-    SnapshotCancel, SnapshotResolver, SynvelisApp, Value, check_proof, codes, copy_file,
-    destination, ensure_destination_parent, file_proof, fs, interrupted, inventory, json,
-    open_backup_source,
+    DirectoryBundleStore, ErrorBody, Failure, FileErrorKind, FileProof, FollowMode, Inventory,
+    PathBuf, Project, ProjectId, ProjectRevision, RECORDING_RETIREMENTS_SIDECAR, RecordingRegistry,
+    RecordingRetirementLedger, Result, RootedDir, Roots, SavedState, SnapshotCancel,
+    SnapshotResolver, SynvelisApp, Value, codes, destination, file_proof, fs, interrupted,
+    inventory, json, open_backup_source,
     picture_profile::{ForkPictureKind, PictureProof},
-    plan, relative, rooted, same_directory,
+    plan, relative, same_directory,
 };
 
-#[path = "save_as/picture_source.rs"]
-mod picture_source;
-use picture_source::PictureSourceProof;
+#[path = "save_as/plugin.rs"]
+mod plugin;
+#[path = "save_as/proof.rs"]
+mod proof;
+#[path = "save_as/publish.rs"]
+mod publish;
+#[path = "save_as/roots.rs"]
+mod roots;
+use proof::BundleProof;
+use publish::Draft;
+use roots::{ForkPlan, Migration};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -41,8 +46,21 @@ struct Begin {
     owner_epoch: u64,
     expected_saved_revision: u64,
     expected_head: String,
-    new_project_id: String,
+    new_project_id: Option<ProjectId>,
+    #[serde(default)]
+    migrate_identity: bool,
     destination: PathBuf,
+}
+
+struct ForkInput {
+    source: RootedDir,
+    source_path: PathBuf,
+    destination: PathBuf,
+    saved: SavedState,
+    live: FrozenSaveInput,
+    new_id: ProjectId,
+    migration: Option<Migration>,
+    owner: ProjectRevisionLease,
 }
 
 #[derive(Deserialize)]
@@ -83,6 +101,7 @@ struct Job {
     source: String,
     project: ProjectId,
     revision: ProjectRevision,
+    watermark: u128,
     owner_epoch: u64,
     saved: SavedState,
     lease: ProjectRevisionLease,
@@ -90,110 +109,29 @@ struct Job {
     phase: Phase,
 }
 
-type Worker = Receiver<Result<Box<PreparedFork>>>;
+type Worker<T> = Receiver<Result<T>>;
 
 enum Phase {
-    Copying(Worker),
+    Copying(Worker<Box<PreparedFork>>),
     Verified(Box<PreparedFork>),
-    Rechecking(Worker),
+    Rechecking(Worker<Adoption>),
     Terminal(Value),
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct FileStamp {
-    identity: NodeId,
-    bytes: u64,
-    modified: SystemTime,
-}
-
-fn stamp(root: &RootedDir, name: &str) -> Result<FileStamp> {
-    let info = root
-        .metadata(&relative(name)?, FollowMode::NoFollow)
-        .map_err(|_| Failure::new("destination-changed"))?;
-    if info.kind != NodeKind::File {
-        return Err(Failure::new("destination-changed"));
-    }
-    Ok(FileStamp {
-        identity: info.identity,
-        bytes: info.byte_len.ok_or(Failure::new("unknown-file-size"))?,
-        modified: info
-            .modified
-            .ok_or(Failure::new("destination-stamp-unavailable"))?,
-    })
-}
-
 struct PreparedFork {
-    source: RootedDir,
-    source_path: PathBuf,
-    source_head: FileProof,
-    source_saved_name: String,
-    source_saved_proof: FileProof,
-    source_saved_stamp: Option<FileStamp>,
-    picture_source: Option<(PictureSourceProof, ForkPictureKind)>,
-    destination: RootedDir,
-    destination_path: PathBuf,
+    source: BundleProof,
+    destination: BundleProof,
+    picture_kind: Option<ForkPictureKind>,
     project: Project,
+    retirements: RecordingRetirementLedger,
     saved: SavedState,
-    entries: Inventory,
-    proofs: BTreeMap<String, FileProof>,
-    stamps: BTreeMap<String, FileStamp>,
     receipt: Value,
 }
 
 impl PreparedFork {
-    fn verify_source(&mut self, cancelled: &dyn Fn() -> bool) -> Result<()> {
-        interrupted(cancelled)?;
-        if !same_directory(&self.source, &self.source_path)?
-            || file_proof(&self.source, "HEAD", cancelled, None)? != self.source_head
-        {
-            return Err(Failure::new("source-basis-changed"));
-        }
-        let before = stamp(&self.source, &self.source_saved_name)
-            .map_err(|_| Failure::new("source-basis-changed"))?;
-        if file_proof(&self.source, &self.source_saved_name, cancelled, None)?
-            != self.source_saved_proof
-        {
-            return Err(Failure::new("source-basis-changed"));
-        }
-        let after = stamp(&self.source, &self.source_saved_name)
-            .map_err(|_| Failure::new("source-basis-changed"))?;
-        if before != after || after.bytes != self.source_saved_proof.bytes {
-            return Err(Failure::new("source-basis-changed"));
-        }
-        self.source_saved_stamp = Some(after);
-        // This finite fork does not transfer an old recording owner,
-        // retirement claim, or ledger. Even an actual valid ledger
-        // appearing with an unchanged HEAD retires this adoption.
-        require_no_retirement(&self.source)?;
-        require_no_project_bound_roots(&self.source)?;
-        if let Some((picture, _)) = &mut self.picture_source {
-            picture.verify(&self.source, cancelled)?;
-        }
-        Ok(())
-    }
-
     fn verify_destination(&mut self, cancelled: &dyn Fn() -> bool) -> Result<()> {
-        interrupted(cancelled)?;
-        require_no_project_bound_roots(&self.destination)?;
-        if !same_directory(&self.destination, &self.destination_path)?
-            || inventory(&self.destination, false, cancelled)? != self.entries
-        {
-            return Err(Failure::new("destination-changed"));
-        }
-        let mut stamps = BTreeMap::new();
-        for (name, expected) in &self.proofs {
-            let before = stamp(&self.destination, name)?;
-            if file_proof(&self.destination, name, cancelled, None)? != *expected {
-                return Err(Failure::new("destination-content-changed"));
-            }
-            let after = stamp(&self.destination, name)?;
-            if before != after || after.bytes != expected.bytes {
-                return Err(Failure::new("destination-content-changed"));
-            }
-            stamps.insert(name.clone(), after);
-        }
-        self.stamps = stamps;
-        let store = DirectoryBundleStore::open_existing(&self.destination_path)
+        self.destination.verify(cancelled)?;
+        let store = DirectoryBundleStore::open_existing(&self.destination.path)
             .map_err(|_| Failure::new("reopen-failed"))?;
         let mut controller = ProjectController::new(
             Project::new(self.project.project_id, "fork readback"),
@@ -202,98 +140,150 @@ impl PreparedFork {
         controller
             .load(&store)
             .map_err(|_| Failure::new("reopen-failed"))?;
-        if controller.live() != &self.project
-            || controller.saved() != Some(&self.saved)
-            || controller.has_recording_retirement_authority()
-            || controller.history_states().next().is_some()
-        {
-            return Err(Failure::new("reopen-mismatch"));
+        self.verify_loaded_candidate(&controller)?;
+        if controller.live().variant_sets.is_empty() {
+            let readback = plan(
+                &self.destination.root,
+                self.project.project_id,
+                &self.saved,
+                None,
+                cancelled,
+            )?;
+            if let Some(state) = &readback.plugin_state {
+                state.reopen(&store)?;
+            }
+        } else {
+            roots::verify_reopened_branches(&self.destination, controller.live(), cancelled)?;
         }
-        if let Some((_, kind)) = &self.picture_source
+        if let Some(kind) = self.picture_kind
             && controller.live().picture.is_some()
         {
             let mut picture = PictureProof::default();
-            picture.verify(&self.destination, controller.live(), cancelled)?;
-            if picture.fork_kind() != Some(*kind) {
+            picture.verify(&self.destination.root, controller.live(), cancelled)?;
+            if picture.fork_kind() != Some(kind) {
                 return Err(Failure::new("unsupported-project-profile"));
             }
         }
         Ok(())
     }
 
+    fn reopen_in_fresh_app(&mut self, cancelled: &dyn Fn() -> bool) -> Result<()> {
+        interrupted(cancelled)?;
+        let path = self
+            .destination
+            .path
+            .to_str()
+            .ok_or(Failure::new("invalid-destination"))?;
+        let mut app = SynvelisApp::new_with_local_bundle_imports(
+            ruviform_ui::BackendReport::unavailable("save-as", "headless project verification"),
+        );
+        app.project_open(path)
+            .map_err(|_| Failure::new("app-reopen-failed"))?;
+        self.verify_loaded_candidate(app.workspace().session().controller())?;
+        // A regular App open materializes the new owner's VCS view from HEAD.
+        let snapshot = format!("snapshots/{}", self.saved.head);
+        let proof = self
+            .destination
+            .files
+            .get(&snapshot)
+            .ok_or(Failure::new("missing-saved-snapshot"))?
+            .clone();
+        self.destination.expect("main.json".into(), proof);
+        self.verify_destination(cancelled)
+    }
+
     fn recheck_before_switch(
         mut self: Box<Self>,
         cancelled: &dyn Fn() -> bool,
-    ) -> Result<Box<Self>> {
-        let store = DirectoryBundleStore::open_existing(&self.source_path)
+    ) -> Result<Adoption> {
+        let store = DirectoryBundleStore::open_existing(&self.source.path)
             .map_err(|_| Failure::new("source-unavailable"))?;
         let lease = store
             .try_acquire_raw_asset_maintenance_lease()
             .map_err(|_| Failure::new("source-busy"))?
             .ok_or(Failure::new("source-busy"))?;
-        self.verify_source(cancelled)?;
+        self.source.verify(cancelled)?;
         self.verify_destination(cancelled)?;
-        self.verify_source(cancelled)?;
+        self.source.verify(cancelled)?;
         if !lease.still_ours() {
             return Err(Failure::new("source-basis-changed"));
         }
-        Ok(self)
+        Ok(Adoption {
+            prepared: self,
+            lease,
+        })
     }
 
-    /// Final small owner-thread check. The full streaming revalidation
-    /// immediately preceded this transition on the worker; the selected
-    /// destination has not been handed to another product owner.
     fn verify_loaded_candidate(&self, controller: &ProjectController) -> Result<()> {
-        if !same_directory(&self.destination, &self.destination_path)?
+        if !same_directory(&self.destination.root, &self.destination.path)?
             || controller.live() != &self.project
             || controller.saved() != Some(&self.saved)
+            || controller.live_revision() != self.saved.revision
+            || controller.peek_raw_id() != self.project.id_watermark
+            || confirmed_retirements(controller)? != &self.retirements
+            || controller.history_states().next().is_some()
         {
             return Err(Failure::new("destination-changed"));
         }
-        require_no_retirement(&self.destination)?;
-        require_no_project_bound_roots(&self.destination)
+        check_bound_roots(&self.destination.root, &self.destination.entries)
     }
+}
 
+// Keep the source writer lease across the worker-to-owner handoff. A
+// verified copy waiting for the user's decision holds no filesystem lock.
+struct Adoption {
+    prepared: Box<PreparedFork>,
+    lease: RawAssetMaintenanceLease,
+}
+
+impl Adoption {
     fn verify_switch_basis(&self) -> Result<()> {
-        if !same_directory(&self.source, &self.source_path)?
-            || file_proof(&self.source, "HEAD", &|| false, None)? != self.source_head
-            || Some(
-                stamp(&self.source, &self.source_saved_name)
-                    .map_err(|_| Failure::new("source-basis-changed"))?,
-            ) != self.source_saved_stamp
-        {
+        if !self.lease.still_ours() {
             return Err(Failure::new("source-basis-changed"));
         }
-        require_no_retirement(&self.source)?;
-        require_no_project_bound_roots(&self.source)?;
-        if let Some((picture, _)) = &self.picture_source {
-            picture.check_stamps(&self.source)?;
-        }
-        require_no_project_bound_roots(&self.destination)?;
-        if !same_directory(&self.destination, &self.destination_path)?
-            || inventory(&self.destination, false, &|| false)? != self.entries
-            || self.stamps.len() != self.proofs.len()
-        {
-            return Err(Failure::new("destination-changed"));
-        }
-        // Detect ordinary late writes/replacements without rehashing every
-        // large media file on the UI owner thread. Arbitrary external writers
-        // are not a cooperating store authority; this is not an FS lock.
-        for (name, expected) in &self.stamps {
-            if stamp(&self.destination, name)? != *expected {
-                return Err(Failure::new("destination-content-changed"));
-            }
-        }
-        for name in ["HEAD".to_owned(), format!("snapshots/{}", self.saved.head)] {
-            if self.proofs.get(&name)
-                != Some(&file_proof(&self.destination, &name, &|| false, None)?)
-            {
-                return Err(Failure::new("destination-content-changed"));
-            }
-        }
-        require_no_retirement(&self.destination)?;
-        require_no_project_bound_roots(&self.destination)
+        self.prepared.source.check_stamps()?;
+        self.prepared.destination.check_stamps()
     }
+
+    fn switch(self, app: &mut SynvelisApp) -> Result<Value> {
+        self.verify_switch_basis()?;
+        let path = self
+            .prepared
+            .destination
+            .path
+            .to_str()
+            .ok_or(Failure::new("invalid-destination"))?;
+        let project = app
+            .project_open_inner_with_authority(
+                path,
+                crate::composition::ProjectEngineReattachOperation::Open,
+                |candidate| {
+                    self.prepared
+                        .verify_loaded_candidate(candidate)
+                        .and_then(|()| self.verify_switch_basis())
+                        .map_err(|error| crate::AppError::store(error.reason))
+                },
+            )
+            .map_err(|_| Failure::new("reopen-failed"))?;
+        Ok(
+            json!({"state":"switched","switched":true,"project":project,"receipt":self.prepared.receipt}),
+        )
+    }
+}
+
+fn check_without_migration(controller: &ProjectController) -> Result<()> {
+    if controller.has_recording_retirement_authority()
+        || controller.live().recording != RecordingRegistry::default()
+    {
+        return Err(Failure::new("unsupported-retirement-profile"));
+    }
+    Roots::default().add_for_save_as(controller.live())
+}
+
+fn confirmed_retirements(controller: &ProjectController) -> Result<&RecordingRetirementLedger> {
+    controller
+        .resolved_recording_retirements()
+        .map_err(|_| Failure::new("unconfirmed-retirement-ledger"))
 }
 
 fn require_absent_root(root: &RootedDir, name: &str, reason: &'static str) -> Result<()> {
@@ -303,200 +293,94 @@ fn require_absent_root(root: &RootedDir, name: &str, reason: &'static str) -> Re
     }
 }
 
-fn require_no_retirement(root: &RootedDir) -> Result<()> {
-    require_absent_root(
-        root,
-        RECORDING_RETIREMENTS_SIDECAR,
-        "unsupported-retirement-profile",
-    )
+fn check_bound_roots(root: &RootedDir, expected: &Inventory) -> Result<()> {
+    for (name, reason) in [
+        (
+            RECORDING_RETIREMENTS_SIDECAR,
+            "unsupported-retirement-profile",
+        ),
+        ("plugin-state", "unsupported-opaque-profile"),
+        ("branch-content", "unsupported-branch-profile"),
+    ] {
+        if !expected.contains_key(name) {
+            require_absent_root(root, name, reason)?;
+        }
+    }
+    Ok(())
 }
 
-fn require_no_project_bound_roots(root: &RootedDir) -> Result<()> {
-    // A new-identity fork never adopts prior plugin-state or captured
-    // branch-content authority; an appearing root is not qualified even
-    // with an unchanged Saved HEAD.
-    require_absent_root(root, "plugin-state", "unsupported-opaque-profile")?;
-    require_absent_root(root, "branch-content", "unsupported-branch-profile")
-}
-
-#[allow(clippy::too_many_arguments, clippy::too_many_lines)] // one fixed fork publication transaction
-fn prepare_fork(
-    source: RootedDir,
-    source_path: PathBuf,
-    target_path: &Path,
-    source_id: ProjectId,
-    expected_saved: &SavedState,
-    live: FrozenSaveInput,
-    new_id: ProjectId,
-    owner_lease: &ProjectRevisionLease,
-    cancelled: &dyn Fn() -> bool,
-) -> Result<Box<PreparedFork>> {
+fn prepare_fork(input: ForkInput, cancelled: &dyn Fn() -> bool) -> Result<Box<PreparedFork>> {
+    let ForkInput {
+        source,
+        source_path,
+        destination: target_path,
+        saved: expected_saved,
+        live,
+        new_id,
+        migration,
+        owner: owner_lease,
+    } = input;
     interrupted(cancelled)?;
-    if !owner_lease.is_live() || source_id == new_id {
+    if !owner_lease.is_live() {
         return Err(Failure::new("stale-source-or-identity"));
     }
     if !same_directory(&source, &source_path)? {
         return Err(Failure::new("source-changed"));
     }
-    require_no_retirement(&source)?;
-    require_no_project_bound_roots(&source)?;
-    let destination_path = destination(&source, target_path)?;
+    let destination_path = destination(&source, &target_path)?;
     let frozen = live
         .prepare()
         .map_err(|_| Failure::new("invalid-live-capture"))?;
     let envelope: SnapshotEnvelope =
         serde_json::from_slice(frozen.bytes()).map_err(|_| Failure::new("invalid-live-capture"))?;
-    if envelope.project_id != source_id || envelope.project.project_id != source_id {
+    let source_id = frozen.project_id();
+    let resolver = SnapshotResolver::new();
+    let fixed = resolver
+        .capture_project(
+            &envelope.project,
+            frozen.revision(),
+            &SnapshotCancel::new(),
+            None,
+        )
+        .map_err(|_| Failure::new("invalid-live-capture"))?;
+    if fixed.identity.digest != frozen.digest() || fixed.identity.project_id != source_id {
         return Err(Failure::new("foreign-live-capture"));
     }
-    let mut live_roots = Roots::default();
-    live_roots.add_for_save_as(&envelope.project)?;
-    // Use the same fixed source root validator. It includes the captured
-    // Live roots when preparing a fork, so an already committed but
-    // not-yet-saved local import can be copied without claiming old stage
-    // authority in the new Project.
     let source_store = DirectoryBundleStore::open_existing(source.canonical_root())
         .map_err(|_| Failure::new("source-unavailable"))?;
     let lease = source_store
         .try_acquire_raw_asset_maintenance_lease()
         .map_err(|_| Failure::new("source-busy"))?
         .ok_or(Failure::new("source-busy"))?;
-    let plan = plan(
+    let plan = ForkPlan::inspect(
         &source,
-        source_id,
-        expected_saved,
-        Some(&envelope.project),
+        &expected_saved,
+        &fixed,
+        migration.as_ref(),
         cancelled,
     )?;
-    if plan.retirement.is_some() {
-        return Err(Failure::new("unsupported-retirement-profile"));
-    }
-    // An exclusive picture fork independently certifies source Saved and
-    // captured Live, without copying the historical-only bytes. Retain
-    // that exact source evidence and actual container kind through Adopt.
-    let mut picture_source = plan
-        .picture_fork_kind
-        .map(|kind| {
-            PictureSourceProof::capture(&source, &plan, cancelled).map(|proof| (proof, kind))
-        })
-        .transpose()?;
-    let source_head = plan
-        .metadata
-        .get("HEAD")
-        .ok_or(Failure::new("source-basis-changed"))?
-        .clone();
-    let source_saved_name = format!("snapshots/{}", expected_saved.head);
-    let source_saved_proof = plan
-        .metadata
-        .get(&source_saved_name)
-        .ok_or(Failure::new("source-basis-changed"))?
-        .clone();
-    let mut project = envelope.project;
-    project.project_id = new_id;
-    // Normal no-retirement clone: preserve authored rows and the actual
-    // captured allocator watermark. Old owner/ledger is never migrated.
-    let _ = SnapshotResolver::new()
-        .capture_project(&project, frozen.revision(), &SnapshotCancel::new(), None)
-        .map_err(|_| Failure::new("invalid-fork"))?;
+    let mut source = BundleProof::capture(source, source_path, &plan.source, cancelled)?;
     interrupted(cancelled)?;
-    if !owner_lease.is_live() || !lease.still_ours() || !same_directory(&source, &source_path)? {
+    if !owner_lease.is_live() || !lease.still_ours() || !same_directory(&source.root, &source.path)?
+    {
         return Err(Failure::new("stale-source"));
     }
     fs::create_dir(&destination_path)
         .map_err(|_| Failure::new("destination-reservation-failed"))?;
 
     let result = (|| {
-        let dest = rooted(&destination_path)?;
-        let mut proofs = BTreeMap::new();
-        let mut entries = BTreeMap::from([
-            ("HEAD".to_owned(), NodeKind::File),
-            ("snapshots".to_owned(), NodeKind::Dir),
-        ]);
-        if !live_roots.media.is_empty() {
-            for name in ["media", "media/blobs", "media/blobs/sha256"] {
-                interrupted(cancelled)?;
-                ensure_destination_parent(&dest, &destination_path, name)?;
-                fs::create_dir(destination_path.join(name))
-                    .map_err(|_| Failure::new("destination-directory-failed"))?;
-                entries.insert(name.to_owned(), NodeKind::Dir);
-            }
-        }
-        for name in &live_roots.media {
-            let proof = copy_file(&source, &dest, &destination_path, name, cancelled)?;
-            check_proof(&plan, name, &proof)?;
-            if file_proof(&source, name, cancelled, None)? != proof
-                || file_proof(&dest, name, cancelled, None)? != proof
-            {
-                return Err(Failure::new("content-changed"));
-            }
-            entries.insert(name.clone(), NodeKind::File);
-            proofs.insert(name.clone(), proof);
-        }
-        if !same_directory(&source, &source_path)?
-            || inventory(&source, true, cancelled)? != plan.entries
-            || file_proof(&source, "HEAD", cancelled, None)? != source_head
-            || file_proof(&source, &source_saved_name, cancelled, None)? != source_saved_proof
-            || !lease.still_ours()
-            || !owner_lease.is_live()
-        {
+        let mut target = BundleProof::destination(destination_path)?;
+        let draft = Draft::materialize(&source.root, &mut target, &fixed, new_id, plan, cancelled)?;
+        target.verify(cancelled)?;
+        source.verify(cancelled)?;
+        if !lease.still_ours() || !owner_lease.is_live() {
             return Err(Failure::new("source-basis-changed"));
         }
-        require_no_retirement(&source)?;
-        require_no_project_bound_roots(&source)?;
-        require_no_project_bound_roots(&dest)?;
-        if let Some((picture, _)) = &mut picture_source {
-            picture.verify(&source, cancelled)?;
-        }
-        interrupted(cancelled)?;
-        // The new store's own immutable save publishes the new HEAD only
-        // after all required media copied and independently read back.
-        let mut store = DirectoryBundleStore::create(&destination_path)
-            .map_err(|_| Failure::new("destination-directory-failed"))?;
-        let mut fork = ProjectController::new_at_revision(
-            project.clone(),
-            frozen.revision(),
-            Box::new(CounterIdGenerator::new(project.id_watermark)),
-        );
-        let saved = fork
-            .save(&mut store)
-            .map_err(|_| Failure::new("fork-save-failed"))?;
-        let snapshot_path = format!("snapshots/{}", saved.head);
-        proofs.insert("HEAD".into(), file_proof(&dest, "HEAD", cancelled, None)?);
-        proofs.insert(
-            snapshot_path.clone(),
-            file_proof(&dest, &snapshot_path, cancelled, None)?,
-        );
-        entries.insert(snapshot_path.clone(), NodeKind::File);
-        let receipt = json!({
-            "state": "verified-copy",
-            "switched": false,
-            "source_project_id": source_id.to_tagged(),
-            "source_revision": frozen.revision().0,
-            "source_snapshot_sha256": frozen.digest().to_string(),
-            "project_id": new_id.to_tagged(),
-            "saved_revision": saved.revision.0,
-            "head": saved.head,
-            "snapshot_sha256": proofs[&snapshot_path].sha256,
-        });
-        let mut prepared = Box::new(PreparedFork {
-            source,
-            source_path,
-            source_head,
-            source_saved_name,
-            source_saved_proof,
-            source_saved_stamp: None,
-            picture_source,
-            destination: dest,
-            destination_path,
-            project,
-            saved,
-            entries,
-            proofs,
-            stamps: BTreeMap::new(),
-            receipt,
-        });
+        target.check_stamps()?;
+        let mut prepared = draft.publish(source, target, &fixed, cancelled)?;
         prepared.verify_destination(cancelled)?;
-        prepared.verify_source(cancelled)?;
+        prepared.reopen_in_fresh_app(cancelled)?;
+        prepared.source.verify(cancelled)?;
         if !lease.still_ours() {
             return Err(Failure::new("source-basis-changed"));
         }
@@ -508,10 +392,9 @@ fn prepare_fork(
     })
 }
 
-fn start_worker<F>(run: F) -> std::result::Result<Worker, ErrorBody>
-where
-    F: FnOnce() -> Result<Box<PreparedFork>> + Send + 'static,
-{
+fn start_worker<T: Send + 'static>(
+    run: impl FnOnce() -> Result<T> + Send + 'static,
+) -> std::result::Result<Worker<T>, ErrorBody> {
     let (sender, receiver) = mpsc::sync_channel(1);
     thread::Builder::new()
         .name("synvelis-directory-save-as".into())
@@ -524,6 +407,14 @@ where
 
 fn invalid(message: &str) -> ErrorBody {
     ErrorBody::new(codes::INVALID_PARAMS, message)
+}
+
+fn issue_project_id() -> std::result::Result<ProjectId, ErrorBody> {
+    let mut bytes = [0; 16];
+    OsRng
+        .try_fill_bytes(&mut bytes)
+        .map_err(|_| ErrorBody::new(codes::UNAVAILABLE, "cannot issue a new Project ID"))?;
+    Ok(ProjectId::new(u128::from_le_bytes(bytes)))
 }
 
 fn job_id(params: &Value) -> std::result::Result<u64, ErrorBody> {
@@ -553,12 +444,14 @@ impl SynvelisApp {
                 == Some(job.owner_epoch)
             && controller.live().project_id == job.project
             && controller.live_revision() == job.revision
+            && controller.snapshot_id_watermark() == job.watermark
             && controller.saved() == Some(&job.saved)
             && controller.owns_revision_lease(&job.lease)
-            && !controller.has_recording_retirement_authority()
             && !session.transport().playing
             && session.control().recording().is_none()
             && !self.recorder.active()
+            && (controller.live().routing.processors.is_empty()
+                || self.plugin_state_capture.is_none())
             && self.ensure_project_import_idle().is_ok()
     }
 
@@ -578,14 +471,14 @@ impl SynvelisApp {
         let owner_epoch = self.frozen_save_status(&json!({}))?["owner_epoch"]
             .as_u64()
             .ok_or_else(|| invalid("current source owner unavailable"))?;
-        let new_id = ProjectId::from_tagged(&input.new_project_id)
-            .map_err(|_| invalid("new Project ID required"))?;
+        let new_id = input.new_project_id.map_or_else(issue_project_id, Ok)?;
         if input.project_id != project.to_tagged()
             || input.expected_revision != revision.0
             || input.owner_epoch != owner_epoch
             || input.expected_saved_revision != saved.revision.0
             || input.expected_head != saved.head
             || project == new_id
+            || new_id.raw() == 0
             || !input.destination.is_absolute()
         {
             return Err(invalid(
@@ -600,14 +493,19 @@ impl SynvelisApp {
         {
             return Err(invalid("another Save As copy or adoption remains active"));
         }
-        if controller.has_recording_retirement_authority()
-            || controller.live().recording != RecordingRegistry::default()
-        {
-            return Err(Failure::new("unsupported-retirement-profile").wire());
+        let migration = if input.migrate_identity {
+            Some(Migration {
+                retirements: confirmed_retirements(controller)
+                    .map_err(Failure::wire)?
+                    .clone(),
+            })
+        } else {
+            check_without_migration(controller).map_err(Failure::wire)?;
+            None
+        };
+        if !controller.live().routing.processors.is_empty() && self.plugin_state_capture.is_some() {
+            return Err(Failure::new("unverified-runtime-plugin-state").wire());
         }
-        Roots::default()
-            .add_for_save_as(controller.live())
-            .map_err(Failure::wire)?;
         if session.transport().playing
             || session.control().recording().is_some()
             || self.recorder.active()
@@ -625,35 +523,31 @@ impl SynvelisApp {
             .map_err(|_| invalid("live capture unavailable"))?;
         let lease = controller.revision_lease();
         let cancel = SnapshotCancel::new();
-        let worker_lease = lease.clone();
         let worker_cancel = cancel.clone();
         let worker_source = PathBuf::from(&source);
-        let admitted_root = open_backup_source(&worker_source).map_err(Failure::wire)?;
-        let worker_saved = saved.clone();
+        let fork = ForkInput {
+            source: open_backup_source(&worker_source).map_err(Failure::wire)?,
+            source_path: worker_source,
+            destination: input.destination,
+            saved: saved.clone(),
+            live: capture,
+            new_id,
+            migration,
+            owner: lease.clone(),
+        };
         let id = self
             .directory_save_as
             .next
             .checked_add(1)
             .ok_or_else(|| invalid("Save As job id exhausted"))?;
-        let worker = start_worker(move || {
-            prepare_fork(
-                admitted_root,
-                worker_source,
-                &input.destination,
-                project,
-                &worker_saved,
-                capture,
-                new_id,
-                &worker_lease,
-                &|| worker_cancel.is_cancelled(),
-            )
-        })?;
+        let worker = start_worker(move || prepare_fork(fork, &|| worker_cancel.is_cancelled()))?;
         self.directory_save_as.next = id;
         self.directory_save_as.active = Some(Job {
             id,
             source,
             project,
             revision,
+            watermark: controller.snapshot_id_watermark(),
             owner_epoch,
             saved,
             lease,
@@ -670,15 +564,15 @@ impl SynvelisApp {
         if params.as_object().is_some_and(serde_json::Map::is_empty) {
             let controller = self.workspace.session().controller();
             let scope = self.frozen_save_status(&json!({}))?;
+            let requires_migration = check_without_migration(controller).is_err();
             return Ok(json!({
                 "owner_epoch":scope["owner_epoch"],
                 "project_id":controller.live().project_id.to_tagged(),
                 "revision":controller.live_revision().0,
                 "expected_head":controller.saved().map(|state| &state.head),
                 "expected_saved_revision":controller.saved().map(|state| state.revision.0),
-                "candidate_available":self.store.is_some()
-                    && !controller.has_recording_retirement_authority()
-                    && Roots::default().add_for_save_as(controller.live()).is_ok(),
+                "identity_migration_required": requires_migration,
+                "candidate_available":self.store.is_some() && !requires_migration,
             }));
         }
         let id = job_id(params)?;
@@ -701,6 +595,26 @@ impl SynvelisApp {
         state["job"] = json!(id);
         state["cancel_requested"] = json!(job.cancel.is_cancelled());
         Ok(state)
+    }
+
+    pub(crate) fn keep_directory_save_as(
+        &mut self,
+        params: &Value,
+    ) -> std::result::Result<Value, ErrorBody> {
+        let id = job_id(params)?;
+        let job = self
+            .directory_save_as
+            .active
+            .as_mut()
+            .filter(|job| job.id == id)
+            .ok_or_else(|| invalid("unknown Save As job"))?;
+        let Phase::Verified(prepared) = &job.phase else {
+            return Err(invalid("Save As has no verified copy to keep"));
+        };
+        job.phase = Phase::Terminal(json!({
+            "state":"kept-copy", "switched":false, "receipt":prepared.receipt,
+        }));
+        self.directory_save_as_status(params)
     }
 
     pub(crate) fn adopt_directory_save_as(
@@ -785,32 +699,12 @@ impl SynvelisApp {
             Phase::Rechecking(worker) => match worker.try_recv() {
                 Err(TryRecvError::Empty) => Phase::Rechecking(worker),
                 Ok(Err(error)) => worker_failure(&error, true),
-                Ok(Ok(prepared))
+                Ok(Ok(adoption))
                     if !job.cancel.is_cancelled() && self.save_as_owner_current(&job) =>
                 {
-                    if let Err(error) = prepared.verify_switch_basis() {
-                        worker_failure(&error, true)
-                    } else if let Some(path) = prepared.destination_path.to_str() {
-                        match self.project_open_inner_with_authority(
-                            path,
-                            crate::composition::ProjectEngineReattachOperation::Open,
-                            |candidate| {
-                                prepared
-                                    .verify_loaded_candidate(candidate)
-                                    .map_err(|error| crate::AppError::store(error.reason))
-                            },
-                        ) {
-                            Ok(info) => Phase::Terminal(
-                                json!({"state":"switched","switched":true,"project":info,"receipt":prepared.receipt}),
-                            ),
-                            Err(_) => Phase::Terminal(
-                                json!({"state":"not-switched","reason":"reopen-failed","switched":false}),
-                            ),
-                        }
-                    } else {
-                        Phase::Terminal(
-                            json!({"state":"not-switched","reason":"invalid-destination","switched":false}),
-                        )
+                    match adoption.switch(self) {
+                        Ok(state) => Phase::Terminal(state),
+                        Err(error) => worker_failure(&error, true),
                     }
                 }
                 _ => Phase::Terminal(
@@ -869,27 +763,122 @@ mod tests {
         let revision = owner.live_revision();
         let lease = owner.revision_lease();
         let prepared = prepare_fork(
-            open_backup_source(&source_path).unwrap(),
-            source_path.clone(),
-            &dest_path,
-            id,
-            &saved,
-            owner.freeze_save(revision).unwrap(),
-            ProjectId::new(999),
-            &lease,
+            ForkInput {
+                source: open_backup_source(&source_path).unwrap(),
+                source_path: source_path.clone(),
+                destination: dest_path.clone(),
+                saved: saved.clone(),
+                live: owner.freeze_save(revision).unwrap(),
+                new_id: ProjectId::new(999),
+                migration: None,
+                owner: lease.clone(),
+            },
             &|| false,
         )
         .unwrap();
+        assert!(
+            store
+                .try_acquire_raw_asset_maintenance_lease()
+                .unwrap()
+                .is_some()
+        );
         let ready = prepared.recheck_before_switch(&|| false).unwrap();
+        assert!(
+            store
+                .try_acquire_raw_asset_maintenance_lease()
+                .unwrap()
+                .is_none()
+        );
         let target = dest_path.join(raw_name);
         fs::rename(&target, root.0.join("old-object-held")).unwrap();
         fs::write(&target, vec![0x5a; raw.len()]).unwrap();
         let failure = ready.verify_switch_basis().unwrap_err();
         assert_eq!(failure.reason, "destination-content-changed");
+        let lock = source_path.join("HEAD.lock");
+        fs::write(&lock, b"token=another-writer\n").unwrap();
+        assert_eq!(
+            ready.verify_switch_basis().unwrap_err().reason,
+            "source-basis-changed"
+        );
+        drop(ready);
+        assert_eq!(fs::read(lock).unwrap(), b"token=another-writer\n");
         assert!(lease.is_live());
         assert_eq!(owner.live_revision(), revision);
         assert_eq!(owner.saved(), Some(&saved));
         assert_eq!(fs::read(raw_source).unwrap(), raw);
+    }
+
+    #[test]
+    fn save_as_cancel_or_changed_ledger_after_migration_never_publishes_head() {
+        use std::cell::Cell;
+        for cancel in [true, false] {
+            let root = Temp::new();
+            let selected = RetiredFixture::new(&root.0, "old", ProjectId::new(1), 1);
+            let other = RetiredFixture::new(&root.0, "other", selected.id, 4);
+            let target = root.0.join("new-id");
+            let original = selected.owner.live().clone();
+            let request = ForkInput {
+                source: open_backup_source(&selected.source).unwrap(),
+                source_path: selected.source.clone(),
+                destination: target.clone(),
+                saved: selected.saved.clone(),
+                live: selected
+                    .owner
+                    .freeze_save(selected.owner.live_revision())
+                    .unwrap(),
+                new_id: ProjectId::new(2),
+                migration: Some(Migration {
+                    retirements: selected
+                        .owner
+                        .resolved_recording_retirements()
+                        .unwrap()
+                        .clone(),
+                }),
+                owner: selected.owner.revision_lease(),
+            };
+            let fired = Cell::new(false);
+            let attempt = prepare_fork(request, &|| {
+                if target.join(RECORDING_RETIREMENTS_SIDECAR).is_file() && !fired.replace(true) {
+                    if cancel {
+                        return true;
+                    }
+                    fs::write(
+                        selected.source.join(RECORDING_RETIREMENTS_SIDECAR),
+                        &other.ledger_bytes,
+                    )
+                    .unwrap();
+                }
+                false
+            });
+            let Err(failure) = attempt else {
+                panic!("unexpected publication");
+            };
+            assert!(fired.get());
+            assert_eq!(
+                failure.reason,
+                if cancel {
+                    "cancelled"
+                } else {
+                    "source-basis-changed"
+                }
+            );
+            assert!(failure.destination_created);
+            assert!(!target.join("HEAD").exists());
+            assert_eq!(selected.owner.live(), &original);
+            assert_eq!(selected.owner.saved(), Some(&selected.saved));
+            assert_eq!(
+                fs::read(selected.source.join("HEAD")).unwrap(),
+                selected.head_bytes
+            );
+            if cancel {
+                selected.assert_original_bytes();
+            } else {
+                assert_eq!(
+                    fs::read(selected.source.join(RECORDING_RETIREMENTS_SIDECAR)).unwrap(),
+                    other.ledger_bytes
+                );
+            }
+        }
     }
 
     #[test]
