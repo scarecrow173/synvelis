@@ -82,15 +82,14 @@ pub struct QueuedMasterReference {
 }
 
 impl QueuedMasterReference {
-    /// Revoke only an unclaimed reference. A call that already took it
-    /// can still be confirmed against its completed observation.
-    pub fn cancel_pending(&self) {
-        let _ = self.clock.master[self.index].ticket.compare_exchange(
-            self.ticket,
-            1,
-            Ordering::AcqRel,
-            Ordering::Relaxed,
-        );
+    /// True if this revoked an unclaimed reference. A call that already
+    /// took it can still be confirmed against its completed observation.
+    #[must_use]
+    pub fn cancel_pending(&self) -> bool {
+        self.clock.master[self.index]
+            .ticket
+            .compare_exchange(self.ticket, 1, Ordering::AcqRel, Ordering::Relaxed)
+            .is_ok()
     }
 
     /// A completed call of this master claimed the reference. This is
@@ -138,6 +137,12 @@ impl RoutingControl {
             || current.sequence != boundary.sequence
             || current.device_end != frame
             || frame.frame().checked_add(max).is_none()
+            || current
+                .block
+                .call_start_frame
+                .checked_add(u64::from(current.block.call_frames))
+                .and_then(|end| end.checked_add(max))
+                .is_none()
             || current
                 .graph
                 .end

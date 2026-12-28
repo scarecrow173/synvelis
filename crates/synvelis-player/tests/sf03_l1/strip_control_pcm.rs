@@ -77,14 +77,16 @@ fn gain(frame: usize) -> f32 {
     }
 }
 
-#[test]
-fn rt_current_master_reference_is_revocable_single_use_and_pre_modulation() {
-    use synvelis_player::routing_engine::MasterQueueError;
-    use synvelis_project::control::ManualReference;
-
-    let (root, mut c, _) = loop_fixture("current-master");
+fn prepared_master(
+    label: &str,
+) -> (
+    PathBuf,
+    synvelis_player::routing_engine::RoutingControl,
+    synvelis_player::routing_engine::RoutingRt,
+) {
+    let (root, mut c, _) = loop_fixture(label);
     add_step(&mut c, ParameterTargetId::new(MASTER_FADER_RAW));
-    let (mut control, mut rt) = loop_engine().split_rt_ownership();
+    let (mut control, rt) = loop_engine().split_rt_ownership();
     let rev = c.live_revision();
     let build = control
         .prepare(
@@ -96,6 +98,60 @@ fn rt_current_master_reference_is_revocable_single_use_and_pre_modulation() {
         .unwrap()
         .expect_built();
     control.publish(build, c.live(), rev).unwrap();
+    (root, control, rt)
+}
+
+#[test]
+fn rt_current_master_requires_the_same_runtime_even_for_equal_clocks() {
+    use synvelis_player::routing_engine::MasterQueueError;
+    use synvelis_project::control::ManualReference;
+
+    let (root, mut control, mut rt) = prepared_master("master-ticket");
+    let (other_root, mut other, mut other_rt) = prepared_master("other-master-ticket");
+    for (ctl, callback) in [(&mut control, &mut rt), (&mut other, &mut other_rt)] {
+        ctl.collect();
+        assert_no_alloc::assert_no_alloc(|| callback.process(LOOP_BLOCK).unwrap());
+    }
+    let head = control.observed_callback().unwrap();
+    let foreign = other.observed_callback().unwrap();
+    assert_eq!(head.block, foreign.block);
+    assert_eq!(head.device_end, foreign.device_end);
+    let role = ParameterRole::Fader;
+    let reference = ManualReference::held(0.25);
+    assert_eq!(
+        control
+            .queue_master_reference(&foreign, head.device_end, role, reference)
+            .unwrap_err(),
+        MasterQueueError::Stale
+    );
+    let queued = control
+        .queue_master_reference(&head, head.device_end, role, reference)
+        .unwrap();
+    let revoked = other
+        .queue_master_reference(&foreign, foreign.device_end, role, reference)
+        .unwrap();
+    assert!(revoked.cancel_pending());
+    for (ctl, callback) in [(&mut control, &mut rt), (&mut other, &mut other_rt)] {
+        ctl.collect();
+        assert_no_alloc::assert_no_alloc(|| callback.process(LOOP_BLOCK).unwrap());
+    }
+    let actual = control.observed_callback().unwrap();
+    let other_call = other.observed_callback().unwrap();
+    assert!(!queued.cancel_pending());
+    assert!(queued.delivered_in(&actual));
+    assert!(!queued.delivered_in(&other_call));
+    assert!(!revoked.delivered_in(&other_call));
+    assert!(!revoked.delivered_in(&actual));
+    fs::remove_dir_all(root).unwrap();
+    fs::remove_dir_all(other_root).unwrap();
+}
+
+#[test]
+fn rt_current_master_reference_is_revocable_single_use_and_pre_modulation() {
+    use synvelis_player::routing_engine::MasterQueueError;
+    use synvelis_project::control::ManualReference;
+
+    let (root, mut control, mut rt) = prepared_master("current-master");
     let device = control.device_input().unwrap();
     let mut start = 0;
     let mut process = |control: &mut synvelis_player::routing_engine::RoutingControl,

@@ -146,23 +146,27 @@ impl StripControlGraph {
                     })
                     .transpose()
             };
-            let targets =
-                bind(ParameterRole::Fader).and_then(|fader| Ok((fader, bind(ParameterRole::Pan)?)));
+            let targets = bind(ParameterRole::Fader)
+                .and_then(|fader| bind(ParameterRole::Pan).map(|pan_target| (fader, pan_target)));
             // An optional controller mapping cannot invalidate an otherwise
             // static strip with unsupported controls.
-            if targets.is_err() && manual_only == Some(strip) {
-                continue;
-            }
-            let (fader, pan) = targets?;
+            let (fader, pan_target) = match targets {
+                Ok(pair) => pair,
+                Err(_) if manual_only == Some(strip) => continue,
+                Err(error) => return Err(error),
+            };
             strips.insert(
                 strip,
                 Strip {
                     fader,
-                    pan,
+                    pan: pan_target,
                     manual_only: manual_only == Some(strip),
                     input_latency: Arc::new(AtomicU64::new(UNBOUND_LATENCY)),
                 },
             );
+        }
+        if strips.is_empty() {
+            return Ok(None);
         }
         let tempo = project.tempo_map.compile()?;
         let base = TimeBase::new(1, engine.sample_rate).map_err(|_| Error::Overflow)?;
