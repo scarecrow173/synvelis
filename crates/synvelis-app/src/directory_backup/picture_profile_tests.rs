@@ -24,7 +24,7 @@ static SEQUENCE: AtomicU64 = AtomicU64::new(0);
 struct Temp(PathBuf);
 impl Temp {
     fn new() -> Self {
-        let parent = synvelis_test_support::test_tmp_dir();
+        let parent = fs::canonicalize(synvelis_test_support::test_tmp_dir()).unwrap();
         loop {
             let n = SEQUENCE.fetch_add(1, Ordering::Relaxed);
             let path = parent.join(format!("syn1781-picture-{}-{n}", std::process::id()));
