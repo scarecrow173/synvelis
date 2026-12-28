@@ -41,7 +41,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 mod callback_clock;
 use callback_clock::CallbackClock;
 pub(crate) use callback_clock::MasterCursor;
-pub use callback_clock::{MasterAdmission, MasterReferences, ObservedCallback};
+pub use callback_clock::{
+    DeviceReservationClock, MasterAdmission, MasterReferences, ObservedCallback,
+};
 
 use ruviform_audio::typed::probe::{ProbeConfig, ProbeCounts, ProbeEvent};
 use ruviform_audio::typed::{
@@ -541,7 +543,7 @@ pub struct RoutingEngine {
     /// Root boundary for this continuous output stream. The first
     /// generation uses this handle directly; later generations branch
     /// from it so counters and output-frame accounting stay continuous.
-    nonfinite_root: Option<TerminalNonFiniteBoundary>,
+    nonfinite_root: Option<Arc<TerminalNonFiniteBoundary>>,
     /// Generation-scoped non-RT boundary handles for branched event rings.
     /// Retired branch handles stay until their final ring is drained so
     /// republish cannot silently discard completed diagnostic records.
@@ -1137,7 +1139,7 @@ impl RoutingEngine {
             let (boundary, processor) =
                 prepared.map_err(|_| self.fail(request, key, RoutingFault::InvalidRouting))?;
             if self.nonfinite_root.is_none() {
-                self.nonfinite_root = Some(boundary);
+                self.nonfinite_root = Some(Arc::new(boundary));
             } else {
                 nonfinite_boundary = Some(boundary);
             }
@@ -2364,7 +2366,7 @@ impl RoutingEngine {
         self.observe_activation();
         let mut reports = self
             .nonfinite_root
-            .as_ref()
+            .as_deref()
             .map_or_else(Vec::new, TerminalNonFiniteBoundary::drain_events);
         for boundary in self.nonfinite_events.values() {
             reports.extend(boundary.drain_events());
@@ -2381,7 +2383,7 @@ impl RoutingEngine {
     /// **RT contract:** non-RT only — monitoring accessor.
     #[must_use]
     pub fn non_finite_stats(&self) -> TerminalNonFiniteStats {
-        self.nonfinite_root.as_ref().map_or_else(
+        self.nonfinite_root.as_deref().map_or_else(
             TerminalNonFiniteStats::default,
             TerminalNonFiniteBoundary::stats,
         )
@@ -2396,7 +2398,7 @@ impl RoutingEngine {
     #[must_use]
     pub fn non_finite_output_frames(&self) -> u64 {
         self.nonfinite_root
-            .as_ref()
+            .as_deref()
             .map_or(0, TerminalNonFiniteBoundary::output_frames)
     }
 

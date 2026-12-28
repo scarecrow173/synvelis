@@ -3,6 +3,8 @@
 
 #[path = "rolling/current.rs"]
 mod current;
+#[path = "rolling/retirement.rs"]
+mod retirement;
 
 use super::*;
 use ruviform_media_core::TimeBase;

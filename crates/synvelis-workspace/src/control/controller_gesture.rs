@@ -3,6 +3,8 @@
 
 use std::{collections::BTreeMap, sync::Arc};
 
+use ruviform_media_core::EngineFrame;
+use synvelis_player::routing_engine::DeviceReservationClock;
 use synvelis_project::{
     BeatPoint, ControlOwner, Error, ParameterTargetId, Project, ProjectRevision,
 };
@@ -16,19 +18,40 @@ use super::{
 #[derive(Debug, Default)]
 pub(super) struct PickupGenerations {
     latest: u64,
-    reset: u64,
-    targets: BTreeMap<ParameterTargetId, u64>,
+    clock: Option<DeviceReservationClock>,
+    reset: PickupBoundary,
+    targets: BTreeMap<ParameterTargetId, PickupBoundary>,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+struct PickupBoundary {
+    generation: u64,
+    watermark: Option<EngineFrame>,
 }
 
 impl PickupGenerations {
-    pub(super) fn invalidate(&mut self, target: ParameterTargetId) {
+    fn next(&mut self) -> PickupBoundary {
         self.latest = self.latest.saturating_add(1);
-        self.targets.insert(target, self.latest);
+        PickupBoundary {
+            generation: self.latest,
+            watermark: self
+                .clock
+                .as_ref()
+                .and_then(DeviceReservationClock::observe),
+        }
     }
 
-    fn invalidate_all(&mut self) {
-        self.latest = self.latest.saturating_add(1);
-        self.reset = self.latest;
+    fn current(&self, target: ParameterTargetId) -> PickupBoundary {
+        self.targets.get(&target).copied().unwrap_or(self.reset)
+    }
+
+    pub(super) fn invalidate(&mut self, target: ParameterTargetId) {
+        let boundary = self.next();
+        self.targets.insert(target, boundary);
+    }
+
+    pub(super) fn invalidate_all(&mut self) {
+        self.reset = self.next();
         self.targets.clear();
     }
 }
@@ -67,17 +90,36 @@ impl From<Error> for ControllerGestureError {
 }
 
 impl ControlSession {
+    /// Bind the input stream's read-only counter when its first grant opens.
+    /// Only the non-RT control owner records retirement boundaries.
+    pub fn bind_controller_device_clock(&mut self, clock: DeviceReservationClock) {
+        self.pickup_generations.clock = Some(clock);
+        self.pickup_generations.invalidate_all();
+    }
+
+    /// A queued device event at or before the latest ownership change is
+    /// ambiguous even if the playhead, mode or target has since returned to
+    /// its old value. A missing observation never establishes permission.
+    #[must_use]
+    pub fn controller_input_after_boundary(
+        &self,
+        target: ParameterTargetId,
+        frame: EngineFrame,
+    ) -> bool {
+        let boundary = self.pickup_generations.current(target);
+        boundary.generation != u64::MAX
+            && self.transport_generation().is_some()
+            && boundary.watermark.is_some_and(|watermark| {
+                frame.same_epoch(watermark) && frame.frame() > watermark.frame()
+            })
+    }
+
     /// Invalidation marker for pending input and pickup intervals on this
     /// target. Equality is meaningful only within the same loaded session.
     /// A match does not grant write access. Exhaustion disables pickup.
     #[must_use]
     pub fn controller_pickup_generation(&self, target: ParameterTargetId) -> Option<u64> {
-        let generations = &self.pickup_generations;
-        let current = generations
-            .targets
-            .get(&target)
-            .copied()
-            .unwrap_or(generations.reset);
+        let current = self.pickup_generations.current(target).generation;
         (current != u64::MAX).then_some(current)
     }
 

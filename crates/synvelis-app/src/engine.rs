@@ -1049,18 +1049,49 @@ pub struct SessionRoutingSplit {
 }
 
 impl SessionRoutingEngine<ProbeTraceControlBridge> {
-    /// Only a successful publication for this loaded session may supply
-    /// controller timing. Last-good audio can outlive a failed rebuild.
-    pub(crate) fn controller_callback(
+    pub(crate) fn controller_device_clock(
+        &self,
+    ) -> Option<synvelis_player::routing_engine::DeviceReservationClock> {
+        self.inner
+            .borrow()
+            .bridge
+            .control()
+            .device_reservation_clock()
+    }
+
+    // Only a successful publication for this loaded session may supply
+    // controller timing. Last-good audio can outlive a failed rebuild.
+    fn controller_publication(
         &self,
         owner: &ProjectBaselineIdentity,
         revision: ProjectRevision,
-    ) -> Option<synvelis_player::routing_engine::ObservedCallback> {
+    ) -> Option<std::cell::Ref<'_, Inner<ProbeTraceControlBridge>>> {
         let inner = self.inner.borrow();
         let (published, built) = inner.published_baseline.as_ref()?;
         if published != owner || *built != revision || inner.last_prepare_error.is_some() {
             return None;
         }
+        Some(inner)
+    }
+
+    pub(crate) fn controller_reservation_frames(
+        &self,
+        clock: &crate::controller_input::ControllerClockWitness,
+        revision: ProjectRevision,
+        generation: u64,
+    ) -> Option<u32> {
+        self.controller_publication(&clock.baseline, revision)?
+            .bridge
+            .control()
+            .device_reservation_frames(generation, clock.now)
+    }
+
+    pub(crate) fn controller_callback(
+        &self,
+        owner: &ProjectBaselineIdentity,
+        revision: ProjectRevision,
+    ) -> Option<synvelis_player::routing_engine::ObservedCallback> {
+        let inner = self.controller_publication(owner, revision)?;
         let observed = inner.bridge.control().observed_callback()?;
         (observed.key.project_revision == revision).then_some(observed)
     }
@@ -1089,6 +1120,16 @@ impl SessionRoutingEngine<ProbeTraceControlBridge> {
 }
 
 impl SessionRoutingEngine<ProbeTraceBridge> {
+    pub(crate) fn controller_device_clock(
+        &self,
+    ) -> Option<synvelis_player::routing_engine::DeviceReservationClock> {
+        self.inner
+            .borrow()
+            .bridge
+            .engine()
+            .device_reservation_clock()
+    }
+
     /// Creates an engine bound to `config`'s media root, geometry,
     /// instance and epoch. The processor host defaults to
     /// `StaticProcessorHost`; swap it with

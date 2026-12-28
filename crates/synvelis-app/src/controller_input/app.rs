@@ -24,7 +24,9 @@ use super::{
     ControllerLearnCandidate, ControllerLearnId, ControllerLearnStatus, ControllerPortChoice,
     ControllerRead, PendingAdmission,
     feedback::{AppFeedback, FeedbackOutcome, OutputChoice, OutputFault, OutputGrantStamp},
-    playback::{ControllerPlayback, LiveAccess, PlaybackBlock, ReadOwner, SampleOutcome},
+    playback::{
+        ControllerPlayback, LiveAccess, PlaybackBlock, ReadOwner, ReadTransport, SampleOutcome,
+    },
     rolling::{RollingBoundary, RollingWindow},
 };
 use crate::{
@@ -108,6 +110,8 @@ pub struct ControllerReadObservation {
     /// Qualified samples outside Learn, not delivered to an engine.
     /// Domain preview/commit observations are separately inspectable.
     pub not_routed: usize,
+    /// Newly read normal CCs discarded before pickup due to expired authority.
+    pub discarded: usize,
     /// Backend-reported queue pressure notifications; these are not
     /// event loss, and actual dropped input retires the current grant.
     pub pressure_notifications: u64,
@@ -292,6 +296,7 @@ struct QualifiedRead {
     grant: ControllerGrantId,
     revision: ProjectRevision,
     generation: u64,
+    transport: ReadTransport,
     clock: ControllerClockWitness,
     read: ControllerRead,
 }
@@ -476,9 +481,19 @@ impl ControllerInputApp {
             let reserved =
                 self.feedback
                     .reservations(session, &clock, generation, &self.slots, now_ms);
+            let callback_frames = match &self.route {
+                Some(ClockRoute::Split(engine))
+                    if session.control().playback().status
+                        == synvelis_workspace::PlaybackStatus::Stopped =>
+                {
+                    engine.controller_reservation_frames(&clock, revision, generation)
+                }
+                _ => None,
+            };
             let admission = PendingAdmission {
                 revision,
                 generation,
+                callback_frames,
                 reserved: &reserved,
                 binding: &|sample| self.playback.pending_binding(session, slot, sample),
             };
@@ -491,6 +506,7 @@ impl ControllerInputApp {
                     grant,
                     revision,
                     generation,
+                    transport: ReadTransport::capture(session),
                     clock,
                     read,
                 }),
@@ -569,7 +585,8 @@ impl ControllerInputApp {
         let observation = ControllerReadObservation {
             read_performed: batch.read.read_performed,
             drained: batch.read.drained,
-            not_routed: batch.read.samples.len(),
+            not_routed: batch.read.samples.len() + batch.read.discarded.count,
+            discarded: batch.read.discarded.count,
             pressure_notifications: batch.read.pressure_notifications,
             unsupported: batch.read.unsupported,
             feedback_suppressed: batch.read.feedback_suppressed,
@@ -581,6 +598,7 @@ impl ControllerInputApp {
             grant: batch.grant,
             revision: batch.revision,
             clock: &batch.clock,
+            transport: batch.transport,
             rolling,
         };
         for sample in batch.read.samples {
@@ -618,6 +636,11 @@ impl ControllerInputApp {
                 self.feedback
                     .note_preview(session, &current, *mapping, batch.grant, *value);
             }
+            self.last_domain
+                .insert(batch.slot, (session.revision(), status));
+        }
+        if let Some(last) = batch.read.discarded.last {
+            let status = ControllerPlayback::discarded(session, &read_owner, last);
             self.last_domain
                 .insert(batch.slot, (session.revision(), status));
         }
@@ -744,11 +767,26 @@ impl SynvelisApp {
                     ControllerAppError::UnprovenOtherEndpoint
                 }
             })?;
-        let clock = self
+        let (clock, generation) = self
             .controller_input
-            .witness(controller.baseline_identity())
+            .witness_with_generation(controller.baseline_identity())
             .ok_or(ControllerAppError::NoClock)?;
-        let grant = self.controller_input.owner.attach(choice, &clock, anchor)?;
+        let stream = match self.controller_input.route.as_ref() {
+            Some(ClockRoute::Legacy(engine)) => engine.controller_device_clock(),
+            Some(ClockRoute::Split(engine)) => engine.controller_device_clock(),
+            None => None,
+        }
+        .ok_or(ControllerAppError::NoClock)?;
+        let grant = self.controller_input.owner.attach(
+            choice,
+            &clock,
+            anchor,
+            session.revision(),
+            generation,
+        )?;
+        if self.controller_input.slots.is_empty() {
+            session.control_mut().bind_controller_device_clock(stream);
+        }
         self.controller_input.slots.insert(slot, grant);
         self.controller_input.blocked.remove(&slot);
         Ok(())

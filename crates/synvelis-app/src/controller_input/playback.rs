@@ -27,7 +27,25 @@ pub(super) struct ReadOwner<'a> {
     pub grant: ControllerGrantId,
     pub revision: ProjectRevision,
     pub clock: &'a ControllerClockWitness,
+    pub transport: ReadTransport,
     pub rolling: Option<RollingWindow<'a>>,
+}
+
+/// Snapshot before the idle poll. A rolling read cannot fall through to
+/// a stopped gesture if the run changes before the actual handoff.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) struct ReadTransport {
+    status: PlaybackStatus,
+    generation: Option<u64>,
+}
+
+impl ReadTransport {
+    pub fn capture(session: &ProjectSession) -> Self {
+        Self {
+            status: session.control().playback().status,
+            generation: session.control().transport_generation(),
+        }
+    }
 }
 
 /// Current live App state, not an externally constructible permission.
@@ -111,9 +129,9 @@ pub enum SampleOutcome {
         /// Exact original device frame.
         frame: ruviform_media_core::EngineFrame,
     },
-    /// A one-call candidate lost its authority or missed its window.
+    /// A first-read or queued input lost authority or missed its window.
     Discarded {
-        /// Original mapping.
+        /// Mapping associated with the rejected address.
         mapping: ControllerMappingId,
     },
     /// No current delivery or cancellation contract for this target.
@@ -189,7 +207,20 @@ pub(super) enum PendingBinding {
         mapping: ControllerMappingId,
         target: ParameterTargetId,
         transport: TransportOwner,
+        writer_available: bool,
     },
+}
+
+impl PendingBinding {
+    pub fn can_defer(&self) -> bool {
+        !matches!(
+            self,
+            Self::Mapped {
+                writer_available: false,
+                ..
+            }
+        )
+    }
 }
 
 fn mapped_cc(
@@ -454,17 +485,50 @@ impl ControllerPlayback {
             return Some(PendingBinding::Unmapped);
         };
         let target = session.project().control.targets.get(&mapping.target)?;
+        if !session
+            .control()
+            .controller_input_after_boundary(target.id, sample.frame)
+        {
+            return None;
+        }
         let lease = self
             .bindings
             .get(&mapping.id)
             .filter(|state| state.basis.grant == sample.grant)
             .and_then(|state| state.lease.as_ref());
-        check_writer(session, target.id, lease).ok()?;
         Some(PendingBinding::Mapped {
             mapping: mapping.id,
             target: target.id,
             transport: TransportOwner::current(session, target),
+            // The idle poll may release a writer before immediate handoff.
+            // Only deferred input needs permission to keep this binding now.
+            writer_available: check_writer(session, target.id, lease).is_ok(),
         })
+    }
+
+    /// Report a rejected stamp without entering pickup or disturbing an
+    /// unrelated writer that may already own the target.
+    pub fn discarded(
+        session: &ProjectSession,
+        read: &ReadOwner<'_>,
+        sample: ControllerCcSample,
+    ) -> SampleOutcome {
+        if session.revision() != read.revision {
+            return SampleOutcome::Blocked(PlaybackBlock::StaleAuthority);
+        }
+        match mapped_cc(session, read.source, sample) {
+            Ok(Some(mapping)) if !mapping.enabled => {
+                SampleOutcome::Blocked(PlaybackBlock::Disabled)
+            }
+            Ok(Some(_)) if read.transport.status == PlaybackStatus::Playing => {
+                SampleOutcome::Blocked(PlaybackBlock::RollingClockUnproven)
+            }
+            Ok(Some(mapping)) => SampleOutcome::Discarded {
+                mapping: mapping.id,
+            },
+            Ok(None) => SampleOutcome::Unmapped,
+            Err(reason) => SampleOutcome::Blocked(reason),
+        }
     }
 
     pub fn clear(&mut self, session: &mut ProjectSession) {
@@ -689,6 +753,14 @@ impl ControllerPlayback {
             Err(block) => return SampleOutcome::Blocked(block),
         };
         let mapping_id = mapping.id;
+        if read.transport != ReadTransport::capture(session)
+            || read.transport.generation.is_none()
+            || (read.rolling.is_some() && read.transport.status != PlaybackStatus::Playing)
+        {
+            return SampleOutcome::Discarded {
+                mapping: mapping_id,
+            };
+        }
         let basis = match Self::admit(session, read, access, mapping) {
             Ok(basis) => basis,
             Err(reason) => {

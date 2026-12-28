@@ -11,7 +11,44 @@ use std::sync::{
 use ruviform_media_core::{ClockEpochId, EngineFrame, MediaTime, TimeBase};
 use synvelis_project::{BuildMode, Project, RoutingBuildKey, StripId, control::ManualReference};
 
-use super::{ObservedBlock, RoutingControl, RoutingRt};
+use super::{ObservedBlock, RoutingControl, RoutingEngine, RoutingRt, TerminalNonFiniteBoundary};
+
+/// Non-RT, read-only access to the existing device reservation counter.
+/// This neither retains the engine nor infers a musical or node position.
+#[derive(Debug)]
+pub struct DeviceReservationClock {
+    terminal: std::sync::Weak<TerminalNonFiniteBoundary>,
+    epoch: ClockEpochId,
+}
+
+impl DeviceReservationClock {
+    /// Capture a retirement watermark at the actual control transition.
+    /// An obsolete stream cannot supply the replacement's watermark.
+    #[must_use]
+    pub fn observe(&self) -> Option<EngineFrame> {
+        let terminal = self.terminal.upgrade()?;
+        Some(EngineFrame::new(self.epoch, terminal.output_frames()))
+    }
+}
+
+impl RoutingEngine {
+    /// Non-RT device clock for discarding unread input on ownership changes.
+    #[must_use]
+    pub fn device_reservation_clock(&self) -> Option<DeviceReservationClock> {
+        Some(DeviceReservationClock {
+            terminal: Arc::downgrade(self.nonfinite_root.as_ref()?),
+            epoch: ClockEpochId::new(self.epoch.0),
+        })
+    }
+}
+
+impl RoutingControl {
+    /// Same stream-scoped observation as the unsplit owner.
+    #[must_use]
+    pub fn device_reservation_clock(&self) -> Option<DeviceReservationClock> {
+        self.engine.device_reservation_clock()
+    }
+}
 
 /// Session reference inputs for the current master call only.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -287,11 +324,13 @@ impl MasterCursor {
 }
 
 impl RoutingControl {
-    /// Latest complete callback of the current zero-delay realtime graph.
-    /// Non-RT only. Never retries a racing read or falls back to an older
-    /// block if the master, device or active build cannot be verified.
-    #[must_use]
-    pub fn observed_callback(&self) -> Option<ObservedCallback> {
+    // A complete device reservation establishes its graph generation.
+    // Only observed_callback below can additionally certify graph time,
+    // continuity and the references actually consumed by the master.
+    fn observe_reservation<T>(
+        &self,
+        inspect: impl FnOnce(ObservedBlock, EngineFrame, u64, &super::SharedStatusSnapshot) -> Option<T>,
+    ) -> Option<T> {
         let engine = &self.engine;
         let clock = &engine.callback_clock;
         let sequence = clock.sequence.load(Ordering::Acquire);
@@ -301,41 +340,15 @@ impl RoutingControl {
         let terminal = engine.nonfinite_root.as_ref()?;
         let end = terminal.output_frames();
         let geometry = terminal.geometry_stats();
-        let nonfinite_blocks = terminal.stats().affected_blocks;
         let status = engine.rt_status();
-        // SharedStatus mirrors snapshot losses only when the owner collects.
-        let plan_losses = engine.graph.writer_retire_overflows();
         let generation = clock.generation.load(Ordering::Relaxed);
         let call_start_frame = clock.node_start.load(Ordering::Relaxed);
         let call_frames = u32::try_from(clock.frames.load(Ordering::Relaxed)).ok()?;
-        let tempo_revision = clock.tempo_revision.load(Ordering::Relaxed);
-        let graph_epoch = engine.strip_control_epoch.load(Ordering::Relaxed);
-        let start = i64::try_from(engine.clock.load(Ordering::Relaxed)).ok()?;
-        let faults = engine.strip_control_faults();
-        let master_fader = clock.master_fader.load(Ordering::Relaxed);
-        let master_pan = clock.master_pan.load(Ordering::Relaxed);
-        let master_references = MasterReferences {
-            fader: clock.applied_fader.get(),
-            pan: clock.applied_pan.get(),
-        };
-        fence(Ordering::Acquire);
-        if clock.sequence.load(Ordering::Relaxed) != sequence {
-            return None;
-        }
-        let map = engine.source_map.as_ref()?;
-        let plan = engine.graph.published_plan();
         if generation == 0
             || generation != status.active_generation
-            || generation != map.generation
-            || generation != plan.generation
-            || map.build_key.build_mode != BuildMode::Realtime
-            || plan.total_latency != 0
-            || !plan.delays.is_empty()
-            || !plan.feedback.reports.is_empty()
+            || generation != engine.source_map.as_ref()?.generation
+            || generation != engine.graph.published_plan().generation
             || call_frames == 0
-            || faults != 0
-            || status.fault_flags != 0
-            || plan_losses != 0
             || geometry.fault_blocks != 0
             || geometry.valid_output_frames != end
         {
@@ -343,25 +356,78 @@ impl RoutingControl {
         }
         end.checked_sub(u64::from(call_frames))?;
         call_start_frame.checked_add(u64::from(call_frames))?;
-        let graph_end = start.checked_add(i64::from(call_frames))?;
-        let base = TimeBase::sample_rate(engine.engine.sample_rate).ok()?;
-        Some(ObservedCallback {
-            block: ObservedBlock {
+        let observed = inspect(
+            ObservedBlock {
                 generation,
                 call_start_frame,
                 call_frames,
             },
-            device_end: EngineFrame::new(ClockEpochId::new(engine.epoch.0), end),
-            graph: MediaTime::new(start, base)..MediaTime::new(graph_end, base),
-            graph_epoch,
-            tempo_revision,
-            key: map.build_key.clone(),
+            EngineFrame::new(ClockEpochId::new(engine.epoch.0), end),
             sequence,
-            master_fader,
-            master_pan,
-            master_references,
-            nonfinite_blocks,
-            owner: Arc::clone(clock),
+            &status,
+        )?;
+        fence(Ordering::Acquire);
+        (clock.sequence.load(Ordering::Relaxed) == sequence).then_some(observed)
+    }
+
+    /// Non-RT device coverage only, for rejecting unread input across an
+    /// activation. No musical position, rolling or delivery authority.
+    #[must_use]
+    pub fn device_reservation_frames(&self, generation: u64, end: EngineFrame) -> Option<u32> {
+        self.observe_reservation(|block, actual_end, _, _| {
+            (block.generation == generation && actual_end == end).then_some(block.call_frames)
+        })
+    }
+
+    /// Latest complete callback of the current zero-delay realtime graph.
+    /// Non-RT only. Never retries a racing read or falls back to an older
+    /// block if the master, device or active build cannot be verified.
+    #[must_use]
+    pub fn observed_callback(&self) -> Option<ObservedCallback> {
+        self.observe_reservation(|block, device_end, sequence, status| {
+            let engine = &self.engine;
+            let clock = &engine.callback_clock;
+            let nonfinite_blocks = engine.nonfinite_root.as_ref()?.stats().affected_blocks;
+            // SharedStatus mirrors snapshot losses only when the owner collects.
+            let plan_losses = engine.graph.writer_retire_overflows();
+            let tempo_revision = clock.tempo_revision.load(Ordering::Relaxed);
+            let graph_epoch = engine.strip_control_epoch.load(Ordering::Relaxed);
+            let start = i64::try_from(engine.clock.load(Ordering::Relaxed)).ok()?;
+            let faults = engine.strip_control_faults();
+            let master_fader = clock.master_fader.load(Ordering::Relaxed);
+            let master_pan = clock.master_pan.load(Ordering::Relaxed);
+            let master_references = MasterReferences {
+                fader: clock.applied_fader.get(),
+                pan: clock.applied_pan.get(),
+            };
+            let map = engine.source_map.as_ref()?;
+            let plan = engine.graph.published_plan();
+            if map.build_key.build_mode != BuildMode::Realtime
+                || plan.total_latency != 0
+                || !plan.delays.is_empty()
+                || !plan.feedback.reports.is_empty()
+                || faults != 0
+                || status.fault_flags != 0
+                || plan_losses != 0
+            {
+                return None;
+            }
+            let graph_end = start.checked_add(i64::from(block.call_frames))?;
+            let base = TimeBase::sample_rate(engine.engine.sample_rate).ok()?;
+            Some(ObservedCallback {
+                block,
+                device_end,
+                graph: MediaTime::new(start, base)..MediaTime::new(graph_end, base),
+                graph_epoch,
+                tempo_revision,
+                key: map.build_key.clone(),
+                sequence,
+                master_fader,
+                master_pan,
+                master_references,
+                nonfinite_blocks,
+                owner: Arc::clone(clock),
+            })
         })
     }
 }

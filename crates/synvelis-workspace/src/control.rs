@@ -1438,6 +1438,9 @@ impl ControlSession {
     }
 
     fn invalidate_transport(&mut self) {
+        // Capture the actual device reservation even if no input pump
+        // observed this run. Unread CCs cannot cross a stop, seek or wrap.
+        self.pickup_generations.invalidate_all();
         self.transport_generation = self.transport_generation.and_then(|n| n.checked_add(1));
     }
 
@@ -1478,6 +1481,7 @@ impl ControlSession {
     /// never starts a stopped transport.
     pub fn transport_resume(&mut self) {
         if self.playback.status == PlaybackStatus::Paused {
+            self.pickup_generations.invalidate_all();
             self.playback.status = PlaybackStatus::Playing;
         }
     }

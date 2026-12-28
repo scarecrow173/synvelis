@@ -198,10 +198,22 @@ mod tests {
             .enumerate("input", &backend, c.baseline_identity())
             .unwrap();
         let ga = owner
-            .attach(&choices[0], &witness, anchor(da, &witness))
+            .attach(
+                &choices[0],
+                &witness,
+                anchor(da, &witness),
+                c.live_revision(),
+                1,
+            )
             .unwrap();
         let gb = owner
-            .attach(&choices[1], &witness, anchor(db, &witness))
+            .attach(
+                &choices[1],
+                &witness,
+                anchor(db, &witness),
+                c.live_revision(),
+                1,
+            )
             .unwrap();
         assert!(a.is_open() && b.is_open());
         let active = || owner.active_ids().into_iter().collect::<BTreeSet<_>>();
@@ -229,7 +241,13 @@ mod tests {
             .enumerate("fresh-input", &fresh, c.baseline_identity())
             .unwrap();
         let gc = owner
-            .attach(&choices[0], &witness, anchor(dc, &witness))
+            .attach(
+                &choices[0],
+                &witness,
+                anchor(dc, &witness),
+                c.live_revision(),
+                1,
+            )
             .unwrap();
         assert_ne!(gc, ga);
         assert_ne!(gc, gb);

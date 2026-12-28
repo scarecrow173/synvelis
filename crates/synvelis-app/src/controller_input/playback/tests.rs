@@ -130,6 +130,7 @@ struct ActualRead {
     sample: ControllerCcSample,
     revision: ProjectRevision,
     clock: ControllerClockWitness,
+    transport: ReadTransport,
 }
 
 struct Fixture {
@@ -171,8 +172,12 @@ impl Fixture {
         let choices = owner
             .enumerate("mock", &backend, session.controller().baseline_identity())
             .unwrap();
-        let ga = owner.attach(&choices[0], &clock, anchor(A_DOMAIN)).unwrap();
-        let gb = owner.attach(&choices[1], &clock, anchor(B_DOMAIN)).unwrap();
+        let ga = owner
+            .attach(&choices[0], &clock, anchor(A_DOMAIN), session.revision(), 1)
+            .unwrap();
+        let gb = owner
+            .attach(&choices[1], &clock, anchor(B_DOMAIN), session.revision(), 1)
+            .unwrap();
         assert!(pa.is_open() && pb.is_open());
         Self {
             session,
@@ -204,6 +209,17 @@ impl Fixture {
     }
 
     fn push_read(&mut self, source: ControllerSourceId, raw: u8, now_ms: u64) -> ActualRead {
+        // The fixture has no graph callback. Observe the live revision
+        // before the interval containing this newly generated CC, including
+        // after an Off commit or Undo. No old input may be carried over.
+        let revision = self.session.revision();
+        let prior = witness(&self.session, self.frame);
+        let empty = self
+            .owner
+            .pump(self.slots[&source], &prior, revision, now_ms)
+            .unwrap();
+        assert_eq!(empty.drained, 0);
+        assert_eq!(empty.samples, [] as [ControllerCcSample; 0]);
         self.frame += 2;
         if source == self.a {
             self.pa.push(cc(A_DOMAIN, self.frame - 1, raw));
@@ -212,7 +228,6 @@ impl Fixture {
             self.pb.push(cc(B_DOMAIN, self.frame - 1, raw));
         }
         let clock = witness(&self.session, self.frame);
-        let revision = self.session.revision();
         let read = self
             .owner
             .pump(self.slots[&source], &clock, revision, now_ms)
@@ -223,6 +238,7 @@ impl Fixture {
             sample: read.samples[0],
             revision,
             clock,
+            transport: ReadTransport::capture(&self.session),
         }
     }
 
@@ -244,6 +260,7 @@ impl Fixture {
             grant: sample.sample.grant,
             revision: sample.revision,
             clock: &sample.clock,
+            transport: sample.transport,
             rolling: None,
         };
         self.playback
@@ -263,6 +280,23 @@ impl Fixture {
             .unwrap()
             .reference
             .to_bits()
+    }
+}
+
+#[test]
+fn rolling_read_cannot_reenter_a_stopped_writer_at_handoff() {
+    for mode in [AutomationMode::Off, AutomationMode::Read] {
+        let mut f = Fixture::new(mode);
+        f.session.control_with(ControlSession::transport_play);
+        let read = f.push_read(f.a, 0, 1);
+        f.session.control_with(ControlSession::transport_stop);
+        let _ = f.poll(1);
+        assert_eq!(
+            f.handoff(f.a, &read, 1),
+            SampleOutcome::Discarded { mapping: f.ma }
+        );
+        assert_eq!(f.sample(f.a, 127, 2), SampleOutcome::PickupWaiting);
+        assert_eq!(f.session.control().writer_state(f.ta), WriterState::Idle);
     }
 }
 

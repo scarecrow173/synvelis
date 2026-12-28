@@ -322,6 +322,39 @@ fn split_at(frame: u64) -> (RoutingControl, RoutingRt) {
 }
 
 #[test]
+fn rt_device_retirement_observes_only_the_live_stream_and_complete_reservations() {
+    use ruviform_media_core::{ClockEpochId, EngineFrame};
+
+    let (control, mut rt) = split_at(72_003);
+    let clock = control.device_reservation_clock().unwrap();
+    let epoch = ClockEpochId::new(1);
+    assert_eq!(clock.observe(), Some(EngineFrame::new(epoch, 0)));
+    assert_no_alloc::assert_no_alloc(|| rt.process(17).unwrap());
+    let end = EngineFrame::new(epoch, 17);
+    let generation = control.rt_status().active_generation;
+    assert_eq!(clock.observe(), Some(end));
+    assert_eq!(control.device_reservation_frames(generation, end), Some(17));
+    assert_eq!(control.device_reservation_frames(generation + 1, end), None);
+    assert_eq!(
+        control.device_reservation_frames(generation, EngineFrame::new(ClockEpochId::new(2), 17)),
+        None
+    );
+    assert_no_alloc::assert_no_alloc(|| rt.process(11).unwrap());
+    assert_eq!(control.device_reservation_frames(generation, end), None);
+    let later = EngineFrame::new(epoch, 28);
+    assert_eq!(clock.observe(), Some(later));
+    assert_eq!(
+        control.device_reservation_frames(generation, later),
+        Some(11)
+    );
+    assert!(rt.process(BLOCK_FRAMES + 1).is_err());
+    assert_eq!(clock.observe(), Some(later));
+    assert_eq!(control.device_reservation_frames(generation, later), None);
+    drop(control);
+    assert_eq!(clock.observe(), None);
+}
+
+#[test]
 fn rt_callback_retains_the_real_seek_origin_and_refuses_foreign_or_overflowing_spans() {
     let (a, mut rt_a) = split_at(72_003);
     let (b, mut rt_b) = split_at(72_003);
