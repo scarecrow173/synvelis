@@ -225,9 +225,6 @@ impl ControlSession {
         if !self.owns_controller_gesture(lease) {
             return Err(ControllerGestureError::Retired);
         }
-        // A competing mapping may have waited throughout this group
-        // without a poll ever observing the writer.
-        self.pickup_generations.invalidate(lease.target);
         let result = self.gesture_end_inner(project, lease.target);
         if result.is_err() {
             self.close_target_runtime(lease.target, WriterCloseReason::ControllerAuthorityChanged);
@@ -245,7 +242,6 @@ impl ControlSession {
         if !self.owns_controller_gesture(lease) {
             return false;
         }
-        self.pickup_generations.invalidate(lease.target);
         self.close_target_runtime(lease.target, WriterCloseReason::ControllerAuthorityChanged);
         true
     }

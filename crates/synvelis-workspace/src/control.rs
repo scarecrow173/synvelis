@@ -1860,6 +1860,9 @@ impl ControlSession {
         if matches!(state, WriterState::Idle) {
             return;
         }
+        // Cancel, focus loss and forced closure release the writer just
+        // like a normal end. Input stamped under it must not seed pickup.
+        self.pickup_generations.invalidate(target);
         self.gestures.remove(&target);
         self.manual_overrides.remove(&target);
         self.latch_held.remove(&target);
@@ -2022,6 +2025,9 @@ impl ControlSession {
         let Some(g) = self.gestures.remove(&target) else {
             return Err(Error::Validation(format!("no gesture on {target}")));
         };
+        // A competing mapping may have waited throughout this gesture
+        // without a poll ever observing the UI or controller writer.
+        self.pickup_generations.invalidate(target);
         let last = self.manual_overrides.get(&target).copied().unwrap_or(0.0);
         let mode = self.mode(target);
         match mode {

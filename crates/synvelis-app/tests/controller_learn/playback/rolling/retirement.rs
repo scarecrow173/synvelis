@@ -163,3 +163,43 @@ fn rt_unread_cc_cannot_cross_a_restored_mode_but_the_other_target_is_live() {
     assert_eq!(f.reference(f.ta), 0.5_f64.to_bits());
     assert_eq!(f.reference(f.tb), 1.0_f64.to_bits());
 }
+
+#[test]
+fn rt_unread_cc_under_a_ui_writer_cannot_become_a_new_pickup_on_release() {
+    for release in ["end", "cancel", "focus"] {
+        let mut f = stopped(AutomationMode::Read);
+        let rev = revision(&f.app);
+        let at = BeatPoint::ZERO;
+        f.app.workspace_mut().session_mut().control_with(|c, p| {
+            c.gesture_begin(p, f.ta, at, rev).unwrap();
+            c.gesture_update(f.ta, at, 0.25).unwrap();
+        });
+        let start = device(&f);
+        process(&mut f, N);
+        f.app
+            .workspace_mut()
+            .session_mut()
+            .control_with(|c, p| match release {
+                "end" => {
+                    c.gesture_end(p, f.ta).unwrap();
+                }
+                "cancel" => c.gesture_cancel(f.ta).unwrap(),
+                "focus" => c.note_focus_lost(),
+                _ => unreachable!(),
+            });
+        enqueue(&f, start + 1, 0);
+        enqueue(&f, start + 2, 127);
+        stopped_pump(&mut f, 1);
+        assert_eq!(
+            f.status(f.a),
+            Some(ControllerDomainStatus::Discarded { mapping: f.ma }),
+            "{release}"
+        );
+        assert_eq!(f.app.controller_last_read(f.a).unwrap().discarded, 2);
+        assert_eq!(f.reference(f.ta), 0.5_f64.to_bits());
+        enqueue(&f, device(&f) + 1, 127);
+        stopped_pump(&mut f, 2);
+        assert_eq!(f.status(f.a), Some(ControllerDomainStatus::PickupWaiting));
+        assert_eq!(revision(&f.app), rev);
+    }
+}
