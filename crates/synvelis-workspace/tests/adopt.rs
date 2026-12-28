@@ -48,6 +48,124 @@ fn view(raw: u64) -> ViewInstanceId {
     ViewInstanceId::new(raw).expect("nonzero view id")
 }
 
+fn definition(v: ViewInstanceId) -> ruviform_ui::DockView {
+    use ruviform_ui::view::{
+        A11ySpec, ComponentKey, ComponentSpec, ComponentVisualState, LabelSpec,
+    };
+    ruviform_ui::DockView {
+        title: v.to_string(),
+        body: ComponentSpec::Label(LabelSpec {
+            key: ComponentKey(format!("body-{v}")),
+            text: v.to_string(),
+            visual: ComponentVisualState::default(),
+            a11y: A11ySpec::default(),
+        }),
+    }
+}
+
+#[test]
+fn staged_move_requires_the_live_workspace_token_and_preserves_focus_on_abort() {
+    use ruviform_ui::{
+        DockEvent, DockExternalRelocator, DockExternalRequest, DockHostStamp, DockRelocationError,
+        WindowSpec,
+        view::{AttachEpochAllocator, ViewHost},
+    };
+    use std::time::Duration;
+
+    let mut ws = fresh_ws();
+    let (main, float) = (win(1), win(2));
+    let (editor, deck) = (view(1), view(2));
+    for window in [main, float] {
+        ws.adopt_reserved_window(window, &WindowSpec::default())
+            .unwrap();
+    }
+    for v in [editor, deck] {
+        ws.adopt_view(
+            v,
+            ViewType::Arrangement,
+            "view",
+            Some(DockTarget::Window(main)),
+        )
+        .unwrap();
+    }
+    ws.on_window_event(main, &HostEvent::Focused(true)).unwrap();
+    assert_eq!(ws.focus().active_view, Some(deck));
+    let old = ws.dock().tree(main).unwrap().clone();
+    let revision = ws.session().revision();
+    let mut controller = DockExternalRelocator::new("adopt").with_interaction_limits(|_, _| None);
+    let mut epochs = AttachEpochAllocator::new();
+    let mut host = ViewHost::new(editor, epochs.mint());
+    let projection = controller
+        .project(ws.dock(), main, |v| Some(definition(v)))
+        .unwrap()
+        .unwrap();
+    host.mount(projection.spec().clone()).unwrap();
+    for cancel_token in [true, false] {
+        ws.drain_dock_events();
+        let token = ws.begin_transfer(deck, DockTarget::Window(float)).unwrap();
+        let request = DockExternalRequest {
+            token,
+            deadline: Duration::from_secs(1),
+            provisional: true,
+            endpoints: [
+                Some(DockHostStamp {
+                    epoch: host.attach_epoch(),
+                    generation: host.generation(),
+                }),
+                None,
+            ],
+        };
+        let mount = ws
+            .prepare_dock_relocation(
+                &mut controller,
+                request,
+                None,
+                |window| ViewHost::new(if window == main { editor } else { deck }, epochs.mint()),
+                |v| Some(definition(v)),
+            )
+            .unwrap();
+        assert_eq!(ws.dock().owner_of(deck), Some(main));
+        assert_eq!(ws.dock().tree(main), Some(&old));
+        assert!(ws.dock().tree(float).is_none());
+        if cancel_token {
+            ws.abort_transfer(token).unwrap();
+        }
+        let result = mount.finish(
+            || Duration::ZERO,
+            |hosts| {
+                assert!(hosts.iter().all(|h| h.spec().is_some()));
+                Ok(())
+            },
+            |permit| ws.resolve_dock_relocation(&mut controller, permit),
+        );
+        if cancel_token {
+            let failure = result.unwrap_err();
+            assert!(matches!(failure.cause, DockRelocationError::Stale));
+            assert_eq!(failure.cleanup_window(), Some(float));
+            assert_eq!(ws.dock().tree(main), Some(&old));
+            assert!(ws.dock().tree(float).is_none());
+            assert_eq!(ws.focus().active_view, Some(deck));
+        } else {
+            let (report, ()) = result.unwrap();
+            assert_eq!(
+                (report.view, report.from, report.to),
+                (deck, Some(main), float)
+            );
+            assert_eq!(ws.focus().active_view, Some(editor));
+            assert_eq!(ws.dock().owner_of(deck), Some(float));
+        }
+        assert!(!ws.dock().is_transferring(deck));
+        assert_eq!(ws.session().revision(), revision);
+        assert_eq!(
+            ws.drain_dock_events()
+                .iter()
+                .filter(|e| matches!(e, DockEvent::MoveCommitted { .. }))
+                .count(),
+            usize::from(!cancel_token)
+        );
+    }
+}
+
 #[test]
 fn adopt_window_registers_without_host_creation() {
     let mut ws = fresh_ws();

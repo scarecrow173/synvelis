@@ -228,6 +228,8 @@ pub struct NativeShell {
     runtime_mounts: Option<mounted_windows::MountedWindows>,
     #[cfg(feature = "native")]
     dock_port: crate::dock_screen::Port,
+    #[cfg(feature = "native")]
+    picture_output: Option<crate::ProductPictureOutput>,
     /// `view_id`s the domain reported as dock-domain on their last
     /// successful `syn.view.attach` — learned from the result's
     /// `dock_domain` flag because the static `dock_view_info` table
@@ -260,6 +262,10 @@ pub trait AppearanceHost {
 
     /// Collect completed non-RT preference saves without blocking the UI loop.
     fn poll(&mut self, _driver: &mut dyn WindowDriver) {}
+
+    /// Rebind fixed themes to the newly published Dock hosts.
+    #[cfg(feature = "native")]
+    fn dock_published(&mut self, _pair: ruviform_ui_gpui::DockPublishedPair) {}
 
     /// Forget a window's dead lease before applying any later choice.
     fn destroyed(&mut self, window: WindowId);
@@ -322,7 +328,7 @@ impl NativeShell {
         #[cfg(feature = "native")]
         let dock_port = crate::dock_screen::Port::default();
         #[cfg(feature = "native")]
-        let service = service.with_dock_port(dock_port.clone());
+        let service = dock_port.bind(service);
         rt.register_service(service)?;
         Ok(Self {
             rt,
@@ -360,6 +366,8 @@ impl NativeShell {
             runtime_mounts: None,
             #[cfg(feature = "native")]
             dock_port,
+            #[cfg(feature = "native")]
+            picture_output: None,
             dock_domain: HashSet::new(),
             library_dirty: false,
             library_retry: HashMap::new(),
@@ -378,6 +386,7 @@ impl NativeShell {
         output: crate::ProductPictureOutput,
     ) {
         self.install_dock_host(driver.clone(), pin);
+        self.picture_output = Some(output.clone());
         self.pending_picture = Some((driver, pin, output));
     }
 
@@ -725,6 +734,21 @@ impl NativeShell {
     /// Consumes one [`DriverEvent`] — the body the driver loop calls
     /// (`GpuiDriver::run`'s `on_event`, `FakeDriver::pump`'s closure).
     pub fn handle(&mut self, event: DriverEvent, driver: &mut dyn WindowDriver) {
+        #[cfg(feature = "native")]
+        self.finish_dock_move(driver);
+        #[cfg(feature = "native")]
+        let measure = matches!(
+            &event,
+            DriverEvent::Tick
+                | DriverEvent::Windowed {
+                    event: WindowLifecycle::Ready
+                        | WindowLifecycle::Moved { .. }
+                        | WindowLifecycle::Resized { .. }
+                        | WindowLifecycle::ScaleFactorChanged { .. }
+                        | WindowLifecycle::Destroyed,
+                    ..
+                }
+        );
         match event {
             DriverEvent::Tick => self.on_tick(driver),
             DriverEvent::Windowed { window, event } => self.on_windowed(window, event, driver),
@@ -741,6 +765,8 @@ impl NativeShell {
         self.drain_outbox(driver);
         self.drain_window_requests(driver);
         self.sync_script_editor_mounts(driver);
+        #[cfg(feature = "native")]
+        self.dock_turn(measure, driver);
         if self.quit.swap(false, Ordering::AcqRel) {
             for window in driver.windows() {
                 driver.request_close(window);
@@ -1145,7 +1171,7 @@ impl NativeShell {
         driver: &mut dyn WindowDriver,
     ) {
         #[cfg(feature = "native")]
-        if self.reject_unwired_composite_move(window, &intent, driver) {
+        if self.reject_unscoped_dock_move(window, &intent, driver) {
             return;
         }
         if intent.op.starts_with("syn.library.") {
@@ -1617,8 +1643,7 @@ impl NativeShell {
         }
     }
 
-    /// A rendered product command owns no geometry or lifetime. The
-    /// established new-window saga remains the only move authority.
+    /// A rendered product command owns no geometry or lifetime.
     fn dispatch_dock_view_action(
         &mut self,
         window: WindowId,
@@ -1626,7 +1651,7 @@ impl NativeShell {
         cmd: &ViewCommand,
         driver: &mut dyn WindowDriver,
     ) -> bool {
-        use crate::screens::{DOCK_DETACH_KEY, DOCK_TARGET, secondary_view_id};
+        use crate::screens::{DOCK_TARGET, DeckAction, secondary_view_id};
 
         let CommandIntent::Action {
             target,
@@ -1648,6 +1673,15 @@ impl NativeShell {
             .is_some_and(|mount| matches!(mount.spec_kind, MountSpec::Secondary));
         #[cfg(not(feature = "native"))]
         let mounted = false;
+        let matches = |operation: DeckAction| {
+            let (key, name, _) = operation.binding();
+            control_id == key && action == name
+        };
+        let detach = matches(DeckAction::Detach);
+        #[cfg(feature = "native")]
+        let redock = self.dock_port.has_projection(window) && matches(DeckAction::Redock);
+        #[cfg(not(feature = "native"))]
+        let redock = false;
         if view != secondary_view_id()
             || cmd.origin_view.as_deref() != Some(view)
             || !cmd.expect_receipt
@@ -1655,15 +1689,24 @@ impl NativeShell {
             || !self.view_generation.contains_key(view)
             || !mounted
             || cmd.action_params.is_some()
-            || control_id != DOCK_DETACH_KEY
-            || action != "detach"
+            || !(detach || redock)
         {
             Self::reject_view_command(
                 driver,
                 window,
                 cmd.command_id.clone(),
-                "Detach requires the live, mounted Secondary view.".into(),
+                "Dock moves require the live, mounted Secondary view.".into(),
             );
+            return true;
+        }
+        #[cfg(feature = "native")]
+        if self.dock_port.has_projection(window) {
+            let operation = if detach {
+                DeckAction::Detach
+            } else {
+                DeckAction::Redock
+            };
+            self.dock_button(window, &cmd.command_id, operation, driver);
             return true;
         }
         self.dispatch_window_action(

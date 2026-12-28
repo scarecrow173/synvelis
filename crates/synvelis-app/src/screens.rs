@@ -735,23 +735,39 @@ fn project_button(key_name: &str, label: &str, action: &str) -> ComponentSpec {
     })
 }
 
-/// A `transport` action button — Play/Stop. The press emits one
-/// discrete `Action` on [`TRANSPORT_TARGET`]; `ControlsUi::route_action`
-/// resolves `play`/`stop` into the transport ops and broadcasts the
-/// resulting `TransportProjection` (synvelis#112 slice 1).
 pub(crate) const DOCK_TARGET: &str = "synvelis.window.dock";
 pub(crate) const DOCK_DETACH_KEY: &str = "screen2.dock.detach";
+#[cfg(feature = "native")]
+pub(crate) const DOCK_REDOCK_KEY: &str = "screen2.dock.redock";
 
-fn detach_button() -> ComponentSpec {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum DeckAction {
+    Detach,
+    #[cfg(feature = "native")]
+    Redock,
+}
+
+impl DeckAction {
+    pub(crate) const fn binding(self) -> (&'static str, &'static str, &'static str) {
+        match self {
+            Self::Detach => (DOCK_DETACH_KEY, "detach", "Detach to new window"),
+            #[cfg(feature = "native")]
+            Self::Redock => (DOCK_REDOCK_KEY, "redock", "ReDock to main"),
+        }
+    }
+}
+
+fn dock_button(operation: DeckAction) -> ComponentSpec {
+    let (id, action, label) = operation.binding();
     ComponentSpec::Button(ButtonSpec {
-        key: key(DOCK_DETACH_KEY),
-        label: "Detach to new window".into(),
+        key: key(id),
+        label: label.into(),
         target: DOCK_TARGET.into(),
-        action: "detach".into(),
+        action: action.into(),
         params: None,
         visual: ComponentVisualState::default(),
         a11y: A11ySpec {
-            label: Some("Detach to new window".into()),
+            label: Some(label.into()),
             ..A11ySpec::default()
         },
     })
@@ -2285,13 +2301,17 @@ fn picture_tab() -> TabSpec {
 /// `ComponentKey` is distinct within this spec.
 #[must_use]
 pub fn secondary_screen_spec(state: &MainScreenState) -> ViewSpec {
+    deck_screen_spec(state, DeckAction::Detach)
+}
+
+pub(crate) fn deck_screen_spec(state: &MainScreenState, operation: DeckAction) -> ViewSpec {
     let seek_range = seek_range_seconds(state.project_length_seconds);
     ViewSpec {
         root: panel(
             "screen2.root",
             Some("Synvelis — Secondary"),
             vec![
-                detach_button(),
+                dock_button(operation),
                 transport_status_label(&state.transport),
                 panel(
                     "transport2.buttons",

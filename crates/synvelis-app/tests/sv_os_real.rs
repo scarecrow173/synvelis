@@ -11,6 +11,9 @@
 
 mod common;
 
+#[path = "sv_os_real/dock_tab_drag.rs"]
+mod dock_tab_drag;
+
 #[cfg(target_os = "linux")]
 #[path = "sv_os_real/two_window_product.rs"]
 mod two_window_product;
