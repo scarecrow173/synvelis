@@ -102,6 +102,8 @@ use synvelis_workspace::controls_ui::CommandIntent;
 #[cfg(feature = "native")]
 mod composite_dock;
 #[cfg(feature = "native")]
+mod grant_review;
+#[cfg(feature = "native")]
 mod mounted_windows;
 
 /// `"w{n}"` → [`WindowId`]; anything else → `None`.
@@ -149,6 +151,8 @@ struct SagaDestination {
 /// The driver-neutral product shell — one instance per app process.
 pub struct NativeShell {
     rt: UiRuntime,
+    #[cfg(feature = "native")]
+    grant_review: grant_review::Host,
     displays: Rc<RefCell<Vec<MonitorInfo>>>,
     /// Shared quit flag — `syn.app.quit` sets it from inside the
     /// sealed service; the shell drains it into `request_close`s.
@@ -328,10 +332,12 @@ impl NativeShell {
         #[cfg(feature = "native")]
         let dock_port = crate::dock_screen::Port::default();
         #[cfg(feature = "native")]
-        let service = dock_port.bind(service);
+        let (service, owner) = dock_port.bind(service);
         rt.register_service(service)?;
         Ok(Self {
             rt,
+            #[cfg(feature = "native")]
+            grant_review: grant_review::Host::new(owner),
             displays,
             quit,
             outbox,
@@ -737,6 +743,8 @@ impl NativeShell {
         #[cfg(feature = "native")]
         self.finish_dock_move(driver);
         #[cfg(feature = "native")]
+        let tick = matches!(&event, DriverEvent::Tick);
+        #[cfg(feature = "native")]
         let measure = matches!(
             &event,
             DriverEvent::Tick
@@ -767,6 +775,8 @@ impl NativeShell {
         self.sync_script_editor_mounts(driver);
         #[cfg(feature = "native")]
         self.dock_turn(measure, driver);
+        #[cfg(feature = "native")]
+        self.grant_review.refresh(tick);
         if self.quit.swap(false, Ordering::AcqRel) {
             for window in driver.windows() {
                 driver.request_close(window);
@@ -1067,6 +1077,8 @@ impl NativeShell {
                 );
                 if first_ready {
                     driver.post_event(window, &self.initial_notify.clone());
+                    #[cfg(feature = "native")]
+                    self.attach_grant_review(window, driver);
                 }
                 self.drive_saga_ready(window, driver);
             }
@@ -1514,6 +1526,13 @@ impl NativeShell {
             return;
         }
         if let CommandIntent::Action { target, action, .. } = &cmd.intent {
+            #[cfg(feature = "native")]
+            if target == grant_review::TARGET
+                || (target == PROJECT_TARGET && action == "grant-review")
+            {
+                self.dispatch_grant_review(driver, window, &view, &cmd, target);
+                return;
+            }
             if crate::picture_cut_surface::owns_target(target) {
                 self.dispatch_picture_cut_action(window, &view, &cmd, driver);
                 return;
@@ -2975,6 +2994,8 @@ impl NativeShell {
     /// bookkeeping, and exit the loop when no window remains
     /// (app-exit is consumer policy).
     fn on_destroyed(&mut self, window: WindowId, driver: &mut dyn WindowDriver) {
+        #[cfg(feature = "native")]
+        self.grant_review.retire(window);
         self.retire_window_hosts(window);
         self.retire_window_script_editors(window, driver);
         let cancelled = self.rt.cancel_window_jobs(window);

@@ -636,10 +636,17 @@ pub(crate) enum Routed {
 }
 
 impl Port {
-    pub(crate) fn bind(&self, service: crate::AppService) -> impl ruviform_ui::Service + 'static {
+    pub(crate) fn bind(
+        &self,
+        service: crate::AppService,
+    ) -> (
+        impl ruviform_ui::Service + 'static,
+        std::rc::Weak<RefCell<crate::AppService>>,
+    ) {
         let service = Rc::new(RefCell::new(service.with_dock_port(self.clone())));
-        self.0.borrow_mut().service = Rc::downgrade(&service);
-        MountedService(service)
+        let owner = Rc::downgrade(&service);
+        self.0.borrow_mut().service = owner.clone();
+        (MountedService(service), owner)
     }
 
     pub(crate) fn install(&self, driver: GpuiDriver, pin: ViewMountPin) {

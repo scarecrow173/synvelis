@@ -1121,6 +1121,7 @@ fn compose_window_shell(
         driver: driver.clone(),
         appearance: appearance.cloned(),
     });
+    shell.install_gateway_review_host(driver.clone());
     Ok(shell)
 }
 
