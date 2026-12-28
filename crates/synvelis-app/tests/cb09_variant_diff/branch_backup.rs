@@ -15,7 +15,8 @@ use std::{
 use synvelis_app::AppService;
 use synvelis_player::fixture::{fixture_sample_f32, wav_pcm16};
 use synvelis_project::{
-    ContentDigest,
+    ContentDigest, DirectoryBundleStore, ProjectId, ProjectStore, SnapshotEnvelope,
+    snapshot::{FixedSnapshotLocator, SnapshotIdentity},
     variant::{BranchContentRef, BranchContentStore, decode_candidate, scope_digest},
 };
 
@@ -169,6 +170,7 @@ struct SavedBranch {
     candidate: BranchId,
     clip: synvelis_project::ClipId,
     source: synvelis_project::SourceId,
+    before_fork: SnapshotIdentity,
     old_snapshot: PathBuf,
     old_ref: BranchContentRef,
     current_ref: BranchContentRef,
@@ -188,6 +190,16 @@ fn saved_branch(name: &str) -> SavedBranch {
     let (source, _) = register_audio(&mut app, &media, &bytes);
     let (_, lane) = add_track(&mut app, "branch");
     let clip = add_clip(&mut app, lane, source, 0, 0);
+    app.project_save().unwrap();
+    let before_fork = SnapshotResolver::new()
+        .resolve_saved_head(
+            &DirectoryBundleStore::open_existing(&bundle).unwrap(),
+            app.workspace().session().project().project_id,
+            &SnapshotCancel::new(),
+            None,
+        )
+        .unwrap()
+        .identity;
     let adapter = AudioClipAdapter::new();
     let mut store = DirectoryBranchContentStore::for_bundle(&bundle);
     let forked = fork_variant_set(
@@ -237,6 +249,7 @@ fn saved_branch(name: &str) -> SavedBranch {
         candidate,
         clip,
         source,
+        before_fork,
         old_snapshot,
         old_ref,
         current_ref,
@@ -415,10 +428,152 @@ fn assert_refused(wire: &mut BackupWire, source: &Path, target: &Path, reason: &
     let live = wire.live();
     let error = wire.backup(target).unwrap_err();
     assert_eq!(error.message, reason);
-    assert_eq!(error.details.unwrap()["destination_created"], false);
+    let details = error.details.unwrap();
+    assert_eq!(details["state"], "incomplete");
+    assert_eq!(details["destination_created"], false);
     assert!(!target.exists());
     assert_eq!(wire.live(), live);
     assert_eq!(files(source), before);
+}
+
+#[test]
+fn captured_branch_directory_backup_matches_saved_origins_to_actual_history() {
+    let SavedBranch {
+        root,
+        bundle,
+        mut app,
+        set,
+        candidate,
+        before_fork,
+        old_snapshot,
+        old_ref,
+        ..
+    } = saved_branch("backup-saved-origin");
+    let FixedSnapshotLocator::Saved { head, .. } = &before_fork.locator else {
+        panic!("expected a fixed Saved origin")
+    };
+    let origin_path = bundle.join("snapshots").join(head);
+    let origin_bytes = fs::read(&origin_path).unwrap();
+    assert_eq!(ContentDigest::sha256(&origin_bytes), before_fork.digest);
+    // Keep both reference orders in history. The later edited snapshot
+    // sorts before the pre-fork snapshot in the directory inventory.
+    let edited = &app.workspace().session().controller().saved().unwrap().head;
+    assert!(edited < head);
+    let edited_path = bundle.join("snapshots").join(edited);
+    apply_op(
+        &mut app,
+        ProjectOp::SetProjectName {
+            name: "later".into(),
+        },
+    );
+    app.project_save().unwrap();
+
+    // Fork normally captures Live. Exercise a persisted pin to the real
+    // Saved identity of the same pre-fork state without changing HEAD.
+    let mut history: SnapshotEnvelope =
+        serde_json::from_slice(&fs::read(&old_snapshot).unwrap()).unwrap();
+    history.project.variant_sets.get_mut(&set).unwrap().origin = before_fork.clone();
+    fs::write(&old_snapshot, serde_json::to_vec(&history).unwrap()).unwrap();
+    let mut edited: SnapshotEnvelope =
+        serde_json::from_slice(&fs::read(&edited_path).unwrap()).unwrap();
+    let edited_set = edited.project.variant_sets.get_mut(&set).unwrap();
+    edited_set
+        .branches
+        .get_mut(&candidate)
+        .unwrap()
+        .created_from = before_fork.clone();
+    let edited_bytes = serde_json::to_vec(&edited).unwrap();
+    fs::write(&edited_path, &edited_bytes).unwrap();
+    let mut wire = BackupWire::new(app);
+    let original = files(&bundle);
+    let target = root.0.join("verified");
+    let receipt = wire.backup(&target).unwrap();
+    assert_eq!(receipt["state"], "verified");
+    assert_eq!(receipt["profile"], "branch-saved-directory/1");
+    compare_copy(&original, &target);
+    assert_eq!(files(&bundle), original);
+    let reopened = DirectoryBundleStore::open_existing(&target).unwrap();
+    assert_eq!(reopened.read_snapshot(head).unwrap(), origin_bytes);
+    let copy = DirectoryBranchContentStore::for_bundle(&target);
+    let body = decode_candidate(&copy, &old_ref).unwrap();
+    assert_eq!(body.project_id, before_fork.project_id);
+
+    let refused = root.0.join("refused");
+    fs::remove_file(&origin_path).unwrap();
+    assert_refused(&mut wire, &bundle, &refused, "missing-branch-origin");
+    // A valid snapshot with identical semantics and a different byte hash.
+    let mut altered = origin_bytes.clone();
+    altered.push(b' ');
+    fs::write(&origin_path, altered).unwrap();
+    assert_refused(&mut wire, &bundle, &refused, "invalid-branch-origin");
+    fs::write(&origin_path, origin_bytes).unwrap();
+
+    let edited_set = edited.project.variant_sets.get_mut(&set).unwrap();
+    let branch = edited_set.branches.get_mut(&candidate).unwrap();
+    branch.created_from.digest = ContentDigest::sha256(b"stale Saved identity");
+    fs::write(&edited_path, serde_json::to_vec(&edited).unwrap()).unwrap();
+    assert_refused(&mut wire, &bundle, &refused, "invalid-branch-origin");
+    fs::write(&edited_path, edited_bytes).unwrap();
+
+    let mut wrong_schema = before_fork.clone();
+    wrong_schema.schema_version -= 1;
+    let mut wrong_projection = before_fork.clone();
+    wrong_projection.projection_version -= 1;
+    let mut foreign = before_fork.clone();
+    foreign.project_id = ProjectId::new(0x1716_ffff);
+    for (origin, reason) in [
+        (wrong_schema, "invalid-branch-origin"),
+        (wrong_projection, "invalid-branch-origin"),
+        (foreign, "unsupported-branch-profile"),
+    ] {
+        history.project.variant_sets.get_mut(&set).unwrap().origin = origin;
+        fs::write(&old_snapshot, serde_json::to_vec(&history).unwrap()).unwrap();
+        assert_refused(&mut wire, &bundle, &refused, reason);
+    }
+}
+
+#[test]
+fn captured_branch_directory_backup_refuses_valid_hash_from_a_foreign_project() {
+    let SavedBranch {
+        root,
+        bundle,
+        app,
+        set,
+        candidate,
+        old_snapshot,
+        old_ref,
+        ..
+    } = saved_branch("backup-foreign-object");
+    let mut store = DirectoryBranchContentStore::for_bundle(&bundle);
+    let mut foreign = decode_candidate(&store, &old_ref).unwrap();
+    foreign.project_id = ProjectId::new(0x1716_ffff);
+    foreign.validate_references().unwrap();
+    let bytes = serde_json::to_vec(&foreign).unwrap();
+    let digest = ContentDigest::sha256(&bytes);
+    store.put(&digest, &bytes).unwrap();
+    let mut history: SnapshotEnvelope =
+        serde_json::from_slice(&fs::read(&old_snapshot).unwrap()).unwrap();
+    assert_ne!(history.project_id, foreign.project_id);
+    let set = history.project.variant_sets.get_mut(&set).unwrap();
+    let content = &mut set.branches.get_mut(&candidate).unwrap().content;
+    let BranchContentRef::Captured {
+        payload_digest,
+        scope_digest: expected,
+        ..
+    } = content
+    else {
+        panic!("expected a captured candidate")
+    };
+    *payload_digest = digest;
+    assert_eq!(scope_digest(&foreign, &set.scope).unwrap(), *expected);
+    assert_eq!(decode_candidate(&store, content).unwrap(), foreign);
+    fs::write(&old_snapshot, serde_json::to_vec(&history).unwrap()).unwrap();
+    assert_refused(
+        &mut BackupWire::new(app),
+        &bundle,
+        &root.0.join("foreign"),
+        "unsupported-branch-profile",
+    );
 }
 
 #[test]
