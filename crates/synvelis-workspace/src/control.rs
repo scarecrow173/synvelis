@@ -43,6 +43,7 @@ use ruviform_media_core::{
 };
 use ruviform_plugin_core::{ParamWriteMeans, TimedParamEvent};
 use ruviform_rt::{Consumer, Producer};
+use synvelis_project::control::ManualReference;
 use synvelis_project::{
     AutomationCurveView, AutomationLaneId, AutomationPoint, AutomationRegion, AutomationTimeScope,
     BeatPoint, BeatRange, ControlEvaluation, ControlOwner, ControlTraceKey, CurveQuery, Error,
@@ -1157,7 +1158,7 @@ pub struct ControlSession {
     playback: PlaybackState,
     transport_generation: Option<u64>,
     gestures: BTreeMap<ParameterTargetId, ControlGesture>,
-    controller_owners: BTreeMap<ParameterTargetId, std::sync::Arc<()>>,
+    controller_owners: BTreeMap<ParameterTargetId, controller_gesture::ControllerOwner>,
     pickup_generations: controller_gesture::PickupGenerations,
     manual_overrides: BTreeMap<ParameterTargetId, f64>,
     latch_held: BTreeMap<ParameterTargetId, f64>,
@@ -1651,6 +1652,9 @@ impl ControlSession {
             self.close_runtime_state(WriterCloseReason::LoopWrap);
             self.playback.pass = LoopPassId(self.playback.pass.0.saturating_add(1));
         }
+        if self.playback.position != pos {
+            self.cancel_pending_master_references();
+        }
         self.playback.position = pos;
         // The engine frame is derived from `position` inside
         // `stamp_gesture` — nothing to keep fresh here.
@@ -1663,6 +1667,9 @@ impl ControlSession {
                     .iter()
                     .filter(|(t, _)| self.mode(**t) == AutomationMode::Write),
             )
+            // Split controller writes require the matching callback, even
+            // after release. Advancing a playhead alone proves no delivery.
+            .filter(|(t, _)| !self.has_pending_master(**t))
             .map(|(t, v)| (*t, *v))
             .collect();
         for (target, value) in held {
@@ -1696,6 +1703,9 @@ impl ControlSession {
         if now < self.clock_now {
             return Err(Error::Validation("session clock is monotonic".into()));
         }
+        if now != self.clock_now {
+            self.invalidate_pending_returns();
+        }
         self.clock_now = now;
         // Sweep completed returns — evaluation at `x = 1` equals the
         // automation value, so removal is behavior-preserving.
@@ -1725,10 +1735,14 @@ impl ControlSession {
         if duration.value() < 0 {
             return Err(Error::Validation("return duration must be >= 0".into()));
         }
-        self.return_ticks = duration
+        let ticks = duration
             .convert_exact(self.frame_base)
             .ok_or_else(|| Error::Validation("return duration base not representable".into()))?
             .value();
+        if ticks != self.return_ticks {
+            self.invalidate_pending_returns();
+            self.return_ticks = ticks;
+        }
         Ok(())
     }
 
@@ -1822,6 +1836,20 @@ impl ControlSession {
     fn return_blend(&self, ret: &TouchReturn) -> f64 {
         let x = self.return_progress(ret);
         3.0 * x * x - 2.0 * x * x * x
+    }
+
+    fn manual_value(&self, target: ParameterTargetId) -> Option<f64> {
+        self.manual_overrides
+            .get(&target)
+            .or_else(|| self.latch_held.get(&target))
+            .copied()
+    }
+
+    fn return_reference(&self, ret: &TouchReturn) -> ManualReference {
+        ManualReference {
+            value: ret.release_value,
+            automation_weight: self.return_blend(ret),
+        }
     }
 
     /// Every target with live runtime state (gesture / override /
@@ -3189,11 +3217,7 @@ impl ControlSession {
         target: ParameterTargetId,
         pos: BeatPoint,
     ) -> Result<ControlEvaluation, Error> {
-        let manual = self
-            .manual_overrides
-            .get(&target)
-            .or_else(|| self.latch_held.get(&target))
-            .copied();
+        let manual = self.manual_value(target);
         let mut eval = evaluate_control(project, target, pos, manual)?;
         if manual.is_none()
             && let Some(ret) = self.touch_returns.get(&target)
@@ -3201,8 +3225,7 @@ impl ControlSession {
             // `v_auto` is the reference evaluated without an override —
             // the automation series where it reaches, else base.
             let v_auto = eval.reference;
-            let w = self.return_blend(ret);
-            let blended = ret.release_value + (v_auto - ret.release_value) * w;
+            let blended = self.return_reference(ret).resolve(v_auto);
             let mut returned = evaluate_control(project, target, pos, Some(blended))?;
             returned.reference_source = ReferenceSource::Return;
             eval = returned;

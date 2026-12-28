@@ -167,6 +167,7 @@ impl ProjectSession {
     /// with no build history — attach it before the first project
     /// mutation you want it to observe.
     pub fn set_engine(&mut self, engine: Box<dyn EnginePort>) {
+        self.control.cancel_pending_master_references();
         self.engine = engine;
     }
 
@@ -182,6 +183,7 @@ impl ProjectSession {
     /// edit must leave a live observation intact.
     #[must_use]
     pub fn controller_mut(&mut self) -> &mut ProjectController {
+        self.control.cancel_pending_master_references();
         self.control.retire_automation_merge_basis();
         self.controller.retire_revision_lease();
         &mut self.controller
