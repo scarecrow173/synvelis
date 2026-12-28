@@ -12,7 +12,7 @@ use synvelis_project::{
 use synvelis_workspace::{LoopPassId, PlaybackStatus, ProjectSession};
 
 use super::{
-    ControllerCcSample, ControllerGrantId,
+    ControllerCcSample, ControllerClockWitness, ControllerGrantId,
     playback::{ControllerPlayback, LiveAccess, ReadOwner},
 };
 use crate::SessionRoutingControl;
@@ -56,6 +56,7 @@ pub struct ControllerRollingPosition {
 
 pub(super) struct RollingBoundary {
     pub(super) callback: ObservedCallback,
+    clock: ControllerClockWitness,
     tempo: Rc<TempoMap>,
     transport_generation: u64,
     pass: LoopPassId,
@@ -66,6 +67,97 @@ pub(super) struct RollingBoundary {
 pub(super) struct RollingWindow<'a> {
     prior: &'a RollingBoundary,
     current: &'a RollingBoundary,
+}
+
+/// Keep only the two endpoints of the last measured interval. A stop or
+/// pause seals them for late reports. Neither endpoint can then be used
+/// to stage references or establish continuity with a later run.
+#[derive(Default)]
+pub(super) struct RollingHistory {
+    prior: Option<RollingBoundary>,
+    current: Option<RollingBoundary>,
+    retired: bool,
+}
+
+impl RollingHistory {
+    pub fn active(&self) -> Option<&RollingBoundary> {
+        self.current.as_ref().filter(|_| !self.retired)
+    }
+
+    pub fn observe(&mut self, status: PlaybackStatus, current: Option<RollingBoundary>) {
+        if status != PlaybackStatus::Playing {
+            self.retired = true;
+            return;
+        }
+        if self.retired || current.is_none() {
+            self.prior = None;
+        } else if self
+            .current
+            .as_ref()
+            .is_none_or(|end| !end.callback.is_latest())
+        {
+            self.prior = self.current.take();
+        }
+        self.current = current;
+        self.retired = false;
+    }
+
+    pub fn active_window(&self) -> Option<RollingWindow<'_>> {
+        if self.retired {
+            return None;
+        }
+        self.measured_window()
+    }
+
+    // A single observed endpoint can veto a stopped gesture, even if a
+    // missing callback prevents us from reporting a position. Nothing
+    // beyond that endpoint can be attributed to this run.
+    pub fn observed_through(&self, sample: ControllerCcSample) -> bool {
+        self.current.as_ref().is_some_and(|boundary| {
+            let end = boundary.callback.device_end;
+            sample.frame.same_epoch(end) && sample.frame.frame() <= end.frame()
+        })
+    }
+
+    fn measured_window(&self) -> Option<RollingWindow<'_>> {
+        self.current.as_ref()?.after(self.prior.as_ref()?)
+    }
+
+    /// Only the measured position is available after retirement. This
+    /// never supplies a window for staging a reference at its right edge.
+    pub fn retired_position(
+        &self,
+        session: &ProjectSession,
+        read: &ReadOwner<'_>,
+        generation: u64,
+        mapping: ControllerMappingId,
+        sample: ControllerCcSample,
+    ) -> Option<ControllerRollingPosition> {
+        let window = self.measured_window()?;
+        let end = window.current;
+        let control = session.control();
+        let playback = control.playback();
+        // Stop invalidates the run once. Pause preserves it. Another
+        // discontinuity cannot be identified with this interval.
+        let expected = match playback.status {
+            PlaybackStatus::Stopped => end.transport_generation.checked_add(1)?,
+            PlaybackStatus::Paused => end.transport_generation,
+            PlaybackStatus::Playing => return None,
+        };
+        if control.transport_generation() != Some(expected)
+            || playback.pass != end.pass
+            || playback.epoch != end.callback.device_end.epoch()
+            || end.callback.block.generation != generation
+            || end.callback.key.project_revision != read.revision
+            || !end.clock.same_owner(read.clock)
+            || end.callback.tempo_revision != session.project().tempo_map.revision
+            || sample.grant != read.grant
+            || !window.owned_during(mapping, sample.grant)
+        {
+            return None;
+        }
+        window.position(mapping, sample)
+    }
 }
 
 impl RollingBoundary {
@@ -107,6 +199,7 @@ impl RollingBoundary {
         }
         Some(Self {
             callback,
+            clock: clock.clone(),
             tempo,
             transport_generation: control.transport_generation()?,
             pass: playback.pass,
@@ -165,6 +258,13 @@ impl RollingBoundary {
 }
 
 impl RollingWindow<'_> {
+    fn contains(self, sample: ControllerCcSample) -> bool {
+        let start = self.prior.callback.device_end;
+        sample.frame.same_epoch(start)
+            && (start.frame()..self.current.callback.device_end.frame())
+                .contains(&sample.frame.frame())
+    }
+
     pub fn supports(self, role: ParameterRole) -> bool {
         match role {
             ParameterRole::Fader => self.current.callback.master_fader,
@@ -193,14 +293,20 @@ impl RollingWindow<'_> {
         sample: ControllerCcSample,
     ) -> bool {
         let callback = &self.current.callback;
-        self.current.owners.get(&mapping).is_some_and(|owner| {
-            owner.0 == sample.grant && Some(owner) == self.prior.owners.get(&mapping)
-        }) && callback.block.generation == access.active_generation
+        self.owned_during(mapping, sample.grant)
+            && callback.block.generation == access.active_generation
             && callback.is_latest()
             && read.clock.now == callback.device_end
             && access
                 .clock
                 .is_some_and(|clock| clock.now == callback.device_end)
+    }
+
+    fn owned_during(self, mapping: ControllerMappingId, grant: ControllerGrantId) -> bool {
+        self.current
+            .owners
+            .get(&mapping)
+            .is_some_and(|owner| owner.0 == grant && Some(owner) == self.prior.owners.get(&mapping))
     }
 
     pub fn resolve(
@@ -210,15 +316,23 @@ impl RollingWindow<'_> {
         mapping: ControllerMappingId,
         sample: ControllerCcSample,
     ) -> Option<ControllerRollingPosition> {
+        if !self.owns(read, access, mapping, sample) {
+            return None;
+        }
+        self.position(mapping, sample)
+    }
+
+    fn position(
+        self,
+        mapping: ControllerMappingId,
+        sample: ControllerCcSample,
+    ) -> Option<ControllerRollingPosition> {
+        if !self.contains(sample) {
+            return None;
+        }
         let callback = &self.current.callback;
         let start = self.prior.callback.device_end;
         let end = callback.device_end;
-        if !self.owns(read, access, mapping, sample)
-            || !sample.frame.same_epoch(start)
-            || !(start.frame()..end.frame()).contains(&sample.frame.frame())
-        {
-            return None;
-        }
         let offset = sample.frame.frame().checked_sub(start.frame())?;
         let position = MediaTime::new(
             callback
@@ -241,7 +355,7 @@ impl RollingWindow<'_> {
             graph_epoch: callback.graph_epoch,
             position,
             beat,
-            revision: read.revision,
+            revision: callback.key.project_revision,
             tempo_revision: callback.tempo_revision,
             transport_generation: self.current.transport_generation,
             pass: self.current.pass,

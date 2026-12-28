@@ -219,8 +219,8 @@ fn a_first_read_of_an_old_frame_cannot_adopt_the_receiving_graph_generation() {
     let fresh = sample(next, 108, 127);
     let result = q.observe(next, &[delayed, fresh], NO_ECHO).unwrap();
     assert_eq!(result.ready, [fresh]);
-    assert_eq!(result.discarded.count, 1);
-    assert_eq!(result.discarded.last, None);
+    assert_eq!(result.discarded.samples, [delayed]);
+    assert!(!result.discarded.trailing);
     assert_eq!(result.held, 0);
 }
 
@@ -240,11 +240,12 @@ fn a_replacement_needs_one_measured_reservation_between_the_observed_endpoints()
         let result = q.observe(next, &[prior, within], NO_ECHO).unwrap();
         if frames == Some(4) {
             assert_eq!(result.ready, [within]);
-            assert_eq!(result.discarded.count, 1);
+            assert_eq!(result.discarded.samples, [prior]);
+            assert!(!result.discarded.trailing);
         } else {
             assert_eq!(result.ready, [] as [ControllerCcSample; 0]);
-            assert_eq!(result.discarded.count, 2);
-            assert_eq!(result.discarded.last, Some(within));
+            assert_eq!(result.discarded.samples, [prior, within]);
+            assert!(result.discarded.trailing);
         }
     }
 }
@@ -261,8 +262,8 @@ fn a_new_past_sample_without_a_live_binding_is_not_ready() {
     let delayed = sample(now, 102, 45);
     let result = q.observe(now, &[delayed], NO_ECHO).unwrap();
     assert_eq!(result.ready, [] as [ControllerCcSample; 0]);
-    assert_eq!(result.discarded.count, 1);
-    assert_eq!(result.discarded.last, Some(delayed));
+    assert_eq!(result.discarded.samples, [delayed]);
+    assert!(result.discarded.trailing);
     assert_eq!(result.held, 0);
 }
 

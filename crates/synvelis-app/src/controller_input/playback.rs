@@ -16,7 +16,7 @@ use synvelis_workspace::{
     control::{ControllerGestureError, ControllerGestureLease},
 };
 
-use super::rolling::{ControllerRollingPosition, RollingWindow};
+use super::rolling::{ControllerRollingPosition, RollingHistory};
 use super::{ControllerCcSample, ControllerClockWitness, ControllerGrantId, ControllerInputOwner};
 use pickup::{GestureIdle, IdleBoundary, PickupDecision, PickupState};
 
@@ -28,7 +28,7 @@ pub(super) struct ReadOwner<'a> {
     pub revision: ProjectRevision,
     pub clock: &'a ControllerClockWitness,
     pub transport: ReadTransport,
-    pub rolling: Option<RollingWindow<'a>>,
+    pub rolling: &'a RollingHistory,
 }
 
 /// Snapshot before the idle poll. A rolling read cannot fall through to
@@ -509,11 +509,13 @@ impl ControllerPlayback {
     /// Report a rejected stamp without entering pickup or disturbing an
     /// unrelated writer that may already own the target.
     pub fn discarded(
+        &self,
         session: &ProjectSession,
         read: &ReadOwner<'_>,
+        generation: u64,
         sample: ControllerCcSample,
     ) -> SampleOutcome {
-        if session.revision() != read.revision {
+        if session.revision() != read.revision || self.active_generation != Some(generation) {
             return SampleOutcome::Blocked(PlaybackBlock::StaleAuthority);
         }
         match mapped_cc(session, read.source, sample) {
@@ -523,12 +525,32 @@ impl ControllerPlayback {
             Ok(Some(_)) if read.transport.status == PlaybackStatus::Playing => {
                 SampleOutcome::Blocked(PlaybackBlock::RollingClockUnproven)
             }
+            Ok(Some(mapping)) if read.rolling.observed_through(sample) => {
+                Self::retired_rolling(session, read, generation, mapping.id, sample)
+            }
             Ok(Some(mapping)) => SampleOutcome::Discarded {
                 mapping: mapping.id,
             },
             Ok(None) => SampleOutcome::Unmapped,
             Err(reason) => SampleOutcome::Blocked(reason),
         }
+    }
+
+    fn retired_rolling(
+        session: &ProjectSession,
+        read: &ReadOwner<'_>,
+        generation: u64,
+        mapping: ControllerMappingId,
+        sample: ControllerCcSample,
+    ) -> SampleOutcome {
+        let position = read
+            .rolling
+            .retired_position(session, read, generation, mapping, sample);
+        SampleOutcome::Blocked(
+            position.map_or(PlaybackBlock::RollingClockUnproven, |position| {
+                PlaybackBlock::RollingLate(Box::new(position))
+            }),
+        )
     }
 
     pub fn clear(&mut self, session: &mut ProjectSession) {
@@ -753,9 +775,21 @@ impl ControllerPlayback {
             Err(block) => return SampleOutcome::Blocked(block),
         };
         let mapping_id = mapping.id;
-        if read.transport != ReadTransport::capture(session)
-            || read.transport.generation.is_none()
-            || (read.rolling.is_some() && read.transport.status != PlaybackStatus::Playing)
+        // A known rolling frame always goes through rolling admission,
+        // including a transport transition between read and handoff.
+        if session.control().playback().status != PlaybackStatus::Playing
+            && (read.transport.status == PlaybackStatus::Playing
+                || read.rolling.observed_through(sample))
+        {
+            return Self::retired_rolling(
+                session,
+                read,
+                access.active_generation,
+                mapping_id,
+                sample,
+            );
+        }
+        if read.transport != ReadTransport::capture(session) || read.transport.generation.is_none()
         {
             return SampleOutcome::Discarded {
                 mapping: mapping_id,

@@ -61,12 +61,12 @@ pub(super) struct ReadCandidates {
     pub echo_suppressed: usize,
 }
 
-/// Fresh input whose original authority has expired. Keep only the last
-/// outcome for the source, without retaining a replayable rejected batch.
+/// Diagnostics for this one bounded read, separate from ready and held
+/// input. Each rejection is classified, even before a later valid CC.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(super) struct Discarded {
-    pub count: usize,
-    pub last: Option<ControllerCcSample>,
+    pub samples: Vec<ControllerCcSample>,
+    pub trailing: bool,
 }
 
 struct Basis {
@@ -272,8 +272,8 @@ impl PendingCc {
                 && context.purpose == Purpose::Normal
                 && (!self.basis.covers(context, *sample) || (context.binding)(*sample).is_none())
             {
-                result.discarded.count += 1;
-                result.discarded.last = Some(*sample);
+                result.discarded.samples.push(*sample);
+                result.discarded.trailing = true;
                 continue;
             }
             // Deferred bindings additionally require an available writer
@@ -291,7 +291,7 @@ impl PendingCc {
                     continue;
                 }
             }
-            result.discarded.last = None;
+            result.discarded.trailing = false;
             result.ready.push(*sample);
         }
         Ok(result)

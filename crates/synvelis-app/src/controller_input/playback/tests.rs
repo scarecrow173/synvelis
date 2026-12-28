@@ -261,7 +261,7 @@ impl Fixture {
             revision: sample.revision,
             clock: &sample.clock,
             transport: sample.transport,
-            rolling: None,
+            rolling: &RollingHistory::default(),
         };
         self.playback
             .sample(&mut self.session, &read, &access, sample.sample, now_ms)
@@ -293,7 +293,7 @@ fn rolling_read_cannot_reenter_a_stopped_writer_at_handoff() {
         let _ = f.poll(1);
         assert_eq!(
             f.handoff(f.a, &read, 1),
-            SampleOutcome::Discarded { mapping: f.ma }
+            SampleOutcome::Blocked(PlaybackBlock::RollingClockUnproven)
         );
         assert_eq!(f.sample(f.a, 127, 2), SampleOutcome::PickupWaiting);
         assert_eq!(f.session.control().writer_state(f.ta), WriterState::Idle);

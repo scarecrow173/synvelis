@@ -110,7 +110,7 @@ impl ControllerPlayback {
     ) -> SampleOutcome {
         let id = basis.mapping.id;
         let target = &basis.target;
-        let Some(window) = read.rolling else {
+        let Some(window) = read.rolling.active_window() else {
             return SampleOutcome::Blocked(PlaybackBlock::RollingClockUnproven);
         };
         if !self.can_write(session, id, target.id) {

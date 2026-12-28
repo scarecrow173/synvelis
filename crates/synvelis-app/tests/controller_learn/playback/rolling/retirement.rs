@@ -100,7 +100,11 @@ fn rt_unread_rolling_cc_after_stop_or_pause_cannot_enter_off_or_read() {
             assert_eq!(pos.beat, beat(PREROLL + start + 2));
             assert_eq!((pos.transport_generation, pos.pass), (run, pass));
             assert_eq!(pos.revision, revision(&f.app));
-            assert_eq!(f.app.controller_last_read(f.a).unwrap().not_routed, 2);
+            let read = f.app.controller_last_read(f.a).unwrap();
+            assert_eq!(
+                (read.not_routed, read.rolling_late, read.discarded),
+                (2, 2, 0)
+            );
             assert_eq!(f.reference(f.ta), 0.5_f64.to_bits());
             assert_eq!(
                 f.app.workspace().session().control().writer_state(f.ta),
@@ -110,6 +114,110 @@ fn rt_unread_rolling_cc_after_stop_or_pause_cannot_enter_off_or_read() {
             assert_eq!(f.app.workspace().session().project(), &before);
         }
     }
+}
+
+#[test]
+fn rt_post_stop_read_counts_each_measured_late_cc_without_seeding_the_fresh_pickup() {
+    let mut f = rolling_with(AutomationMode::Read, stepped_target);
+    advance(&mut f, 7);
+    let start = device(&f);
+    advance(&mut f, N);
+    let end = device(&f);
+    f.app
+        .workspace_mut()
+        .session_mut()
+        .control_with(ControlSession::transport_stop);
+    // An empty UI poll neither consumes nor extends the measured interval.
+    f.app.ui_pump();
+    assert!(!f.app.controller_last_read(f.a).unwrap().read_performed);
+    enqueue(&f, start, 0);
+    enqueue(&f, end - 1, 0);
+    enqueue(&f, end, 0);
+    enqueue(&f, end + 1, 127);
+    stopped_pump(&mut f, 1);
+    let read = f.app.controller_last_read(f.a).unwrap();
+    assert_eq!((read.drained, read.not_routed), (4, 4));
+    assert_eq!((read.rolling_late, read.discarded), (2, 1));
+    assert_eq!(f.status(f.a), Some(ControllerDomainStatus::PickupWaiting));
+    assert_eq!(f.reference(f.ta), 0.5_f64.to_bits());
+    enqueue(&f, device(&f) + 1, 0);
+    stopped_pump(&mut f, 2);
+    assert_eq!(f.reference(f.ta), 0.0_f64.to_bits());
+    assert_eq!(f.app.controller_last_read(f.a).unwrap().rolling_late, 0);
+}
+
+#[test]
+fn rt_retired_rolling_admission_never_extends_a_span_or_relabels_a_replacement_graph() {
+    for change in ["before", "edge", "generation", "seek", "gap"] {
+        let mut f = rolling_with(AutomationMode::Read, stepped_target);
+        if change == "gap" {
+            process(&mut f, 7);
+        } else {
+            advance(&mut f, 7);
+        }
+        let start = device(&f);
+        advance(&mut f, N);
+        f.app
+            .workspace_mut()
+            .session_mut()
+            .control_with(ControlSession::transport_stop);
+        let stamp = match change {
+            "before" => start - 1,
+            "edge" => start + N,
+            "generation" => {
+                publish_current(&f.app, f.control.clone());
+                start + 1
+            }
+            "seek" => {
+                f.app.workspace_mut().session_mut().control_with(|c, p| {
+                    c.transport_seek(p, c.playback().position);
+                });
+                start + 1
+            }
+            "gap" => start + 1,
+            _ => unreachable!(),
+        };
+        enqueue(&f, stamp, 127);
+        stopped_pump(&mut f, 1);
+        let read = f.app.controller_last_read(f.a).unwrap();
+        assert_eq!((read.rolling_late, read.discarded), (0, 1), "{change}");
+        assert_eq!(
+            f.status(f.a),
+            Some(ControllerDomainStatus::Blocked(
+                ControllerDomainBlock::RollingClockUnproven
+            )),
+            "{change}"
+        );
+        assert_eq!(f.reference(f.ta), 0.5_f64.to_bits());
+        assert_eq!(
+            f.app.workspace().session().control().writer_state(f.ta),
+            WriterState::Idle
+        );
+    }
+}
+
+#[test]
+fn rt_retired_window_does_not_claim_a_later_stopped_rejection() {
+    let mut f = rolling_with(AutomationMode::Read, stepped_target);
+    advance(&mut f, N);
+    f.app
+        .workspace_mut()
+        .session_mut()
+        .control_with(ControlSession::transport_stop);
+    let stopped_frame = device(&f) + 1;
+    process(&mut f, N);
+    f.app.workspace_mut().session_mut().control_with(|c, p| {
+        c.transport_seek(p, c.playback().position);
+    });
+    enqueue(&f, stopped_frame, 127);
+    stopped_pump(&mut f, 1);
+    let read = f.app.controller_last_read(f.a).unwrap();
+    assert_eq!((read.rolling_late, read.discarded), (0, 1));
+    assert_eq!(
+        f.status(f.a),
+        Some(ControllerDomainStatus::Discarded { mapping: f.ma })
+    );
+    assert_eq!(f.reference(f.ta), 0.5_f64.to_bits());
 }
 
 #[test]
