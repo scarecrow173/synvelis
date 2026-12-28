@@ -88,6 +88,10 @@ fn capture(window: &str) -> Option<RgbaImage> {
 /// substitute for the rendered word; magnification is undone before
 /// sending a real XTEST mouse action.
 fn painted_word_center(window: &str, word: &str) -> Option<(u32, u32)> {
+    painted_word_on_row(window, word, None)
+}
+
+fn painted_word_on_row(window: &str, word: &str, right: Option<&str>) -> Option<(u32, u32)> {
     const SCALE: u32 = 3;
     let input = Command::new("import")
         .args([
@@ -121,23 +125,33 @@ fn painted_word_center(window: &str, word: &str) -> Option<(u32, u32)> {
         return None;
     }
     let text = String::from_utf8_lossy(&output.stdout);
-    let hits: Vec<_> = text
+    let words: Vec<_> = text
         .lines()
         .filter_map(|line| {
             let columns: Vec<_> = line.split('\t').collect();
-            if columns.len() != 12
-                || columns[0] != "5"
-                || !columns[11].eq_ignore_ascii_case(word)
-                || columns[10].parse::<f32>().ok()? < 40.0
-            {
+            if columns.len() != 12 || columns[0] != "5" || columns[10].parse::<f32>().ok()? < 40.0 {
                 return None;
             }
             let x = columns[6].parse::<u32>().ok()?;
             let y = columns[7].parse::<u32>().ok()?;
             let width = columns[8].parse::<u32>().ok()?;
             let height = columns[9].parse::<u32>().ok()?;
-            Some(((x + width / 2) / SCALE, (y + height / 2) / SCALE))
+            Some((columns[11], x + width / 2, y + height / 2, height))
         })
+        .collect();
+    let hits: Vec<_> = words
+        .iter()
+        .filter(|&&(label, x, y, h)| {
+            label.eq_ignore_ascii_case(word)
+                && right.is_none_or(|neighbor| {
+                    words.iter().any(|&(other, ox, oy, oh)| {
+                        other.eq_ignore_ascii_case(neighbor)
+                            && x < ox
+                            && y.abs_diff(oy) <= h.min(oh) / 2
+                    })
+                })
+        })
+        .map(|&(_, x, y, _)| (x / SCALE, y / SCALE))
         .collect();
     (hits.len() == 1).then(|| hits[0])
 }
@@ -470,7 +484,9 @@ fn native_two_tab_dock_pointer_changes_real_selected_projection() {
     assert_eq!(journal.incoming, 1);
     assert!(journal.outgoing > 0);
     let main = wait_for("main actual pixels and Arrangement header", || {
-        painted_word_center(&xid, "Arrangement")?;
+        // Both empty-state hints also say "Arrangement". Only the actual
+        // tab shares the header row with Transport.
+        painted_word_on_row(&xid, "Arrangement", Some("Transport"))?;
         let frame = capture(&xid)?;
         (changed(&before, &frame)? > 1000).then_some(frame)
     });
