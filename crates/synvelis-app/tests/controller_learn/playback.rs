@@ -1,5 +1,5 @@
 //! Actual App cadence + real RF mock subscription + callback clock.
-//! Stopped previews, Undo and committed strip PCM, not rolling or plugin delivery.
+//! Stopped previews, Undo, committed strip PCM and late rolling observations.
 
 use super::*;
 
@@ -9,6 +9,8 @@ mod controller_screen;
 mod feedback;
 #[path = "playback/future.rs"]
 mod future;
+#[path = "playback/rolling.rs"]
+mod rolling;
 #[path = "playback/strip_pcm.rs"]
 mod strip_pcm;
 use ruviform_audio_core::midi_input::mock::MockPort;
@@ -87,8 +89,18 @@ impl DomainFixture {
     fn with_app(
         mode: AutomationMode,
         root: Scratch,
+        app: SynvelisApp,
+        second_target: impl FnOnce(&mut ProjectController) -> ParameterTargetId,
+    ) -> Self {
+        Self::with_preroll(mode, root, app, second_target, 0)
+    }
+
+    fn with_preroll(
+        mode: AutomationMode,
+        root: Scratch,
         mut app: SynvelisApp,
         second_target: impl FnOnce(&mut ProjectController) -> ParameterTargetId,
+        preroll: usize,
     ) -> Self {
         finite_clip(&mut app, &root.0);
         let ta = ParameterTargetId::new(MASTER_FADER_RAW);
@@ -114,7 +126,11 @@ impl DomainFixture {
                 .control_with(|c, p| c.set_mode(p, target, mode))
                 .unwrap();
         }
-        let split = compose_split_routing_engine(&mut app, config(&root.0, 4), Vec::new()).unwrap();
+        let mut split =
+            compose_split_routing_engine(&mut app, config(&root.0, 4), Vec::new()).unwrap();
+        if preroll != 0 {
+            split.callback.process(preroll).unwrap();
+        }
         publish_current(&app, split.control.clone());
         assert!(split.control.last_prepare_error().is_none());
         let control = split.control;

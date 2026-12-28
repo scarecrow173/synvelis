@@ -1,7 +1,7 @@
 //! Read-only projection of the authored controller map and current App observations.
 //!
 //! A mapping row is not an active parameter-delivery receipt. In particular,
-//! the stopped-domain observation belongs to the logical slot, not to all the
+//! the last domain observation belongs to the logical slot, not to all the
 //! mappings that share it. No device enumeration, open, write or gesture is
 //! performed by the read-side projection; the mounted feedback page
 //! delegates explicitly confirmed actions to the existing App owner.
@@ -16,7 +16,10 @@ use synvelis_project::{ControllerCcAddress, ControllerMapping, ParameterTargetId
 
 use crate::{
     SynvelisApp,
-    controller_input::{ControllerFeedbackOutcome, ControllerSlotStatus},
+    controller_input::{
+        ControllerDomainBlock, ControllerDomainStatus, ControllerFeedbackOutcome,
+        ControllerSlotStatus,
+    },
     screens::panel,
 };
 
@@ -156,17 +159,21 @@ impl SynvelisApp {
                     || "No current output observation".into(),
                     |info| format!("Open output: {} ({})", info.name, info.id),
                 );
-                let stopped_observation =
-                    self.controller_last_domain_status(source.id).map_or_else(
-                        || "No current observation".into(),
-                        |value| format!("{value:?}"),
-                    );
+                let observation = match self.controller_last_domain_status(source.id) {
+                    Some(ControllerDomainStatus::Blocked(ControllerDomainBlock::RollingLate(
+                        pos,
+                    ))) => {
+                        format!("Blocked late CC at project frame {}", pos.position.value())
+                    }
+                    Some(value) => format!("{value:?}"),
+                    None => "No current observation".into(),
+                };
                 vec![
                     source.id.to_tagged(),
                     source.name.clone(),
                     input,
                     output,
-                    stopped_observation,
+                    observation,
                 ]
             })
             .collect();
@@ -208,7 +215,7 @@ impl SynvelisApp {
                     "Name",
                     "Input handle",
                     "Output handle",
-                    "Stopped slot observation",
+                    "Last slot observation",
                 ],
                 source_rows,
             ),

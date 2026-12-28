@@ -2,12 +2,14 @@
 //! selected MIDI controller input. This module owns physical reads only;
 //! the App binds the opaque grant to a logical Project slot, confirms an
 //! authored mapping by CAS, and routes qualified stopped domain input.
+//! Rolling observations describe completed callbacks only.
 //! No physical port/permission/candidate is a persisted Project value.
 
 mod app;
 mod feedback;
 mod future_input;
 mod playback;
+mod rolling;
 pub(crate) use app::ControllerInputApp;
 pub use app::{
     ControllerAppError, ControllerLearnApplied, ControllerLearnChoice, ControllerLearnProgress,
@@ -21,6 +23,7 @@ pub use feedback::{
 pub use playback::{
     PlaybackBlock as ControllerDomainBlock, SampleOutcome as ControllerDomainStatus,
 };
+pub use rolling::ControllerRollingPosition;
 
 use std::collections::{BTreeMap, BTreeSet};
 
