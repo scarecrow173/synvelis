@@ -8,6 +8,14 @@ mod gates;
 #[path = "transport/split.rs"]
 mod split;
 
+fn wait_for(mut ready: impl FnMut() -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !ready() {
+        assert!(Instant::now() < deadline, "fixture barrier did not settle");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+
 #[test]
 fn manual_stop_latches_the_current_frame_without_rendering_or_rebuilding() {
     let mut app = SynvelisApp::new(BackendReport::available("test", "transport".into()));

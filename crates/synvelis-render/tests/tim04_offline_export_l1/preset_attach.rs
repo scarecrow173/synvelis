@@ -6,13 +6,15 @@ use super::*;
 #[path = "preset_attach/dynamic_parameters.rs"]
 mod dynamic_parameters;
 use ruviform_plugin_core::{AdapterIdentity, ArtifactSha256, L1ArtifactLaunch};
-use ruviform_plugin_host::L1ArtifactLauncher;
+use ruviform_plugin_host::{HostError, L1ArtifactLauncher};
 use ruviform_plugin_vst3::preset::PresetClassId;
+use synvelis_player::{ProcessorConnectError, host::PresetStateConnectError};
 use synvelis_project::{
-    ContentDigest,
+    ContentDigest, RoutingFault,
     plugin_state::{DirectoryPluginStateStore, PluginStateStore},
     preset_state::{PluginPresetStateRef, Vst3PresetStateLayout, Vst3PresetStateTarget},
 };
+use synvelis_test_support::vst3_restore::{RestoreFault, RestoreGate};
 
 fn receipt(key: &str) -> (PathBuf, ArtifactSha256) {
     let path = PathBuf::from(env::var_os(key).expect(key))
@@ -333,7 +335,7 @@ fn run_single_realtime(
 }
 
 #[expect(clippy::too_many_lines)] // one real ABI owner, state and output lifecycle
-fn run_attach(layout: Vst3PresetStateLayout) {
+fn run_attach(layout: Vst3PresetStateLayout, fault: Option<(&RestoreGate, RestoreFault)>) {
     assert_eq!(env::var("SV1456_RF_REVISION").unwrap(), ruviform_revision());
     let root = Scratch::new(match layout {
         Vst3PresetStateLayout::Single => "preset-prestart-single",
@@ -370,6 +372,9 @@ fn run_attach(layout: Vst3PresetStateLayout) {
     );
     let mut spec =
         L1ArtifactLauncher::new(d, runner.into_os_string(), launch).out_of_process_spec();
+    if let Some((_, fault)) = fault {
+        spec.command_timeout = fault.command_timeout();
+    }
     // Ordinary route remains Bundled; the new state attachment must
     // instantiate its own Dedicated child using this exact registration.
     spec.lookahead_blocks = match layout {
@@ -541,7 +546,7 @@ fn run_attach(layout: Vst3PresetStateLayout) {
     assert_old_state(&owner_host, old, &old_bytes);
 
     request.replace_existing = true;
-    for refused in &refused {
+    let mut reject = |refused: &RenderSnapshot| {
         let failed = export_with_host_and_event_programs(
             refused,
             &request,
@@ -550,23 +555,40 @@ fn run_attach(layout: Vst3PresetStateLayout) {
             &ExportJob::new(),
             &mut host,
         );
-        assert!(
-            matches!(
-                failed,
-                ExportOutcome::Failed {
-                    stage: synvelis_render::job::ExportStage::Preflight,
-                    error: synvelis_render::error::ExportError::Preflight(
-                        synvelis_render::error::PreflightError::RoutingLowering { .. }
-                    ),
-                }
-            ),
-            "{failed:?}"
-        );
+        let ExportOutcome::Failed {
+            stage: synvelis_render::job::ExportStage::Preflight,
+            error:
+                synvelis_render::error::ExportError::Preflight(
+                    synvelis_render::error::PreflightError::RoutingLowering {
+                        fault: RoutingFault::PluginUnavailable,
+                        detail,
+                    },
+                ),
+        } = failed
+        else {
+            panic!("expected pre-start refusal, got {failed:?}");
+        };
         // The callback supplying trusted attestation was never called on
         // the rejected state. The old instance and last-good output survive.
         assert_eq!(*seen.borrow(), 1);
         assert_eq!(fs::read(&request.destination).unwrap(), last_good);
         assert_old_state(&owner_host, old, &old_bytes);
+        detail
+    };
+    if let Some((gate, fault)) = fault {
+        gate.block_after_restore();
+        let detail = reject(&adopted);
+        gate.release_after_fault();
+        let error = match fault {
+            RestoreFault::Crash => HostError::Ipc,
+            RestoreFault::Timeout => HostError::CommandTimeout,
+        };
+        let expected = ProcessorConnectError::PresetState(PresetStateConnectError::Host(error));
+        assert_eq!(detail, format!("{expected:?}"));
+    } else {
+        for invalid in &refused {
+            reject(invalid);
+        }
     }
     let mut owner_host = owner_host.borrow_mut();
     owner_host
@@ -580,11 +602,35 @@ fn run_attach(layout: Vst3PresetStateLayout) {
 #[test]
 #[ignore = "requires exact current-lock generic VST3 runner and real stateful_single fixture"]
 fn authored_preset_ref_prestart_single_keeps_old_state() {
-    run_attach(Vst3PresetStateLayout::Single);
+    run_attach(Vst3PresetStateLayout::Single, None);
 }
 
 #[test]
 #[ignore = "requires exact current-lock generic VST3 runner and real stateful distributed fixture"]
 fn authored_preset_ref_prestart_distributed_keeps_old_state() {
-    run_attach(Vst3PresetStateLayout::Distributed);
+    run_attach(Vst3PresetStateLayout::Distributed, None);
+}
+
+#[cfg(any(windows, target_os = "linux"))]
+#[test]
+#[ignore = "requires same-lock generic VST3 runner and test_stateful restore barrier"]
+fn prestart_restore_crash_preserves_verified_output() {
+    RestoreGate::run(|gate| {
+        run_attach(
+            Vst3PresetStateLayout::Distributed,
+            Some((gate, RestoreFault::Crash)),
+        );
+    });
+}
+
+#[cfg(any(windows, target_os = "linux"))]
+#[test]
+#[ignore = "requires same-lock generic VST3 runner and test_stateful restore barrier"]
+fn prestart_restore_timeout_preserves_verified_output() {
+    RestoreGate::run(|gate| {
+        run_attach(
+            Vst3PresetStateLayout::Distributed,
+            Some((gate, RestoreFault::Timeout)),
+        );
+    });
 }

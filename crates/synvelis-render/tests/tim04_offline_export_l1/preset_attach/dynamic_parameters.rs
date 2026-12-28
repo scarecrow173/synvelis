@@ -16,12 +16,12 @@ use synvelis_project::{
     BuildBudget, BuildMode, RoutingActivationState, RoutingBuildRequestId, RoutingCompileRequest,
     RoutingFault, RuntimeClockEpochRef, RuntimeInstanceId,
 };
+use synvelis_test_support::vst3_restore::dynamic_parameters::{
+    CHANGED, SAME, UNAVAILABLE, single_blob,
+};
 
 const BLOCK: usize = 256;
 const LOOKAHEAD: usize = 2;
-const SAME: [u8; 7] = *b"RFDP\x02\x01\x00";
-const CHANGED: [u8; 7] = *b"RFDP\x02\x02\x00";
-const UNAVAILABLE: [u8; 7] = *b"RFDP\x02\x02\x01";
 
 fn dynamic_descriptor() -> PluginDescriptor {
     PluginDescriptor {
@@ -29,13 +29,6 @@ fn dynamic_descriptor() -> PluginDescriptor {
         name: "test_dynamic_params",
         ..descriptor(Format::Vst3)
     }
-}
-
-fn single_blob(payload: [u8; 7]) -> Vec<u8> {
-    let mut blob = 7_u32.to_le_bytes().to_vec();
-    blob.extend_from_slice(&payload);
-    blob.extend_from_slice(&0_u32.to_le_bytes());
-    blob
 }
 
 fn registered_dynamic() -> (PluginHost, PluginDescriptor, ArtifactSha256) {

@@ -503,6 +503,11 @@ fn add_pcm_track(
 }
 
 fn registered_policy(name: &str) -> (PluginRegistryEntry, ProductRoutingReattachPolicy) {
+    let (entry, spec) = registered_route(name);
+    (entry, routing_policy(spec))
+}
+
+fn registered_route(name: &str) -> (PluginRegistryEntry, OutOfProcessSpec) {
     let (artifact, artifact_sha) = artifact_receipt("SYNVELIS_PRESET_VST3_ARTIFACT");
     let (runner, _) = artifact_receipt("SYNVELIS_PRESET_VST3_RUNNER");
     let registry = ExplicitPluginRegistry::load([ExplicitPluginArtifact {
@@ -524,7 +529,11 @@ fn registered_policy(name: &str) -> (PluginRegistryEntry, ProductRoutingReattach
     let mut spec = L1ArtifactLauncher::new(entry.descriptor, runner.into_os_string(), launch)
         .out_of_process_spec();
     spec.lookahead_blocks = u32::try_from(PRESET_LOOKAHEAD).unwrap();
-    let policy = ProductRoutingReattachPolicy::new(move || {
+    (entry, spec)
+}
+
+fn routing_policy(spec: OutOfProcessSpec) -> ProductRoutingReattachPolicy {
+    ProductRoutingReattachPolicy::new(move || {
         let mut exact_route = dedicated_preset_route(&spec);
         exact_route.isolation = ruviform_plugin_host::OutOfProcessIsolation::Bundled;
         Ok(ProductPluginComposition {
@@ -535,8 +544,7 @@ fn registered_policy(name: &str) -> (PluginRegistryEntry, ProductRoutingReattach
             }],
             boundaries: vec![],
         })
-    });
-    (entry, policy)
+    })
 }
 
 fn active_preset_endpoint(app: &SynvelisApp, processor: ProcessorId) -> (u64, PluginStateEndpoint) {
@@ -628,22 +636,23 @@ fn assert_preset_pcm(pcm: &[Vec<f32>; 2], frames: usize, first: usize, cursor: u
     }
 }
 
-fn wait_for(mut ready: impl FnMut() -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while !ready() {
-        assert!(Instant::now() < deadline, "fixture barrier did not settle");
-        std::thread::sleep(Duration::from_millis(2));
-    }
-}
-
 // The independent control readback must not race the last block, even
 // when a rejection happened before the product queried the host.
 fn settle_before_readback(host: &PluginHost, handle: PluginHandle) {
-    wait_for(|| {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
         let audio = host.audio_counters(handle).unwrap();
+        assert_eq!(audio.dropped_submits, 0);
         assert_eq!(audio.child_rejected_completions, 0);
-        audio.submitted_blocks == audio.completed_blocks
-    });
+        if audio.completed_blocks == audio.submitted_blocks {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "unsettled before save: {audio:?}"
+        );
+        std::thread::sleep(Duration::from_millis(1));
+    }
 }
 
 fn stop_at_origin(app: &SynvelisApp) {
@@ -820,6 +829,38 @@ mod refusal;
 #[path = "preset_candidate_tests/transport.rs"]
 mod transport;
 
+fn bundled_sibling(
+    host: &mut PluginHost,
+    old: PluginHandle,
+    entry: &PluginRegistryEntry,
+) -> (PluginHandle, Vec<u8>) {
+    use ruviform_plugin_host::RunnerSharing;
+    assert_eq!(
+        host.runner_sharing(old).unwrap(),
+        RunnerSharing::Bundled { co_residents: 0 }
+    );
+    let HostReply::Instantiated { handle } = host
+        .execute(HostCommand::Instantiate {
+            plugin_id: entry.descriptor.id.into(),
+        })
+        .unwrap()
+    else {
+        panic!("actual bundled sibling");
+    };
+    host.execute(HostCommand::Initialize { handle }).unwrap();
+    for owner in [old, handle] {
+        assert_eq!(
+            host.runner_sharing(owner).unwrap(),
+            RunnerSharing::Bundled { co_residents: 1 }
+        );
+    }
+    let HostReply::State { bytes } = host.execute(HostCommand::SaveState { handle }).unwrap()
+    else {
+        panic!("sibling state");
+    };
+    (handle, bytes)
+}
+
 #[expect(clippy::too_many_lines)] // one real ABI lifecycle and full product Apply/Undo/Redo/reopen
 fn run_preset_transaction(
     name: &str,
@@ -874,42 +915,7 @@ fn run_preset_transaction(
         Some(LifecycleState::Processing)
     );
     let sibling = if initial_processing {
-        use ruviform_plugin_host::RunnerSharing;
-        assert_eq!(
-            host.borrow().runner_sharing(old).unwrap(),
-            RunnerSharing::Bundled { co_residents: 0 }
-        );
-        // A second actual instance in the same registered child, outside
-        // this finite single-processor Project. We do not claim its
-        // concurrent PCM here (RF separately proves same-child processing).
-        let HostReply::Instantiated { handle } = host
-            .borrow_mut()
-            .execute(HostCommand::Instantiate {
-                plugin_id: entry.descriptor.id.into(),
-            })
-            .unwrap()
-        else {
-            panic!("actual bundled sibling");
-        };
-        host.borrow_mut()
-            .execute(HostCommand::Initialize { handle })
-            .unwrap();
-        assert_eq!(
-            host.borrow().runner_sharing(old).unwrap(),
-            RunnerSharing::Bundled { co_residents: 1 }
-        );
-        assert_eq!(
-            host.borrow().runner_sharing(handle).unwrap(),
-            RunnerSharing::Bundled { co_residents: 1 }
-        );
-        let HostReply::State { bytes } = host
-            .borrow_mut()
-            .execute(HostCommand::SaveState { handle })
-            .unwrap()
-        else {
-            panic!("sibling state");
-        };
-        Some((handle, bytes))
+        Some(bundled_sibling(&mut host.borrow_mut(), old, &entry))
     } else {
         host.borrow_mut()
             .execute(HostCommand::StopProcessing { handle: old })

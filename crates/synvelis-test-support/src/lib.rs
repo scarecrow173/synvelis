@@ -1,6 +1,7 @@
 //! Test-only fixture filesystem support shared by Synvelis crates.
 
 pub mod picture_avi;
+pub mod vst3_restore;
 
 use std::ffi::OsString;
 use std::path::PathBuf;
