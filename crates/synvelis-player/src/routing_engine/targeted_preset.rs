@@ -1,19 +1,18 @@
-//! Detached finite Player feasibility: preserve the actual non-target DSP,
-//! lease and source runtime, not simply the same authored plugin identity.
-//! This private path is not exposed by App until its retained control rebind
-//! and one-Undo transaction have separately qualified.
+//! Stopped preset replacement. The single-processor build and the retained
+//! two-track build both verify the actual Dedicated endpoint before publication.
 
 use super::{
     ActivationError, Arc, AudioFormat, BTreeMap, BTreeSet, BuildMode, CompiledPlan, DriverState,
     FactoryError, GraphSpec, InstalledInfo, NodeContent, NodeId, NodeSpec, Ordering,
-    PendingActivation, PlaybackBinding, PrecommitPublishError, PrepareOutcome, ProcessorBinding,
-    ProcessorConnectRequest, ProcessorControl, ProcessorId, Project, ProjectRevision, Rc,
-    RetainedConnection, RoutingActivationReceipt, RoutingActivationState, RoutingBuildKey,
-    RoutingBuildRequestId, RoutingCompileRequest, RoutingEngine, RoutingFault, RoutingSourceMap,
-    TimeBase, engine_format, lower_semantic_with_inputs, port_capability_generation,
+    PendingActivation, PlaybackBinding, PrecommitPublishError, PrepareOutcome, PreparedRouting,
+    ProcessorBinding, ProcessorConnectRequest, ProcessorControl, ProcessorId, Project,
+    ProjectRevision, Rc, RetainedConnection, RoutingActivationReceipt, RoutingActivationState,
+    RoutingBuildKey, RoutingBuildRequestId, RoutingCompileRequest, RoutingEngine, RoutingFault,
+    RoutingSourceMap, engine_format, lower_semantic_with_inputs, port_capability_generation,
     routing_fingerprint,
 };
 use crate::host::PluginReportDrain;
+use crate::plugin_state::PluginStateEndpoint;
 use ruviform_audio::typed::PreparedPlan;
 use ruviform_audio_plugin_bridge::{
     EndpointDetachToken, NodeStatus, NodeStatusSnapshot, PluginNodeControl,
@@ -175,18 +174,69 @@ impl TargetedPrepared {
         &mut self,
         engine: &RoutingEngine,
     ) -> Option<ProcessorControl> {
-        let retained = &mut self.target;
-        let frame_base = TimeBase::sample_rate(engine.engine.sample_rate).ok()?;
-        Some(ProcessorControl {
-            parameter_snapshot: retained
-                .state_handle
-                .and_then(|handle| engine.host.parameter_snapshot_endpoint(handle)),
-            node: retained.node,
-            control: retained.control.take()?,
-            frame_base,
-            plugin: retained.plugin.clone(),
-            boundary: retained.boundary,
-        })
+        self.target
+            .take_control(&*engine.host, engine.engine.sample_rate)
+    }
+}
+
+impl PreparedRouting {
+    pub(crate) fn take_preset_control(
+        &mut self,
+        engine: &RoutingEngine,
+        previous: PluginStateEndpoint,
+        old_control: &VendedAttachment,
+    ) -> Result<ProcessorControl, RoutingFault> {
+        if engine.state() != DriverState::Stopped
+            || engine.cursor() != 0
+            || engine.rt_status().active_generation != self.base_generation
+        {
+            return Err(RoutingFault::SpeculativeMismatch);
+        }
+        let Some([old]) = engine
+            .connections
+            .get(&self.base_generation)
+            .map(Vec::as_slice)
+        else {
+            return Err(RoutingFault::Superseded);
+        };
+        if old.state_handle != Some(previous.handle)
+            || old.processor != previous.processor
+            || attached_snapshot(old, Some(old_control)).is_err()
+            || !self.has_isolated_preset_target(previous.processor, previous.handle)
+        {
+            return Err(RoutingFault::PluginUnavailable);
+        }
+        if self.playback_digests != engine.playback_digests
+            || !exact_playbacks(&engine.bindings, &self.playbacks)
+        {
+            return Err(RoutingFault::MissingSource);
+        }
+        if !engine
+            .published_spec
+            .as_ref()
+            .is_some_and(|prior| exact_spec(prior, &self.spec))
+            || !exact_plan_geometry(engine.graph.published_plan(), &self.compiled.plan)
+        {
+            return Err(RoutingFault::UnsupportedFormatOrTimeMap);
+        }
+        self.connections[0]
+            .take_control(&*engine.host, engine.engine.sample_rate)
+            .ok_or(RoutingFault::PluginUnavailable)
+    }
+
+    pub(crate) fn check_preset_control(
+        &self,
+        engine: &RoutingEngine,
+        host: &Rc<RefCell<PluginHost>>,
+        state: &synvelis_project::preset_state::PluginPresetStateRef,
+        control: &VendedAttachment,
+    ) -> Result<ParameterSnapshot, RoutingFault> {
+        let [connection] = self.connections.as_slice() else {
+            return Err(RoutingFault::PluginUnavailable);
+        };
+        engine
+            .checked_preset_parameters(connection, host, state, Some(control))
+            .map_err(|reason| reason.fault())
     }
 }
 
@@ -339,8 +389,15 @@ fn exact_spec(a: &GraphSpec, b: &GraphSpec) -> bool {
 }
 
 fn exact_zero_delay_plan(a: &PreparedPlan, b: &PreparedPlan) -> bool {
-    a.delays.is_empty()
-        && b.delays.is_empty()
+    a.delays.is_empty() && b.delays.is_empty() && exact_plan_geometry(a, b)
+}
+
+fn exact_plan_geometry(a: &PreparedPlan, b: &PreparedPlan) -> bool {
+    a.delays.len() == b.delays.len()
+        && a.delays
+            .iter()
+            .zip(&b.delays)
+            .all(|(a, b)| a.channels == b.channels && a.delay == b.delay)
         && a.total_latency == b.total_latency
         && a.max_frames == b.max_frames
         && a.slots == b.slots
@@ -369,8 +426,7 @@ fn exact_zero_delay_plan(a: &PreparedPlan, b: &PreparedPlan) -> bool {
 }
 
 fn exact_playbacks(a: &[PlaybackBinding], b: &[PlaybackBinding]) -> bool {
-    a.len() == 2
-        && b.len() == 2
+    a.len() == b.len()
         && a.iter().zip(b).all(|(a, b)| {
             matches!(a.content, NodeContent::Clip(_))
                 && a.content == b.content
@@ -860,8 +916,31 @@ impl RoutingEngine {
         vended: Option<&VendedAttachment>,
     ) -> Result<(), ReuseRefusal> {
         let handle = connection.state_handle.ok_or(ReuseRefusal::ActualHost)?;
+        if prior.attachments.iter().any(|a| a.handle == handle) {
+            return Err(ReuseRefusal::ActualHost);
+        }
+        let previous = prior
+            .attachments
+            .iter()
+            .find(|a| a.processor == connection.processor)
+            .ok_or(ReuseRefusal::ActualHost)?;
+        let parameters = self.checked_preset_parameters(connection, host, state, vended)?;
+        if parameters.params() != previous.parameters.params() {
+            return Err(ReuseRefusal::ActualHost);
+        }
+        Ok(())
+    }
+
+    fn checked_preset_parameters(
+        &self,
+        connection: &RetainedConnection,
+        host: &Rc<RefCell<PluginHost>>,
+        state: &synvelis_project::preset_state::PluginPresetStateRef,
+        vended: Option<&VendedAttachment>,
+    ) -> Result<ParameterSnapshot, ReuseRefusal> {
+        let handle = connection.state_handle.ok_or(ReuseRefusal::ActualHost)?;
         let (_, status) = attached_snapshot(connection, vended)?;
-        if prior.attachments.iter().any(|a| a.handle == handle) || status.physical_calls != 0 {
+        if status.physical_calls != 0 || connection.processor != state.target().processor {
             return Err(ReuseRefusal::ActualHost);
         }
         let endpoint = self
@@ -874,37 +953,8 @@ impl RoutingEngine {
         let mut host = host
             .try_borrow_mut()
             .map_err(|_| ReuseRefusal::ActualHost)?;
-        if host.lifecycle_state(handle) != Some(LifecycleState::Processing)
-            || host.runner_sharing(handle) != Ok(RunnerSharing::Dedicated)
-        {
-            return Err(ReuseRefusal::ActualHost);
-        }
-        let HostReply::State { bytes } = host
-            .execute(HostCommand::SaveState { handle })
-            .map_err(|_| ReuseRefusal::ActualHost)?
-        else {
-            return Err(ReuseRefusal::ActualHost);
-        };
-        if synvelis_project::ContentDigest::sha256(&bytes) != state.digest() {
-            return Err(ReuseRefusal::ActualHost);
-        }
-        let HostReply::ParameterSnapshot {
-            status: ParameterEnumerationStatus::Current(parameters),
-        } = host
-            .execute(HostCommand::GetParameterSnapshot { handle })
-            .map_err(|_| ReuseRefusal::ActualHost)?
-        else {
-            return Err(ReuseRefusal::ActualHost);
-        };
-        let previous = prior
-            .attachments
-            .iter()
-            .find(|a| a.processor == connection.processor)
-            .ok_or(ReuseRefusal::ActualHost)?;
-        if parameters.params() != previous.parameters.params() {
-            return Err(ReuseRefusal::ActualHost);
-        }
-        Ok(())
+        crate::host::verify_unplayed_preset(&mut host, handle, state)
+            .map_err(|_| ReuseRefusal::ActualHost)
     }
 
     // Like the existing external precommit hook, the private caller

@@ -58,6 +58,7 @@ use synvelis_project::{
 mod preset_state;
 use preset_state::PreparedStateAttach;
 pub use preset_state::PresetStateConnectError;
+pub(crate) use preset_state::verify_unplayed_preset;
 use synvelis_project::{plugin_state::PluginStateStore, preset_state::PluginPresetStateRef};
 
 use crate::process_boundary::{

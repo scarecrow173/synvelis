@@ -74,13 +74,12 @@ use synvelis_player::{PortId, ProcessorControl};
 use synvelis_project::controller::ProjectBaselineIdentity;
 use synvelis_project::trace::ProbeObservation;
 use synvelis_project::{
-    BeatPoint, BuildBudget, BuildMode, ClipId, ControlGraph, ControlTrace, MidiCompSelection,
-    MidiControllerLane, MidiControllerLanes, ParameterTargetId, ProbeCaptureSegment, ProbeMode,
-    ProbeObservationUpdate, ProbePortError, ProbeSubscriptionKey, ProbeTracePort, ProcessorId,
-    Project, ProjectRevision, RoutingActivationReceipt, RoutingBuildRequestId,
-    RoutingCompileRequest, RoutingFault, RoutingReconcileReport, RoutingSourceMap,
-    RuntimeClockEpochRef, RuntimeInstanceId, SemanticProbeBinding, SourceId, TickTimeMapping,
-    TrackId, compile_midi_comp,
+    BeatPoint, BuildBudget, BuildMode, ClipId, ControlTrace, MidiCompSelection, MidiControllerLane,
+    MidiControllerLanes, ParameterTargetId, ProbeCaptureSegment, ProbeMode, ProbeObservationUpdate,
+    ProbePortError, ProbeSubscriptionKey, ProbeTracePort, ProcessorId, Project, ProjectRevision,
+    RoutingActivationReceipt, RoutingBuildRequestId, RoutingCompileRequest, RoutingFault,
+    RoutingReconcileReport, RoutingSourceMap, RuntimeClockEpochRef, RuntimeInstanceId,
+    SemanticProbeBinding, SourceId, TickTimeMapping, TrackId, compile_midi_comp,
 };
 use synvelis_workspace::EnginePort;
 
@@ -162,7 +161,6 @@ pub enum FrozenReadiness {
 pub(crate) enum PresetPublicationError {
     Boundary(&'static str),
     Clip(SessionEngineError),
-    Control(synvelis_project::Error),
     Routing(RoutingPrecommitError<synvelis_project::Error>),
     /// The candidate was rejected, but the old authority could not be
     /// revalidated. Keep the original rejection and fail closed.
@@ -176,7 +174,6 @@ impl std::fmt::Display for PresetPublicationError {
         match self {
             Self::Boundary(reason) => write!(f, "preset publication boundary: {reason}"),
             Self::Clip(error) => std::fmt::Display::fmt(error, f),
-            Self::Control(error) => write!(f, "preset control model rejected: {error}"),
             Self::Routing(error) => std::fmt::Display::fmt(error, f),
             Self::PriorAuthorityUnverified { cause } => {
                 write!(
@@ -1276,9 +1273,8 @@ impl SessionRoutingEngine<ProbeTraceBridge> {
     /// through the prepared history path without notifying this engine
     /// recursively. It may fail with its original typed Project error.
     ///
-    /// Success is Published evidence only: observe the next block for Active.
-    /// Any post-publication control-surface error remains observable via
-    /// `last_control_error`, never reported as a rolled-back precommit.
+    /// The candidate controls must bind before the Project commit.
+    /// Success is Published evidence only. Observe the next block for Active.
     #[expect(
         clippy::too_many_arguments,
         clippy::too_many_lines,
@@ -1290,11 +1286,14 @@ impl SessionRoutingEngine<ProbeTraceBridge> {
         revision: ProjectRevision,
         owner: &ProjectBaselineIdentity,
         prior_generation: u64,
-        processor: ProcessorId,
+        previous: PluginStateEndpoint,
         candidate: &Project,
         next_revision: ProjectRevision,
+        host: &Rc<RefCell<ruviform_plugin_host::PluginHost>>,
+        parameters: &ruviform_plugin_core::ParameterSnapshot,
         precommit: impl FnOnce() -> Result<(), synvelis_project::Error>,
     ) -> Result<RoutingActivationReceipt, PresetPublicationError> {
+        let processor = previous.processor;
         validate_preset_project_pair(current, revision, processor, candidate, next_revision)?;
         let mut inner = self.inner.borrow_mut();
         let inner = &mut *inner;
@@ -1307,9 +1306,11 @@ impl SessionRoutingEngine<ProbeTraceBridge> {
             processor,
         )?;
 
-        // Validate the prospective control graph without vending candidate
-        // one-shot controls or altering the old attached surface.
-        ControlGraph::compile(candidate).map_err(PresetPublicationError::Control)?;
+        if endpoint.handle != previous.handle {
+            return Err(PresetPublicationError::Boundary(
+                "captured preset owner changed",
+            ));
+        }
         let cache: RefCell<BTreeMap<SourceId, Option<AudioFormat>>> = RefCell::new(BTreeMap::new());
         let media_root = inner.config.media_root.clone();
         let canonical_of = |source_id: SourceId| -> Option<AudioFormat> {
@@ -1414,19 +1415,20 @@ impl SessionRoutingEngine<ProbeTraceBridge> {
                     ));
                 }
             };
-            if !prepared.has_isolated_preset_target(processor, endpoint.handle) {
-                return Err(PresetPublicationError::Boundary(
-                    "prepared graph did not own an isolated target endpoint",
-                ));
-            }
             inner
-                .bridge
-                .engine_mut()
-                .publish_with_precommit(
+                .dispatch
+                .as_mut()
+                .ok_or(PresetPublicationError::Boundary(
+                    "no preset control surface",
+                ))?
+                .publish_stopped_preset(
+                    inner.bridge.engine_mut(),
                     *prepared,
                     candidate,
                     next_revision,
-                    prior_generation,
+                    endpoint,
+                    host,
+                    parameters,
                     precommit,
                 )
                 .map_err(PresetPublicationError::Routing)
@@ -1464,21 +1466,15 @@ impl SessionRoutingEngine<ProbeTraceBridge> {
             }
         };
 
-        // External Project commit and graph publication succeeded together.
-        // Only now is it legal to replace the generation-scoped UI/control
-        // bindings and prospective timeline evidence.
+        // The generation-scoped controls were installed with publication.
         inner.graph_builds += 1;
         inner.last_built_revision = next_revision;
         inner.published_baseline = Some((owner.clone(), next_revision));
         inner.last_prepare_error = None;
         inner.midi_evidence = compile_midi_clip_evidence(candidate, &inner.config.engine);
         inner.smpte_evidence = crate::smpte_delivery::not_reconciled(candidate);
-        sync_control_dispatch(inner, candidate);
         inner.pending_observe_cycles.clear();
         inner.last_observed_window = None;
-        if let Some(dispatch) = inner.dispatch.as_mut() {
-            dispatch.sync_musical_transport(candidate);
-        }
         stage_midi_delivery(inner, candidate, Some(owner));
         Ok(receipt)
     }

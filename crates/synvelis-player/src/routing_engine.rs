@@ -202,6 +202,27 @@ struct RetainedConnection {
     boundary: Option<BoundarySessionSpec>,
 }
 
+impl RetainedConnection {
+    fn take_control(
+        &mut self,
+        host: &dyn ProcessorHost,
+        sample_rate: u32,
+    ) -> Option<ProcessorControl> {
+        let frame_base = TimeBase::sample_rate(sample_rate).ok()?;
+        let control = self.control.take()?;
+        Some(ProcessorControl {
+            parameter_snapshot: self
+                .state_handle
+                .and_then(|handle| host.parameter_snapshot_endpoint(handle)),
+            node: self.node,
+            control,
+            frame_base,
+            plugin: self.plugin.clone(),
+            boundary: self.boundary,
+        })
+    }
+}
+
 /// A fully prepared routing build: compiled plan plus the staged
 /// playback runtime state committed only on successful `publish`.
 pub struct PreparedRouting {
@@ -2069,23 +2090,11 @@ impl RoutingEngine {
         generation: u64,
         processor: ProcessorId,
     ) -> Option<ProcessorControl> {
-        let frame_base = TimeBase::sample_rate(self.engine.sample_rate).ok()?;
-        let connections = self.connections.get_mut(&generation)?;
-        let retained = connections
+        self.connections
+            .get_mut(&generation)?
             .iter_mut()
-            .find(|connection| connection.processor == processor)?;
-        let control = retained.control.take()?;
-        let parameter_snapshot = retained
-            .state_handle
-            .and_then(|handle| self.host.parameter_snapshot_endpoint(handle));
-        Some(ProcessorControl {
-            parameter_snapshot,
-            node: retained.node,
-            control,
-            frame_base,
-            plugin: retained.plugin.clone(),
-            boundary: retained.boundary,
-        })
+            .find(|connection| connection.processor == processor)?
+            .take_control(&*self.host, self.engine.sample_rate)
     }
 
     /// Vends the plugin-state endpoints of a **published**
