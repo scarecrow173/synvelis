@@ -367,6 +367,16 @@ impl ProjectController {
             || self.pending_recording_retirements.is_some()
     }
 
+    /// The selected owner's confirmed reservations for same-identity copies.
+    /// The caller must still compare this with the selected bundle's ledger.
+    ///
+    /// # Errors
+    /// A writer has an indeterminate publication awaiting reconciliation.
+    pub fn resolved_recording_retirements(&self) -> Result<&RecordingRetirementLedger, Error> {
+        self.require_resolved_retirements()?;
+        Ok(&self.recording_retirements)
+    }
+
     pub(crate) fn recording_retirements(&self) -> &RecordingRetirementLedger {
         &self.recording_retirements
     }

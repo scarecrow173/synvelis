@@ -1,4 +1,4 @@
-//! Non-RT verification of the selected, already-open ordinary recording WAV.
+//! Non-RT verification of the selected, already-open recording WAV.
 //! The backup caller owns the rooted descriptor, never a provider/stage path.
 
 use std::fs::File;
@@ -43,6 +43,34 @@ pub fn verify_finalized_recording_wav(
     digest: &str,
     cancelled: &dyn Fn() -> bool,
 ) -> Result<u64, ResolveError> {
+    inspect_finalized_recording_wav(file, byte_len, digest, cancelled).map(|wav| wav.frames)
+}
+
+/// Measured facts of the complete canonical recording, independent of
+/// any one Saved source, stream, or clip window.
+#[derive(Debug)]
+pub struct FinalizedRecordingWav {
+    /// Actual decoded frames per channel.
+    pub frames: u64,
+    /// Native sample rate of the stored stream.
+    pub sample_rate: u32,
+    /// Number of selected channels in the published PCM.
+    pub channels: u32,
+    /// SHA-256 of all interleaved F32LE samples in source order.
+    pub raw_sha256: String,
+}
+
+/// Verify a canonical recording and recover the PCM identity retained by
+/// explicit Punch and `NativeOnly` receipts, without reading a staging path.
+///
+/// # Errors
+/// Same failure conditions as [`verify_finalized_recording_wav`].
+pub fn inspect_finalized_recording_wav(
+    file: File,
+    byte_len: u64,
+    digest: &str,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<FinalizedRecordingWav, ResolveError> {
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         verify(file, byte_len, digest, cancelled)
     }))
@@ -54,7 +82,7 @@ fn verify(
     byte_len: u64,
     digest: &str,
     cancelled: &dyn Fn() -> bool,
-) -> Result<u64, ResolveError> {
+) -> Result<FinalizedRecordingWav, ResolveError> {
     file.rewind().map_err(corrupt)?;
     let mut sha = Sha256::new();
     let mut count = 0u64;
@@ -97,7 +125,7 @@ fn verify_geometry(
     file: File,
     byte_len: u64,
     cancelled: &dyn Fn() -> bool,
-) -> Result<u64, ResolveError> {
+) -> Result<FinalizedRecordingWav, ResolveError> {
     let demuxer =
         ruviform_io_symphonia::open_demuxer_with_wav_observation(file).map_err(corrupt)?;
     let Fact::Known(ContainerObservation::Wav(observation)) = demuxer.container_observation()
@@ -162,7 +190,13 @@ fn verify_geometry(
     if declared == 0 || declared != wire_frames || declared > byte_len / (4 * u64::from(channels)) {
         return Err(corrupt("invalid recording frame extent"));
     }
-    decode_extent(&mut reader, channels, declared, cancelled)
+    let raw_sha256 = decode_extent(&mut reader, channels, declared, cancelled)?;
+    Ok(FinalizedRecordingWav {
+        frames: declared,
+        sample_rate: wire.sample_rate,
+        channels,
+        raw_sha256,
+    })
 }
 
 fn decode_extent(
@@ -170,9 +204,11 @@ fn decode_extent(
     channels: u32,
     declared: u64,
     cancelled: &dyn Fn() -> bool,
-) -> Result<u64, ResolveError> {
+) -> Result<String, ResolveError> {
     const CHUNK: usize = 4096;
     let mut scratch = vec![vec![0.0_f32; CHUNK]; usize::try_from(channels).map_err(corrupt)?];
+    let mut pcm = Vec::with_capacity(CHUNK * scratch.len() * 4);
+    let mut sha = Sha256::new();
     let mut count = 0_u64;
     loop {
         checkpoint(cancelled)?;
@@ -182,6 +218,13 @@ fn decode_extent(
             .checked_add(outcome.frames as u64)
             .filter(|n| *n <= declared)
             .ok_or_else(|| corrupt("recording WAV decoded extent exceeds declaration"))?;
+        pcm.clear();
+        for frame in 0..outcome.frames {
+            for plane in &scratch {
+                pcm.extend_from_slice(&plane[frame].to_le_bytes());
+            }
+        }
+        sha.update(&pcm);
         if outcome.eof {
             break;
         }
@@ -193,5 +236,5 @@ fn decode_extent(
         return Err(corrupt("recording WAV ended before declared frame extent"));
     }
     checkpoint(cancelled)?;
-    Ok(count)
+    Ok(format!("sha256:{:x}", sha.finalize()))
 }
