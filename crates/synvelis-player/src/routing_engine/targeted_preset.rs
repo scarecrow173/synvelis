@@ -2,14 +2,13 @@
 //! two-track builds verify the actual Dedicated endpoint before publication.
 
 use super::{
-    ActivationError, Arc, AudioFormat, BTreeMap, BTreeSet, BuildMode, CompiledPlan, DriverState,
-    FactoryError, GraphSpec, InstalledInfo, NodeContent, NodeId, NodeSpec, Ordering,
-    PendingActivation, PlaybackBinding, PrecommitPublishError, PrepareOutcome, PreparedRouting,
-    ProcessorBinding, ProcessorConnectRequest, ProcessorControl, ProcessorId, Project,
-    ProjectRevision, Rc, RetainedConnection, RoutingActivationReceipt, RoutingActivationState,
-    RoutingBuildKey, RoutingBuildRequestId, RoutingCompileRequest, RoutingEngine, RoutingFault,
-    RoutingSourceMap, engine_format, lower_semantic_with_inputs, port_capability_generation,
-    routing_fingerprint,
+    ActivationError, Arc, AudioFormat, BTreeMap, BTreeSet, BuildMode, CompiledPlan, FactoryError,
+    GraphSpec, InstalledInfo, NodeContent, NodeId, NodeSpec, Ordering, PendingActivation,
+    PlaybackBinding, PrecommitPublishError, PrepareOutcome, PreparedRouting, ProcessorBinding,
+    ProcessorConnectRequest, ProcessorControl, ProcessorId, Project, ProjectRevision, Rc,
+    RetainedConnection, RoutingActivationReceipt, RoutingActivationState, RoutingBuildKey,
+    RoutingBuildRequestId, RoutingCompileRequest, RoutingEngine, RoutingFault, RoutingSourceMap,
+    engine_format, lower_semantic_with_inputs, port_capability_generation, routing_fingerprint,
 };
 use crate::host::PluginReportDrain;
 use crate::plugin_state::PluginStateEndpoint;
@@ -238,9 +237,7 @@ impl PreparedRouting {
         previous: PluginStateEndpoint,
         old_control: &VendedAttachment,
     ) -> Result<ProcessorControl, RoutingFault> {
-        if (engine.rt.is_some() && engine.state() != DriverState::Stopped)
-            || engine.rt_status().active_generation != self.base_generation
-        {
+        if engine.rt_status().active_generation != self.base_generation {
             return Err(RoutingFault::SpeculativeMismatch);
         }
         let Some([old]) = engine
@@ -612,8 +609,7 @@ impl RoutingEngine {
         let Some(map) = &self.source_map else {
             return Err(ReuseRefusal::Boundary);
         };
-        if self.rt.is_none()
-            || self.state != DriverState::Stopped
+        if !self.owns_stopped_rt()
             || self.ledger.pending.is_some()
             || self.ledger.last_good_generation != Some(generation)
             || generation == 0

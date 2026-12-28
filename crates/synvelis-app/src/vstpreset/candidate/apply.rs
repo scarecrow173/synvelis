@@ -229,6 +229,8 @@ impl SynvelisApp {
     /// candidate is destroyed before return and the returned build generation
     /// is diagnostic only. No old state is captured, no history is committed
     /// and the callback continues to own the original plan and cursor.
+    /// The synchronous check occupies the control owner, so playback can
+    /// consume only audio already prefetched during that interval.
     ///
     /// # Errors
     /// Rejects a stale selection, unsupported project, missing or corrupt

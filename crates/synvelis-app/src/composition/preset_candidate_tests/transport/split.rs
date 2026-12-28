@@ -278,6 +278,24 @@ fn check_split_graph(layout: PresetLayout, gate: Option<&std::path::Path>) {
     let device = control.device_input().unwrap();
     assert!(control.pump_prefetch() > 0);
     f.app.transport_set(true);
+    // Publishing a plan alone has not established an active RT owner.
+    let pending = control.receipt().unwrap();
+    let synvelis_project::RoutingActivationState::Published { generation, .. } = pending.state
+    else {
+        panic!("expected a published plan before the first callback")
+    };
+    let token = control.control_endpoint_detach_token(f.processor).unwrap();
+    assert_ne!(control.rt_status().active_generation, generation);
+    assert!(matches!(
+        f.app.check_live_vst3_preset_graph(
+            f.app.workspace().session().revision(),
+            generation,
+            token,
+            &good,
+        ),
+        Err(Vst3PresetApplyError::SelectionChanged)
+    ));
+    assert_eq!(control.receipt(), Some(pending));
     let mut cases = vec![(Attempt::InvalidState, &bad), (Attempt::Valid, &good)];
     if gate.is_some() {
         cases.push((Attempt::CorruptDuringRestore, &good));

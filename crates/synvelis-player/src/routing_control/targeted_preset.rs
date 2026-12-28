@@ -1,5 +1,5 @@
-//! Finite stopped preset adoption. The old control surface is
-//! kept out of the candidate until graph + history have committed together.
+//! Isolated preset control surfaces. Only a stopped manual owner can
+//! install one after graph and history have committed together.
 use super::{
     BTreeMap, ControlOwner, GenerationSurface, NodeSurface, ParamCatalog,
     ParameterEnumerationStatus, PluginBindingSession, PluginReportDrain, PluginStateEndpoint,
@@ -154,7 +154,8 @@ impl RoutingControlDispatch {
         let refuse = || RoutingPrecommitError::Routing(RoutingFault::SpeculativeMismatch);
         let target = previous.processor;
         let prior_generation = engine.rt_status().active_generation;
-        if !self.is_quiescent_for_preset(prior_generation, target)
+        if !engine.owns_stopped_rt()
+            || !self.is_quiescent_for_preset(prior_generation, target)
             || self.retiring_target.is_some()
             || candidate.routing.processors.len() != 1
         {
