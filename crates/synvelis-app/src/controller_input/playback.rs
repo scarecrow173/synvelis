@@ -732,7 +732,16 @@ impl ControllerPlayback {
             if !window.supports(target.id) {
                 return Err(PlaybackBlock::RollingUnsupported);
             }
-            if !window.matches_owner(mapping.id, sample.grant, transport.pickup_generation) {
+            // Poll already qualified a retained writer against both ends.
+            // Its own successful release can advance pickup generation
+            // before this read. A competing or retired binding cannot carry it.
+            if !window.matches_owner(mapping.id, sample.grant, transport.pickup_generation)
+                && !self.bindings.get(&mapping.id).is_some_and(|state| {
+                    state.basis.grant == sample.grant
+                        && state.basis.clock.now == read.clock.now
+                        && state.basis.matches(session, access)
+                })
+            {
                 return Err(PlaybackBlock::RollingClockUnproven);
             }
         } else {

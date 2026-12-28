@@ -368,6 +368,78 @@ fn rt_rolling_equal_values_extend_one_gesture_without_repeating_its_recorded_poi
 }
 
 #[test]
+fn rt_rolling_touch_can_start_a_new_group_on_its_exact_release_boundary() {
+    let (mut f, lane) = recording(AutomationMode::Touch, true, true, true);
+    let (start, now) = queue_same_frame(&mut f);
+    let next = start + 9;
+    f.pa.push(cc(&f.app, DOMAIN, next as u64, 0));
+    process_with_gain(&mut f, 9, |_| 1.0);
+    pump_after_audio(&mut f, now + 250);
+    assert!(
+        matches!(
+            f.status(f.a),
+            Some(ControllerDomainStatus::Queued { value: 0.0, .. })
+        ),
+        "new group: {:?}",
+        f.status(f.a)
+    );
+    let record = f.app.workspace().session().control().recording().unwrap();
+    assert_eq!(
+        record.segments[&lane],
+        [AutomationPoint {
+            pos: beat(PREROLL + start),
+            value: 1.0
+        },]
+    );
+    process_with_gain(&mut f, 7, |_| 0.0);
+    pump_after_audio(&mut f, now + 251);
+    idle(&mut f, now + 500);
+    let record = f.app.workspace().session().control().recording().unwrap();
+    assert_eq!(
+        record.segments[&lane],
+        [
+            AutomationPoint {
+                pos: beat(PREROLL + start),
+                value: 1.0
+            },
+            AutomationPoint {
+                pos: beat(PREROLL + next),
+                value: 0.0
+            },
+        ]
+    );
+}
+
+#[test]
+fn rt_rolling_another_port_cannot_inherit_a_release_on_the_same_poll() {
+    let mut f = rolling_with(AutomationMode::Read, |_| {
+        ParameterTargetId::new(MASTER_FADER_RAW)
+    });
+    let (start, now) = queue_same_frame(&mut f);
+    f.pb.push_batch([127, 0].map(|raw| cc(&f.app, OTHER, (start + 9) as u64, raw)));
+    process_with_gain(&mut f, 9, |_| 1.0);
+    pump_after_audio(&mut f, now + 250);
+    assert_eq!(
+        f.status(f.a),
+        Some(ControllerDomainStatus::Ended {
+            mapping: f.ma,
+            end: GestureEnd::Returned
+        })
+    );
+    assert_eq!(
+        f.status(f.b),
+        Some(ControllerDomainStatus::Blocked(
+            ControllerDomainBlock::RollingClockUnproven
+        ))
+    );
+    assert_eq!(f.app.controller_last_read(f.b).unwrap().rolling_queued, 0);
+    f.pb.push(cc(&f.app, OTHER, (start + 16) as u64, 127));
+    process(&mut f, 7);
+    pump_after_audio(&mut f, now + 251);
+    assert_eq!(f.status(f.b), Some(ControllerDomainStatus::PickupWaiting));
+}
+
+#[test]
 fn rt_rolling_competing_ports_cannot_replace_the_same_sample_writer() {
     let mut f = rolling_with(AutomationMode::Read, |_| {
         ParameterTargetId::new(MASTER_FADER_RAW)
