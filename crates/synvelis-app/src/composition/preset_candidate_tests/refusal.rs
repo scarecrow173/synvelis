@@ -9,6 +9,10 @@ use synvelis_project::{
     },
 };
 
+#[cfg(any(windows, target_os = "linux"))]
+#[path = "refusal/restore_hook.rs"]
+mod restore_hook;
+
 pub(super) fn check_retired_preview(
     app: &mut SynvelisApp,
     entry: &PluginRegistryEntry,
@@ -77,23 +81,45 @@ fn assert_unchanged_after_refusal(
 ) {
     let old = drive_new_generation_pcm(app, processor, 1.0);
     stop_at_origin(app);
+    assert_stopped_owner_survives(app, processor, old, &preset_blob(layout, 1.0), reject);
+}
+
+fn assert_stopped_owner_survives(
+    app: &mut SynvelisApp,
+    processor: ProcessorId,
+    old: PluginHandle,
+    state: &[u8],
+    reject: impl FnOnce(&mut SynvelisApp),
+) {
     let engine = app.routing_engine.clone().unwrap();
     let receipt = engine.receipt().unwrap();
+    let sources = engine.source_map().unwrap();
     let endpoint = engine.control_endpoint_detach_token(processor).unwrap();
     let unbound = engine.control_report().unwrap().unbound;
     let session = app.workspace().session();
     let original = session.project().clone();
     let revision = session.revision();
-    let lease = session.controller().revision_lease();
-    let history: Vec<_> = session.controller().history_states().cloned().collect();
+    let controller = session.controller();
+    let lease = controller.revision_lease();
+    let watermark = controller.snapshot_id_watermark();
+    let provenance = controller.live_content_provenance().clone();
+    let history: Vec<_> = controller.history_states().cloned().collect();
+    let origins: Vec<_> = controller.history_content_provenance().cloned().collect();
+    let redo = controller.redo_candidate().cloned();
 
     reject(app);
     let session = app.workspace().session();
+    let controller = session.controller();
     assert_eq!(session.project(), &original);
     assert_eq!(session.revision(), revision);
-    assert!(lease.is_live());
-    assert!(session.controller().history_states().eq(&history));
+    assert!(controller.owns_revision_lease(&lease));
+    assert_eq!(controller.snapshot_id_watermark(), watermark);
+    assert_eq!(controller.live_content_provenance(), &provenance);
+    assert!(controller.history_states().eq(&history));
+    assert!(controller.history_content_provenance().eq(&origins));
+    assert_eq!(controller.redo_candidate(), redo.as_ref());
     assert_eq!(engine.receipt().unwrap(), receipt);
+    assert_eq!(engine.source_map(), Some(sources));
     assert_eq!(
         engine.control_endpoint_detach_token(processor),
         Some(endpoint)
@@ -107,7 +133,7 @@ fn assert_unchanged_after_refusal(
     );
     assert!(matches!(
         host.borrow_mut().execute(HostCommand::SaveState { handle: old }),
-        Ok(HostReply::State { bytes }) if bytes == preset_blob(layout, 1.0)
+        Ok(HostReply::State { bytes }) if bytes == state
     ));
     // seek processes one block while draining the source. The two-block
     // pipeline still owes the last pre-seek block and that silent drain.
@@ -184,6 +210,46 @@ fn real_unbound_preset_target_refuses_before_history_and_preserves_processing_pc
     });
 }
 
+// Seed history before composing the engine so Undo reaches the actual
+// Activated restore without first qualifying the prior state via Apply.
+fn seed_preset_undo(
+    app: &mut SynvelisApp,
+    processor: ProcessorId,
+    layout: Vst3PresetStateLayout,
+    prior: &[u8],
+    current: &[u8],
+) -> PluginPresetStateRef {
+    let (_, artifact) = artifact_receipt("SYNVELIS_PRESET_VST3_ARTIFACT");
+    let mut store = app.store.as_ref().unwrap().plugin_state_store().unwrap();
+    let controller = app.workspace_mut().session_mut().controller_mut();
+    let owner = &controller.live().plugin_instances.instances[&processor];
+    let target = Vst3PresetStateTarget {
+        project_id: controller.live().project_id,
+        processor,
+        instance: owner.id,
+        plugin: owner.plugin.clone(),
+        artifact_digest: format!("sha256:{}", artifact.as_str()).parse().unwrap(),
+        class_id: PresetClassId::from_native_descriptor_id(&owner.plugin.descriptor)
+            .unwrap()
+            .0,
+        layout,
+    };
+    let previous = PluginPresetStateRef::stage(&mut store, target.clone(), prior).unwrap();
+    let valid = PluginPresetStateRef::stage(&mut store, target, current).unwrap();
+    let prepared = PreparedPresetStateChange::prepare(
+        controller,
+        controller.live_revision(),
+        previous.clone(),
+        valid,
+        &store,
+    )
+    .unwrap();
+    controller
+        .commit_prepared_preset_state(prepared, &store)
+        .unwrap();
+    previous
+}
+
 #[test]
 #[ignore = "requires actual same-lock VST3 generic L1 runner and distributed stateful"]
 fn real_undo_rejects_damaged_cas_and_invalid_controller_state_without_replacing_live_audio() {
@@ -200,39 +266,19 @@ fn real_undo_rejects_damaged_cas_and_invalid_controller_state_without_replacing_
     add_gain_target(&mut app, processor, 0);
     let layout = PresetLayout::Distributed;
     let class = PresetClassId::from_native_descriptor_id(entry.descriptor.id).unwrap();
-    let (_, artifact) = artifact_receipt("SYNVELIS_PRESET_VST3_ARTIFACT");
-    let mut store = app.store.as_ref().unwrap().plugin_state_store().unwrap();
-    let controller = app.workspace_mut().session_mut().controller_mut();
-    let target = Vst3PresetStateTarget {
-        project_id: controller.live().project_id,
-        processor,
-        instance,
-        plugin: controller.live().plugin_instances.instances[&processor]
-            .plugin
-            .clone(),
-        artifact_digest: format!("sha256:{}", artifact.as_str()).parse().unwrap(),
-        class_id: class.0,
-        layout: Vst3PresetStateLayout::Distributed,
-    };
-    // Seed an adversarial history before connecting the engine. The ABI
-    // applies the valid component before reading the damaged controller.
+    // The ABI applies the valid component before reading the damaged controller.
     // The Project and its CAS can validate the envelope, not the private RFST.
     let mut prior = preset_blob(layout, 0.5);
     *prior.last_mut().unwrap() ^= 1;
     let file = encode_v1(&prior, class, layout).unwrap();
-    let previous = PluginPresetStateRef::stage(&mut store, target.clone(), &prior).unwrap();
-    let valid = PluginPresetStateRef::stage(&mut store, target, &preset_blob(layout, 1.0)).unwrap();
-    let prepared = PreparedPresetStateChange::prepare(
-        controller,
-        controller.live_revision(),
-        previous.clone(),
-        valid,
-        &store,
-    )
-    .unwrap();
-    controller
-        .commit_prepared_preset_state(prepared, &store)
-        .unwrap();
+    let previous = seed_preset_undo(
+        &mut app,
+        processor,
+        Vst3PresetStateLayout::Distributed,
+        &prior,
+        &preset_blob(layout, 1.0),
+    );
+    let store = app.store.as_ref().unwrap().plugin_state_store().unwrap();
     let path = bundle.join("plugin-state/blobs").join(
         previous
             .digest()
