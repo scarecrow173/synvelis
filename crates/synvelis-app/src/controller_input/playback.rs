@@ -1,6 +1,7 @@
 //! Private non-RT controller-to-domain writer bridge. A qualified input
 //! is not itself permission to deliver to an engine or plugin.
 
+mod current;
 mod pickup;
 
 use std::collections::BTreeMap;
@@ -15,7 +16,7 @@ use synvelis_workspace::{
     control::{ControllerGestureError, ControllerGestureLease},
 };
 
-use super::rolling::{ControllerRollingPosition, RollingWindow};
+use super::rolling::{ControllerRollingPosition, RollingHistory};
 use super::{ControllerCcSample, ControllerClockWitness, ControllerGrantId, ControllerInputOwner};
 use pickup::{GestureIdle, IdleBoundary, PickupDecision, PickupState};
 
@@ -26,7 +27,25 @@ pub(super) struct ReadOwner<'a> {
     pub grant: ControllerGrantId,
     pub revision: ProjectRevision,
     pub clock: &'a ControllerClockWitness,
-    pub rolling: Option<RollingWindow<'a>>,
+    pub transport: ReadTransport,
+    pub rolling: &'a RollingHistory,
+}
+
+/// Snapshot before the idle poll. A rolling read cannot fall through to
+/// a stopped gesture if the run changes before the actual handoff.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) struct ReadTransport {
+    status: PlaybackStatus,
+    generation: Option<u64>,
+}
+
+impl ReadTransport {
+    pub fn capture(session: &ProjectSession) -> Self {
+        Self {
+            status: session.control().playback().status,
+            generation: session.control().transport_generation(),
+        }
+    }
 }
 
 /// Current live App state, not an externally constructible permission.
@@ -96,13 +115,46 @@ impl From<ControllerGestureError> for PlaybackBlock {
     }
 }
 
-/// Latest controller domain observation, never an RT delivery receipt.
+/// Latest controller observation. Only Delivered confirms a master call.
 #[derive(Clone, Debug, PartialEq)]
 pub enum SampleOutcome {
     /// No authored mapping at the qualified slot and address.
     Unmapped,
     /// The current domain operation was refused.
     Blocked(PlaybackBlock),
+    /// A boundary-stamped input awaiting the actual callback owner.
+    Queued {
+        /// Current mapping.
+        mapping: ControllerMappingId,
+        /// Exact original device frame.
+        frame: ruviform_media_core::EngineFrame,
+    },
+    /// A first-read or queued input lost authority or missed its window.
+    Discarded {
+        /// Mapping associated with the rejected address.
+        mapping: ControllerMappingId,
+    },
+    /// No current delivery or cancellation contract for this target.
+    Unsupported {
+        /// Original mapping.
+        mapping: ControllerMappingId,
+    },
+    /// A successful current master strip callback consumed this sample.
+    /// This is not a plugin application report.
+    Delivered {
+        /// Mapping admitted by the current writer.
+        mapping: ControllerMappingId,
+        /// Original MIDI stamp.
+        stamp: ruviform_media_core::InputStamp,
+        /// Actual device start.
+        frame: ruviform_media_core::EngineFrame,
+        /// Actual project position at the first frame.
+        beat: BeatPoint,
+        /// Actual master node window.
+        node: synvelis_player::routing_engine::ObservedBlock,
+        /// Normalized, pre-modulation reference.
+        value: f64,
+    },
     /// The physical control has not reached/crossed the reference.
     PickupWaiting,
     /// The current reference is outside the effective mapped range.
@@ -129,7 +181,7 @@ pub enum SampleOutcome {
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct EndOutcome {
     pub mapping: ControllerMappingId,
-    pub result: Result<GestureEnd, PlaybackBlock>,
+    pub status: SampleOutcome,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -155,7 +207,20 @@ pub(super) enum PendingBinding {
         mapping: ControllerMappingId,
         target: ParameterTargetId,
         transport: TransportOwner,
+        writer_available: bool,
     },
+}
+
+impl PendingBinding {
+    pub fn can_defer(&self) -> bool {
+        !matches!(
+            self,
+            Self::Mapped {
+                writer_available: false,
+                ..
+            }
+        )
+    }
 }
 
 fn mapped_cc(
@@ -256,18 +321,24 @@ impl BindingOwner {
 
 struct BindingState {
     basis: BindingOwner,
+    // Stable across this mapping's own successful release only. The
+    // basis still checks the current generation on every admission.
+    pickup_origin: Option<u64>,
     pickup: PickupState,
     idle: GestureIdle,
     lease: Option<ControllerGestureLease>,
+    queued: Option<ControllerCcSample>,
 }
 
 impl BindingState {
     fn new(basis: BindingOwner) -> Self {
         Self {
+            pickup_origin: basis.transport.pickup_generation,
             basis,
             pickup: PickupState::default(),
             idle: GestureIdle::default(),
             lease: None,
+            queued: None,
         }
     }
 
@@ -376,18 +447,14 @@ impl BindingState {
         self.idle.clear();
         match session.control_controller_gesture_end(&lease) {
             Ok(result) => {
-                // Off/Read are the only admitted modes here; neither
-                // leaves a held writer. The pickup latch itself can stay
-                // only while the *current* reference is still matched.
                 if session.control().owns_controller_gesture(&lease) {
-                    let _ = session.control_mut().retire_controller_gesture(&lease);
-                    return Err(PlaybackBlock::DeliveryUnproven);
+                    self.lease = Some(lease);
                 }
                 // Only the mapping that successfully ended this exact
                 // lease can carry its pickup across the release.
                 self.basis.transport.pickup_generation = session
                     .control()
-                    .controller_pickup_generation(lease.target());
+                    .controller_pickup_generation(self.basis.target.id);
                 Ok(result)
             }
             Err(error) => {
@@ -398,9 +465,7 @@ impl BindingState {
     }
 }
 
-/// Stopped internal controller domain writer.
-/// Rolling/hosted delivery remains explicitly unimplemented until a
-/// transport-span witness and the existing routing path are connected.
+/// Per-mapping pickup and the exclusive session gesture owner.
 #[derive(Default)]
 pub(super) struct ControllerPlayback {
     bindings: BTreeMap<ControllerMappingId, BindingState>,
@@ -420,17 +485,72 @@ impl ControllerPlayback {
             return Some(PendingBinding::Unmapped);
         };
         let target = session.project().control.targets.get(&mapping.target)?;
+        if !session
+            .control()
+            .controller_input_after_boundary(target.id, sample.frame)
+        {
+            return None;
+        }
         let lease = self
             .bindings
             .get(&mapping.id)
             .filter(|state| state.basis.grant == sample.grant)
             .and_then(|state| state.lease.as_ref());
-        check_writer(session, target.id, lease).ok()?;
         Some(PendingBinding::Mapped {
             mapping: mapping.id,
             target: target.id,
             transport: TransportOwner::current(session, target),
+            // The idle poll may release a writer before immediate handoff.
+            // Only deferred input needs permission to keep this binding now.
+            writer_available: check_writer(session, target.id, lease).is_ok(),
         })
+    }
+
+    /// Report a rejected stamp without entering pickup or disturbing an
+    /// unrelated writer that may already own the target.
+    pub fn discarded(
+        &self,
+        session: &ProjectSession,
+        read: &ReadOwner<'_>,
+        generation: u64,
+        sample: ControllerCcSample,
+    ) -> SampleOutcome {
+        if session.revision() != read.revision || self.active_generation != Some(generation) {
+            return SampleOutcome::Blocked(PlaybackBlock::StaleAuthority);
+        }
+        match mapped_cc(session, read.source, sample) {
+            Ok(Some(mapping)) if !mapping.enabled => {
+                SampleOutcome::Blocked(PlaybackBlock::Disabled)
+            }
+            Ok(Some(_)) if read.transport.status == PlaybackStatus::Playing => {
+                SampleOutcome::Blocked(PlaybackBlock::RollingClockUnproven)
+            }
+            Ok(Some(mapping)) if read.rolling.observed_through(sample) => {
+                Self::retired_rolling(session, read, generation, mapping.id, sample)
+            }
+            Ok(Some(mapping)) => SampleOutcome::Discarded {
+                mapping: mapping.id,
+            },
+            Ok(None) => SampleOutcome::Unmapped,
+            Err(reason) => SampleOutcome::Blocked(reason),
+        }
+    }
+
+    fn retired_rolling(
+        session: &ProjectSession,
+        read: &ReadOwner<'_>,
+        generation: u64,
+        mapping: ControllerMappingId,
+        sample: ControllerCcSample,
+    ) -> SampleOutcome {
+        let position = read
+            .rolling
+            .retired_position(session, read, generation, mapping, sample);
+        SampleOutcome::Blocked(
+            position.map_or(PlaybackBlock::RollingClockUnproven, |position| {
+                PlaybackBlock::RollingLate(Box::new(position))
+            }),
+        )
     }
 
     pub fn clear(&mut self, session: &mut ProjectSession) {
@@ -457,6 +577,12 @@ impl ControllerPlayback {
         previous.is_some() && expected != Some(active)
     }
 
+    fn retire_mapping(&mut self, session: &mut ProjectSession, mapping: ControllerMappingId) {
+        if let Some(state) = self.bindings.remove(&mapping) {
+            state.retire(session);
+        }
+    }
+
     pub fn retire_source(&mut self, session: &mut ProjectSession, source: ControllerSourceId) {
         let stale: Vec<_> = self
             .bindings
@@ -464,9 +590,7 @@ impl ControllerPlayback {
             .filter_map(|(id, state)| (state.basis.mapping.source == source).then_some(*id))
             .collect();
         for id in stale {
-            if let Some(state) = self.bindings.remove(&id) {
-                state.retire(session);
-            }
+            self.retire_mapping(session, id);
         }
     }
 
@@ -483,9 +607,7 @@ impl ControllerPlayback {
             })
             .collect();
         for id in stale {
-            if let Some(state) = self.bindings.remove(&id) {
-                state.retire(session);
-            }
+            self.retire_mapping(session, id);
         }
     }
 
@@ -498,7 +620,9 @@ impl ControllerPlayback {
         session: &mut ProjectSession,
         access: &LiveAccess<'_>,
         now_ms: u64,
+        continuous: bool,
     ) -> Vec<EndOutcome> {
+        let new_cadence = self.last_ms != Some(now_ms);
         let regressed = self.last_ms.is_some_and(|last| now_ms < last);
         let graph_replaced = self.observe_graph_replacement(access.active_generation);
         if !regressed {
@@ -510,24 +634,55 @@ impl ControllerPlayback {
             let Some(mut state) = self.bindings.remove(&mapping) else {
                 continue;
             };
+            let rolling = state.basis.transport.status == PlaybackStatus::Playing;
+            // A direct callback without the handoff has already passed
+            // this candidate or interrupted the held writer.
+            let missed = rolling
+                && ((state.queued.is_some() && new_cadence)
+                    || access
+                        .clock
+                        .is_none_or(|clock| clock.now != state.basis.clock.now));
+            if rolling && continuous {
+                state.basis.transport.position = session.control().playback().position;
+            }
+            // clock_advance prunes a completed Touch return without
+            // invalidating pickup. A real ownership change still fails
+            // the generation and binding checks below.
+            let idle = state.idle.boundary(now_ms);
+            if state.basis.transport.mode == AutomationMode::Touch
+                && idle == IdleBoundary::Idle
+                && session.control().writer_state(state.basis.target.id) == WriterState::Idle
+            {
+                state.lease = None;
+            }
             let blocked = if regressed {
                 Some(PlaybackBlock::ClockRegressed)
             } else if let Err(block) =
                 check_writer(session, state.basis.target.id, state.lease.as_ref())
             {
                 Some(block)
-            } else if graph_replaced || !state.basis.matches(session, access) {
+            } else if (rolling && (!continuous || missed))
+                || graph_replaced
+                || !state.basis.matches(session, access)
+            {
                 Some(PlaybackBlock::StaleAuthority)
             } else {
                 None
             };
             if let Some(reason) = blocked {
+                let status = if state.queued.is_some() {
+                    SampleOutcome::Discarded { mapping }
+                } else {
+                    SampleOutcome::Blocked(reason)
+                };
                 state.retire(session);
-                outcomes.push(EndOutcome {
-                    mapping,
-                    result: Err(reason),
-                });
-            } else if state.idle.boundary(now_ms) == IdleBoundary::End {
+                outcomes.push(EndOutcome { mapping, status });
+            } else if let Some(clock) = access.clock {
+                state.basis.clock = clock.clone();
+                if idle != IdleBoundary::End {
+                    self.bindings.insert(mapping, state);
+                    continue;
+                }
                 let before = session.revision();
                 let edited = state.basis.target.id;
                 let result = state.finish(session);
@@ -543,12 +698,11 @@ impl ControllerPlayback {
                     // The next input always evaluates the new reference.
                     self.bindings.insert(mapping, state);
                 }
-                outcomes.push(EndOutcome { mapping, result });
-            } else if let Some(clock) = access.clock {
-                // Subsequent observations must be nondecreasing relative
-                // to the latest verified witness, not only the first read.
-                state.basis.clock = clock.clone();
-                self.bindings.insert(mapping, state);
+                let status = match result {
+                    Ok(end) => SampleOutcome::Ended { mapping, end },
+                    Err(reason) => SampleOutcome::Blocked(reason),
+                };
+                outcomes.push(EndOutcome { mapping, status });
             }
         }
         outcomes
@@ -584,8 +738,8 @@ impl ControllerPlayback {
     }
 
     /// Accept only an already-read sample from the current grant owner.
-    /// Only the stopped/internal path may preview or commit. A measured
-    /// rolling position is already late for the observed callback.
+    /// A completed rolling position is late. Its exact right edge can
+    /// be queued without touching the writer until the callback handoff.
     pub fn sample(
         &mut self,
         session: &mut ProjectSession,
@@ -621,18 +775,37 @@ impl ControllerPlayback {
             Err(block) => return SampleOutcome::Blocked(block),
         };
         let mapping_id = mapping.id;
-        let mut previous = self.bindings.remove(&mapping_id);
-        let result = Self::admit_stopped(session, read, access, mapping, sample);
-        let basis = match result {
+        // A known rolling frame always goes through rolling admission,
+        // including a transport transition between read and handoff.
+        if session.control().playback().status != PlaybackStatus::Playing
+            && (read.transport.status == PlaybackStatus::Playing
+                || read.rolling.observed_through(sample))
+        {
+            return Self::retired_rolling(
+                session,
+                read,
+                access.active_generation,
+                mapping_id,
+                sample,
+            );
+        }
+        if read.transport != ReadTransport::capture(session) || read.transport.generation.is_none()
+        {
+            return SampleOutcome::Discarded {
+                mapping: mapping_id,
+            };
+        }
+        let basis = match Self::admit(session, read, access, mapping) {
             Ok(basis) => basis,
             Err(reason) => {
-                if let Some(state) = previous {
-                    state.retire(session);
-                }
+                self.retire_mapping(session, mapping_id);
                 return SampleOutcome::Blocked(reason);
             }
         };
-        let mut state = if let Some(state) = previous.take() {
+        if basis.transport.status == PlaybackStatus::Playing {
+            return self.queue_current(session, read, access, basis, sample);
+        }
+        let mut state = if let Some(state) = self.bindings.remove(&mapping_id) {
             if state.basis.matches(session, access) {
                 state
             } else {
@@ -654,12 +827,11 @@ impl ControllerPlayback {
         }
     }
 
-    fn admit_stopped(
+    fn admit(
         session: &ProjectSession,
         read: &ReadOwner<'_>,
         access: &LiveAccess<'_>,
         mapping: ControllerMapping,
-        sample: ControllerCcSample,
     ) -> Result<BindingOwner, PlaybackBlock> {
         if !mapping.enabled {
             return Err(PlaybackBlock::Disabled);
@@ -675,13 +847,9 @@ impl ControllerPlayback {
             return Err(PlaybackBlock::ReadOnly);
         }
         let transport = TransportOwner::current(session, &target);
-        if transport.status == PlaybackStatus::Playing
-            && let Some(window) = read.rolling
-            && let Some(position) = window.resolve(read, access, mapping.id, sample)
-        {
-            return Err(PlaybackBlock::RollingLate(Box::new(position)));
+        if transport.status != PlaybackStatus::Playing {
+            transport.check_stopped(&target)?;
         }
-        transport.check_stopped(&target)?;
         let basis = BindingOwner {
             mapping,
             target,

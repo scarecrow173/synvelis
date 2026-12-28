@@ -54,6 +54,7 @@ fn context<'a>(
         grant,
         revision: c.live_revision(),
         generation: 1,
+        callback_frames: None,
         witness: clock,
         anchor: anchor(clock),
         purpose: Purpose::Normal,
@@ -61,6 +62,19 @@ fn context<'a>(
         accept_after: 100,
         // Explicit fixture bound, not a measured physical OS geometry.
         lookahead_frames: 8,
+    }
+}
+
+impl PendingCc {
+    fn new(context: ReadContext<'_>) -> Self {
+        assert_eq!(context.purpose, Purpose::Normal);
+        Self::at_grant(
+            context.grant,
+            context.revision,
+            context.generation,
+            context.witness,
+            context.anchor,
+        )
     }
 }
 
@@ -96,7 +110,9 @@ fn fixture(c: &ProjectController) -> (ControllerInputOwner, MockPort, Controller
     let choices = owner
         .enumerate("mock", &backend, c.baseline_identity())
         .unwrap();
-    let grant = owner.attach(&choices[0], &clock, anchor(&clock)).unwrap();
+    let grant = owner
+        .attach(&choices[0], &clock, anchor(&clock), c.live_revision(), 1)
+        .unwrap();
     assert!(port.is_open());
     (owner, port, grant)
 }
@@ -185,6 +201,70 @@ fn actual_raw_read_retains_boundary_and_releases_equal_stamps_in_original_order_
     );
     assert_eq!(c.live(), &before);
     assert_eq!(port.pending_len(), 0);
+}
+
+#[test]
+fn a_first_read_of_an_old_frame_cannot_adopt_the_receiving_graph_generation() {
+    let c = project();
+    let grant = ControllerGrantId(1);
+    let attach = witness(&c, 100);
+    let w104 = witness(&c, 104);
+    let w108 = witness(&c, 108);
+    let mut q = PendingCc::new(context(grant, &c, &attach));
+    let old = context(grant, &c, &w104);
+    q.observe(old, &[], NO_ECHO).unwrap();
+    let mut next = context(grant, &c, &w108);
+    next.generation = 2;
+    let delayed = sample(old, 102, 0);
+    let fresh = sample(next, 108, 127);
+    let result = q.observe(next, &[delayed, fresh], NO_ECHO).unwrap();
+    assert_eq!(result.ready, [fresh]);
+    assert_eq!(result.discarded.samples, [delayed]);
+    assert!(!result.discarded.trailing);
+    assert_eq!(result.held, 0);
+}
+
+#[test]
+fn a_replacement_needs_one_measured_reservation_between_the_observed_endpoints() {
+    let c = project();
+    let grant = ControllerGrantId(1);
+    let w104 = witness(&c, 104);
+    let w108 = witness(&c, 108);
+    for frames in [None, Some(3), Some(4), Some(5)] {
+        let mut q = PendingCc::new(context(grant, &c, &w104));
+        let mut next = context(grant, &c, &w108);
+        next.generation = 2;
+        next.callback_frames = frames;
+        let prior = sample(next, 103, 0);
+        let within = sample(next, 105, 127);
+        let result = q.observe(next, &[prior, within], NO_ECHO).unwrap();
+        if frames == Some(4) {
+            assert_eq!(result.ready, [within]);
+            assert_eq!(result.discarded.samples, [prior]);
+            assert!(!result.discarded.trailing);
+        } else {
+            assert_eq!(result.ready, [] as [ControllerCcSample; 0]);
+            assert_eq!(result.discarded.samples, [prior, within]);
+            assert!(result.discarded.trailing);
+        }
+    }
+}
+
+#[test]
+fn a_new_past_sample_without_a_live_binding_is_not_ready() {
+    let c = project();
+    let grant = ControllerGrantId(1);
+    let attach = witness(&c, 100);
+    let w104 = witness(&c, 104);
+    let mut q = PendingCc::new(context(grant, &c, &attach));
+    let mut now = context(grant, &c, &w104);
+    now.binding = &|_| None;
+    let delayed = sample(now, 102, 45);
+    let result = q.observe(now, &[delayed], NO_ECHO).unwrap();
+    assert_eq!(result.ready, [] as [ControllerCcSample; 0]);
+    assert_eq!(result.discarded.samples, [delayed]);
+    assert!(result.discarded.trailing);
+    assert_eq!(result.held, 0);
 }
 
 #[test]

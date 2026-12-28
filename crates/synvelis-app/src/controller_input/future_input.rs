@@ -22,6 +22,8 @@ pub(super) struct ReadContext<'a> {
     pub grant: ControllerGrantId,
     pub revision: ProjectRevision,
     pub generation: u64,
+    /// Actual active callback ending at this witness, when available.
+    pub callback_frames: Option<u32>,
     pub witness: &'a ControllerClockWitness,
     pub anchor: ClockAnchor,
     pub purpose: Purpose,
@@ -53,9 +55,18 @@ pub(super) struct Refused {
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct ReadCandidates {
     pub ready: Vec<ControllerCcSample>,
+    pub discarded: Discarded,
     pub held: usize,
     pub retired: usize,
     pub echo_suppressed: usize,
+}
+
+/// Diagnostics for this one bounded read, separate from ready and held
+/// input. Each rejection is classified, even before a later valid CC.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(super) struct Discarded {
+    pub samples: Vec<ControllerCcSample>,
+    pub trailing: bool,
 }
 
 struct Basis {
@@ -80,6 +91,26 @@ impl From<ReadContext<'_>> for Basis {
     }
 }
 
+impl Basis {
+    fn same_graph(&self, context: ReadContext<'_>) -> bool {
+        self.revision == context.revision && self.generation == context.generation
+    }
+
+    // A read is not an arrival timestamp. Across a graph change, only an
+    // actual callback covering both observed endpoints can attribute a
+    // past frame to the new graph. Never extend coverage into an older span.
+    fn covers(&self, context: ReadContext<'_>, sample: ControllerCcSample) -> bool {
+        let start = self.witness.now.frame();
+        let now = context.witness.now.frame();
+        sample.frame.frame() >= start
+            && (sample.frame.frame() == now
+                || self.same_graph(context)
+                || context
+                    .callback_frames
+                    .is_some_and(|frames| start.checked_add(u64::from(frames)) == Some(now)))
+    }
+}
+
 /// One grant-local finite candidate queue. Its owner must retire it when
 /// closing the actual subscription. An invalid batch retires the whole
 /// queue and cannot expose a partial ready prefix.
@@ -91,15 +122,29 @@ pub(super) struct PendingCc {
 
 struct QualifiedBatch {
     ready: Vec<ControllerCcSample>,
+    discarded: Discarded,
     pending: Vec<(ControllerCcSample, PendingBinding)>,
     retired: usize,
     echo_suppressed: usize,
 }
 
 impl PendingCc {
-    pub fn new(context: ReadContext<'_>) -> Self {
+    pub fn at_grant(
+        grant: ControllerGrantId,
+        revision: ProjectRevision,
+        generation: u64,
+        witness: &ControllerClockWitness,
+        anchor: ClockAnchor,
+    ) -> Self {
         Self {
-            basis: context.into(),
+            basis: Basis {
+                grant,
+                revision,
+                generation,
+                witness: witness.clone(),
+                anchor,
+                purpose: Purpose::Normal,
+            },
             pending: Vec::new(),
             retired: false,
         }
@@ -107,6 +152,10 @@ impl PendingCc {
 
     pub fn retire(&mut self) -> usize {
         self.retired = true;
+        self.discard_future()
+    }
+
+    pub fn discard_future(&mut self) -> usize {
         let count = self.pending.len();
         self.pending.clear();
         count
@@ -128,6 +177,7 @@ impl PendingCc {
                 self.pending = batch.pending;
                 Ok(ReadCandidates {
                     ready: batch.ready,
+                    discarded: batch.discarded,
                     held: self.pending.len(),
                     retired: batch.retired,
                     echo_suppressed: batch.echo_suppressed,
@@ -164,9 +214,7 @@ impl PendingCc {
         if !advanced && !samples.is_empty() {
             return Err(FutureFault::UnadvancedWitness);
         }
-        let same_intent = self.basis.revision == context.revision
-            && self.basis.generation == context.generation
-            && self.basis.purpose == context.purpose;
+        let same_intent = self.basis.same_graph(context) && self.basis.purpose == context.purpose;
         let previous = if same_intent {
             self.pending.as_slice()
         } else {
@@ -179,6 +227,7 @@ impl PendingCc {
             .ok_or(FutureFault::Capacity)?;
         let mut result = QualifiedBatch {
             ready: Vec::with_capacity(total),
+            discarded: Discarded::default(),
             pending: Vec::new(),
             retired: self.pending.len() - previous.len(),
             echo_suppressed: 0,
@@ -218,13 +267,22 @@ impl PendingCc {
             if prior.is_some() && advanced && future {
                 return Err(FutureFault::UnreachedAtNextWitness);
             }
-            // Pin each future address on entry and recheck it on every
-            // later poll, including polls without a new callback.
+            if prior.is_none()
+                && !future
+                && context.purpose == Purpose::Normal
+                && (!self.basis.covers(context, *sample) || (context.binding)(*sample).is_none())
+            {
+                result.discarded.samples.push(*sample);
+                result.discarded.trailing = true;
+                continue;
+            }
+            // Deferred bindings additionally require an available writer
+            // on entry and on every later poll, including unchanged clocks.
             if future || prior.is_some() {
                 let current = (context.binding)(*sample);
-                let Some(current) =
-                    current.filter(|binding| prior.is_none_or(|old| old == binding))
-                else {
+                let Some(current) = current.filter(|binding| {
+                    binding.can_defer() && prior.is_none_or(|old| old == binding)
+                }) else {
                     result.retired += 1;
                     continue;
                 };
@@ -233,6 +291,7 @@ impl PendingCc {
                     continue;
                 }
             }
+            result.discarded.trailing = false;
             result.ready.push(*sample);
         }
         Ok(result)

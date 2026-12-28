@@ -2,7 +2,7 @@
 //! selected MIDI controller input. This module owns physical reads only;
 //! the App binds the opaque grant to a logical Project slot, confirms an
 //! authored mapping by CAS, and routes qualified stopped domain input.
-//! Rolling observations describe completed callbacks only.
+//! Current master delivery requires an exclusive split callback handoff.
 //! No physical port/permission/candidate is a persisted Project value.
 
 mod app;
@@ -27,7 +27,7 @@ pub use rolling::ControllerRollingPosition;
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use future_input::{FutureFault, PendingCc, Purpose, ReadContext, Refused};
+use future_input::{Discarded, FutureFault, PendingCc, Purpose, ReadContext, Refused};
 
 use ruviform_audio_core::{
     device::DeviceError,
@@ -175,6 +175,7 @@ pub(crate) struct ControllerCcSample {
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct ControllerRead {
     pub samples: Vec<ControllerCcSample>,
+    discarded: Discarded,
     pub drained: usize,
     pub pressure_notifications: u64,
     pub unsupported: u64,
@@ -206,7 +207,7 @@ struct Grant {
     accept_after: u64,
     last_ticks: Option<u64>,
     batch: Vec<TimedMidiInput>,
-    pending: Option<PendingCc>,
+    pending: PendingCc,
     retired_pending: usize,
 }
 
@@ -214,6 +215,7 @@ struct Grant {
 struct PendingAdmission<'a> {
     revision: ProjectRevision,
     generation: u64,
+    callback_frames: Option<u32>,
     reserved: &'a BTreeSet<ControllerCcAddress>,
     binding: &'a dyn Fn(ControllerCcSample) -> Option<playback::PendingBinding>,
 }
@@ -325,6 +327,7 @@ impl Grant {
         self.owner.now = clock.now;
         Ok(ControllerRead {
             samples,
+            discarded: Discarded::default(),
             drained: self.batch.len(),
             pressure_notifications: stats.pressure_notifications,
             unsupported: stats.unsupported,
@@ -336,9 +339,9 @@ impl Grant {
     }
 
     fn discard_future(&mut self) {
-        if let Some(mut pending) = self.pending.take() {
-            self.retired_pending = self.retired_pending.saturating_add(pending.retire());
-        }
+        self.retired_pending = self
+            .retired_pending
+            .saturating_add(self.pending.discard_future());
     }
 
     fn read_for_pump(
@@ -354,10 +357,10 @@ impl Grant {
         if self.port.info() != self.info {
             return Err(ControllerInputFault::ChangedEndpoint);
         }
-        let prior = self.owner.clone();
-        let mut read = if prior.now == clock.now {
+        let mut read = if self.owner.now == clock.now {
             ControllerRead {
                 samples: Vec::new(),
+                discarded: Discarded::default(),
                 drained: 0,
                 pressure_notifications: 0,
                 unsupported: 0,
@@ -373,6 +376,7 @@ impl Grant {
             grant: id,
             revision: admission.revision,
             generation: admission.generation,
+            callback_frames: admission.callback_frames,
             witness: clock,
             anchor: self.anchor,
             purpose,
@@ -380,20 +384,15 @@ impl Grant {
             accept_after: self.accept_after,
             lookahead_frames: clock.max_callback_frames,
         };
-        let pending = self.pending.get_or_insert_with(|| {
-            PendingCc::new(ReadContext {
-                witness: &prior,
-                ..context
-            })
-        });
         // Every raw event was already timestamp/format/loss validated.
         // Check the current reservation on both fresh and deferred CCs,
         // before either Learn or normal domain delivery.
-        let candidates = pending.observe(context, &read.samples, |sample| {
+        let candidates = self.pending.observe(context, &read.samples, |sample| {
             !ControllerCcAddress::absolute7(sample.channel.get(), sample.controller.get())
                 .is_ok_and(|address| !admission.reserved.contains(&address))
         })?;
         read.samples = candidates.ready;
+        read.discarded = candidates.discarded;
         read.feedback_suppressed = candidates.echo_suppressed;
         read.future_held = candidates.held;
         read.future_retired =
@@ -518,6 +517,8 @@ impl ControllerInputOwner {
         choice: &ControllerPortChoice,
         clock: &ControllerClockWitness,
         anchor: ClockAnchor,
+        revision: ProjectRevision,
+        generation: u64,
     ) -> Result<ControllerGrantId, ControllerInputFault> {
         if self
             .grants
@@ -589,7 +590,7 @@ impl ControllerInputOwner {
                 accept_after: clock.now.frame(),
                 last_ticks: None,
                 batch: Vec::with_capacity(MAX_READ),
-                pending: None,
+                pending: PendingCc::at_grant(id, revision, generation, clock, anchor),
                 retired_pending: 0,
             },
         );
@@ -783,6 +784,7 @@ impl ControllerInputOwner {
             PendingAdmission {
                 revision,
                 generation: 1,
+                callback_frames: None,
                 reserved: &BTreeSet::new(),
                 binding: &|_| Some(playback::PendingBinding::Unmapped),
             },
@@ -994,17 +996,30 @@ mod tests {
         ParameterTargetId::new(MASTER_FADER_RAW)
     }
 
+    fn attach_at(
+        owner: &mut ControllerInputOwner,
+        c: &ProjectController,
+        choice: &ControllerPortChoice,
+        domain: ClockDomainId,
+        frame: u64,
+    ) -> Result<ControllerGrantId, ControllerInputFault> {
+        owner.attach(
+            choice,
+            &clock(c, frame, 4),
+            anchor(domain, 4),
+            c.live_revision(),
+            1,
+        )
+    }
+
     fn fixture(c: &ProjectController) -> (ControllerInputOwner, MockPort, ControllerGrantId) {
         let mut backend = MockBackend::new();
         let port = backend.add_port(info("a", DOMAIN));
-        let witness = clock(c, 100, 4);
         let mut owner = ControllerInputOwner::default();
         let choices = owner
             .enumerate("mock", &backend, c.baseline_identity())
             .unwrap();
-        let grant = owner
-            .attach(&choices[0], &witness, anchor(DOMAIN, 4))
-            .unwrap();
+        let grant = attach_at(&mut owner, c, &choices[0], DOMAIN, 100).unwrap();
         assert!(port.is_open());
         (owner, port, grant)
     }
@@ -1023,13 +1038,11 @@ mod tests {
             .unwrap();
         assert_eq!(choices[0].info.name, choices[1].info.name);
         assert_ne!(choices[0].info.id, choices[1].info.id);
-        let grant = owner
-            .attach(&choices[0], &clock(&c, 100, 4), anchor(DOMAIN, 4))
-            .unwrap();
+        let grant = attach_at(&mut owner, &c, &choices[0], DOMAIN, 100).unwrap();
         assert_eq!(owner.active_ids(), [grant]);
         assert!(!b.is_open());
         assert!(matches!(
-            owner.attach(&choices[0], &clock(&c, 100, 4), anchor(DOMAIN, 4)),
+            attach_at(&mut owner, &c, &choices[0], DOMAIN, 100),
             Err(ControllerInputFault::DuplicateEndpoint)
         ));
         // Real queued old CC and an event on the *unopened* same-name
@@ -1172,9 +1185,7 @@ mod tests {
         let choices = owner
             .enumerate("mock", &first_backend, c.baseline_identity())
             .unwrap();
-        let grant = owner
-            .attach(&choices[0], &clock(&c, 100, 4), anchor(DOMAIN, 4))
-            .unwrap();
+        let grant = attach_at(&mut owner, &c, &choices[0], DOMAIN, 100).unwrap();
         let learn = owner
             .begin_learn(grant, target(), c.live_revision(), &clock(&c, 100, 4), 0)
             .unwrap();
@@ -1193,16 +1204,14 @@ mod tests {
             ControllerLearnStatus::Blocked(learn, ControllerInputFault::StaleGrant)
         );
         assert_eq!(
-            owner.attach(&choices[0], &clock(&c, 110, 4), anchor(DOMAIN, 4)),
+            attach_at(&mut owner, &c, &choices[0], DOMAIN, 110),
             Err(ControllerInputFault::StaleSelection)
         );
         assert_eq!(
             owner.pump(grant, &clock(&c, 110, 4), c.live_revision(), 2),
             Err(ControllerInputFault::StaleGrant)
         );
-        let next = owner
-            .attach(&next_choice[0], &clock(&c, 110, 4), anchor(OTHER, 4))
-            .unwrap();
+        let next = attach_at(&mut owner, &c, &next_choice[0], OTHER, 110).unwrap();
         assert_ne!(next, grant);
         let other = controller(); // same saved ID and revision, different loaded baseline
         assert_eq!(other.live().project_id, c.live().project_id);
@@ -1227,7 +1236,7 @@ mod tests {
             .enumerate("mock", &backend, c.baseline_identity())
             .unwrap();
         assert_eq!(
-            owner.attach(&choices[0], &clock(&c, 100, 4), anchor(DOMAIN, 4)),
+            attach_at(&mut owner, &c, &choices[0], DOMAIN, 100),
             Err(ControllerInputFault::AmbiguousSelection)
         );
         assert!(!a.is_open());
@@ -1243,7 +1252,7 @@ mod tests {
             .enumerate("mock", &backend, c.baseline_identity())
             .unwrap();
         assert_eq!(
-            owner.attach(&choices[0], &clock(&c, 100, 4), anchor(DOMAIN, 4)),
+            attach_at(&mut owner, &c, &choices[0], DOMAIN, 100),
             Err(ControllerInputFault::UntrustedClock)
         );
         assert!(!port.is_open());
@@ -1378,12 +1387,8 @@ mod tests {
         let choices = owner
             .enumerate("mock", &backend, c.baseline_identity())
             .unwrap();
-        let ca = owner
-            .attach(&choices[0], &clock(&c, 100, 4), anchor(DOMAIN, 4))
-            .unwrap();
-        let cb = owner
-            .attach(&choices[1], &clock(&c, 100, 4), anchor(OTHER, 4))
-            .unwrap();
+        let ca = attach_at(&mut owner, &c, &choices[0], DOMAIN, 100).unwrap();
+        let cb = attach_at(&mut owner, &c, &choices[1], OTHER, 100).unwrap();
         let learn = owner
             .begin_learn(ca, target(), c.live_revision(), &clock(&c, 100, 4), 10)
             .unwrap();

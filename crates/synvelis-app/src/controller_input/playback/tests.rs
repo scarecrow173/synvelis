@@ -130,6 +130,7 @@ struct ActualRead {
     sample: ControllerCcSample,
     revision: ProjectRevision,
     clock: ControllerClockWitness,
+    transport: ReadTransport,
 }
 
 struct Fixture {
@@ -171,8 +172,12 @@ impl Fixture {
         let choices = owner
             .enumerate("mock", &backend, session.controller().baseline_identity())
             .unwrap();
-        let ga = owner.attach(&choices[0], &clock, anchor(A_DOMAIN)).unwrap();
-        let gb = owner.attach(&choices[1], &clock, anchor(B_DOMAIN)).unwrap();
+        let ga = owner
+            .attach(&choices[0], &clock, anchor(A_DOMAIN), session.revision(), 1)
+            .unwrap();
+        let gb = owner
+            .attach(&choices[1], &clock, anchor(B_DOMAIN), session.revision(), 1)
+            .unwrap();
         assert!(pa.is_open() && pb.is_open());
         Self {
             session,
@@ -199,10 +204,22 @@ impl Fixture {
             clock: Some(&clock),
             active_generation: 1,
         };
-        self.playback.poll(&mut self.session, &access, now_ms)
+        self.playback
+            .poll(&mut self.session, &access, now_ms, false)
     }
 
     fn push_read(&mut self, source: ControllerSourceId, raw: u8, now_ms: u64) -> ActualRead {
+        // The fixture has no graph callback. Observe the live revision
+        // before the interval containing this newly generated CC, including
+        // after an Off commit or Undo. No old input may be carried over.
+        let revision = self.session.revision();
+        let prior = witness(&self.session, self.frame);
+        let empty = self
+            .owner
+            .pump(self.slots[&source], &prior, revision, now_ms)
+            .unwrap();
+        assert_eq!(empty.drained, 0);
+        assert_eq!(empty.samples, [] as [ControllerCcSample; 0]);
         self.frame += 2;
         if source == self.a {
             self.pa.push(cc(A_DOMAIN, self.frame - 1, raw));
@@ -211,7 +228,6 @@ impl Fixture {
             self.pb.push(cc(B_DOMAIN, self.frame - 1, raw));
         }
         let clock = witness(&self.session, self.frame);
-        let revision = self.session.revision();
         let read = self
             .owner
             .pump(self.slots[&source], &clock, revision, now_ms)
@@ -222,6 +238,7 @@ impl Fixture {
             sample: read.samples[0],
             revision,
             clock,
+            transport: ReadTransport::capture(&self.session),
         }
     }
 
@@ -243,7 +260,8 @@ impl Fixture {
             grant: sample.sample.grant,
             revision: sample.revision,
             clock: &sample.clock,
-            rolling: None,
+            transport: sample.transport,
+            rolling: &RollingHistory::default(),
         };
         self.playback
             .sample(&mut self.session, &read, &access, sample.sample, now_ms)
@@ -262,6 +280,23 @@ impl Fixture {
             .unwrap()
             .reference
             .to_bits()
+    }
+}
+
+#[test]
+fn rolling_read_cannot_reenter_a_stopped_writer_at_handoff() {
+    for mode in [AutomationMode::Off, AutomationMode::Read] {
+        let mut f = Fixture::new(mode);
+        f.session.control_with(ControlSession::transport_play);
+        let read = f.push_read(f.a, 0, 1);
+        f.session.control_with(ControlSession::transport_stop);
+        let _ = f.poll(1);
+        assert_eq!(
+            f.handoff(f.a, &read, 1),
+            SampleOutcome::Blocked(PlaybackBlock::RollingClockUnproven)
+        );
+        assert_eq!(f.sample(f.a, 127, 2), SampleOutcome::PickupWaiting);
+        assert_eq!(f.session.control().writer_state(f.ta), WriterState::Idle);
     }
 }
 
@@ -302,7 +337,10 @@ fn actual_read_two_slots_same_cc_keep_independent_read_owners_and_revoke() {
         f.poll(254),
         [EndOutcome {
             mapping: f.mb,
-            result: Ok(GestureEnd::Returned)
+            status: SampleOutcome::Ended {
+                mapping: f.mb,
+                end: GestureEnd::Returned
+            }
         }]
     );
     assert_eq!(f.reference(f.tb), 0.5_f64.to_bits());
@@ -337,7 +375,10 @@ fn stopped_off_crossing_one_group_one_undo_retired_revision_does_not_write() {
         f.poll(252),
         [EndOutcome {
             mapping: f.ma,
-            result: Ok(GestureEnd::BaseEdit { value: 1.0 })
+            status: SampleOutcome::Ended {
+                mapping: f.ma,
+                end: GestureEnd::BaseEdit { value: 1.0 }
+            }
         }]
     );
     assert_eq!(f.session.controller().history_states().count(), h + 1);
@@ -365,7 +406,7 @@ fn stopped_off_crossing_one_group_one_undo_retired_revision_does_not_write() {
         retired,
         [EndOutcome {
             mapping: f.ma,
-            result: Err(PlaybackBlock::StaleAuthority)
+            status: SampleOutcome::Blocked(PlaybackBlock::StaleAuthority)
         }]
     );
     assert_eq!(
@@ -434,7 +475,10 @@ fn two_stopped_off_groups_keep_separate_undo_and_pickup_after_own_commit() {
         f.poll(251),
         [EndOutcome {
             mapping: f.ma,
-            result: Ok(GestureEnd::BaseEdit { value: 1.0 })
+            status: SampleOutcome::Ended {
+                mapping: f.ma,
+                end: GestureEnd::BaseEdit { value: 1.0 }
+            }
         }]
     );
     // A's separate edit cannot invalidate B's already qualified writer.
@@ -444,7 +488,10 @@ fn two_stopped_off_groups_keep_separate_undo_and_pickup_after_own_commit() {
         f.poll(252),
         [EndOutcome {
             mapping: f.mb,
-            result: Ok(GestureEnd::BaseEdit { value: 0.75 })
+            status: SampleOutcome::Ended {
+                mapping: f.mb,
+                end: GestureEnd::BaseEdit { value: 0.75 }
+            }
         }]
     );
     assert_eq!(f.session.controller().history_states().count(), history + 2);
@@ -470,7 +517,10 @@ fn two_stopped_off_groups_keep_separate_undo_and_pickup_after_own_commit() {
         f.poll(503),
         [EndOutcome {
             mapping: f.ma,
-            result: Ok(GestureEnd::BaseEdit { value: moved })
+            status: SampleOutcome::Ended {
+                mapping: f.ma,
+                end: GestureEnd::BaseEdit { value: moved }
+            }
         }]
     );
     assert_eq!(f.session.controller().history_states().count(), history + 3);

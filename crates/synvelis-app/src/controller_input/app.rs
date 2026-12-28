@@ -24,8 +24,10 @@ use super::{
     ControllerLearnCandidate, ControllerLearnId, ControllerLearnStatus, ControllerPortChoice,
     ControllerRead, PendingAdmission,
     feedback::{AppFeedback, FeedbackOutcome, OutputChoice, OutputFault, OutputGrantStamp},
-    playback::{ControllerPlayback, LiveAccess, PlaybackBlock, ReadOwner, SampleOutcome},
-    rolling::{RollingBoundary, RollingWindow},
+    playback::{
+        ControllerPlayback, LiveAccess, PlaybackBlock, ReadOwner, ReadTransport, SampleOutcome,
+    },
+    rolling::{RollingBoundary, RollingHistory},
 };
 use crate::{
     SessionRoutingControl, SessionRoutingEngine, SynvelisApp, midi_input::ControllerPortConflict,
@@ -108,6 +110,10 @@ pub struct ControllerReadObservation {
     /// Qualified samples outside Learn, not delivered to an engine.
     /// Domain preview/commit observations are separately inspectable.
     pub not_routed: usize,
+    /// Normal CCs with an exact position inside a completed rolling interval.
+    pub rolling_late: usize,
+    /// Newly read normal CCs rejected without a proven late position.
+    pub discarded: usize,
     /// Backend-reported queue pressure notifications; these are not
     /// event loss, and actual dropped input retires the current grant.
     pub pressure_notifications: u64,
@@ -292,6 +298,7 @@ struct QualifiedRead {
     grant: ControllerGrantId,
     revision: ProjectRevision,
     generation: u64,
+    transport: ReadTransport,
     clock: ControllerClockWitness,
     read: ControllerRead,
 }
@@ -304,14 +311,14 @@ pub(crate) struct ControllerInputApp {
     last_reads: BTreeMap<ControllerSourceId, ControllerReadObservation>,
     last_domain: BTreeMap<ControllerSourceId, (ProjectRevision, SampleOutcome)>,
     playback: ControllerPlayback,
-    rolling: Option<RollingBoundary>,
+    rolling: RollingHistory,
     feedback: AppFeedback,
     route: Option<ClockRoute>,
 }
 
 impl ControllerInputApp {
     pub(crate) fn clear(&mut self, session: &mut ProjectSession) {
-        self.rolling = None;
+        self.rolling = RollingHistory::default();
         self.playback.clear(session);
         self.last_domain.clear();
         self.feedback.clear();
@@ -323,7 +330,7 @@ impl ControllerInputApp {
     }
 
     pub(crate) fn clear_grants(&mut self, session: &mut ProjectSession) {
-        self.rolling = None;
+        self.rolling = RollingHistory::default();
         self.playback.clear(session);
         self.last_domain.clear();
         self.feedback.clear_origins();
@@ -445,7 +452,7 @@ impl ControllerInputApp {
     }
 
     fn retire_untrusted_clock(&mut self, session: &mut ProjectSession) {
-        self.rolling = None;
+        self.rolling = RollingHistory::default();
         let removed = std::mem::take(&mut self.slots);
         self.feedback.clear();
         self.owner.clear();
@@ -476,9 +483,19 @@ impl ControllerInputApp {
             let reserved =
                 self.feedback
                     .reservations(session, &clock, generation, &self.slots, now_ms);
+            let callback_frames = match &self.route {
+                Some(ClockRoute::Split(engine))
+                    if session.control().playback().status
+                        == synvelis_workspace::PlaybackStatus::Stopped =>
+                {
+                    engine.controller_reservation_frames(&clock, revision, generation)
+                }
+                _ => None,
+            };
             let admission = PendingAdmission {
                 revision,
                 generation,
+                callback_frames,
                 reserved: &reserved,
                 binding: &|sample| self.playback.pending_binding(session, slot, sample),
             };
@@ -491,6 +508,7 @@ impl ControllerInputApp {
                     grant,
                     revision,
                     generation,
+                    transport: ReadTransport::capture(session),
                     clock,
                     read,
                 }),
@@ -516,11 +534,26 @@ impl ControllerInputApp {
             clock: Some(clock),
             active_generation,
         };
-        let outcomes = self.playback.poll(session, &access, now_ms);
-        if outcomes
-            .iter()
-            .any(|outcome| matches!(outcome.result, Ok(GestureEnd::BaseEdit { .. })))
-        {
+        let prior = self.rolling.active();
+        let current = match &self.route {
+            Some(ClockRoute::Split(engine)) if !self.slots.is_empty() => {
+                RollingBoundary::capture(session, engine, &access, prior)
+            }
+            _ => None,
+        };
+        let continuous = prior
+            .zip(current.as_ref())
+            .is_some_and(|(start, end)| start.callback.is_latest() || end.after(start).is_some());
+        let outcomes = self.playback.poll(session, &access, now_ms, continuous);
+        if outcomes.iter().any(|outcome| {
+            matches!(
+                outcome.status,
+                SampleOutcome::Ended {
+                    end: GestureEnd::BaseEdit { .. },
+                    ..
+                }
+            )
+        }) {
             self.playback.note_stopped_off_plan(
                 self.route
                     .as_ref()
@@ -534,23 +567,11 @@ impl ControllerInputApp {
                 .controller_mappings
                 .get(&outcome.mapping)
             {
-                let status = match outcome.result {
-                    Ok(end) => SampleOutcome::Ended {
-                        mapping: outcome.mapping,
-                        end,
-                    },
-                    Err(reason) => SampleOutcome::Blocked(reason),
-                };
                 self.last_domain
-                    .insert(mapping.source, (session.revision(), status));
+                    .insert(mapping.source, (session.revision(), outcome.status));
             }
         }
-        match &self.route {
-            Some(ClockRoute::Split(engine)) if !self.slots.is_empty() => {
-                RollingBoundary::capture(session, engine, &access, self.rolling.as_ref())
-            }
-            _ => None,
-        }
+        current.and_then(|boundary| boundary.bind_owners(session, &access, &self.playback))
     }
 
     fn process_read(
@@ -558,15 +579,17 @@ impl ControllerInputApp {
         session: &mut ProjectSession,
         batch: QualifiedRead,
         now_ms: u64,
-        rolling: Option<RollingWindow<'_>>,
+        rolling: &RollingHistory,
     ) {
         if self.slots.get(&batch.slot) != Some(&batch.grant) {
             return;
         }
-        let observation = ControllerReadObservation {
+        let mut observation = ControllerReadObservation {
             read_performed: batch.read.read_performed,
             drained: batch.read.drained,
-            not_routed: batch.read.samples.len(),
+            not_routed: batch.read.samples.len() + batch.read.discarded.samples.len(),
+            rolling_late: 0,
+            discarded: 0,
             pressure_notifications: batch.read.pressure_notifications,
             unsupported: batch.read.unsupported,
             feedback_suppressed: batch.read.feedback_suppressed,
@@ -578,8 +601,27 @@ impl ControllerInputApp {
             grant: batch.grant,
             revision: batch.revision,
             clock: &batch.clock,
+            transport: batch.transport,
             rolling,
         };
+        // Rejections can supply a measured late receipt, never a writer.
+        // Keep backend ordering for the latest source outcome if the same
+        // read also contains a legitimate post-stop crossing.
+        let mut rejected = None;
+        for sample in batch.read.discarded.samples {
+            let status = self
+                .playback
+                .discarded(session, &read_owner, batch.generation, sample);
+            if matches!(
+                status,
+                SampleOutcome::Blocked(PlaybackBlock::RollingLate(_))
+            ) {
+                observation.rolling_late += 1;
+            } else {
+                observation.discarded += 1;
+            }
+            rejected = Some(status);
+        }
         for sample in batch.read.samples {
             // No deferred host queue: each actual sample is checked again
             // synchronously against the current clock/grant/Project.
@@ -611,10 +653,22 @@ impl ControllerInputApp {
             let status = self
                 .playback
                 .sample(session, &read_owner, &access, sample, now_ms);
+            if matches!(
+                status,
+                SampleOutcome::Blocked(PlaybackBlock::RollingLate(_))
+            ) {
+                observation.rolling_late += 1;
+            }
             if let SampleOutcome::Previewed { mapping, value } = &status {
                 self.feedback
                     .note_preview(session, &current, *mapping, batch.grant, *value);
             }
+            self.last_domain
+                .insert(batch.slot, (session.revision(), status));
+        }
+        if batch.read.discarded.trailing
+            && let Some(status) = rejected
+        {
             self.last_domain
                 .insert(batch.slot, (session.revision(), status));
         }
@@ -628,7 +682,7 @@ impl ControllerInputApp {
         self.retire_inactive(session);
         self.last_reads.clear();
         if self.slots.is_empty() {
-            self.rolling = None;
+            self.rolling = RollingHistory::default();
             self.playback.clear(session);
             if !self.feedback.has_grants() {
                 return;
@@ -645,10 +699,10 @@ impl ControllerInputApp {
             return;
         };
         let current = self.poll_domain(session, &clock, generation, now_ms);
-        let prior = self.rolling.take();
-        let window = current.as_ref().and_then(|end| end.after(prior.as_ref()?));
+        let mut history = std::mem::take(&mut self.rolling);
+        history.observe(session.control().playback().status, current);
         for batch in reads {
-            self.process_read(session, batch, now_ms, window);
+            self.process_read(session, batch, now_ms, &history);
         }
         // Input may have changed the Project or runtime since read.
         // Re-observe current actual generation before pulling feedback.
@@ -659,7 +713,7 @@ impl ControllerInputApp {
             return;
         };
         if !self.slots.is_empty() {
-            self.rolling = current;
+            self.rolling = history;
         }
         let route = self.route.as_ref();
         self.feedback
@@ -741,11 +795,26 @@ impl SynvelisApp {
                     ControllerAppError::UnprovenOtherEndpoint
                 }
             })?;
-        let clock = self
+        let (clock, generation) = self
             .controller_input
-            .witness(controller.baseline_identity())
+            .witness_with_generation(controller.baseline_identity())
             .ok_or(ControllerAppError::NoClock)?;
-        let grant = self.controller_input.owner.attach(choice, &clock, anchor)?;
+        let stream = match self.controller_input.route.as_ref() {
+            Some(ClockRoute::Legacy(engine)) => engine.controller_device_clock(),
+            Some(ClockRoute::Split(engine)) => engine.controller_device_clock(),
+            None => None,
+        }
+        .ok_or(ControllerAppError::NoClock)?;
+        let grant = self.controller_input.owner.attach(
+            choice,
+            &clock,
+            anchor,
+            session.revision(),
+            generation,
+        )?;
+        if self.controller_input.slots.is_empty() {
+            session.control_mut().bind_controller_device_clock(stream);
+        }
         self.controller_input.slots.insert(slot, grant);
         self.controller_input.blocked.remove(&slot);
         Ok(())
@@ -873,9 +942,9 @@ impl SynvelisApp {
         self.controller_input.last_reads.get(&slot).copied()
     }
 
-    /// Latest domain observation for this source slot. The live
-    /// input owner and current project revision, not an old read, govern
-    /// this read-only display value. Never an applied plugin/RT receipt.
+    /// Latest domain observation for this source slot and revision.
+    /// Only Delivered attests an actual master call. No variant certifies
+    /// application by a hosted plugin.
     #[must_use]
     pub fn controller_last_domain_status(&self, slot: ControllerSourceId) -> Option<SampleOutcome> {
         let session = self.workspace.session();
@@ -891,6 +960,67 @@ impl SynvelisApp {
         }
         let (revision, status) = self.controller_input.last_domain.get(&slot)?;
         (*revision == session.revision()).then_some(status.clone())
+    }
+
+    /// Non-RT handoff for a split owner driving one callback at a time.
+    /// Pump inputs at the verified transport boundary first. Within that
+    /// same service cadence, call `process` once inside `run`. Only the
+    /// enclosed `callback.process` is RT work. A detached callback without
+    /// this handoff still runs ordinary authored automation.
+    pub fn with_controller_callback<R>(
+        &mut self,
+        callback: &mut crate::SessionRoutingCallback,
+        run: impl FnOnce(&mut crate::SessionRoutingCallback) -> R,
+    ) -> R {
+        let session = self.workspace.session_mut();
+        let input = &mut self.controller_input;
+        let baseline = session.controller().baseline_identity();
+        let witness = input.witness_with_generation(baseline.clone());
+        let access = LiveAccess {
+            slots: &input.slots,
+            owner: &input.owner,
+            clock: witness.as_ref().map(|(clock, _)| clock),
+            active_generation: witness.as_ref().map_or(0, |(_, generation)| *generation),
+        };
+        let engine = match &input.route {
+            Some(ClockRoute::Split(engine)) => Some(engine),
+            _ => None,
+        };
+        let prior = input.rolling.active().filter(|prior| {
+            engine.is_some_and(|engine| {
+                RollingBoundary::capture(session, engine, &access, Some(prior)).is_some()
+            })
+        });
+        let head = prior.and_then(|prior| prior.current_head(callback.rt()));
+        let revision = session.revision();
+        let batch = input
+            .playback
+            .prepare_current(session, &access, head, self.ui.clock.get());
+        let admission = prior.and_then(|prior| {
+            callback
+                .rt()
+                .stage_master_references(&prior.callback, batch.references)
+        });
+        let result = run(callback);
+        let observed = admission
+            .and(engine)
+            .and_then(|engine| engine.controller_callback(&baseline, revision))
+            .filter(|actual| {
+                prior.is_some_and(|prior| actual.follows(&prior.callback))
+                    && actual.master_references == batch.references
+            });
+        for (slot, status) in input
+            .playback
+            .complete_current(session, batch, observed.as_ref())
+        {
+            if matches!(status, SampleOutcome::Delivered { .. })
+                && let Some(read) = input.last_reads.get_mut(&slot)
+            {
+                read.not_routed = read.not_routed.saturating_sub(1);
+            }
+            input.last_domain.insert(slot, (revision, status));
+        }
+        result
     }
 
     /// Pump the already opened current input owners once. Only the
