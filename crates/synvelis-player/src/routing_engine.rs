@@ -1494,10 +1494,16 @@ impl RoutingEngine {
         true
     }
 
+    pub(crate) fn owns_stopped_rt(&self) -> bool {
+        self.rt.is_some() && self.state == DriverState::Stopped
+    }
+
     fn matches_active_publication(&self, generation: u64, host_generation: u64) -> bool {
+        self.owns_stopped_rt() && self.matches_published_generation(generation, host_generation)
+    }
+
+    fn matches_published_generation(&self, generation: u64, host_generation: u64) -> bool {
         generation != 0
-            && self.rt.is_some()
-            && self.state == DriverState::Stopped
             && self.graph.generation() == generation
             && self.graph.published_plan().generation == generation
             && self.rt_status().active_generation == generation

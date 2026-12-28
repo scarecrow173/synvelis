@@ -88,6 +88,18 @@ pub struct Vst3PresetPreview {
     pub decoded_state_digest: String,
 }
 
+/// Point-in-time verification of a discarded, never-published graph.
+/// This carries no old-state evidence or authority to apply a preset.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Vst3PresetGraphCheck {
+    /// Content read back from the unplayed Dedicated candidate.
+    pub digest: synvelis_project::ContentDigest,
+    /// Generation still owned by the callback.
+    pub active_generation: u64,
+    /// Generation consumed by preparation and retired on the control side.
+    pub discarded_generation: u64,
+}
+
 /// Typed refusal of an explicitly requested file export.
 #[derive(Debug)]
 #[non_exhaustive]
