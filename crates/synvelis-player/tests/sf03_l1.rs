@@ -879,12 +879,12 @@ fn prospective_routing_precommit_pending_reject_success_and_supersede() {
     assert_eq!(after.pcm, before.pcm);
     eng.collect();
 
-    // Two candidates share the old compiled registry. Even the later tag
-    // may not become valid merely because its caller pins the new generation.
+    // Inject a command batch larger than the engine's 64-entry channel.
+    // The prior generation is actually active, so this reaches the SDK
+    // reservation rather than the previous-generation-pending check.
     eng.seek(0);
     eng.stop();
-    eng.collect();
-    let good = eng
+    let mut oversized = eng
         .prepare(
             &request(4, rev2),
             &candidate,
@@ -893,9 +893,47 @@ fn prospective_routing_precommit_pending_reject_success_and_supersede() {
         )
         .unwrap()
         .expect_built();
-    let stale_later = eng
+    let removal = oversized
+        .compiled
+        .plan
+        .schedule
+        .iter()
+        .find_map(|step| Some((step.node, step.pslot?)))
+        .expect("fixture has at least one installed processor");
+    oversized.compiled.removes.resize(65, removal);
+    assert!(matches!(
+        eng.publish_with_precommit(oversized, &candidate, rev2, 1, || -> Result<(), ()> {
+            panic!("the whole command batch must fit before the Project can commit");
+        }),
+        Err(RoutingPrecommitError::Activation(
+            ActivationError::CommandChannelFull
+        ))
+    ));
+    assert_eq!(
+        eng.receipt().unwrap().fault,
+        Some(RoutingFault::PublishQueueFull)
+    );
+    assert_eq!(eng.source_map(), Some(&old_map));
+    assert_eq!(eng.rt_status().active_generation, 1);
+    assert_eq!(eng.run(1, PumpPolicy::Every(1)).unwrap().pcm, before.pcm);
+
+    // Two candidates share the old compiled registry. Even the later tag
+    // may not become valid merely because its caller pins the new generation.
+    eng.seek(0);
+    eng.stop();
+    eng.collect();
+    let good = eng
         .prepare(
             &request(5, rev2),
+            &candidate,
+            rev2,
+            deps_for(&candidate, &media),
+        )
+        .unwrap()
+        .expect_built();
+    let stale_later = eng
+        .prepare(
+            &request(6, rev2),
             &candidate,
             rev2,
             deps_for(&candidate, &media),

@@ -908,6 +908,33 @@ struct GenerationSurface {
     report: SurfaceReport,
 }
 
+impl GenerationSurface {
+    fn prepare(
+        trace_context: TraceContext,
+        project: &Project,
+        catalogs: &ParamCatalog,
+    ) -> Result<Self, ControlDispatchError> {
+        let generation = trace_context.graph_generation;
+        let plan = ControlGraph::compile(project).map_err(ControlDispatchError::Project)?;
+        Ok(Self {
+            generation,
+            current_owner: Arc::new(()),
+            capability_generation: port_capability_generation(project),
+            clock_epoch_diverged: false,
+            targeted_window_invalid: false,
+            trace_context,
+            nodes: BTreeMap::new(),
+            catalogs: catalogs.clone(),
+            scratch: plan.scratch(),
+            plan,
+            report: SurfaceReport {
+                generation,
+                ..SurfaceReport::default()
+            },
+        })
+    }
+}
+
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 struct ReceiptAxes {
     epoch: ClockEpochId,
@@ -1868,23 +1895,7 @@ impl RoutingControlDispatch {
             Self::sync_surface_musical_transport(surface, project, false);
             return Ok(SyncOutcome::Current(surface.report.clone()));
         }
-        let plan = ControlGraph::compile(project).map_err(ControlDispatchError::Project)?;
-        let mut surface = GenerationSurface {
-            generation,
-            current_owner: Arc::new(()),
-            capability_generation: port_capability_generation(project),
-            clock_epoch_diverged: false,
-            targeted_window_invalid: false,
-            trace_context,
-            nodes: BTreeMap::new(),
-            catalogs: catalogs.clone(),
-            scratch: plan.scratch(),
-            plan,
-            report: SurfaceReport {
-                generation,
-                ..SurfaceReport::default()
-            },
-        };
+        let mut surface = GenerationSurface::prepare(trace_context, project, catalogs)?;
         Self::vend_nodes(engine, &mut surface, project);
         Self::sync_surface_musical_transport(&mut surface, project, false);
         let report = surface.report.clone();

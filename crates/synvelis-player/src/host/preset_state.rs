@@ -6,7 +6,7 @@ use ruviform_plugin_core::{
     PluginProvenance, ProvenanceAuthority, ProvenanceField,
 };
 use ruviform_plugin_host::{
-    HostCommand, HostError, HostReply, PluginHandle, PluginHost, ReportDrain,
+    HostCommand, HostError, HostReply, PluginHandle, PluginHost, ReportDrain, RunnerSharing,
 };
 use ruviform_plugin_vst3::preset::{PresetClassId, PresetLayout, decode_v1, encode_v1};
 use synvelis_project::{
@@ -99,7 +99,7 @@ impl PreparedStateAttach {
         host: &mut PluginHost,
         handle: PluginHandle,
     ) -> Result<(), PresetStateConnectError> {
-        let before = self.provenance(host, handle)?;
+        let before = provenance(host, handle, &self.reference, LifecycleState::Activated)?;
         let parameters = current_parameters(host, handle)?;
         expect_ok(
             host,
@@ -118,58 +118,101 @@ impl PreparedStateAttach {
             return Err(PresetStateConnectError::ReadbackMismatch);
         };
         if bytes != self.bytes
-            || host.lifecycle_state(handle) != Some(LifecycleState::Activated)
-            || self.provenance(host, handle)? != before
+            || provenance(host, handle, &self.reference, LifecycleState::Activated)? != before
         {
             return Err(PresetStateConnectError::ReadbackMismatch);
         }
         Ok(())
     }
+}
 
-    fn provenance(
-        &self,
-        host: &mut PluginHost,
-        handle: PluginHandle,
-    ) -> Result<PluginProvenance, PresetStateConnectError> {
-        if host.lifecycle_state(handle) != Some(LifecycleState::Activated) {
-            return Err(PresetStateConnectError::BindingMismatch);
-        }
-        let HostReply::Provenance { provenance } = host
-            .execute(HostCommand::QueryProvenance { handle })
-            .map_err(PresetStateConnectError::Host)?
-        else {
-            return Err(PresetStateConnectError::BindingMismatch);
-        };
-        let target = self.reference.target();
-        let raw_digest = target.artifact_digest.to_string();
-        let raw_digest = raw_digest
-            .strip_prefix("sha256:")
-            .ok_or(PresetStateConnectError::BindingMismatch)?;
-        if !matches!(&provenance.artifact, ProvenanceField::Value {
+// A pre-start restore does not certify the instance after StartProcessing.
+// The caller proves zero physical calls and the exact attachment first.
+pub(crate) fn verify_unplayed_preset(
+    host: &mut PluginHost,
+    handle: PluginHandle,
+    reference: &PluginPresetStateRef,
+) -> Result<ParameterSnapshot, PresetStateConnectError> {
+    if host.runner_sharing(handle) != Ok(RunnerSharing::Dedicated) {
+        return Err(PresetStateConnectError::BindingMismatch);
+    }
+    provenance(host, handle, reference, LifecycleState::Processing)?;
+    let HostReply::State { bytes } = host
+        .execute(HostCommand::SaveState { handle })
+        .map_err(PresetStateConnectError::Host)?
+    else {
+        return Err(PresetStateConnectError::ReadbackMismatch);
+    };
+    if bytes.len() as u64 != reference.byte_len()
+        || synvelis_project::ContentDigest::sha256(&bytes) != reference.digest()
+    {
+        return Err(PresetStateConnectError::ReadbackMismatch);
+    }
+    // A late notice cannot be discarded and the earlier bindings reused.
+    let mut notices = Vec::new();
+    if host
+        .drain_param_notices(handle, &mut notices)
+        .map_err(PresetStateConnectError::Host)?
+        != ReportDrain::Drained
+        || !notices.is_empty()
+    {
+        return Err(PresetStateConnectError::ParametersChanged);
+    }
+    match host
+        .execute(HostCommand::GetParameterSnapshot { handle })
+        .map_err(PresetStateConnectError::Host)?
+    {
+        HostReply::ParameterSnapshot {
+            status: ParameterEnumerationStatus::Current(current),
+        } => Ok(current),
+        _ => Err(PresetStateConnectError::ParametersUnavailable),
+    }
+}
+
+fn provenance(
+    host: &mut PluginHost,
+    handle: PluginHandle,
+    reference: &PluginPresetStateRef,
+    lifecycle: LifecycleState,
+) -> Result<PluginProvenance, PresetStateConnectError> {
+    if host.lifecycle_state(handle) != Some(lifecycle) {
+        return Err(PresetStateConnectError::BindingMismatch);
+    }
+    let HostReply::Provenance { provenance } = host
+        .execute(HostCommand::QueryProvenance { handle })
+        .map_err(PresetStateConnectError::Host)?
+    else {
+        return Err(PresetStateConnectError::BindingMismatch);
+    };
+    let target = reference.target();
+    let raw_digest = target.artifact_digest.to_string();
+    let raw_digest = raw_digest
+        .strip_prefix("sha256:")
+        .ok_or(PresetStateConnectError::BindingMismatch)?;
+    if !matches!(&provenance.artifact, ProvenanceField::Value {
             value: PluginArtifactIdentity::BinarySha256(actual),
             authority: ProvenanceAuthority::HostObserved,
         } if actual == raw_digest)
-            || !matches!(
-                &provenance.host_mode,
-                ProvenanceField::Value {
-                    value: ruviform_plugin_core::PluginHostMode::OutOfProcess,
-                    authority: ProvenanceAuthority::HostObserved,
-                }
-            )
-            || !matches!(&provenance.abi, ProvenanceField::Value {
+        || !matches!(
+            &provenance.host_mode,
+            ProvenanceField::Value {
+                value: ruviform_plugin_core::PluginHostMode::OutOfProcess,
+                authority: ProvenanceAuthority::HostObserved,
+            }
+        )
+        || !matches!(&provenance.abi, ProvenanceField::Value {
                 value: abi, authority: ProvenanceAuthority::HostObserved,
             } if abi == "vst3")
-            || !matches!(&provenance.descriptor, ProvenanceField::Value {
+        || !matches!(&provenance.descriptor, ProvenanceField::Value {
                 value: descriptor, authority: ProvenanceAuthority::ScanVerified,
             } if descriptor.id == target.plugin.descriptor && descriptor.version == target.plugin.version)
-            || !matches!(&provenance.instance, ProvenanceField::Value {
+        || !matches!(&provenance.instance, ProvenanceField::Value {
                 value: instance, authority: ProvenanceAuthority::HostObserved,
             } if !instance.token.is_empty())
-        {
-            return Err(PresetStateConnectError::BindingMismatch);
-        }
-        Ok(*provenance)
+    {
+        return Err(PresetStateConnectError::BindingMismatch);
     }
+    Ok(*provenance)
 }
 
 fn expect_ok(host: &mut PluginHost, command: HostCommand) -> Result<(), PresetStateConnectError> {

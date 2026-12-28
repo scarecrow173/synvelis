@@ -540,9 +540,18 @@ fn registered_policy(name: &str) -> (PluginRegistryEntry, ProductRoutingReattach
 fn active_preset_endpoint(app: &SynvelisApp, processor: ProcessorId) -> (u64, PluginStateEndpoint) {
     let engine = app.routing_engine.as_ref().unwrap();
     let receipt = engine.receipt().unwrap();
-    let RoutingActivationState::Active { generation, .. } = receipt.state else {
+    let RoutingActivationState::Active {
+        project_revision,
+        generation,
+        ..
+    } = receipt.state
+    else {
         panic!("actual activation: {receipt:?}");
     };
+    assert_eq!(project_revision, app.workspace().session().revision());
+    assert_eq!(receipt.observed_active_generation, Some(generation));
+    assert_eq!(receipt.published_generation, Some(generation));
+    assert!(receipt.frames_observed > 0);
     let endpoints = engine.plugin_state_handles(generation);
     assert_eq!(endpoints.len(), 1);
     assert_eq!(endpoints[0].processor, processor);
@@ -552,20 +561,40 @@ fn active_preset_endpoint(app: &SynvelisApp, processor: ProcessorId) -> (u64, Pl
     (generation, endpoints[0])
 }
 
-fn drive_new_generation_pcm(app: &SynvelisApp, processor: ProcessorId, gain: f32) -> PluginHandle {
+fn render_preset_blocks(app: &SynvelisApp) -> [Vec<f32>; 2] {
     let engine = app.routing_engine.as_ref().unwrap();
+    let prior = engine.receipt().unwrap();
     let mut pcm = [Vec::new(), Vec::new()];
-    for _ in 0..PRESET_LOOKAHEAD + 4 {
+    for block in 0..PRESET_LOOKAHEAD + 4 {
         // The real child is asynchronous; pace the manual callback as
         // the existing L1 tests do. A missing/late nonzero block fails
         // the complete sample oracle below; no retry hides it.
         std::thread::sleep(std::time::Duration::from_millis(20));
         let step = engine.run(1, PumpPolicy::Every(1)).unwrap();
         assert_eq!(step.frames, PRESET_BLOCK as u64);
+        if block == 0
+            && let RoutingActivationState::Published { generation, .. } = prior.state
+        {
+            let active = engine.receipt().unwrap();
+            assert_eq!(active.observed_active_generation, Some(generation));
+            assert_eq!(active.frames_observed, step.frames);
+            assert!(matches!(
+                active.state,
+                RoutingActivationState::Active { .. }
+            ));
+            if let Some(old) = prior.observed_active_generation {
+                assert!(engine.plugin_state_handles(old).is_empty());
+            }
+        }
         for (out, channel) in pcm.iter_mut().zip(step.pcm) {
             out.extend(channel);
         }
     }
+    pcm
+}
+
+fn drive_new_generation_pcm(app: &SynvelisApp, processor: ProcessorId, gain: f32) -> PluginHandle {
+    let pcm = render_preset_blocks(app);
     for (channel, plane) in pcm.iter().enumerate() {
         assert_eq!(plane.len(), (PRESET_LOOKAHEAD + 4) * PRESET_BLOCK);
         for (frame, actual) in plane.iter().enumerate() {
@@ -614,6 +643,147 @@ fn saved_ref_digest(app: &SynvelisApp, processor: ProcessorId) -> ContentDigest 
         .digest()
 }
 
+struct PresetScratch(PathBuf);
+
+impl Drop for PresetScratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn add_gain_target(app: &mut SynvelisApp, processor: ProcessorId, param_id: u32) {
+    use synvelis_project::{
+        AutomationTimeScope, ControlOwner, ParamMapping, ParameterRole, TargetCapability, ValueKind,
+    };
+    apply_project(
+        app.workspace_mut().session_mut().controller_mut(),
+        ProjectOp::AddParameterTarget {
+            name: "Gain".into(),
+            owner: ControlOwner::Processor(processor),
+            role: ParameterRole::ProcessorParam,
+            time_scope: AutomationTimeScope::ProjectMusical,
+            kind: ValueKind::Continuous,
+            mapping: ParamMapping::Linear,
+            capability: Some(TargetCapability {
+                param_id,
+                flags_bits: ruviform_plugin_core::ParamFlags::AUTOMATABLE.bits(),
+                min_value: 0.0,
+                max_value: 2.0,
+                default_value: 1.0,
+            }),
+            base: 0.5,
+        },
+    );
+}
+
+fn assert_control_bindings(app: &SynvelisApp, count: usize) {
+    let engine = app.routing_engine.as_ref().unwrap();
+    let report = engine.control_report().unwrap();
+    assert_eq!(
+        Some(report.generation),
+        engine.receipt().unwrap().published_generation
+    );
+    assert_eq!(report.bound_targets, count);
+    assert!(report.unbound.is_empty());
+    assert_eq!(report.without_control, [] as [ProcessorId; 0]);
+    assert!(report.musical_refresh_errors.is_empty());
+    let project = app.workspace().session().project();
+    for target in project.control.targets.values() {
+        let (synvelis_project::ControlOwner::Processor(id), Some(capability)) =
+            (target.owner, &target.capability)
+        else {
+            continue;
+        };
+        let binding = engine
+            .with_control_dispatch(|dispatch| dispatch.binding(target.id))
+            .unwrap()
+            .unwrap();
+        let owner = &project.plugin_instances.instances[&id];
+        assert_eq!(binding.instance_id.get(), owner.id.get());
+        assert_eq!(binding.plugin, owner.plugin);
+        assert_eq!(binding.graph_generation, report.generation);
+        assert_eq!(binding.plugin_param.0, capability.param_id);
+    }
+}
+
+fn check_adoption(
+    app: &SynvelisApp,
+    processor: ProcessorId,
+    old: Option<PluginHandle>,
+    bindings: usize,
+    state: &[u8],
+    gain: f32,
+) -> PluginHandle {
+    let engine = app.routing_engine.as_ref().unwrap();
+    let receipt = engine.receipt().unwrap();
+    let RoutingActivationState::Published {
+        project_revision,
+        generation,
+    } = receipt.state
+    else {
+        panic!("before the first callback: {receipt:?}");
+    };
+    assert_eq!(project_revision, app.workspace().session().revision());
+    assert_ne!(receipt.observed_active_generation, Some(generation));
+    let [pending] = engine.plugin_state_handles(generation)[..] else {
+        panic!("expected one pending attachment");
+    };
+    assert_eq!(pending.processor, processor);
+    assert_control_bindings(app, bindings);
+    let tick = engine
+        .control_tick(
+            app.workspace().session().project(),
+            synvelis_project::BeatPoint::new(0, 1).unwrap(),
+            ruviform_media_core::MediaTime::new(0, engine.control_frame_base().unwrap()),
+        )
+        .unwrap();
+    assert!(tick.gated && !tick.stale);
+    assert_eq!((tick.events, tick.nodes_dispatched), (0, 0));
+    let host = app.plugin_state_capture.as_ref().unwrap().preset_host();
+    if let Some(old) = old {
+        assert_ne!(old, pending.handle);
+        let prior_generation = receipt.observed_active_generation.unwrap();
+        assert_eq!(engine.plugin_state_handles(prior_generation)[0].handle, old);
+        assert!(host.borrow().lifecycle_state(old).is_some());
+        let drain = PluginReportDrain::new(Rc::clone(&host));
+        let gated = engine.control_drain_reports(&drain).unwrap();
+        assert!(gated.inactive_gated && gated.process_outcomes.inactive_gated);
+    }
+    // Inspect the actual unplayed attachment before it has asynchronous
+    // audio in flight. The subsequent Undo/Redo captures the played owner
+    // with the production quiescence protocol.
+    assert!(matches!(
+        host.borrow_mut().execute(HostCommand::SaveState { handle: pending.handle }),
+        Ok(HostReply::State { bytes }) if bytes == state
+    ));
+    let live = drive_new_generation_pcm(app, processor, gain);
+    assert_eq!(live, pending.handle);
+    assert_eq!(active_preset_endpoint(app, processor).0, generation);
+    if let Some(old) = old {
+        assert_eq!(host.borrow().lifecycle_state(old), None);
+    }
+    assert_control_bindings(app, bindings);
+    live
+}
+
+// The Activated owner has no Processing capture to cancel. This reader
+// crosses admission and makes the reserved precommit reject deterministically.
+struct CancelDuringRead<'a> {
+    bytes: &'a [u8],
+    cancelled: &'a std::sync::atomic::AtomicBool,
+}
+
+impl std::io::Read for CancelDuringRead<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        self.cancelled
+            .store(true, std::sync::atomic::Ordering::Release);
+        self.bytes.read(buf)
+    }
+}
+
+#[path = "preset_candidate_tests/refusal.rs"]
+mod refusal;
+
 #[expect(clippy::too_many_lines)] // one real ABI lifecycle and full product Apply/Undo/Redo/reopen
 fn run_preset_transaction(
     name: &str,
@@ -621,26 +791,25 @@ fn run_preset_transaction(
     class: PresetClassId,
     initial_processing: bool,
 ) {
-    struct Remove(std::path::PathBuf);
-    impl Drop for Remove {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
     let (entry, policy) = registered_policy(name);
     let scratch = synvelis_test_support::test_tmp_dir().join(format!(
         "sv1473-{name}-{initial_processing}-{}",
         std::process::id()
     ));
-    let _remove = Remove(scratch.clone());
+    let _remove = PresetScratch(scratch.clone());
     std::fs::create_dir_all(&scratch).unwrap();
     let bundle = scratch.join("project");
     let path = bundle.to_str().unwrap();
     let mut app = SynvelisApp::new(BackendReport::available("test", "sv1440".to_owned()));
     app.project_new(path, Some("preset transaction")).unwrap();
     let (processor, selected) = add_pcm_track(&mut app, &scratch, &entry);
+    if initial_processing {
+        add_gain_target(&mut app, processor, 0);
+    }
+    let bindings = usize::from(initial_processing);
     compose_product_routing_with_policy(&mut app, Some(bundle.clone()), policy.clone()).unwrap();
     let old = drive_new_generation_pcm(&app, processor, 1.0);
+    assert_control_bindings(&app, bindings);
     let (old_generation, endpoint) = active_preset_endpoint(&app, processor);
     assert_eq!(endpoint.handle, old);
     stop_at_origin(&app);
@@ -750,6 +919,38 @@ fn run_preset_transaction(
         app.apply_selected_vst3_preset(selected, &entry, &preview, b"different input".as_slice())
             .is_err()
     );
+    if !initial_processing {
+        let engine = app.routing_engine.clone().unwrap();
+        let active = engine.receipt();
+        let token = engine.control_endpoint_detach_token(processor).unwrap();
+        let cancelled = std::sync::atomic::AtomicBool::new(false);
+        let result = app.apply_selected_vst3_preset_with_cancel(
+            selected,
+            &entry,
+            &preview,
+            CancelDuringRead {
+                bytes: &file,
+                cancelled: &cancelled,
+            },
+            &cancelled,
+        );
+        assert!(
+            matches!(&result, Err(crate::vstpreset::Vst3PresetApplyError::Publication(error))
+            if error.contains("preset transaction cancelled")),
+            "{result:?}"
+        );
+        assert_eq!(app.workspace().session().project(), &original);
+        assert_eq!(engine.receipt(), active);
+        assert_eq!(engine.control_endpoint_detach_token(processor), Some(token));
+        assert_eq!(
+            host.borrow().lifecycle_state(old),
+            Some(LifecycleState::Activated)
+        );
+        assert!(
+            matches!(host.borrow_mut().execute(HostCommand::SaveState { handle: old }),
+            Ok(HostReply::State { bytes }) if bytes == before)
+        );
+    }
     assert_eq!(app.workspace().session().revision(), revision);
     assert_eq!(
         app.workspace()
@@ -797,7 +998,21 @@ fn run_preset_transaction(
         history + 1
     );
     assert_eq!(saved_ref_digest(&app, processor), receipt.adopted_digest);
-    assert_ne!(drive_new_generation_pcm(&app, processor, 0.5), old);
+    assert_eq!(
+        app.workspace()
+            .session()
+            .controller()
+            .retained_preset_state_digests(),
+        std::collections::BTreeSet::from([receipt.previous_digest, receipt.adopted_digest])
+    );
+    // Pending publication is not an active owner for a second adoption.
+    assert!(app.op_project_undo().is_err());
+    assert_eq!(app.workspace().session().revision(), receipt.revision);
+    assert_eq!(
+        app.routing_engine.as_ref().unwrap().receipt(),
+        Some(receipt.graph.clone())
+    );
+    let applied = check_adoption(&app, processor, Some(old), bindings, &after, 0.5);
 
     // Undo and Redo use the real App command paths, not direct
     // ProjectController history manipulation or the old generic rebuild.
@@ -812,8 +1027,10 @@ fn run_preset_transaction(
         ProjectRevision(revision.0 + 2)
     );
     assert_eq!(saved_ref_digest(&app, processor), receipt.previous_digest);
-    drive_new_generation_pcm(&app, processor, 1.0);
+    assert!(app.op_project_redo().is_err());
+    let restored = check_adoption(&app, processor, Some(applied), bindings, &before, 1.0);
     stop_at_origin(&app);
+    refusal::check_retired_preview(&mut app, &entry, &preview, &file);
     let redone = app.op_project_redo().unwrap();
     assert_eq!(
         redone["preset_publication"]["digest"],
@@ -832,7 +1049,7 @@ fn run_preset_transaction(
             .count(),
         history + 1
     );
-    drive_new_generation_pcm(&app, processor, 0.5);
+    check_adoption(&app, processor, Some(restored), bindings, &after, 0.5);
     if let Some((sibling, bytes)) = sibling {
         assert_eq!(
             host.borrow().lifecycle_state(sibling),
@@ -858,7 +1075,7 @@ fn run_preset_transaction(
         saved_ref_digest(&reopened, processor),
         receipt.adopted_digest
     );
-    drive_new_generation_pcm(&reopened, processor, 0.5);
+    check_adoption(&reopened, processor, None, bindings, &after, 0.5);
 }
 
 #[test]
