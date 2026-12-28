@@ -1063,7 +1063,151 @@ pub struct SessionRoutingSplit {
     pub callback: SessionRoutingCallback,
 }
 
+// Resolve media once against the active format pins. Both preparation
+// paths lower with exactly those formats and independent clip producers.
+fn preset_inputs<B>(
+    inner: &mut Inner<B>,
+    candidate: &Project,
+    next_revision: ProjectRevision,
+) -> Result<(RoutingCompileRequest, Vec<PreparedClip>), PresetPublicationError> {
+    let cache: RefCell<BTreeMap<SourceId, Option<AudioFormat>>> = RefCell::new(BTreeMap::new());
+    let media_root = inner.config.media_root.clone();
+    let canonical_of = |source_id: SourceId| -> Option<AudioFormat> {
+        let mut cache = cache.borrow_mut();
+        *cache
+            .entry(source_id)
+            .or_insert_with(|| resolver::canonical_format(candidate, source_id, &media_root).ok())
+    };
+    let canonical_of: &dyn Fn(SourceId) -> Option<AudioFormat> = &canonical_of;
+    let (plans, skipped) = plan_playbacks(candidate, canonical_of, &inner.config.engine);
+    // At most one ordinary audio clip. A comp, loop, fade, missing
+    // playback or hidden replacement would have different cursor state.
+    if !skipped.is_empty()
+        || plans.len() != candidate.clips.len()
+        || plans.iter().any(|plan| {
+            !matches!(&plan.content, NodeContent::Clip(_))
+                || plan.loop_window.is_some()
+                || plan.fade.is_some()
+        })
+    {
+        return Err(PresetPublicationError::Boundary(
+            "only zero or one directly playable non-looping audio clip is supported",
+        ));
+    }
+    let consulted: BTreeMap<SourceId, AudioFormat> = cache
+        .borrow()
+        .iter()
+        .filter_map(|(source_id, format)| format.map(|format| (*source_id, format)))
+        .collect();
+    if consulted != inner.source_formats {
+        return Err(PresetPublicationError::Boundary(
+            "source format pin changed",
+        ));
+    }
+    let clips = plans
+        .iter()
+        .map(|plan| {
+            resolver::prepare(
+                candidate,
+                plan.source_id,
+                &media_root,
+                &inner.config.prefetch,
+            )
+            .map_err(|error| {
+                PresetPublicationError::Clip(SessionEngineError::ClipResolve {
+                    source_id: plan.source_id,
+                    error: error.to_string(),
+                })
+            })
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let request = RoutingCompileRequest {
+        request_id: RoutingBuildRequestId(inner.next_request_id),
+        expected_project_revision: next_revision,
+        mode: inner.config.mode,
+        resource_budget: inner.config.budget,
+        runtime_instance: inner.config.runtime_instance,
+        device_clock_epoch: inner.config.device_clock_epoch,
+    };
+    inner.next_request_id =
+        inner
+            .next_request_id
+            .checked_add(1)
+            .ok_or(PresetPublicationError::Boundary(
+                "routing request identity exhausted",
+            ))?;
+    Ok((request, clips))
+}
+
 impl SessionRoutingEngine<ProbeTraceControlBridge> {
+    pub(crate) fn check_split_preset_graph(
+        &self,
+        controller: &synvelis_project::ProjectController,
+        generation: u64,
+        previous: PluginStateEndpoint,
+        candidate: &Project,
+        host: &Rc<RefCell<ruviform_plugin_host::PluginHost>>,
+    ) -> Result<u64, PresetPublicationError> {
+        let current = controller.live();
+        let revision = controller.live_revision();
+        let owner = controller.baseline_identity();
+        let next = ProjectRevision(revision.0.checked_add(1).ok_or(
+            PresetPublicationError::Boundary("preset revision exhausted"),
+        )?);
+        validate_preset_project_pair(current, revision, previous.processor, candidate, next)?;
+        let mut inner = self.inner.borrow_mut();
+        let inner = &mut *inner;
+        if inner.last_control_error.is_some()
+            || inner.last_prepare_error.is_some()
+            || !inner.inputs.is_empty()
+            || !inner
+                .published_baseline
+                .as_ref()
+                .is_some_and(|(baseline, accepted)| *baseline == owner && *accepted == revision)
+            || !inner.bridge.source_map().is_some_and(|map| {
+                map.generation == generation
+                    && map.project_id == current.project_id
+                    && map.project_revision == revision
+                    && map.build_key.routing_fingerprint
+                        == synvelis_project::routing_fingerprint(current)
+                    && map.build_key.source_format_generation == inner.source_format_generation
+                    && map.build_key.engine_config_generation
+                        == inner.config.engine_config_generation
+            })
+        {
+            return Err(PresetPublicationError::Boundary(
+                "split preset graph changed",
+            ));
+        }
+        let (request, clips) = preset_inputs(inner, candidate, next)?;
+        let dispatch = inner
+            .dispatch
+            .as_mut()
+            .ok_or(PresetPublicationError::Boundary(
+                "no split preset control surface",
+            ))?;
+        let deps = RoutingDeps {
+            canonical_of: &|id| inner.source_formats.get(&id).copied(),
+            clips,
+            inputs: Vec::new(),
+            engine_config_generation: inner.config.engine_config_generation,
+            source_format_generation: inner.source_format_generation,
+        };
+        let catalog_before = inner
+            .param_catalog
+            .as_ref()
+            .map(|cell| (Rc::clone(cell), cell.borrow().clone()));
+        let result = inner
+            .bridge
+            .control_mut()
+            .check_split_preset(dispatch, &request, candidate, deps, previous, host);
+        if let Some((cell, prior)) = catalog_before {
+            *cell.borrow_mut() = prior;
+        }
+        result
+            .map_err(|fault| PresetPublicationError::Routing(RoutingPrecommitError::Routing(fault)))
+    }
+
     /// Only a successful publication for this loaded session may supply
     /// controller timing. Last-good audio can outlive a failed rebuild.
     pub(crate) fn controller_callback(
@@ -1361,72 +1505,8 @@ impl SessionRoutingEngine<ProbeTraceBridge> {
                 "captured preset owner changed",
             ));
         }
-        let cache: RefCell<BTreeMap<SourceId, Option<AudioFormat>>> = RefCell::new(BTreeMap::new());
-        let media_root = inner.config.media_root.clone();
-        let canonical_of = |source_id: SourceId| -> Option<AudioFormat> {
-            let mut cache = cache.borrow_mut();
-            *cache.entry(source_id).or_insert_with(|| {
-                resolver::canonical_format(candidate, source_id, &media_root).ok()
-            })
-        };
-        let canonical_of: &dyn Fn(SourceId) -> Option<AudioFormat> = &canonical_of;
-        let (plans, skipped) = plan_playbacks(candidate, canonical_of, &inner.config.engine);
-        // At most one ordinary audio clip. A comp, loop, fade, missing
-        // playback or hidden replacement would have different cursor state.
-        if !skipped.is_empty()
-            || plans.len() != candidate.clips.len()
-            || plans.iter().any(|plan| {
-                !matches!(&plan.content, NodeContent::Clip(_))
-                    || plan.loop_window.is_some()
-                    || plan.fade.is_some()
-            })
-        {
-            return Err(PresetPublicationError::Boundary(
-                "only zero or one directly playable non-looping audio clip is supported",
-            ));
-        }
-        let consulted: BTreeMap<SourceId, AudioFormat> = cache
-            .borrow()
-            .iter()
-            .filter_map(|(source_id, format)| format.map(|format| (*source_id, format)))
-            .collect();
-        if consulted != inner.source_formats {
-            return Err(PresetPublicationError::Boundary(
-                "source format pin changed",
-            ));
-        }
-        let clips = plans
-            .iter()
-            .map(|plan| {
-                resolver::prepare(
-                    candidate,
-                    plan.source_id,
-                    &media_root,
-                    &inner.config.prefetch,
-                )
-                .map_err(|error| {
-                    PresetPublicationError::Clip(SessionEngineError::ClipResolve {
-                        source_id: plan.source_id,
-                        error: error.to_string(),
-                    })
-                })
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        let request = RoutingCompileRequest {
-            request_id: RoutingBuildRequestId(inner.next_request_id),
-            expected_project_revision: next_revision,
-            mode: inner.config.mode,
-            resource_budget: inner.config.budget,
-            runtime_instance: inner.config.runtime_instance,
-            device_clock_epoch: inner.config.device_clock_epoch,
-        };
-        inner.next_request_id =
-            inner
-                .next_request_id
-                .checked_add(1)
-                .ok_or(PresetPublicationError::Boundary(
-                    "routing request identity exhausted",
-                ))?;
+        let (request, clips) = preset_inputs(inner, candidate, next_revision)?;
+        let canonical_of = &|id| inner.source_formats.get(&id).copied();
         let deps = RoutingDeps {
             canonical_of,
             clips,

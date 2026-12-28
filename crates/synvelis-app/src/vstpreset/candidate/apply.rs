@@ -1,5 +1,5 @@
-//! Preset-state transaction for the currently supported manual control
-//! boundary. No live `RestoreState`/`StopProcessing` is issued by this operation.
+//! Split graph checks and stopped manual preset transactions.
+//! Neither restores or stops the active instance.
 
 use std::{
     cell::RefCell,
@@ -37,7 +37,7 @@ use crate::{
     SynvelisApp,
     engine::StoppedPresetOwner,
     plugin_registry::PluginRegistryEntry,
-    vstpreset::{Vst3PresetPreview, read_bounded, sha256_hex},
+    vstpreset::{Vst3PresetGraphCheck, Vst3PresetPreview, read_bounded, sha256_hex},
 };
 
 /// Preset publication refusal. A post-publication RT/parameter observation
@@ -45,7 +45,7 @@ use crate::{
 #[derive(Debug)]
 #[non_exhaustive]
 pub enum Vst3PresetApplyError {
-    /// Only an existing manual stopped control/graph boundary is supported.
+    /// The operation does not support the current control/graph boundary.
     UnsupportedBoundary,
     /// No bundle-local state store belongs to this Project.
     StoreUnavailable,
@@ -66,6 +66,8 @@ pub enum Vst3PresetApplyError {
     /// The opt-in host quiesced proof failed; no state is promoted to eligible
     /// history merely because an ad-hoc state hook returned bytes.
     QuiescedCapture(QuiescedCaptureError),
+    /// The unplayed split candidate failed graph preparation.
+    GraphPreparation(synvelis_project::RoutingFault),
     /// Prospective graph preparation or reserved precommit refused. The
     /// diagnostic retains the precise engine/Project refusal.
     Publication(String),
@@ -222,6 +224,99 @@ fn check_provenance(
 }
 
 impl SynvelisApp {
+    /// Build and verify a replacement graph for one active split attachment
+    /// from a previously staged VST3 state reference. Non-RT only. The
+    /// candidate is destroyed before return and the returned build generation
+    /// is diagnostic only. No old state is captured, no history is committed
+    /// and the callback continues to own the original plan and cursor.
+    ///
+    /// # Errors
+    /// Rejects a stale selection, unsupported project, missing or corrupt
+    /// blob, failed restore, incompatible graph or changed parameter contract.
+    pub fn check_live_vst3_preset_graph(
+        &self,
+        revision: ProjectRevision,
+        generation: u64,
+        token: ruviform_audio_plugin_bridge::EndpointDetachToken,
+        state: &PluginPresetStateRef,
+    ) -> Result<Vst3PresetGraphCheck, Vst3PresetApplyError> {
+        let Some(crate::control_route::AppControlRoute::Split(control)) = self.control_route()
+        else {
+            return Err(ApplyError::UnsupportedBoundary);
+        };
+        let session = self.workspace.session();
+        let current = session.project();
+        let target = state.target();
+        if session.revision() != revision
+            || target.project_id != current.project_id
+            || control.control_endpoint_detach_token(target.processor) != Some(token)
+        {
+            return Err(ApplyError::SelectionChanged);
+        }
+        let [endpoint] = control.plugin_state_handles(generation)[..] else {
+            return Err(ApplyError::SelectionChanged);
+        };
+        if endpoint.processor != target.processor {
+            return Err(ApplyError::SelectionChanged);
+        }
+        self.preset_editor_closed(endpoint.handle)?;
+        let composition = self
+            .plugin_state_capture
+            .as_ref()
+            .ok_or(ApplyError::SelectionChanged)?;
+        if composition.preset_target_lifecycle(generation, endpoint)
+            != Ok(LifecycleState::Processing)
+        {
+            return Err(ApplyError::SelectionChanged);
+        }
+        let mut candidate = current.clone();
+        let instance = candidate
+            .plugin_instances
+            .instances
+            .get_mut(&target.processor)
+            .ok_or(ApplyError::SelectionChanged)?;
+        if instance.id != target.instance
+            || instance.plugin != target.plugin
+            || instance
+                .authored_state
+                .as_ref()
+                .is_some_and(|prior| prior.target() != target)
+        {
+            return Err(ApplyError::SelectionChanged);
+        }
+        instance.authored_state = Some(state.clone());
+        candidate
+            .validate_references()
+            .map_err(ApplyError::Domain)?;
+        let store = self
+            .store
+            .as_ref()
+            .ok_or(ApplyError::StoreUnavailable)?
+            .plugin_state_read_view();
+        let discarded_generation = control
+            .check_split_preset_graph(
+                session.controller(),
+                generation,
+                endpoint,
+                &candidate,
+                &composition.preset_host(),
+            )
+            .map_err(|error| match error {
+                crate::engine::PresetPublicationError::Routing(
+                    synvelis_player::routing_engine::RoutingPrecommitError::Routing(fault),
+                ) => ApplyError::GraphPreparation(fault),
+                other => ApplyError::Publication(other.to_string()),
+            })?;
+        // The immutable address may have disappeared or been corrupted
+        // while the child restored its own copy.
+        state.read_verified(&store).map_err(ApplyError::Blob)?;
+        Ok(Vst3PresetGraphCheck {
+            digest: state.digest(),
+            active_generation: generation,
+            discarded_generation,
+        })
+    }
+
     fn manual_preset_boundary(&self) -> Result<crate::engine::SessionRoutingEngine, ApplyError> {
         let session = self.workspace.session();
         if self.recorder.active()

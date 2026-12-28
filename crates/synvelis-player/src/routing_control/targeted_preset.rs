@@ -52,6 +52,81 @@ impl RoutingControlDispatch {
         self.surface = Some(next);
     }
 
+    fn checked_preset_surface(
+        &mut self,
+        engine: &RoutingEngine,
+        prepared: &mut PreparedRouting,
+        candidate: &Project,
+        previous: PluginStateEndpoint,
+        host: &Rc<RefCell<PluginHost>>,
+    ) -> Result<GenerationSurface, RoutingFault> {
+        let refuse = || RoutingFault::SpeculativeMismatch;
+        let target = previous.processor;
+        let state = candidate
+            .plugin_instances
+            .instances
+            .get(&target)
+            .and_then(|owner| owner.authored_state.as_ref())
+            .ok_or_else(refuse)?;
+        let surface = self.surface.as_mut().ok_or_else(refuse)?;
+        if surface.trace_context.project_id != candidate.project_id
+            || !Self::surface_is_current(surface, candidate)
+        {
+            return Err(refuse());
+        }
+        let old = surface.nodes.get_mut(&target).ok_or_else(refuse)?;
+        if !old.parameter_snapshot.as_ref().is_some_and(|endpoint| {
+            endpoint.is_report_source(&PluginReportDrain::new(Rc::clone(host)), previous.handle)
+        }) {
+            return Err(refuse());
+        }
+        let old_control =
+            VendedAttachment::from_control(target, old.dispatch.node(), old.dispatch.control())
+                .ok_or_else(refuse)?;
+        // Read the cached binding. A fresh L1 query could contend with
+        // process calls on the split owner.
+        let Some(ParameterEnumerationStatus::Current(parameters)) =
+            old.dispatch.boundary_dispatch_mut().parameter_status()
+        else {
+            return Err(refuse());
+        };
+        let control = prepared.take_preset_control(engine, previous, &old_control)?;
+        let mut next = Self::prepare_preset_surface(
+            &prepared.source_map,
+            candidate,
+            target,
+            control,
+            &surface.catalogs,
+        )?;
+        let node = next.nodes.get_mut(&target).ok_or_else(refuse)?;
+        let proof =
+            VendedAttachment::from_control(target, node.dispatch.node(), node.dispatch.control())
+                .ok_or_else(refuse)?;
+        let actual = prepared.check_preset_control(engine, host, state, &proof)?;
+        // Generation tokens belong to individual host instances. Compare
+        // capabilities across instances, and the exact snapshot on the new one.
+        if next.plan != surface.plan
+            || actual.params() != parameters.params()
+            || !matches!(node.dispatch.boundary_dispatch_mut().parameter_status(),
+                Some(ParameterEnumerationStatus::Current(bound)) if *bound == actual)
+        {
+            return Err(RoutingFault::PluginCapabilityChanged);
+        }
+        Ok(next)
+    }
+
+    pub(crate) fn check_split_preset_surface(
+        &mut self,
+        engine: &RoutingEngine,
+        prepared: &mut PreparedRouting,
+        candidate: &Project,
+        previous: PluginStateEndpoint,
+        host: &Rc<RefCell<PluginHost>>,
+    ) -> Result<(), RoutingFault> {
+        self.checked_preset_surface(engine, prepared, candidate, previous, host)?;
+        Ok(())
+    }
+
     /// Stage a single stopped processor's new control bindings and verify
     /// the actual, still-unplayed Dedicated instance. Only the reserved
     /// graph publication may commit history. The old control stays alive
@@ -85,58 +160,15 @@ impl RoutingControlDispatch {
         {
             return Err(refuse());
         }
-        let state = candidate
-            .plugin_instances
-            .instances
-            .get(&target)
-            .and_then(|owner| owner.authored_state.as_ref())
-            .ok_or_else(refuse)?;
-        let surface = self.surface.as_mut().ok_or_else(refuse)?;
-        if surface.trace_context.project_id != candidate.project_id
-            || !Self::surface_is_current(surface, candidate)
-        {
-            return Err(refuse());
-        }
-        let old = surface.nodes.get_mut(&target).ok_or_else(refuse)?;
-        if !old.parameter_snapshot.as_ref().is_some_and(|endpoint| {
-            endpoint.is_report_source(&PluginReportDrain::new(Rc::clone(host)), previous.handle)
-        }) || !matches!(old.dispatch.boundary_dispatch_mut().parameter_status(),
+        if !matches!(self.parameter_status(target),
             Some(ParameterEnumerationStatus::Current(bound)) if bound == parameters)
         {
             return Err(refuse());
         }
-        let old_control =
-            VendedAttachment::from_control(target, old.dispatch.node(), old.dispatch.control())
-                .ok_or_else(refuse)?;
-        let control = prepared
-            .take_preset_control(engine, previous, &old_control)
+        let next = self
+            .checked_preset_surface(engine, &mut prepared, candidate, previous, host)
             .map_err(RoutingPrecommitError::Routing)?;
-        let mut next = Self::prepare_preset_surface(
-            &prepared.source_map,
-            candidate,
-            target,
-            control,
-            &surface.catalogs,
-        )
-        .map_err(RoutingPrecommitError::Routing)?;
-        let node = next.nodes.get_mut(&target).ok_or_else(refuse)?;
-        let proof =
-            VendedAttachment::from_control(target, node.dispatch.node(), node.dispatch.control())
-                .ok_or_else(refuse)?;
-        let actual = prepared
-            .check_preset_control(engine, host, state, &proof)
-            .map_err(RoutingPrecommitError::Routing)?;
-        // Generation tokens belong to individual host instances. Compare
-        // capabilities across instances, and the exact snapshot on the new one.
-        if next.plan != surface.plan
-            || actual.params() != parameters.params()
-            || !matches!(node.dispatch.boundary_dispatch_mut().parameter_status(),
-                Some(ParameterEnumerationStatus::Current(bound)) if *bound == actual)
-        {
-            return Err(RoutingPrecommitError::Routing(
-                RoutingFault::PluginCapabilityChanged,
-            ));
-        }
+        let surface = self.surface.as_mut().ok_or_else(refuse)?;
         let receipt = engine.publish_with_precommit(
             prepared,
             candidate,

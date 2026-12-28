@@ -135,15 +135,20 @@ fn run_with_gates(dir: &Path) {
 #[test]
 #[ignore = "requires current-lock real VST3 runner and gated stateful"]
 fn real_product_stop_refuses_in_flight_process_and_timed_out_state_read() {
+    with_state_gate("stopped", "save", run_with_gates);
+}
+
+pub(super) fn with_state_gate(label: &str, phase: &str, run: impl FnOnce(&Path)) {
     const CHILD: &str = "SYNVELIS_STOPPED_CAPTURE_GATE_DIR";
     if let Some(dir) = std::env::var_os(CHILD) {
         let dir = Path::new(&dir);
-        run_with_gates(dir);
+        run(dir);
         fs::write(dir.join("verified"), b"").unwrap();
         return;
     }
     let dir = PresetScratch(
-        synvelis_test_support::test_tmp_dir().join(format!("sv1461-gate-{}", std::process::id())),
+        synvelis_test_support::test_tmp_dir()
+            .join(format!("sv1461-gate-{label}-{}", std::process::id())),
     );
     fs::create_dir(&dir.0).unwrap();
     fs::write(dir.0.join("go"), b"").unwrap();
@@ -154,7 +159,7 @@ fn real_product_stop_refuses_in_flight_process_and_timed_out_state_read() {
         .env(CHILD, &dir.0)
         .env("RUVIFORM_FIXTURE_PROCESS_GATE_DIR", &dir.0)
         .env("RUVIFORM_FIXTURE_STATE_GATE_DIR", &dir.0)
-        .env("RUVIFORM_FIXTURE_STATE_GATE_PHASE", "save")
+        .env("RUVIFORM_FIXTURE_STATE_GATE_PHASE", phase)
         .status()
         .unwrap();
     assert!(status.success() && dir.0.join("verified").is_file());

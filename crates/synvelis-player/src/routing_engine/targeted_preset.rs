@@ -1,5 +1,5 @@
-//! Stopped preset replacement. The single-processor build and the retained
-//! two-track build both verify the actual Dedicated endpoint before publication.
+//! Preset preparation and stopped replacement. Single-processor and retained
+//! two-track builds verify the actual Dedicated endpoint before publication.
 
 use super::{
     ActivationError, Arc, AudioFormat, BTreeMap, BTreeSet, BuildMode, CompiledPlan, DriverState,
@@ -80,6 +80,17 @@ pub(crate) struct VendedAttachment {
 }
 
 impl VendedAttachment {
+    fn matches(&self, connection: &RetainedConnection) -> bool {
+        connection.processor == self.processor
+            && connection.node == self.node
+            && connection
+                .attachment
+                .as_ref()
+                .is_some_and(|(allocation, token)| {
+                    *token == self.endpoint && allocation.ptr_eq(&Arc::downgrade(&self.allocation))
+                })
+    }
+
     pub(crate) fn from_control(
         processor: ProcessorId,
         node: NodeId,
@@ -99,34 +110,17 @@ fn attached_snapshot(
     connection: &RetainedConnection,
     vended: Option<&VendedAttachment>,
 ) -> Result<(EndpointDetachToken, NodeStatusSnapshot), ReuseRefusal> {
+    let local;
     let observed = match (connection.control.as_ref(), vended) {
         (Some(control), None) => {
-            VendedAttachment::from_control(connection.processor, connection.node, control)
-                .ok_or(ReuseRefusal::ActualHost)?
+            local = VendedAttachment::from_control(connection.processor, connection.node, control)
+                .ok_or(ReuseRefusal::ActualHost)?;
+            &local
         }
-        (None, Some(vended)) => {
-            if vended.processor != connection.processor || vended.node != connection.node {
-                return Err(ReuseRefusal::ActualHost);
-            }
-            VendedAttachment {
-                processor: vended.processor,
-                node: vended.node,
-                allocation: Arc::clone(&vended.allocation),
-                endpoint: vended.endpoint,
-                status: vended.status,
-            }
-        }
+        (None, Some(vended)) => vended,
         _ => return Err(ReuseRefusal::Boundary),
     };
-    let (allocation, endpoint) = connection
-        .attachment
-        .as_ref()
-        .ok_or(ReuseRefusal::ActualHost)?;
-    let allocation = allocation.upgrade().ok_or(ReuseRefusal::ActualHost)?;
-    if !Arc::ptr_eq(&allocation, &observed.allocation)
-        || *endpoint != observed.endpoint
-        || allocation.snapshot() != observed.status
-    {
+    if !observed.matches(connection) || observed.allocation.snapshot() != observed.status {
         return Err(ReuseRefusal::ActualHost);
     }
     Ok((observed.endpoint, observed.status))
@@ -179,6 +173,64 @@ impl TargetedPrepared {
     }
 }
 
+impl super::RoutingControl {
+    /// Compile and verify an isolated single-processor preset while the
+    /// callback keeps its published plan. The returned generation identifies
+    /// a discarded build. It cannot be published or used as a receipt.
+    ///
+    /// # Errors
+    /// Rejects stale activation, preparation failures and incompatible
+    /// control, attachment, playback or plan geometry.
+    #[doc(hidden)]
+    pub fn check_split_preset(
+        &mut self,
+        dispatch: &mut crate::RoutingControlDispatch,
+        request: &RoutingCompileRequest,
+        candidate: &Project,
+        deps: super::RoutingDeps<'_>,
+        previous: PluginStateEndpoint,
+        host: &Rc<RefCell<PluginHost>>,
+    ) -> Result<u64, RoutingFault> {
+        let engine = &mut self.engine;
+        let generation = dispatch
+            .generation()
+            .ok_or(RoutingFault::SpeculativeMismatch)?;
+        let capability = engine.host.capability_generation();
+        if !engine.matches_published_generation(generation, capability)
+            || !matches!(engine.receipt().map(|r| &r.state),
+                Some(RoutingActivationState::Active { generation: active, .. }) if *active == generation)
+            || candidate.routing.processors.len() != 1
+            || candidate
+                .plugin_instances
+                .instances
+                .get(&previous.processor)
+                .is_none_or(|instance| instance.authored_state.is_none())
+            || request.mode != BuildMode::Realtime
+            || !deps.inputs.is_empty()
+            || !engine.inputs.is_empty()
+        {
+            return Err(RoutingFault::SpeculativeMismatch);
+        }
+
+        // prepare records Prepared/Failed in the normal build ledger. This
+        // check never publishes. Keep those diagnostics local while still
+        // consuming the unique generation, even when the build fails.
+        let active = engine.ledger.receipt.take();
+        let planned = engine.ledger.planned_generation;
+        let result = engine.prepare(request, candidate, request.expected_project_revision, deps);
+        engine.ledger.receipt = active;
+        engine.ledger.planned_generation = planned;
+        let super::RoutingPrepare::Built(mut prepared) = result? else {
+            return Err(RoutingFault::SpeculativeMismatch);
+        };
+        dispatch.check_split_preset_surface(engine, &mut prepared, candidate, previous, host)?;
+        if !engine.matches_published_generation(generation, capability) {
+            return Err(RoutingFault::SpeculativeMismatch);
+        }
+        Ok(prepared.generation)
+    }
+}
+
 impl PreparedRouting {
     pub(crate) fn take_preset_control(
         &mut self,
@@ -186,7 +238,7 @@ impl PreparedRouting {
         previous: PluginStateEndpoint,
         old_control: &VendedAttachment,
     ) -> Result<ProcessorControl, RoutingFault> {
-        if engine.state() != DriverState::Stopped
+        if (engine.rt.is_some() && engine.state() != DriverState::Stopped)
             || engine.rt_status().active_generation != self.base_generation
         {
             return Err(RoutingFault::SpeculativeMismatch);
@@ -198,9 +250,16 @@ impl PreparedRouting {
         else {
             return Err(RoutingFault::Superseded);
         };
+        // A callback can advance the old node's counters at any time.
+        // Only the stopped owner can attest a stationary snapshot.
+        let attached = if engine.rt.is_some() {
+            attached_snapshot(old, Some(old_control)).is_ok()
+        } else {
+            old.control.is_none() && old_control.matches(old)
+        };
         if old.state_handle != Some(previous.handle)
             || old.processor != previous.processor
-            || attached_snapshot(old, Some(old_control)).is_err()
+            || !attached
             || !self.has_isolated_preset_target(previous.processor, previous.handle)
         {
             return Err(RoutingFault::PluginUnavailable);
@@ -218,9 +277,10 @@ impl PreparedRouting {
         {
             return Err(RoutingFault::UnsupportedFormatOrTimeMap);
         }
-        // Only the unplayed candidate may move. Its producer still has
+        // Split preparation never predicts the future callback cursor.
+        // Only the unplayed manual candidate may move. Its producer still has
         // the initial source-start request queued by stage_playbacks.
-        if engine.cursor() != 0 {
+        if engine.rt.is_some() && engine.cursor() != 0 {
             for (index, binding) in self.playbacks.iter().enumerate() {
                 let frame = binding
                     .window
