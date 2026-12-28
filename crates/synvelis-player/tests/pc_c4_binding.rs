@@ -14,6 +14,7 @@
 //! PLUG-C4-05: Ruviform #307 attach-time frame-base contract consumed
 //! through `frame_base()`/`check_frame_base()` — real `VST3` is `NotRun`.
 
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use ruviform_audio::render::{
@@ -592,6 +593,7 @@ fn offline_delivered(
     sink_port: PortId,
     range_end: u64,
 ) {
+    static SEQ: AtomicU64 = AtomicU64::new(0);
     let mut wrapped = Some(VerifiedOfflineNode(node));
     let mut factory = move |spec: &NodeSpec,
                             _existing: Option<&InstalledInfo>|
@@ -632,8 +634,11 @@ fn offline_delivered(
         job_end: range_end,
         callback_chunk: 64,
     };
-    let dest = synvelis_test_support::test_tmp_dir()
-        .join(format!("synvelis-pc-c4-parity-{}.wav", std::process::id()));
+    let dest = synvelis_test_support::test_tmp_dir().join(format!(
+        "synvelis-pc-c4-parity-{}-{}.wav",
+        std::process::id(),
+        SEQ.fetch_add(1, Ordering::Relaxed)
+    ));
     let staged = StagedFile::create(&dest).expect("staged output");
     let info = WavOutputSpec {
         sample_rate: SampleRate::new(48_000).unwrap(),
