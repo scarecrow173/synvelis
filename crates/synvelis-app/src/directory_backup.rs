@@ -25,7 +25,9 @@ use synvelis_project::{
     ProjectStore, RecordingRegistry, SavedState, SessionState,
     snapshot::{SnapshotCancel, SnapshotLimits, SnapshotLocator, SnapshotResolver},
     snapshot_revision,
-    store::recording_reservations::{RECORDING_RETIREMENTS_SIDECAR, RecordingRetirementLedger},
+    store::recording_reservations::{
+        MAX_LEDGER_BYTES, RECORDING_RETIREMENTS_SIDECAR, RecordingRetirementLedger,
+    },
 };
 use synvelis_workspace::{LibraryJobState, LibraryJobTerminal};
 
@@ -303,8 +305,14 @@ impl Roots {
             || (profile != SavedProfile::Branch && !project.variant_sets.is_empty())
             || (!matches!(profile, SavedProfile::Freeze | SavedProfile::PictureFreeze)
                 && !project.frozen_tracks.is_empty())
-            || (!matches!(profile, SavedProfile::Picture | SavedProfile::PictureFreeze)
-                && project.picture.is_some())
+            || (!matches!(
+                profile,
+                SavedProfile::Picture | SavedProfile::PictureFreeze | SavedProfile::Media
+            ) && project.picture.is_some())
+            || (!matches!(
+                profile,
+                SavedProfile::Recording | SavedProfile::RetiredClosed | SavedProfile::Media
+            ) && project.recording != RecordingRegistry::default())
         {
             return Err(Failure::new("unsupported-project-profile"));
         }
@@ -312,24 +320,6 @@ impl Roots {
             ledger
                 .validate_project(project)
                 .map_err(|_| Failure::new("invalid-retirement-ledger-project"))?;
-        }
-        if project.recording != RecordingRegistry::default() && profile != SavedProfile::Recording {
-            let Some(ledger) = ledger else {
-                return Err(Failure::new("unsupported-project-profile"));
-            };
-            // A retired Closed session is metadata, not proof that any
-            // recording, retained stage, raw or derived payload can be
-            // omitted. Every other registry/root stays unsupported.
-            let mut remainder = project.recording.clone();
-            let sessions = std::mem::take(&mut remainder.sessions);
-            if remainder != RecordingRegistry::default()
-                || sessions.is_empty()
-                || sessions.values().any(|session| {
-                    session.state != SessionState::Closed || !ledger.contains_session(session.id)
-                })
-            {
-                return Err(Failure::new("unsupported-project-profile"));
-            }
         }
         for digest in project
             .assets
@@ -358,6 +348,23 @@ impl Roots {
         }
         Ok(())
     }
+}
+
+/// A metrical SMF keeps the raw file and original chunk inventory inside
+/// the snapshot. Authored edits may differ from the imported events.
+fn verify_embedded_smf(project: &Project, cancelled: &dyn Fn() -> bool) -> Result<()> {
+    for document in project.smf_documents.values() {
+        interrupted(cancelled)?;
+        let Some(original) = &document.provenance else {
+            continue;
+        };
+        let parsed = synvelis_project::smf::parse_smf(&original.bytes)
+            .map_err(|_| Failure::new("invalid-smf-original"))?;
+        if parsed.provenance.as_ref() != Some(original) {
+            return Err(Failure::new("invalid-smf-original"));
+        }
+    }
+    Ok(())
 }
 
 /// Saved and fixed-Live native references must describe the original bytes,
@@ -557,6 +564,7 @@ enum SavedProfile {
     // Terminal label selected only after the complete Picture/Freeze proof.
     MatroskaFreeze,
     Recording,
+    Media,
     Branch,
 }
 
@@ -568,9 +576,12 @@ impl SavedProfile {
             (Self::Picture, Self::Freeze)
             | (Self::Freeze, Self::Picture)
             | (Self::PictureFreeze, Self::Picture | Self::Freeze) => Self::PictureFreeze,
-            // No general union: only Picture and Freeze V1 can enter
-            // this pair, whose actual container proof is checked after all
-            // Saved snapshots have been independently examined.
+            // Each root is independently proven across all Saved snapshots.
+            // Keep the separate Picture/Freeze pairs exclusive.
+            (
+                Self::Picture | Self::Recording | Self::RetiredClosed | Self::Media,
+                Self::Picture | Self::Recording,
+            ) => Self::Media,
             _ => return Err(Failure::new("unsupported-project-profile")),
         };
         Ok(())
@@ -587,6 +598,7 @@ impl SavedProfile {
             Self::PictureFreeze => "picture-freeze-saved-directory/1",
             Self::MatroskaFreeze => "matroska-freeze-saved-directory/1",
             Self::Recording => "finalized-recording-directory/1",
+            Self::Media => "media-saved-directory/1",
             Self::Branch => "branch-saved-directory/1",
         }
     }
@@ -621,7 +633,12 @@ fn plan(
     }
     let mut metadata = BTreeMap::from([("HEAD".to_owned(), FileProof::of(&head))]);
     let retirement = if entries.contains_key(RECORDING_RETIREMENTS_SIDECAR) {
-        let bytes = read_small(root, RECORDING_RETIREMENTS_SIDECAR, SMALL_LIMIT, cancelled)?;
+        let bytes = read_small(
+            root,
+            RECORDING_RETIREMENTS_SIDECAR,
+            MAX_LEDGER_BYTES as u64,
+            cancelled,
+        )?;
         let ledger = RecordingRetirementLedger::from_bytes(&bytes, project_id)
             .map_err(|_| Failure::new("invalid-retirement-ledger"))?;
         // This authority may change with an unchanged HEAD. Include it in
@@ -697,14 +714,15 @@ fn plan(
             profile.include(SavedProfile::Freeze)?;
             freezes.verify(root, fixed.projection.project(), cancelled)?;
         }
-        if fixed.projection.project().recording != RecordingRegistry::default()
-            && retirement.is_none()
-        {
+        let project = fixed.projection.project();
+        if project.recording != RecordingRegistry::default() {
             if extra_live.is_some() {
                 return Err(Failure::new("unsupported-project-profile"));
             }
-            profile.include(SavedProfile::Recording)?;
-            recordings.verify_snapshot(root, fixed.projection.project(), cancelled)?;
+            if !project.recording.applied_commits.is_empty() {
+                profile.include(SavedProfile::Recording)?;
+            }
+            recordings.verify_snapshot(root, project, retirement.as_ref(), cancelled)?;
         }
         if has_branch_root {
             branches.bind_snapshot(revision, &fixed.identity)?;
@@ -723,9 +741,12 @@ fn plan(
                 cancelled,
             )?;
         }
-        roots.add_for_profile(fixed.projection.project(), retirement.as_ref(), profile)?;
-        verify_smpte_originals(root, fixed.projection.project(), cancelled)?;
-        has_smpte |= !fixed.projection.project().smpte_smf_imports.is_empty();
+        roots.add_for_profile(project, retirement.as_ref(), profile)?;
+        if extra_live.is_none() {
+            verify_embedded_smf(project, cancelled)?;
+        }
+        verify_smpte_originals(root, project, cancelled)?;
+        has_smpte |= !project.smpte_smf_imports.is_empty();
         if let Some(profile) = &mut plugin_state {
             profile.add_snapshot(fixed.projection.project(), revision, name, cancelled)?;
         }
@@ -1077,6 +1098,7 @@ fn backup(
         target_path,
         project_id,
         saved,
+        None,
         cancelled,
     )
 }
@@ -1088,6 +1110,7 @@ fn backup_from_root(
     target_path: &Path,
     project_id: ProjectId,
     saved: &SavedState,
+    owner_retirements: Option<&RecordingRetirementLedger>,
     cancelled: &dyn Fn() -> bool,
 ) -> Result<Value> {
     interrupted(cancelled)?;
@@ -1104,6 +1127,15 @@ fn backup_from_root(
         .map_err(|_| Failure::new("source-busy"))?
         .ok_or(Failure::new("source-busy"))?;
     let plan = plan(source, project_id, saved, None, cancelled)?;
+    // A changed or missing ledger can leave the selected Saved HEAD intact.
+    if let Some(owner) = owner_retirements
+        && plan
+            .retirement
+            .as_ref()
+            .map_or_else(|| !owner.entries().is_empty(), |disk| disk != owner)
+    {
+        return Err(Failure::new("retirement-ledger-changed"));
+    }
     if !lease.still_ours() || !same_directory(source, source_path)? {
         return Err(Failure::new("source-changed"));
     }
@@ -1246,12 +1278,28 @@ fn backup_from_root(
         };
         check_retirement_source(source, &plan, cancelled)?;
         check_plugin_state_source(source, &plan, cancelled)?;
-        if plan.profile == SavedProfile::Branch {
-            // Reopening the current HEAD alone cannot see a replaced
-            // historical reference, its payload, or its raw dependencies.
+        let saved_media = matches!(
+            plan.profile,
+            SavedProfile::Ordinary
+                | SavedProfile::Picture
+                | SavedProfile::Recording
+                | SavedProfile::RetiredClosed
+                | SavedProfile::Media
+        );
+        if plan.profile == SavedProfile::Branch || saved_media {
+            // Reopening HEAD alone cannot see replaced history or media,
+            // or distinguish different encodings of the same valid ledger.
             for (name, proof) in &proofs {
                 check_readback(name, proof)?;
             }
+        }
+        if saved_media
+            && (inventory(source, true, cancelled)? != plan.entries
+                || inventory(&dest, false, cancelled)? != plan.entries
+                || !same_directory(source, source_path)?
+                || !same_directory(&dest, &target)?)
+        {
+            return Err(Failure::new("inventory-changed"));
         }
         branch_profile::check_source(source, &plan.entries, cancelled)?;
         if !lease.still_ours() {
@@ -1311,6 +1359,9 @@ impl SynvelisApp {
         }
         self.ensure_project_import_idle()
             .map_err(super::AppError::into_body)?;
+        if self.recorder.active() || self.workspace.session().control().recording().is_some() {
+            return Err(Failure::new("uncommitted-recording").wire());
+        }
         let controller = self.workspace.session().controller();
         let saved = controller
             .saved()
@@ -1340,6 +1391,10 @@ impl SynvelisApp {
                 ErrorBody::new(codes::INVALID_PARAMS, "absolute destination required")
             })?;
         let admitted_root = open_backup_source(&source).map_err(Failure::wire)?;
+        let retirements = controller
+            .resolved_recording_retirements()
+            .map_err(|_| Failure::new("unconfirmed-retirement-ledger").wire())?
+            .clone();
         Ok(CallOutcome::Job(JobSpec::new(
             "Directory backup",
             move |ctx: &JobContext| {
@@ -1349,6 +1404,7 @@ impl SynvelisApp {
                     &target,
                     project_id,
                     &saved,
+                    Some(&retirements),
                     &|| ctx.is_cancelled(),
                 )
                 .map_err(Failure::wire)
@@ -1411,7 +1467,8 @@ mod tests {
         assert_eq!(current.live().project_id, id);
         assert_eq!(current.saved().unwrap().head, saved.head);
         assert_eq!(current.saved().unwrap().revision, saved.revision);
-        let error = backup_from_root(&admitted, &path, &dest, id, &saved, &|| false).unwrap_err();
+        let error =
+            backup_from_root(&admitted, &path, &dest, id, &saved, None, &|| false).unwrap_err();
         assert_eq!(error.reason, "source-changed");
         assert!(!error.destination_created);
         assert!(!dest.exists());
@@ -1512,6 +1569,31 @@ mod retirement_profile {
             f.owner.history_states().cloned().collect::<Vec<_>>(),
             history
         );
+        f.assert_original_bytes();
+    }
+
+    #[test]
+    fn retirement_backup_requires_exact_ledger_bytes_after_head_publication() {
+        let root = Temp::new();
+        let f = RetiredFixture::new(&root.0, "source", ProjectId::new(1), 1);
+        let target = root.0.join("copy");
+        let mut altered = f.ledger_bytes.clone();
+        altered.push(b'\n');
+        assert_eq!(
+            RecordingRetirementLedger::from_bytes(&altered, f.id).unwrap(),
+            RecordingRetirementLedger::from_bytes(&f.ledger_bytes, f.id).unwrap()
+        );
+        let injected = Cell::new(false);
+        let result = backup(&f.source, &target, f.id, &f.saved, &|| {
+            if target.join("HEAD").is_file() && !injected.replace(true) {
+                fs::write(target.join(RECORDING_RETIREMENTS_SIDECAR), &altered).unwrap();
+            }
+            false
+        });
+        assert!(injected.get());
+        let error = result.unwrap_err();
+        assert!(error.destination_created);
+        assert_eq!(error.reason, "content-changed");
         f.assert_original_bytes();
     }
 
