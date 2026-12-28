@@ -1,8 +1,8 @@
 //! Non-RT ownership and timestamp qualification for an explicitly
 //! selected MIDI controller input. This module owns physical reads only;
 //! the App binds the opaque grant to a logical Project slot, confirms an
-//! authored mapping by CAS, and routes qualified stopped domain input.
-//! Rolling observations describe completed callbacks only.
+//! authored mapping by CAS, and routes qualified domain input.
+//! Rolling delivery requires a completed, matching master callback.
 //! No physical port/permission/candidate is a persisted Project value.
 
 mod app;

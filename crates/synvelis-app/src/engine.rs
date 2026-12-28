@@ -1049,6 +1049,23 @@ pub struct SessionRoutingSplit {
 }
 
 impl SessionRoutingEngine<ProbeTraceControlBridge> {
+    pub(crate) fn queue_controller_master(
+        &self,
+        boundary: &synvelis_player::routing_engine::ObservedCallback,
+        frame: ruviform_media_core::EngineFrame,
+        role: synvelis_project::ParameterRole,
+        reference: synvelis_project::control::ManualReference,
+    ) -> Result<
+        synvelis_player::routing_engine::QueuedMasterReference,
+        synvelis_player::routing_engine::MasterQueueError,
+    > {
+        self.inner
+            .borrow_mut()
+            .bridge
+            .control_mut()
+            .queue_master_reference(boundary, frame, role, reference)
+    }
+
     /// Only a successful publication for this loaded session may supply
     /// controller timing. Last-good audio can outlive a failed rebuild.
     pub(crate) fn controller_callback(

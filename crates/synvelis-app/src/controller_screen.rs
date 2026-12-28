@@ -165,6 +165,15 @@ impl SynvelisApp {
                     ))) => {
                         format!("Blocked late CC at project frame {}", pos.position.value())
                     }
+                    Some(ControllerDomainStatus::Queued { frame, .. }) => {
+                        format!("Queued CC at device frame {}", frame.frame())
+                    }
+                    Some(ControllerDomainStatus::Delivered { position, .. }) => {
+                        format!(
+                            "Delivered CC at project frame {}",
+                            position.position.value()
+                        )
+                    }
                     Some(value) => format!("{value:?}"),
                     None => "No current observation".into(),
                 };

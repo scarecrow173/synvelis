@@ -1,11 +1,14 @@
-//! A device stamp can identify a completed master callback without
-//! authorizing a gesture, replay or subsequent PCM change.
+//! A late device stamp identifies a completed master callback. Timely
+//! CCs at the following boundary are covered separately in delivery.
 
 use super::*;
 use ruviform_media_core::TimeBase;
 use synvelis_project::BeatPoint;
 
 const PREROLL: usize = 17;
+
+#[path = "rolling/delivery.rs"]
+mod delivery;
 
 fn beat(frame: usize) -> BeatPoint {
     // The fixture is 120 beats/min at 48 kHz.
@@ -54,6 +57,10 @@ fn process(f: &mut DomainFixture, frames: usize) {
 }
 
 fn process_with_gain(f: &mut DomainFixture, frames: usize, gain: impl Fn(usize) -> f32) {
+    process_stereo(f, frames, |frame, _| gain(frame));
+}
+
+fn process_stereo(f: &mut DomainFixture, frames: usize, gain: impl Fn(usize, usize) -> f32) {
     let start = device(f);
     let _ = f.control.collect();
     assert_eq!(f.control.rt_status().fault_flags, 0);
@@ -68,7 +75,7 @@ fn process_with_gain(f: &mut DomainFixture, frames: usize, gain: impl Fn(usize) 
     for ch in 0..2 {
         for (i, sample) in pcm.data.channel(ch).unwrap()[..frames].iter().enumerate() {
             let frame = PREROLL + start + i;
-            let expected = fixture_sample_f32(ch, frame) * gain(frame);
+            let expected = fixture_sample_f32(ch, frame) * gain(frame, ch);
             assert_eq!(
                 sample.to_bits(),
                 expected.to_bits(),

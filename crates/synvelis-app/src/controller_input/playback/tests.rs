@@ -191,7 +191,7 @@ impl Fixture {
         }
     }
 
-    fn poll(&mut self, now_ms: u64) -> Vec<EndOutcome> {
+    fn poll(&mut self, now_ms: u64) -> Observations {
         let clock = witness(&self.session, self.frame);
         let access = LiveAccess {
             slots: &self.slots,
@@ -199,7 +199,8 @@ impl Fixture {
             clock: Some(&clock),
             active_generation: 1,
         };
-        self.playback.poll(&mut self.session, &access, now_ms)
+        self.playback
+            .poll(&mut self.session, &access, now_ms, None, None)
     }
 
     fn push_read(&mut self, source: ControllerSourceId, raw: u8, now_ms: u64) -> ActualRead {
@@ -247,6 +248,7 @@ impl Fixture {
         };
         self.playback
             .sample(&mut self.session, &read, &access, sample.sample, now_ms)
+            .unwrap()
     }
 
     fn sample(&mut self, source: ControllerSourceId, raw: u8, now_ms: u64) -> SampleOutcome {
@@ -297,13 +299,16 @@ fn actual_read_two_slots_same_cc_keep_independent_read_owners_and_revoke() {
     assert_eq!(f.reference(f.tb), 0.25_f64.to_bits());
     assert_eq!(f.session.control().writer_state(f.ta), WriterState::Idle);
     assert_eq!(f.session.control().writer_state(f.tb), WriterState::Gesture);
-    assert_eq!(f.poll(253), [] as [EndOutcome; 0]);
+    assert_eq!(f.poll(253), Observations::new());
     assert_eq!(
         f.poll(254),
-        [EndOutcome {
-            mapping: f.mb,
-            result: Ok(GestureEnd::Returned)
-        }]
+        [(
+            f.mb,
+            SampleOutcome::Ended {
+                mapping: f.mb,
+                end: GestureEnd::Returned
+            }
+        )]
     );
     assert_eq!(f.reference(f.tb), 0.5_f64.to_bits());
     assert_eq!(f.session.revision(), rev);
@@ -331,14 +336,17 @@ fn stopped_off_crossing_one_group_one_undo_retired_revision_does_not_write() {
         }
     );
     assert_eq!(f.sample(f.a, 127, 2), SampleOutcome::MatchedReference);
-    assert_eq!(f.poll(251), [] as [EndOutcome; 0]);
+    assert_eq!(f.poll(251), Observations::new());
     assert_eq!(f.session.project(), &baseline);
     assert_eq!(
         f.poll(252),
-        [EndOutcome {
-            mapping: f.ma,
-            result: Ok(GestureEnd::BaseEdit { value: 1.0 })
-        }]
+        [(
+            f.ma,
+            SampleOutcome::Ended {
+                mapping: f.ma,
+                end: GestureEnd::BaseEdit { value: 1.0 }
+            }
+        )]
     );
     assert_eq!(f.session.controller().history_states().count(), h + 1);
     assert_eq!(
@@ -363,10 +371,7 @@ fn stopped_off_crossing_one_group_one_undo_retired_revision_does_not_write() {
     let retired = f.poll(300);
     assert_eq!(
         retired,
-        [EndOutcome {
-            mapping: f.ma,
-            result: Err(PlaybackBlock::StaleAuthority)
-        }]
+        [(f.ma, SampleOutcome::Blocked(PlaybackBlock::StaleAuthority))]
     );
     assert_eq!(
         f.handoff(f.b, &sample, 300),
@@ -393,7 +398,7 @@ fn active_ui_rolling_or_wrong_slot_never_gain_controller_authority() {
     assert_eq!(f.reference(f.ta), 0.75_f64.to_bits());
     f.session.control_mut().gesture_cancel(f.ta).unwrap();
     let sample = f.push_read(f.a, 0, 1);
-    assert_eq!(f.poll(1), [] as [EndOutcome; 0]);
+    assert_eq!(f.poll(1), Observations::new());
     assert_eq!(
         f.handoff(f.b, &sample, 1),
         SampleOutcome::Blocked(PlaybackBlock::StaleAuthority)
@@ -432,20 +437,26 @@ fn two_stopped_off_groups_keep_separate_undo_and_pickup_after_own_commit() {
     );
     assert_eq!(
         f.poll(251),
-        [EndOutcome {
-            mapping: f.ma,
-            result: Ok(GestureEnd::BaseEdit { value: 1.0 })
-        }]
+        [(
+            f.ma,
+            SampleOutcome::Ended {
+                mapping: f.ma,
+                end: GestureEnd::BaseEdit { value: 1.0 }
+            }
+        )]
     );
     // A's separate edit cannot invalidate B's already qualified writer.
     assert_eq!(f.reference(f.tb), 0.75_f64.to_bits());
     assert_eq!(f.session.control().writer_state(f.tb), WriterState::Gesture);
     assert_eq!(
         f.poll(252),
-        [EndOutcome {
-            mapping: f.mb,
-            result: Ok(GestureEnd::BaseEdit { value: 0.75 })
-        }]
+        [(
+            f.mb,
+            SampleOutcome::Ended {
+                mapping: f.mb,
+                end: GestureEnd::BaseEdit { value: 0.75 }
+            }
+        )]
     );
     assert_eq!(f.session.controller().history_states().count(), history + 2);
     assert_eq!(
@@ -468,10 +479,13 @@ fn two_stopped_off_groups_keep_separate_undo_and_pickup_after_own_commit() {
     );
     assert_eq!(
         f.poll(503),
-        [EndOutcome {
-            mapping: f.ma,
-            result: Ok(GestureEnd::BaseEdit { value: moved })
-        }]
+        [(
+            f.ma,
+            SampleOutcome::Ended {
+                mapping: f.ma,
+                end: GestureEnd::BaseEdit { value: moved }
+            }
+        )]
     );
     assert_eq!(f.session.controller().history_states().count(), history + 3);
     assert!(f.session.undo().unwrap());

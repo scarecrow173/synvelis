@@ -24,7 +24,9 @@ use super::{
     ControllerLearnCandidate, ControllerLearnId, ControllerLearnStatus, ControllerPortChoice,
     ControllerRead, PendingAdmission,
     feedback::{AppFeedback, FeedbackOutcome, OutputChoice, OutputFault, OutputGrantStamp},
-    playback::{ControllerPlayback, LiveAccess, PlaybackBlock, ReadOwner, SampleOutcome},
+    playback::{
+        ControllerPlayback, LiveAccess, Observations, PlaybackBlock, ReadOwner, SampleOutcome,
+    },
     rolling::{RollingBoundary, RollingWindow},
 };
 use crate::{
@@ -105,9 +107,11 @@ pub struct ControllerReadObservation {
     pub read_performed: bool,
     /// Number of events drained from that subscription.
     pub drained: usize,
-    /// Qualified samples outside Learn, not delivered to an engine.
+    /// Qualified samples outside Learn that did not enter the master queue.
     /// Domain preview/commit observations are separately inspectable.
     pub not_routed: usize,
+    /// New input points queued for a single call. Delivery is observed later.
+    pub rolling_queued: usize,
     /// Backend-reported queue pressure notifications; these are not
     /// event loss, and actual dropped input retires the current grant.
     pub pressure_notifications: u64,
@@ -503,6 +507,21 @@ impl ControllerInputApp {
         reads
     }
 
+    fn note_outcomes(&mut self, session: &ProjectSession, outcomes: Observations) {
+        for (mapping, status) in outcomes {
+            if let Some(row) = session.project().control.controller_mappings.get(&mapping) {
+                if matches!(status, SampleOutcome::Queued { .. })
+                    && let Some(read) = self.last_reads.get_mut(&row.source)
+                {
+                    read.not_routed -= 1;
+                    read.rolling_queued += 1;
+                }
+                self.last_domain
+                    .insert(row.source, (session.revision(), status));
+            }
+        }
+    }
+
     fn poll_domain(
         &mut self,
         session: &mut ProjectSession,
@@ -516,41 +535,39 @@ impl ControllerInputApp {
             clock: Some(clock),
             active_generation,
         };
-        let outcomes = self.playback.poll(session, &access, now_ms);
-        if outcomes
-            .iter()
-            .any(|outcome| matches!(outcome.result, Ok(GestureEnd::BaseEdit { .. })))
-        {
+        let current = match &self.route {
+            Some(ClockRoute::Split(engine)) if !self.slots.is_empty() => RollingBoundary::capture(
+                session,
+                engine,
+                &access,
+                self.rolling.as_ref(),
+                &self.playback,
+            ),
+            _ => None,
+        };
+        let window = current
+            .as_ref()
+            .and_then(|end| end.after(self.rolling.as_ref()?));
+        let outcomes = self
+            .playback
+            .poll(session, &access, now_ms, current.as_ref(), window);
+        if outcomes.iter().any(|(_, status)| {
+            matches!(
+                status,
+                SampleOutcome::Ended {
+                    end: GestureEnd::BaseEdit { .. },
+                    ..
+                }
+            )
+        }) {
             self.playback.note_stopped_off_plan(
                 self.route
                     .as_ref()
                     .and_then(|route| route.published_generation(session)),
             );
         }
-        for outcome in outcomes {
-            if let Some(mapping) = session
-                .project()
-                .control
-                .controller_mappings
-                .get(&outcome.mapping)
-            {
-                let status = match outcome.result {
-                    Ok(end) => SampleOutcome::Ended {
-                        mapping: outcome.mapping,
-                        end,
-                    },
-                    Err(reason) => SampleOutcome::Blocked(reason),
-                };
-                self.last_domain
-                    .insert(mapping.source, (session.revision(), status));
-            }
-        }
-        match &self.route {
-            Some(ClockRoute::Split(engine)) if !self.slots.is_empty() => {
-                RollingBoundary::capture(session, engine, &access, self.rolling.as_ref())
-            }
-            _ => None,
-        }
+        self.note_outcomes(session, outcomes);
+        current
     }
 
     fn process_read(
@@ -567,6 +584,7 @@ impl ControllerInputApp {
             read_performed: batch.read.read_performed,
             drained: batch.read.drained,
             not_routed: batch.read.samples.len(),
+            rolling_queued: 0,
             pressure_notifications: batch.read.pressure_notifications,
             unsupported: batch.read.unsupported,
             feedback_suppressed: batch.read.feedback_suppressed,
@@ -608,9 +626,12 @@ impl ControllerInputApp {
                 clock: Some(&current),
                 active_generation: generation,
             };
-            let status = self
+            let Some(status) = self
                 .playback
-                .sample(session, &read_owner, &access, sample, now_ms);
+                .sample(session, &read_owner, &access, sample, now_ms)
+            else {
+                continue;
+            };
             if let SampleOutcome::Previewed { mapping, value } = &status {
                 self.feedback
                     .note_preview(session, &current, *mapping, batch.grant, *value);
@@ -637,6 +658,7 @@ impl ControllerInputApp {
         // Observe backend loss/disconnect first, before an idle Off write.
         // These owned read batches live only on this non-RT stack; no queued
         // sample may survive a revision change at the group end boundary.
+        self.playback.prune_returns(session, now_ms);
         let reads = self.collect_reads(session, now_ms);
         let Some((clock, generation)) =
             self.witness_with_generation(session.controller().baseline_identity())
@@ -644,7 +666,7 @@ impl ControllerInputApp {
             self.retire_untrusted_clock(session);
             return;
         };
-        let current = self.poll_domain(session, &clock, generation, now_ms);
+        let mut current = self.poll_domain(session, &clock, generation, now_ms);
         let prior = self.rolling.take();
         let window = current.as_ref().and_then(|end| end.after(prior.as_ref()?));
         for batch in reads {
@@ -655,9 +677,22 @@ impl ControllerInputApp {
         let Some((clock, generation)) =
             self.witness_with_generation(session.controller().baseline_identity())
         else {
-            self.feedback.clear();
+            self.retire_untrusted_clock(session);
             return;
         };
+        if let (Some(boundary), Some(ClockRoute::Split(engine))) = (&mut current, &self.route) {
+            let access = LiveAccess {
+                slots: &self.slots,
+                owner: &self.owner,
+                clock: Some(&clock),
+                active_generation: generation,
+            };
+            boundary.refresh_owners(session, &access, &self.playback);
+            let outcomes = self
+                .playback
+                .queue_rolling(session, &access, boundary, engine);
+            self.note_outcomes(session, outcomes);
+        }
         if !self.slots.is_empty() {
             self.rolling = current;
         }
@@ -875,7 +910,7 @@ impl SynvelisApp {
 
     /// Latest domain observation for this source slot. The live
     /// input owner and current project revision, not an old read, govern
-    /// this read-only display value. Never an applied plugin/RT receipt.
+    /// this read-only display value. A master delivery is never a plugin report.
     #[must_use]
     pub fn controller_last_domain_status(&self, slot: ControllerSourceId) -> Option<SampleOutcome> {
         let session = self.workspace.session();
