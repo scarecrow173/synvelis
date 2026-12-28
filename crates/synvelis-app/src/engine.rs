@@ -1064,6 +1064,22 @@ pub struct SessionRoutingSplit {
 }
 
 impl SessionRoutingEngine<ProbeTraceControlBridge> {
+    /// Only a successful publication for this loaded session may supply
+    /// controller timing. Last-good audio can outlive a failed rebuild.
+    pub(crate) fn controller_callback(
+        &self,
+        owner: &ProjectBaselineIdentity,
+        revision: ProjectRevision,
+    ) -> Option<synvelis_player::routing_engine::ObservedCallback> {
+        let inner = self.inner.borrow();
+        let (published, built) = inner.published_baseline.as_ref()?;
+        if published != owner || *built != revision || inner.last_prepare_error.is_some() {
+            return None;
+        }
+        let observed = inner.bridge.control().observed_callback()?;
+        (observed.key.project_revision == revision).then_some(observed)
+    }
+
     /// Creates a split session routing adapter. Construction first
     /// builds the same probe/trace bridge as the legacy adapter, then
     /// consumes it through the S1 ownership split so adapters, routes
