@@ -1,161 +1,21 @@
 //! Headless writer contract. The GW-09 test adapter stays `TestFixture`.
 //! Native delivery and local confirmation require separate evidence.
 
-use std::collections::BTreeSet;
-use std::fs;
-use std::path::Path;
+#[path = "common/gateway_review.rs"]
+mod fixture;
+
 use std::sync::Arc;
 
-use ruviform_ui::BackendReport;
+use fixture::*;
 use serde_json::{Value, json};
-use synvelis_app::{AppService, SynvelisApp};
+use synvelis_app::AppService;
 use synvelis_gateway::fixture::FixtureAdapter;
 use synvelis_gateway::*;
 use synvelis_project::controller::ProjectBaselineIdentity;
-use synvelis_project::placement::{
-    ClipExtent, ClipPlacement, ClipPlayback, PlaybackMapping, TimeAnchor,
-};
-use synvelis_project::range::SourceRange;
-use synvelis_project::{
-    DirectoryBundleStore, MidiDivision, MidiNote, MidiTick, MusicalDuration, MusicalTick, NoteId,
-    Project, ProjectOp, ProjectRevision, ProjectStore, SavedState, SnapshotEnvelope, SourceFrame,
-    SourceId,
-};
+use synvelis_project::{NoteId, Project, ProjectOp, SnapshotEnvelope, SourceId};
 use synvelis_workspace::{
-    CommitVerdict, EngineApplyState, GatewayUi, GatewayUiDeps, ProjectSession, SurfaceDecision,
+    CommitVerdict, EngineApplyState, GatewayUi, ProjectSession, SurfaceDecision,
 };
-
-const PREPARE: &str = "synvelis.operation.prepare";
-const ADD_NOTE: &str = "synvelis.midi.note.add";
-const TASK: &str = "task-note";
-const GRANT: &str = "grant-note";
-
-fn capability(id: &str) -> CapabilityRef {
-    CapabilityRef {
-        id: CapabilityId::new(id).unwrap(),
-        version: CapabilityVersion::new(1, 0),
-    }
-}
-
-fn edit(session: &mut ProjectSession, op: ProjectOp) {
-    session.apply(op, session.revision()).unwrap();
-}
-
-// Two linked clips and an unrelated MIDI source. Reopen after setup so
-// every undo entry observed by the test was created during the review.
-fn open_project(bundle: &Path) -> (AppService, SourceId) {
-    let mut app = SynvelisApp::new(BackendReport::available("test", "headless".into()));
-    app.project_new(bundle.to_str().unwrap(), Some("Review"))
-        .unwrap();
-    let session = app.workspace_mut().session_mut();
-    for division in [960, 480] {
-        edit(
-            session,
-            ProjectOp::AddMidiSource {
-                division: MidiDivision::ppqn(division).unwrap(),
-            },
-        );
-    }
-    let source = *session.project().midi_sources.keys().next().unwrap();
-    edit(
-        session,
-        ProjectOp::AddTrack {
-            name: "Piano".into(),
-        },
-    );
-    let track_id = *session.project().tracks.keys().next().unwrap();
-    edit(session, ProjectOp::AddLane { track_id });
-    let lane_id = *session.project().lanes.keys().next().unwrap();
-    for start in [0, 1920] {
-        edit(
-            session,
-            ProjectOp::AddClip {
-                lane_id,
-                source_id: source,
-                placement: ClipPlacement {
-                    anchor: TimeAnchor::Musical(MusicalTick::new(start)),
-                    extent: ClipExtent::Musical(MusicalDuration::new(1920).unwrap()),
-                },
-                playback: ClipPlayback {
-                    source_region: SourceRange::try_new(
-                        SourceFrame::ZERO,
-                        SourceFrame::new(1920).unwrap(),
-                    )
-                    .unwrap(),
-                    mapping: PlaybackMapping::Natural,
-                },
-            },
-        );
-    }
-    app.project_save().unwrap();
-    app.project_reload().unwrap();
-    (AppService::new(app), source)
-}
-
-fn grant(
-    session: &ProjectSession,
-    source: SourceId,
-    agent: &CallerIdentity,
-    human: &CallerIdentity,
-) -> Grant {
-    let target = ResourceRef::Source(source);
-    let resources = session
-        .project()
-        .clips
-        .keys()
-        .copied()
-        .map(ResourceRef::Clip)
-        .chain([target])
-        .collect();
-    Grant {
-        id: GrantRef::new(GRANT).unwrap(),
-        issued_by: human.principal().clone(),
-        principal: agent.principal().clone(),
-        project: session.project().project_id,
-        binding: GrantBinding::Task {
-            task: TaskRef::new(TASK).unwrap(),
-        },
-        capabilities: [PREPARE, ADD_NOTE, APPLY_ID].map(capability).into(),
-        permissions: PermissionSet::of([
-            PermissionKind::MutateProject,
-            PermissionKind::ReadContext,
-        ]),
-        data_access: DataAccessSet::of([
-            DataAccessClass::MetadataRead,
-            DataAccessClass::StructuredContentRead,
-            DataAccessClass::ExternalDisclosure,
-        ]),
-        scope: ResourceScope::Exact { resources },
-        create_within: Some(CreateWithin {
-            parents: OwnerConstraint::OneOf {
-                refs: BTreeSet::from([target]),
-            },
-            kinds: BTreeSet::from([ResourceKind::Note]),
-            placement: None,
-        }),
-        approval_policy: ApprovalPolicy::ApproveToApply,
-        limits: GrantLimits::default(),
-        validity: Validity {
-            expires_at: Some(PolicyInstant::new(2_000)),
-            revoked: false,
-        },
-        epoch_ceiling: None,
-        issued_at_revision: Some(session.revision()),
-    }
-}
-
-fn request(session: &ProjectSession, capability: &str, args: &Value) -> Value {
-    json!({
-        "request_id": format!("review-{capability}"),
-        "capability": {"id": capability, "version": {"major": 1, "minor": 0}},
-        "schema": {"name": format!("{capability}.input"), "version": {"major": 1, "minor": 0}},
-        "project": session.project().project_id.to_tagged(),
-        "task": TASK,
-        "grant": GRANT,
-        "args": args,
-        "consistency": {"kind": "expected-revision", "revision": session.revision().0},
-    })
-}
 
 struct Owner {
     service: AppService,
@@ -177,7 +37,11 @@ impl Owner {
     fn with_grant(configure: impl FnOnce(&mut Grant)) -> Self {
         let root = tempfile::tempdir_in(synvelis_test_support::test_tmp_dir()).unwrap();
         let bundle = root.path().join("project");
-        let (service, source) = open_project(&bundle);
+        let (app, source) = open_project(
+            &bundle,
+            ruviform_ui::BackendReport::available("test", "headless".into()),
+        );
+        let service = AppService::new(app);
         let session = service.app().workspace().session();
         let adapter = FixtureAdapter::for_testing();
         let agent = adapter.agent("note-agent").unwrap();
@@ -192,7 +56,7 @@ impl Owner {
             validity: Validity::default(),
         })
         .unwrap();
-        let mut grant = grant(session, source, &agent, ui.caller());
+        let mut grant = grant(session, source, &agent, ui.caller().principal());
         configure(&mut grant);
         gate.issue_grant(&grant).unwrap();
         let (surface, apply) = prepare_note(session, &mut ui, &agent, source, 67);
@@ -208,133 +72,6 @@ impl Owner {
             root,
         }
     }
-}
-
-fn review_gateway(
-    session: &ProjectSession,
-    root: &Path,
-    clock: &Arc<ManualClock>,
-    human: CallerIdentity,
-) -> (
-    GatewayUi,
-    Arc<CommitGate<MutexFence, ProjectBaselineIdentity>>,
-) {
-    let policy = Arc::new(InMemoryPolicyStore::new());
-
-    // Preparation reads the saved snapshot. The gate only borrows the
-    // actual owner at commit, including if Live has since advanced.
-    let disk = DirectoryBundleStore::open_existing(root.join("project")).unwrap();
-    let bytes = disk.read_snapshot(&disk.head().unwrap().unwrap()).unwrap();
-    let base: SnapshotEnvelope = serde_json::from_slice(&bytes).unwrap();
-    let snapshots = Arc::new(MemorySnapshotSource::new());
-    snapshots.commit(base.project_id, base.revision, base.project);
-    let oracle = Arc::new(ProjectOracle::new(
-        snapshots.pin(base.project_id, base.revision).unwrap(),
-    ));
-    let evaluator = || GrantPolicy::new(policy.clone(), clock.clone(), oracle.clone());
-    let context = Arc::new(ContextProjectionEngine::new(
-        snapshots.clone(),
-        Arc::new(NoSelectionSource),
-        Arc::new(evaluator()),
-        clock.clone(),
-        ContextBudget::default(),
-    ));
-    let proposals = Arc::new(ProposalStore::new(clock.clone(), 60_000, 30_000, 8));
-    let prepare_policy = Arc::new(PreparePolicy::new(policy.clone(), clock.clone()));
-    let prepare = Arc::new(PrepareEngine::new(
-        context,
-        prepare_policy.clone(),
-        PrepareBudget::default(),
-        proposals.clone(),
-    ));
-    let proposal_engine = Arc::new(ProposalEngine::new(
-        proposals.clone(),
-        snapshots,
-        policy.clone(),
-        prepare_policy,
-    ));
-    let mut gateway = Gateway::with_evaluator(Box::new(ProposalGate::new(
-        proposals.clone(),
-        Box::new(evaluator()),
-    )));
-    prepare.install(&mut gateway).unwrap();
-    proposal_engine.install(&mut gateway).unwrap();
-
-    let deps = GateDeps {
-        policy: policy.clone(),
-        admin: policy.clone(),
-        evaluator: evaluator(),
-        proposals: proposals.clone(),
-        apply_capability: gateway
-            .registry()
-            .describe(&capability(APPLY_ID))
-            .unwrap()
-            .clone(),
-        variant: None,
-        render: None,
-    };
-    let (journal, _) = FileJournal::open(root.join("commit.journal")).unwrap();
-    let gate = Arc::new(
-        CommitGate::for_session(session.controller(), journal, deps, MutexFence::new()).unwrap(),
-    );
-    let ui = GatewayUi::new(
-        human,
-        gateway,
-        GatewayUiDeps {
-            policy,
-            admin: Arc::new(NoAdminPort),
-            permits: Box::new(MemoryPermitStore::new()),
-            proposals,
-            proposal_engine,
-            committer: gate.clone(),
-            jobs: None,
-            clock: clock.clone(),
-        },
-    );
-    (ui, gate)
-}
-
-fn prepare_note(
-    session: &ProjectSession,
-    ui: &mut GatewayUi,
-    agent: &CallerIdentity,
-    source: SourceId,
-    key: u8,
-) -> (u64, Value) {
-    prepare_operation(
-        session,
-        ui,
-        agent,
-        &json!({
-            "capability": capability(ADD_NOTE),
-            "target": {"shape": "resource", "kind": "source", "id": source.to_tagged()},
-            "args": {"key": key, "velocity": 90, "range": {"domain": "source-native", "start": 720, "len": 240}},
-        }),
-    )
-}
-
-fn prepare_operation(
-    session: &ProjectSession,
-    ui: &mut GatewayUi,
-    agent: &CallerIdentity,
-    operation: &Value,
-) -> (u64, Value) {
-    let prepare = request(session, PREPARE, &json!({"operation": operation}));
-    let GatewayOutcome::Completed { result } =
-        ui.gateway_mut().handle(&prepare, agent.clone()).unwrap()
-    else {
-        panic!("expected a prepared proposal");
-    };
-    let proposal = ProposalRef::new(result["proposal"].as_str().unwrap()).unwrap();
-    let digest = result["digest"].as_str().unwrap();
-    let surface = ui.open_approval(&proposal, digest).unwrap();
-    let apply = request(
-        session,
-        APPLY_ID,
-        &json!({"proposal": proposal.as_str(), "digest": digest}),
-    );
-    ui.note_proposal(proposal);
-    (surface, apply)
 }
 
 impl Owner {
@@ -397,67 +134,50 @@ impl Owner {
     }
 
     fn commits(&self) -> Vec<(u64, CommitRecord)> {
-        let bytes = fs::read(self.root.path().join("commit.journal")).unwrap();
-        let replay = journal::replay(&bytes);
-        assert_eq!(replay.stop, StopReason::CleanEnd);
-        replay
-            .records
-            .into_iter()
-            .filter_map(
-                |record| match serde_json::from_slice(&record.payload).unwrap() {
-                    JournalPayload::Committed(commit) => Some((record.seq, *commit)),
-                    _ => None,
-                },
-            )
-            .collect()
-    }
-
-    fn head(&self) -> Vec<u8> {
-        fs::read(self.root.path().join("project/HEAD")).unwrap()
+        commits(self.root.path())
     }
 
     fn observed(&self) -> Observed {
-        let session = self.session();
-        let controller = session.controller();
-        Observed {
-            project: session.project().clone(),
-            revision: session.revision(),
-            history: controller.history_states().cloned().collect(),
-            saved: controller.saved().unwrap().clone(),
-            head: self.head(),
-            builds: session.engine().graph_builds(),
-            commits: self.commits(),
-        }
+        observe(self.session(), self.root.path())
     }
 }
 
-#[derive(Debug, PartialEq)]
-struct Observed {
-    project: Project,
-    revision: ProjectRevision,
-    history: Vec<Project>,
-    saved: SavedState,
-    head: Vec<u8>,
-    builds: u64,
-    commits: Vec<(u64, CommitRecord)>,
+#[test]
+fn a_fixture_human_cannot_be_used_as_the_native_review_caller() {
+    let mut owner = Owner::new();
+    let before = owner.observed();
+    let proposal = owner.ui.surface(owner.surface).unwrap().proposal().clone();
+    let proposals = owner.ui.proposals().clone();
+    let credential = owner
+        .ui
+        .issue_connection(PermitSpec {
+            channel: McpChannel::Control,
+            principal: owner.ui.caller().principal().clone(),
+            project: owner.session().project().project_id,
+            task: None,
+            grant: None,
+            ttl_ms: None,
+        })
+        .unwrap();
+    let result = owner.ui.bind_note_review(
+        owner.gate,
+        owner.surface,
+        AdapterId::new(8),
+        &credential.secret,
+    );
+    assert!(
+        matches!(result, Err(synvelis_workspace::GatewayUiError::Gateway(e)) if e.message.contains("a local agent must own"))
+    );
+    assert!(proposals.view(&proposal).unwrap().approval.is_none());
+    assert_eq!(
+        observe(owner.service.app().workspace().session(), owner.root.path()),
+        before
+    );
 }
 
 fn assert_one_note(before: &Project, owner: &Owner) {
-    let mut expected = before.clone();
+    let expected = expected_project(before, owner.source);
     let id = NoteId::new(before.id_watermark);
-    expected.id_watermark += 1;
-    let notes = &mut expected.midi_sources.get_mut(&owner.source).unwrap().notes;
-    assert!(notes.is_empty());
-    notes.insert(
-        id,
-        MidiNote {
-            id,
-            key: 67,
-            velocity: 90,
-            start: MidiTick::new(720).unwrap(),
-            len: MidiTick::new(240).unwrap(),
-        },
-    );
     assert_eq!(owner.session().project(), &expected);
 
     let surface = owner.ui.surface(owner.surface).unwrap();

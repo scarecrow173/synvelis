@@ -74,6 +74,9 @@ use crate::proposal::{
 use crate::request::{CallerIdentity, OperationRequest, Principal, PrincipalKind};
 use crate::store::{AuthorizedTask, PolicyStore, ProactivePermit};
 
+mod session_review;
+pub use session_review::{LocalReview, ReviewBinding};
+
 // ---------------------------------------------------------------------
 // fence — the serialization boundary
 // ---------------------------------------------------------------------
