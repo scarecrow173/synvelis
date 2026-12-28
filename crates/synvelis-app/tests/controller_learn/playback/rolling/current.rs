@@ -236,6 +236,13 @@ fn rt_rolling_current_touch_blends_with_the_actual_lane_at_each_frame() {
         .unwrap();
     pump(&mut f, 253, &[]);
     drive(&mut f, |_, _| 0.75);
+    assert_eq!(
+        f.status(f.a),
+        Some(ControllerDomainStatus::Ended {
+            mapping: f.ma,
+            end: GestureEnd::Returned
+        })
+    );
 }
 
 #[test]

@@ -555,6 +555,16 @@ impl ControllerPlayback {
             if rolling && continuous {
                 state.basis.transport.position = session.control().playback().position;
             }
+            // clock_advance prunes a completed Touch return without
+            // invalidating pickup. A real ownership change still fails
+            // the generation and binding checks below.
+            let idle = state.idle.boundary(now_ms);
+            if state.basis.transport.mode == AutomationMode::Touch
+                && idle == IdleBoundary::Idle
+                && session.control().writer_state(state.basis.target.id) == WriterState::Idle
+            {
+                state.lease = None;
+            }
             let blocked = if regressed {
                 Some(PlaybackBlock::ClockRegressed)
             } else if let Err(block) =
@@ -579,7 +589,7 @@ impl ControllerPlayback {
                 outcomes.push(EndOutcome { mapping, status });
             } else if let Some(clock) = access.clock {
                 state.basis.clock = clock.clone();
-                if state.idle.boundary(now_ms) != IdleBoundary::End {
+                if idle != IdleBoundary::End {
                     self.bindings.insert(mapping, state);
                     continue;
                 }
