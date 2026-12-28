@@ -1,0 +1,190 @@
+//! The queued item is raw input, never a host write. Only the owner
+//! of the live callback can turn it into a gesture at the actual head.
+use super::{
+    BindingOwner, BindingState, ControllerCcSample, ControllerPlayback, LiveAccess, PlaybackBlock,
+    ReadOwner, SampleOutcome, check_writer,
+};
+use synvelis_player::routing_engine::{MasterReferences, ObservedCallback};
+use synvelis_project::{
+    BeatPoint, ControllerMappingId, ControllerSourceId, ParameterRole, ParameterTargetId,
+};
+use synvelis_workspace::{AutomationMode, PlaybackStatus, ProjectSession};
+
+pub(in crate::controller_input) struct CurrentBatch {
+    pub references: MasterReferences,
+    attempts: Vec<(ControllerMappingId, Attempt)>,
+}
+
+enum Attempt {
+    Retire(SampleOutcome),
+    Pickup(SampleOutcome),
+    Manual(ControllerCcSample, f64),
+    Continue,
+}
+
+impl BindingState {
+    fn prepare(
+        &mut self,
+        session: &mut ProjectSession,
+        access: &LiveAccess<'_>,
+        head: Option<BeatPoint>,
+        now_ms: u64,
+        references: &mut MasterReferences,
+    ) -> Attempt {
+        let mapping = self.basis.mapping.id;
+        let target = self.basis.target.id;
+        let Some(position) = head.filter(|_| {
+            access
+                .clock
+                .is_some_and(|clock| clock.now == self.basis.clock.now)
+                && self.basis.matches(session, access)
+                && check_writer(session, target, self.lease.as_ref()).is_ok()
+        }) else {
+            return Attempt::Retire(SampleOutcome::Discarded { mapping });
+        };
+        // Only the exclusive RT cursor supplies the musical timestamp.
+        self.basis.transport.position = position;
+        let attempt = if let Some(cc) = self.queued.take() {
+            match self.sample(session, cc.value, now_ms) {
+                Ok(SampleOutcome::Previewed { value, .. }) => Attempt::Manual(cc, value),
+                Ok(status) => Attempt::Pickup(status),
+                Err(reason) => return Attempt::Retire(SampleOutcome::Blocked(reason)),
+            }
+        } else {
+            Attempt::Continue
+        };
+        if self.lease.is_some() {
+            let reference = session.control().manual_reference(target);
+            match self.basis.target.role {
+                ParameterRole::Fader => references.fader = reference,
+                ParameterRole::Pan => references.pan = reference,
+                _ => unreachable!("only master strip controls are queued"),
+            }
+        }
+        attempt
+    }
+}
+
+impl ControllerPlayback {
+    pub(in crate::controller_input) fn can_write(
+        &self,
+        session: &ProjectSession,
+        mapping: ControllerMappingId,
+        target: ParameterTargetId,
+    ) -> bool {
+        let lease = self
+            .bindings
+            .get(&mapping)
+            .and_then(|state| state.lease.as_ref());
+        check_writer(session, target, lease).is_ok()
+    }
+
+    pub(super) fn queue_current(
+        &mut self,
+        session: &ProjectSession,
+        read: &ReadOwner<'_>,
+        access: &LiveAccess<'_>,
+        basis: BindingOwner,
+        sample: ControllerCcSample,
+    ) -> SampleOutcome {
+        let id = basis.mapping.id;
+        let target = &basis.target;
+        let Some(window) = read.rolling else {
+            return SampleOutcome::Blocked(PlaybackBlock::RollingClockUnproven);
+        };
+        if !self.can_write(session, id, target.id) {
+            return SampleOutcome::Blocked(PlaybackBlock::Busy);
+        }
+        if let Some(position) = window.resolve(read, access, id, sample) {
+            return SampleOutcome::Blocked(PlaybackBlock::RollingLate(Box::new(position)));
+        }
+        if sample.frame == read.clock.now
+            && (!window.supports(target.role) || target.capability.is_some())
+        {
+            return SampleOutcome::Unsupported { mapping: id };
+        }
+        if basis.transport.mode == AutomationMode::Off || !window.at_edge(read, access, id, sample)
+        {
+            return SampleOutcome::Blocked(PlaybackBlock::RollingClockUnproven);
+        }
+        let state = self
+            .bindings
+            .entry(id)
+            .or_insert_with(|| BindingState::new(basis));
+        // Backend order is stable. Collapse a same-frame burst before
+        // pickup, gesture_begin or recording sees it.
+        state.queued = Some(sample);
+        SampleOutcome::Queued {
+            mapping: id,
+            frame: sample.frame,
+        }
+    }
+
+    pub(in crate::controller_input) fn prepare_current(
+        &mut self,
+        session: &mut ProjectSession,
+        access: &LiveAccess<'_>,
+        head: Option<BeatPoint>,
+        now_ms: u64,
+    ) -> CurrentBatch {
+        let mut batch = CurrentBatch {
+            references: MasterReferences::default(),
+            attempts: Vec::new(),
+        };
+        let head = head.filter(|_| {
+            self.last_ms == Some(now_ms) && self.active_generation == Some(access.active_generation)
+        });
+        for (&id, state) in &mut self.bindings {
+            if state.basis.transport.status == PlaybackStatus::Playing {
+                let attempt = state.prepare(session, access, head, now_ms, &mut batch.references);
+                batch.attempts.push((id, attempt));
+            }
+        }
+        batch
+    }
+
+    pub(in crate::controller_input) fn complete_current(
+        &mut self,
+        session: &mut ProjectSession,
+        batch: CurrentBatch,
+        observed: Option<&ObservedCallback>,
+    ) -> Vec<(ControllerSourceId, SampleOutcome)> {
+        let mut reports = Vec::new();
+        for (mapping, attempt) in batch.attempts {
+            let Some(state) = self.bindings.get_mut(&mapping) else {
+                continue;
+            };
+            let source = state.basis.mapping.source;
+            let (actual, attempt) = match (observed, attempt) {
+                (_, Attempt::Retire(reason)) => {
+                    reports.push((source, reason));
+                    self.retire_mapping(session, mapping);
+                    continue;
+                }
+                (None, _) => {
+                    reports.push((source, SampleOutcome::Discarded { mapping }));
+                    self.retire_mapping(session, mapping);
+                    continue;
+                }
+                (Some(actual), attempt) => (actual, attempt),
+            };
+            state.basis.clock.now = actual.device_end;
+            match attempt {
+                Attempt::Manual(cc, value) => reports.push((
+                    source,
+                    SampleOutcome::Delivered {
+                        mapping,
+                        stamp: cc.stamp,
+                        frame: cc.frame,
+                        beat: state.basis.transport.position,
+                        node: actual.block,
+                        value,
+                    },
+                )),
+                Attempt::Pickup(status) => reports.push((source, status)),
+                _ => {}
+            }
+        }
+        reports
+    }
+}

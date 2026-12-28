@@ -337,10 +337,22 @@ fn rt_callback_retains_the_real_seek_origin_and_refuses_foreign_or_overflowing_s
     assert_eq!(first.key, foreign.key);
     assert_eq!(first.block, foreign.block);
     assert!(!first.same_graph(&foreign));
+    let input = synvelis_player::routing_engine::MasterReferences::default();
+    assert_eq!(rt_a.current_master_head(&first), Some(first.graph.end));
+    assert!(rt_b.current_master_head(&first).is_none());
+    assert!(rt_b.stage_master_references(&first, input).is_none());
+    let old = rt_a.stage_master_references(&first, input).unwrap();
+    assert!(rt_a.stage_master_references(&first, input).is_none());
     rt_a.process(31).unwrap();
     let next = a.observed_callback().unwrap();
     assert!(next.follows(&first));
     assert!(!next.follows(&foreign));
+    assert!(rt_a.stage_master_references(&first, input).is_none());
+    let current = rt_a.stage_master_references(&next, input).unwrap();
+    drop(old);
+    assert!(rt_a.stage_master_references(&next, input).is_none());
+    drop(current);
+    assert!(rt_a.stage_master_references(&next, input).is_some());
 
     let (overflow, mut rt) = split_at(i64::MAX as u64 - 31);
     assert_no_alloc::assert_no_alloc(|| rt.process(32).unwrap());

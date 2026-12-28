@@ -41,7 +41,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 mod callback_clock;
 use callback_clock::CallbackClock;
 pub(crate) use callback_clock::MasterCursor;
-pub use callback_clock::ObservedCallback;
+pub use callback_clock::{MasterAdmission, MasterReferences, ObservedCallback};
 
 use ruviform_audio::typed::probe::{ProbeConfig, ProbeCounts, ProbeEvent};
 use ruviform_audio::typed::{
@@ -1054,7 +1054,20 @@ impl RoutingEngine {
         lowered: &SemanticLowered,
         project: &Project,
     ) -> Result<Option<StripControlGraph>, RoutingFault> {
-        StripControlGraph::prepare(
+        let live_master = project
+            .routing
+            .buses
+            .get(&project.routing.master)
+            .filter(|_| {
+                key.build_mode == synvelis_project::BuildMode::Realtime
+                    && lowered
+                        .spec
+                        .connections()
+                        .iter()
+                        .all(|edge| edge.delay() == ruviform_graph::EdgeDelay::Zero)
+            })
+            .map(|bus| bus.strip);
+        StripControlGraph::prepare_inner(
             project,
             self.engine,
             lowered.node_roles.values().filter_map(|role| match role {
@@ -1062,6 +1075,7 @@ impl RoutingEngine {
                 _ => None,
             }),
             Arc::clone(&self.strip_control_faults),
+            live_master,
         )
         .map(|controls| {
             controls.map(|graph| {

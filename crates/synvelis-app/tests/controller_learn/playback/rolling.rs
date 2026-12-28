@@ -1,6 +1,9 @@
 //! A device stamp can identify a completed master callback without
 //! authorizing a gesture, replay or subsequent PCM change.
 
+#[path = "rolling/current.rs"]
+mod current;
+
 use super::*;
 use ruviform_media_core::TimeBase;
 use synvelis_project::BeatPoint;

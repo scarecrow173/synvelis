@@ -2721,6 +2721,33 @@ pub fn has_authored_time_control(project: &Project, target: ParameterTargetId) -
             .any(|link| link.target == target && link.enabled)
 }
 
+/// A pre-modulation override from the session. During a Touch return the
+/// session fixes the blend at control rate, while the automation underneath
+/// is still sampled at each frame.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum ManualReference {
+    /// An active gesture or a held writer.
+    Held(f64),
+    /// Return from the released value toward the current automated value.
+    Returning {
+        /// Last value before release.
+        from: f64,
+        /// Session-clock smoothstep weight in [0, 1].
+        weight: f64,
+    },
+}
+
+impl ManualReference {
+    /// Applies the override to the lane (or base) before modulation.
+    #[must_use]
+    pub fn resolve(self, automatic: f64) -> f64 {
+        match self {
+            Self::Held(value) => value,
+            Self::Returning { from, weight } => from + (automatic - from) * weight,
+        }
+    }
+}
+
 /// Prepared index of a project-musical target. No owning Project or OS
 /// handle is required during evaluation; prepare the binding off RT.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -2828,7 +2855,13 @@ impl EvalPlan {
             return Err(Error::Validation("eval_rt scratch too small".into()));
         }
         scratch.computed.fill(false);
-        self.eval_node(EvalCoordinates::Project(project), idx, pos, manual, scratch)
+        self.eval_node(
+            EvalCoordinates::Project(project),
+            idx,
+            pos,
+            manual.map(ManualReference::Held),
+            scratch,
+        )
     }
 
     /// Certifies that the target and every reachable depth driver use
@@ -2877,6 +2910,21 @@ impl EvalPlan {
         pos: ControlPosition,
         scratch: &mut EvalScratch,
     ) -> Result<f64, Error> {
+        self.eval_bound_musical_with_manual_rt_at(target, pos, None, scratch)
+    }
+
+    /// Evaluates a prepared musical target with the session reference
+    /// replacing only the automation layer of this target.
+    ///
+    /// # Errors
+    /// Invalid binding, scratch, scope, source or time position.
+    pub fn eval_bound_musical_with_manual_rt_at(
+        &self,
+        target: MusicalControlTarget,
+        pos: ControlPosition,
+        manual: Option<ManualReference>,
+        scratch: &mut EvalScratch,
+    ) -> Result<f64, Error> {
         if self.order.get(target.index) != Some(&target.id) {
             return Err(Error::Validation("foreign musical control target".into()));
         }
@@ -2884,7 +2932,7 @@ impl EvalPlan {
             return Err(Error::Validation("eval_rt scratch too small".into()));
         }
         scratch.computed.fill(false);
-        self.eval_node(EvalCoordinates::Musical, target.index, pos, None, scratch)
+        self.eval_node(EvalCoordinates::Musical, target.index, pos, manual, scratch)
     }
 
     /// Binds the explicit finite direct gain to a fixed placement
@@ -2955,7 +3003,7 @@ impl EvalPlan {
         coordinates: EvalCoordinates<'_>,
         idx: usize,
         pos: ControlPosition,
-        manual: Option<f64>,
+        manual: Option<ManualReference>,
         scratch: &mut EvalScratch,
     ) -> Result<f64, Error> {
         if scratch.computed[idx] {
@@ -2992,11 +3040,8 @@ impl EvalPlan {
         let automation = baked
             .map(|(_, value)| value)
             .or_else(|| prepared_lane_value(&t.series, local));
-        let reference = match (manual, automation) {
-            (Some(m), _) => m,
-            (None, Some(a)) => a,
-            (None, None) => t.base,
-        };
+        let automatic = automation.unwrap_or(t.base);
+        let reference = manual.map_or(automatic, |value| value.resolve(automatic));
         let mut raw_total = reference;
         for a in &t.assignments {
             if baked.is_some_and(|(id, _)| id == a.id) {

@@ -1,5 +1,5 @@
-//! Read-only correspondence between a carried CC stamp and a completed
-//! master strip callback. No scheduler time or next call is predicted.
+//! Correspondence between a carried CC stamp and a completed master
+//! callback. Only the live RT owner can supply the current head.
 
 use std::{collections::BTreeMap, ops::Range, rc::Rc};
 
@@ -13,7 +13,7 @@ use synvelis_workspace::{LoopPassId, PlaybackStatus, ProjectSession};
 
 use super::{
     ControllerCcSample, ControllerGrantId,
-    playback::{LiveAccess, ReadOwner},
+    playback::{ControllerPlayback, LiveAccess, ReadOwner},
 };
 use crate::SessionRoutingControl;
 
@@ -55,7 +55,7 @@ pub struct ControllerRollingPosition {
 }
 
 pub(super) struct RollingBoundary {
-    callback: ObservedCallback,
+    pub(super) callback: ObservedCallback,
     tempo: Rc<TempoMap>,
     transport_generation: u64,
     pass: LoopPassId,
@@ -105,11 +105,29 @@ impl RollingBoundary {
         {
             return None;
         }
+        Some(Self {
+            callback,
+            tempo,
+            transport_generation: control.transport_generation()?,
+            pass: playback.pass,
+            owners: BTreeMap::new(),
+        })
+    }
+
+    // An idle release may have retired a lease or advanced pickup.
+    // Freeze ownership after that transition, before reading the batch.
+    pub fn bind_owners(
+        mut self,
+        session: &ProjectSession,
+        access: &LiveAccess<'_>,
+        playback: &ControllerPlayback,
+    ) -> Option<Self> {
+        let project = session.project();
+        let control = session.control();
         let master = project.routing.buses.get(&project.routing.master)?.strip;
         let targets = [ParameterRole::Fader, ParameterRole::Pan]
             .map(|role| strip_channel_target_id(project, master, role));
         let learning = access.owner.arm.as_ref().map(|arm| arm.grant);
-        let mut owners = BTreeMap::new();
         for mapping in project.control.controller_mappings.values() {
             let Some(&grant) = access.slots.get(&mapping.source) else {
                 continue;
@@ -120,19 +138,21 @@ impl RollingBoundary {
                 && targets.contains(&Some(target.id))
                 && target.time_scope == AutomationTimeScope::ProjectMusical
                 && target.capability.is_none()
-                && control.controller_gesture_available(target.id)
+                && playback.can_write(session, mapping.id, target.id)
                 && let Some(pickup) = control.controller_pickup_generation(target.id)
             {
-                owners.insert(mapping.id, (grant, pickup));
+                self.owners.insert(mapping.id, (grant, pickup));
             }
         }
-        Some(Self {
-            callback,
-            tempo,
-            transport_generation: control.transport_generation()?,
-            pass: playback.pass,
-            owners,
-        })
+        Some(self)
+    }
+
+    pub fn current_head(
+        &self,
+        rt: &synvelis_player::routing_engine::RoutingRt,
+    ) -> Option<BeatPoint> {
+        let head = rt.current_master_head(&self.callback)?;
+        Some(BeatPoint::from_beat(self.tempo.media_to_beat(head).ok()?))
     }
 
     pub fn after<'a>(&'a self, prior: &'a Self) -> Option<RollingWindow<'a>> {
@@ -147,6 +167,44 @@ impl RollingBoundary {
 }
 
 impl RollingWindow<'_> {
+    pub fn supports(self, role: ParameterRole) -> bool {
+        match role {
+            ParameterRole::Fader => self.current.callback.master_fader,
+            ParameterRole::Pan => self.current.callback.master_pan,
+            _ => false,
+        }
+    }
+
+    /// The right edge is not a member of the completed span. It may
+    /// wait for the exclusive callback owner to supply the actual head.
+    pub fn at_edge(
+        self,
+        read: &ReadOwner<'_>,
+        access: &LiveAccess<'_>,
+        mapping: ControllerMappingId,
+        sample: ControllerCcSample,
+    ) -> bool {
+        sample.frame == self.current.callback.device_end && self.owns(read, access, mapping, sample)
+    }
+
+    fn owns(
+        self,
+        read: &ReadOwner<'_>,
+        access: &LiveAccess<'_>,
+        mapping: ControllerMappingId,
+        sample: ControllerCcSample,
+    ) -> bool {
+        let callback = &self.current.callback;
+        self.current.owners.get(&mapping).is_some_and(|owner| {
+            owner.0 == sample.grant && Some(owner) == self.prior.owners.get(&mapping)
+        }) && callback.block.generation == access.active_generation
+            && callback.is_latest()
+            && read.clock.now == callback.device_end
+            && access
+                .clock
+                .is_some_and(|clock| clock.now == callback.device_end)
+    }
+
     pub fn resolve(
         self,
         read: &ReadOwner<'_>,
@@ -157,13 +215,7 @@ impl RollingWindow<'_> {
         let callback = &self.current.callback;
         let start = self.prior.callback.device_end;
         let end = callback.device_end;
-        let owner = self.current.owners.get(&mapping)?;
-        if owner.0 != sample.grant
-            || Some(owner) != self.prior.owners.get(&mapping)
-            || callback.block.generation != access.active_generation
-            || !callback.is_latest()
-            || read.clock.now != end
-            || access.clock?.now != end
+        if !self.owns(read, access, mapping, sample)
             || !sample.frame.same_epoch(start)
             || !(start.frame()..end.frame()).contains(&sample.frame.frame())
         {

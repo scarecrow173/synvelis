@@ -15,11 +15,12 @@ use ruviform_media_core::{MediaTime, TempoMap, TimeBase};
 use synvelis_project::{
     BeatPoint, ControlGraph, ControlOwner, ControlPosition, Error, EvalPlan, EvalScratch,
     ParamMapping, ParameterRole, Project, StripId,
-    control::{MusicalControlTarget, has_authored_time_control},
+    control::{ManualReference, MusicalControlTarget, has_authored_time_control},
 };
 
 use super::{SemanticLowered, SemanticNodeRole};
 use crate::lowering::EngineConfig;
+use crate::routing_engine::MasterReferences;
 
 const UNBOUND_LATENCY: u64 = u64::MAX;
 
@@ -31,6 +32,7 @@ struct Target {
 
 #[derive(Clone)]
 struct Strip {
+    authored: bool,
     fader: Option<Target>,
     pan: Option<Target>,
     // Frozen once from the actual compiled plan before the generation
@@ -73,32 +75,48 @@ impl StripControlGraph {
         included: impl IntoIterator<Item = StripId>,
         faults: Arc<AtomicU64>,
     ) -> Result<Option<Self>, Error> {
+        Self::prepare_inner(project, engine, included, faults, None)
+    }
+
+    pub(crate) fn prepare_inner(
+        project: &Project,
+        engine: EngineConfig,
+        included: impl IntoIterator<Item = StripId>,
+        faults: Arc<AtomicU64>,
+        live_master: Option<StripId>,
+    ) -> Result<Option<Self>, Error> {
         let included: BTreeSet<_> = included.into_iter().collect();
-        let controlled: Vec<_> = project
-            .control
-            .targets
-            .values()
-            .filter_map(|t| match t.owner {
-                ControlOwner::Strip(strip)
-                    if included.contains(&strip)
-                        && !super::post_output_muted(project, strip)
-                        && matches!(t.role, ParameterRole::Fader | ParameterRole::Pan)
-                        && has_authored_time_control(project, t.id) =>
-                {
-                    Some(strip)
-                }
-                _ => None,
-            })
-            .collect();
+        let mut controlled = BTreeMap::new();
+        for target in project.control.targets.values() {
+            let ControlOwner::Strip(strip) = target.owner else {
+                continue;
+            };
+            if !included.contains(&strip)
+                || super::post_output_muted(project, strip)
+                || !matches!(target.role, ParameterRole::Fader | ParameterRole::Pan)
+            {
+                continue;
+            }
+            if has_authored_time_control(project, target.id) {
+                controlled.insert(strip, true);
+            } else if live_master == Some(strip)
+                && project
+                    .control
+                    .controller_mappings
+                    .values()
+                    .any(|row| row.enabled && row.target == target.id)
+            {
+                // A mapping alone must not change static playback, including
+                // the existing post-seek behavior of latency-bearing graphs.
+                controlled.entry(strip).or_insert(false);
+            }
+        }
         if controlled.is_empty() {
             return Ok(None);
         }
         let plan = ControlGraph::compile(project)?;
         let mut strips = BTreeMap::new();
-        for strip in controlled {
-            if strips.contains_key(&strip) {
-                continue;
-            }
+        for (strip, authored) in controlled {
             let bind = |role| {
                 project
                     .control
@@ -121,6 +139,7 @@ impl StripControlGraph {
             strips.insert(
                 strip,
                 Strip {
+                    authored,
                     fader: bind(ParameterRole::Fader)?,
                     pan: bind(ParameterRole::Pan)?,
                     input_latency: Arc::new(AtomicU64::new(UNBOUND_LATENCY)),
@@ -240,6 +259,7 @@ impl StripControlGraph {
             values: vec![[0.0; 2]; self.max_frames].into_boxed_slice(),
             faults: Arc::clone(&self.faults),
             live_timing: self.live_timing.clone(),
+            manual: MasterReferences::default(),
             expected_head: None,
             last_epoch: None,
             qualified_at: 0,
@@ -273,17 +293,30 @@ pub(super) struct DynamicStrip {
     values: Box<[[f32; 2]]>,
     faults: Arc<AtomicU64>,
     live_timing: Option<LiveTiming>,
+    pub(super) manual: MasterReferences,
     expected_head: Option<u64>,
     last_epoch: Option<u64>,
     qualified_at: u64,
 }
 
 impl DynamicStrip {
+    pub(super) fn active(&self) -> bool {
+        self.binding.authored || self.manual.fader.is_some() || self.manual.pan.is_some()
+    }
+
+    pub(super) fn master_inputs(&self) -> (bool, bool) {
+        (
+            self.binding.fader.is_some(),
+            self.binding.pan.is_some() && self.shared.channels > 1,
+        )
+    }
+
     fn plain(
         &mut self,
         target: Option<Target>,
         pos: ControlPosition,
         fallback: f64,
+        manual: Option<ManualReference>,
     ) -> Option<f64> {
         let Some(target) = target else {
             return Some(fallback);
@@ -291,7 +324,7 @@ impl DynamicStrip {
         let norm = self
             .shared
             .plan
-            .eval_bound_musical_rt_at(target.bound, pos, &mut self.scratch)
+            .eval_bound_musical_with_manual_rt_at(target.bound, pos, manual, &mut self.scratch)
             .ok()?;
         let value = target.mapping.denormalize(norm, 0.0, 1.0);
         value.is_finite().then_some(value.clamp(0.0, 1.0))
@@ -302,11 +335,11 @@ impl DynamicStrip {
         let time = MediaTime::new(frame, self.shared.base);
         let beat = BeatPoint::from_beat(self.shared.tempo.media_to_beat(time).ok()?);
         let pos = ControlPosition::at(beat, time);
-        let gain = self.plain(self.binding.fader, pos, 1.0)? as f32;
+        let gain = self.plain(self.binding.fader, pos, 1.0, self.manual.fader)? as f32;
         if self.shared.channels <= 1 || self.binding.pan.is_none() {
             return Some([gain, gain]);
         }
-        let pan = self.plain(self.binding.pan, pos, 0.5)?;
+        let pan = self.plain(self.binding.pan, pos, 0.5, self.manual.pan)?;
         let angle = (pan * std::f64::consts::FRAC_PI_2) as f32;
         Some([gain * angle.cos(), gain * angle.sin()])
     }

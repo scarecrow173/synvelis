@@ -47,7 +47,7 @@ use synvelis_project::{
     AutomationCurveView, AutomationLaneId, AutomationPoint, AutomationRegion, AutomationTimeScope,
     BeatPoint, BeatRange, ControlEvaluation, ControlOwner, ControlTraceKey, CurveQuery, Error,
     Interpolation, ModulationAssignmentId, ParameterTargetId, ProcessorId, Project, ProjectOp,
-    ProjectRevision, ReferenceSource, TargetCapability, evaluate_control,
+    ProjectRevision, ReferenceSource, TargetCapability, control::ManualReference, evaluate_control,
 };
 
 use crate::probe_trace::ProbeTraceSession;
@@ -3170,6 +3170,25 @@ impl ControlSession {
 
     // -- evaluation / dispatch ------------------------------------------
 
+    /// Current pre-modulation reference for the control-rate owner and
+    /// the prepared strip evaluator. No override means follow the Project.
+    #[must_use]
+    pub fn manual_reference(&self, target: ParameterTargetId) -> Option<ManualReference> {
+        self.manual_overrides
+            .get(&target)
+            .or_else(|| self.latch_held.get(&target))
+            .copied()
+            .map(ManualReference::Held)
+            .or_else(|| {
+                self.touch_returns
+                    .get(&target)
+                    .map(|ret| ManualReference::Returning {
+                        from: ret.release_value,
+                        weight: self.return_blend(ret),
+                    })
+            })
+    }
+
     /// Evaluates `target` at `pos`, injecting any held manual override
     /// (gesture/latch/write-held) — or an in-flight Touch return's
     /// blended reference — as the pre-modulation reference.
@@ -3189,25 +3208,19 @@ impl ControlSession {
         target: ParameterTargetId,
         pos: BeatPoint,
     ) -> Result<ControlEvaluation, Error> {
-        let manual = self
-            .manual_overrides
-            .get(&target)
-            .or_else(|| self.latch_held.get(&target))
-            .copied();
-        let mut eval = evaluate_control(project, target, pos, manual)?;
-        if manual.is_none()
-            && let Some(ret) = self.touch_returns.get(&target)
-        {
-            // `v_auto` is the reference evaluated without an override —
-            // the automation series where it reaches, else base.
-            let v_auto = eval.reference;
-            let w = self.return_blend(ret);
-            let blended = ret.release_value + (v_auto - ret.release_value) * w;
-            let mut returned = evaluate_control(project, target, pos, Some(blended))?;
-            returned.reference_source = ReferenceSource::Return;
-            eval = returned;
+        match self.manual_reference(target) {
+            None => evaluate_control(project, target, pos, None),
+            Some(ManualReference::Held(value)) => {
+                evaluate_control(project, target, pos, Some(value))
+            }
+            Some(reference @ ManualReference::Returning { .. }) => {
+                let automatic = evaluate_control(project, target, pos, None)?.reference;
+                let mut eval =
+                    evaluate_control(project, target, pos, Some(reference.resolve(automatic)))?;
+                eval.reference_source = ReferenceSource::Return;
+                Ok(eval)
+            }
         }
-        Ok(eval)
     }
 
     /// Lowers the evaluated value into an rf#186 `TimedParamEvent` at

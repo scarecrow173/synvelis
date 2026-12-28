@@ -5,13 +5,120 @@
 use std::ops::Range;
 use std::sync::{
     Arc,
-    atomic::{AtomicU64, Ordering, fence},
+    atomic::{AtomicBool, AtomicU64, Ordering, fence},
 };
 
 use ruviform_media_core::{ClockEpochId, EngineFrame, MediaTime, TimeBase};
-use synvelis_project::{BuildMode, Project, RoutingBuildKey, StripId};
+use synvelis_project::{BuildMode, Project, RoutingBuildKey, StripId, control::ManualReference};
 
-use super::{ObservedBlock, RoutingControl};
+use super::{ObservedBlock, RoutingControl, RoutingRt};
+
+/// Session reference inputs for the current master call only.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct MasterReferences {
+    /// Manual fader reference, before modulation.
+    pub fader: Option<ManualReference>,
+    /// Manual pan reference, before modulation.
+    pub pan: Option<ManualReference>,
+}
+
+// Only the exclusive callback owner writes these and the master reads
+// them inline on that same thread. No queue, pointer swap or RT drop.
+#[derive(Debug, Default)]
+struct ReferenceCell {
+    value: AtomicU64,
+    weight: AtomicU64,
+    kind: AtomicU64,
+}
+
+impl ReferenceCell {
+    fn set(&self, reference: Option<ManualReference>) {
+        let (kind, value, weight) = match reference {
+            None => {
+                self.kind.store(0, Ordering::Relaxed);
+                return;
+            }
+            Some(ManualReference::Held(value)) => (1, value, 0.0),
+            Some(ManualReference::Returning { from, weight }) => (2, from, weight),
+        };
+        self.kind.store(kind, Ordering::Relaxed);
+        self.value.store(value.to_bits(), Ordering::Relaxed);
+        self.weight.store(weight.to_bits(), Ordering::Relaxed);
+    }
+
+    fn get(&self) -> Option<ManualReference> {
+        let value = f64::from_bits(self.value.load(Ordering::Relaxed));
+        match self.kind.load(Ordering::Relaxed) {
+            1 => Some(ManualReference::Held(value)),
+            2 => Some(ManualReference::Returning {
+                from: value,
+                weight: f64::from_bits(self.weight.load(Ordering::Relaxed)),
+            }),
+            _ => None,
+        }
+    }
+}
+
+impl RoutingRt {
+    /// The actual live graph cursor under exclusive callback ownership.
+    /// An earlier observed span alone cannot authorize this call.
+    #[must_use]
+    pub fn current_master_head(&self, prior: &ObservedCallback) -> Option<MediaTime> {
+        let head = MediaTime::new(i64::try_from(self.cursor).ok()?, prior.graph.end.base());
+        (Arc::ptr_eq(&self.callback_clock, &prior.owner)
+            && prior.is_latest()
+            && head == prior.graph.end)
+            .then_some(head)
+    }
+
+    /// Scope the reference input to at most one process call. The same
+    /// runtime must own the observed clock and its actual graph cursor.
+    #[must_use]
+    pub fn stage_master_references<'a>(
+        &mut self,
+        prior: &'a ObservedCallback,
+        input: MasterReferences,
+    ) -> Option<MasterAdmission<'a>> {
+        self.current_master_head(prior)?;
+        let clock = &prior.owner;
+        if (input.fader.is_some() && !clock.master_fader.load(Ordering::Relaxed))
+            || (input.pan.is_some() && !clock.master_pan.load(Ordering::Relaxed))
+            || clock.manual_ticket.load(Ordering::Relaxed) != 0
+            || prior.sequence.checked_add(2).is_none()
+            || [input.fader, input.pan]
+                .into_iter()
+                .flatten()
+                .any(|reference| match reference {
+                    ManualReference::Held(value) => !(0.0..=1.0).contains(&value),
+                    ManualReference::Returning { from, weight } => {
+                        !(0.0..=1.0).contains(&from) || !(0.0..=1.0).contains(&weight)
+                    }
+                })
+        {
+            return None;
+        }
+        clock.fader.set(input.fader);
+        clock.pan.set(input.pan);
+        clock.manual_ticket.store(prior.sequence, Ordering::Relaxed);
+        Some(MasterAdmission(prior))
+    }
+}
+
+/// Dropping the admission before processing withdraws the unconsumed input.
+/// A call that already ran cannot be cancelled.
+pub struct MasterAdmission<'a>(&'a ObservedCallback);
+
+impl Drop for MasterAdmission<'_> {
+    fn drop(&mut self) {
+        // A guard retained past its call cannot cancel another admission.
+        let _ = self.0.owner.manual_ticket.compare_exchange(
+            self.0.sequence,
+            0,
+            Ordering::Relaxed,
+            Ordering::Relaxed,
+        );
+    }
+}
 
 /// End of a measured device reservation and the block that produced it.
 /// The graph position is the live strip clock, not a plugin scheduler
@@ -31,6 +138,12 @@ pub struct ObservedCallback {
     pub tempo_revision: u64,
     /// Build verified against the RT-active generation.
     pub key: RoutingBuildKey,
+    /// The actual live strip has an evaluable fader.
+    pub master_fader: bool,
+    /// The actual live strip has an evaluable stereo pan.
+    pub master_pan: bool,
+    /// References consumed by the actual master strip for this block.
+    pub master_references: MasterReferences,
     sequence: u64,
     nonfinite_blocks: u64,
     owner: Arc<CallbackClock>,
@@ -79,6 +192,13 @@ impl ObservedCallback {
 
 #[derive(Debug, Default)]
 pub(super) struct CallbackClock {
+    manual_ticket: AtomicU64,
+    master_fader: AtomicBool,
+    master_pan: AtomicBool,
+    fader: ReferenceCell,
+    pan: ReferenceCell,
+    applied_fader: ReferenceCell,
+    applied_pan: ReferenceCell,
     sequence: AtomicU64,
     generation: AtomicU64,
     node_start: AtomicU64,
@@ -99,6 +219,7 @@ impl CallbackClock {
     }
 
     pub(super) fn finish(&self, ticket: u64, success: bool, frames: usize) {
+        self.manual_ticket.store(0, Ordering::Relaxed);
         if !success || self.frames.load(Ordering::Relaxed) != frames as u64 {
             self.frames.store(0, Ordering::Relaxed);
         }
@@ -132,7 +253,14 @@ impl MasterCursor {
         })
     }
 
-    pub(crate) fn observe(&mut self, frames: usize) {
+    pub(crate) fn observe(
+        &mut self,
+        frames: usize,
+        (fader, pan): (bool, bool),
+    ) -> MasterReferences {
+        self.clock.master_fader.store(fader, Ordering::Relaxed);
+        self.clock.master_pan.store(pan, Ordering::Relaxed);
+        let previous_generation = self.clock.generation.load(Ordering::Relaxed);
         self.clock
             .generation
             .store(self.generation, Ordering::Relaxed);
@@ -142,6 +270,19 @@ impl MasterCursor {
         self.clock.node_start.store(self.next, Ordering::Relaxed);
         self.clock.frames.store(frames as u64, Ordering::Relaxed);
         self.next = self.next.saturating_add(frames as u64);
+        let input = if self.generation == previous_generation
+            && self.clock.manual_ticket.load(Ordering::Relaxed) != 0
+        {
+            MasterReferences {
+                fader: self.clock.fader.get(),
+                pan: self.clock.pan.get(),
+            }
+        } else {
+            MasterReferences::default()
+        };
+        self.clock.applied_fader.set(input.fader);
+        self.clock.applied_pan.set(input.pan);
+        input
     }
 }
 
@@ -171,6 +312,12 @@ impl RoutingControl {
         let graph_epoch = engine.strip_control_epoch.load(Ordering::Relaxed);
         let start = i64::try_from(engine.clock.load(Ordering::Relaxed)).ok()?;
         let faults = engine.strip_control_faults();
+        let master_fader = clock.master_fader.load(Ordering::Relaxed);
+        let master_pan = clock.master_pan.load(Ordering::Relaxed);
+        let master_references = MasterReferences {
+            fader: clock.applied_fader.get(),
+            pan: clock.applied_pan.get(),
+        };
         fence(Ordering::Acquire);
         if clock.sequence.load(Ordering::Relaxed) != sequence {
             return None;
@@ -210,6 +357,9 @@ impl RoutingControl {
             tempo_revision,
             key: map.build_key.clone(),
             sequence,
+            master_fader,
+            master_pan,
+            master_references,
             nonfinite_blocks,
             owner: Arc::clone(clock),
         })

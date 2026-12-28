@@ -2,7 +2,7 @@
 //! selected MIDI controller input. This module owns physical reads only;
 //! the App binds the opaque grant to a logical Project slot, confirms an
 //! authored mapping by CAS, and routes qualified stopped domain input.
-//! Rolling observations describe completed callbacks only.
+//! Current master delivery requires an exclusive split callback handoff.
 //! No physical port/permission/candidate is a persisted Project value.
 
 mod app;
