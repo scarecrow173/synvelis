@@ -367,7 +367,11 @@ impl ProjectController {
             || self.pending_recording_retirements.is_some()
     }
 
-    pub(crate) fn recording_retirements(&self) -> &RecordingRetirementLedger {
+    /// Durable negative claims for the selected identity. A fork must compare
+    /// these to the bundle under its maintenance lease. Only a successful
+    /// [`Self::freeze_save`] rules out an indeterminate publication.
+    #[must_use]
+    pub fn recording_retirements(&self) -> &RecordingRetirementLedger {
         &self.recording_retirements
     }
 

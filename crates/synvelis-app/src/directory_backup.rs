@@ -604,12 +604,32 @@ struct Plan {
     plugin_state: Option<plugin_profile::PluginStateWitness>,
 }
 
-#[allow(clippy::too_many_lines)] // ordered validation of the single fixed inventory
 fn plan(
     root: &RootedDir,
     project_id: ProjectId,
     saved: &SavedState,
     extra_live: Option<&Project>,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<Plan> {
+    plan_with_roots(
+        root,
+        project_id,
+        saved,
+        extra_live,
+        Roots::default(),
+        branch_profile::BranchProof::default(),
+        cancelled,
+    )
+}
+
+#[allow(clippy::too_many_lines)] // ordered validation of the single fixed inventory
+fn plan_with_roots(
+    root: &RootedDir,
+    project_id: ProjectId,
+    saved: &SavedState,
+    extra_live: Option<&Project>,
+    mut roots: Roots,
+    mut branches: branch_profile::BranchProof,
     cancelled: &dyn Fn() -> bool,
 ) -> Result<Plan> {
     let entries = inventory(root, true, cancelled)?;
@@ -656,8 +676,9 @@ fn plan(
     let mut freezes = freeze_profile::FreezeProof::default();
     let mut recordings = recording_profile::Verifier::default();
     let has_branch_root = entries.contains_key("branch-content");
-    let mut branches = branch_profile::BranchProof::default();
-    let mut roots = Roots::default();
+    if branches.has_payload {
+        profile.include(SavedProfile::Branch)?;
+    }
     let resolver = SnapshotResolver::new();
     let view = ReadOnlyStore { root, cancelled };
     let mut actual_head = None;

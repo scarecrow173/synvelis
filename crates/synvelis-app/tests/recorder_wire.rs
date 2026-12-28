@@ -57,6 +57,8 @@ mod grouped_comp_wire;
 mod ordinary_publication_wire;
 #[path = "recorder_wire/reservation_retirement.rs"]
 mod reservation_retirement;
+#[path = "common/save_as.rs"]
+mod save_as;
 
 // ---------- test-local fake device port ----------
 

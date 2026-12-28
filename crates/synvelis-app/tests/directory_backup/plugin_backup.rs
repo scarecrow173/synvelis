@@ -19,6 +19,9 @@ use super::{
     files, make_app, rename,
 };
 
+#[path = "save_as/plugin.rs"]
+mod save_as;
+
 const PRESET: &[u8] = b"synthetic preset dependency";
 const SAMPLE: &[u8] = b"synthetic sample dependency";
 

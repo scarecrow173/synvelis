@@ -278,6 +278,13 @@ fn verified_copy_as(mut f: Fixture, expected_profile: &str) -> (OwnedRoot, PathB
 }
 
 #[test]
+fn save_as_mixed_avi_and_freeze_reopen_with_the_original_offline() {
+    let (frozen, _, picture) = paired();
+    let (_root, dest, reopened) = fork_frozen(frozen);
+    assert_picture(reopened.workspace().session().controller(), &dest, &picture);
+}
+
+#[test]
 fn mixed_avi_freeze_same_saved_edition_and_history_reopen() {
     let (
         FrozenSaves {

@@ -92,11 +92,15 @@ pub const OPS: &[OpInfo] = &[
     },
     OpInfo {
         name: "syn.project.save_as.begin",
-        summary: "prepare a verified fixed-Live-directory fork with an explicit new Project identity",
+        summary: "fork fixed Live into a new directory, issue new_project_id if omitted and require migrate_identity for Project-bound roots",
     },
     OpInfo {
         name: "syn.project.save_as.status",
         summary: "read the copy or adoption status without switching projects",
+    },
+    OpInfo {
+        name: "syn.project.save_as.keep",
+        summary: "keep the verified independent copy and finish without switching projects",
     },
     OpInfo {
         name: "syn.project.save_as.adopt",
@@ -823,6 +827,7 @@ impl AppService {
             "syn.project.save.cancel" => self.app.cancel_frozen_save(params),
             "syn.project.save_as.begin" => self.app.begin_directory_save_as(params),
             "syn.project.save_as.status" => self.app.directory_save_as_status(params),
+            "syn.project.save_as.keep" => self.app.keep_directory_save_as(params),
             "syn.project.save_as.adopt" => self.app.adopt_directory_save_as(params),
             "syn.project.save_as.cancel" => self.app.cancel_directory_save_as(params),
             _ => return None,

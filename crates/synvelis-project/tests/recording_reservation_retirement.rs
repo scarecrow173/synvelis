@@ -183,6 +183,88 @@ fn durable_retirement_keeps_project_head_and_blocks_reuse_after_history_and_reop
 }
 
 #[test]
+fn live_fork_reissues_only_negative_claims_under_a_new_owner_before_the_first_head() {
+    use synvelis_project::{
+        restore::fork_live_project,
+        snapshot::{SnapshotCancel, SnapshotResolver},
+    };
+    let (source, mut store, mut owner) = fixture("fork-source");
+    let old = owner.saved().unwrap().clone();
+    let reserved = vec![owner.draw_raw_id(), owner.draw_raw_id()];
+    let retirement = entry(reserved.clone());
+    let revision = owner.live_revision();
+    let retired = store
+        .persist_recording_retirement(&mut owner, &source, revision, &retirement)
+        .unwrap();
+    let before = fs::read(source.join(RECORDING_RETIREMENTS_SIDECAR)).unwrap();
+    let original = owner.live().clone();
+    let original_id = original.project_id;
+    let lease = owner.revision_lease();
+    let snapshot = SnapshotResolver::new()
+        .capture_live(&owner, revision, &SnapshotCancel::new(), None)
+        .unwrap();
+    let source_branches = synvelis_project::variant::InMemoryBranchContentStore::default();
+    let mut target_branches = synvelis_project::variant::InMemoryBranchContentStore::default();
+    assert!(
+        fork_live_project(
+            &snapshot,
+            original_id,
+            &source_branches,
+            &mut target_branches
+        )
+        .is_err()
+    );
+    let new_id = ProjectId::new(0x1717);
+    let mut fork =
+        fork_live_project(&snapshot, new_id, &source_branches, &mut target_branches).unwrap();
+    assert!(!fork.owns_revision_lease(&lease));
+    assert!(fork.history_states().next().is_none());
+    assert_eq!(fork.saved(), None);
+    assert_eq!(fork.peek_raw_id(), retired.allocator_floor);
+    let target = root("fork-target");
+    let mut output = DirectoryBundleStore::create(&target).unwrap();
+    output
+        .persist_recording_retirement(&mut fork, &target, revision, &retirement)
+        .unwrap();
+    assert_eq!(output.head().unwrap(), None);
+    let saved = fork.save(&mut output).unwrap();
+    assert_eq!(saved.revision, revision);
+    let bytes = fs::read(target.join(RECORDING_RETIREMENTS_SIDECAR)).unwrap();
+    assert_ne!(bytes, before);
+    assert!(RecordingRetirementLedger::from_bytes(&bytes, original_id).is_err());
+    let bound = RecordingRetirementLedger::from_bytes(&bytes, new_id).unwrap();
+    assert_eq!(bound.entries(), owner.recording_retirements().entries());
+    let mut reopened = controller();
+    reopened
+        .load(&DirectoryBundleStore::open_existing(&target).unwrap())
+        .unwrap();
+    assert_eq!(reopened.live().project_id, new_id);
+    assert_eq!(reopened.saved(), Some(&saved));
+    assert!(reopened.recording_reservation_retired(SESSION, HASH));
+    for id in reserved {
+        assert!(
+            reopened
+                .apply(Command {
+                    expected_revision: revision,
+                    op: ReplayOldIdentity(id)
+                })
+                .is_err()
+        );
+    }
+    add_track(&mut reopened);
+    assert!(reopened.undo().unwrap());
+    assert!(reopened.redo().unwrap());
+    assert!(reopened.peek_raw_id() > retired.allocator_floor);
+    assert!(owner.owns_revision_lease(&lease));
+    assert_eq!(owner.live(), &original);
+    assert_eq!(owner.saved(), Some(&old));
+    assert_eq!(
+        fs::read(source.join(RECORDING_RETIREMENTS_SIDECAR)).unwrap(),
+        before
+    );
+}
+
+#[test]
 fn retired_ids_in_an_older_saved_snapshot_prevent_metadata_publication() {
     let (root, mut store, mut owner) = fixture("old-snapshot");
     add_track(&mut owner);

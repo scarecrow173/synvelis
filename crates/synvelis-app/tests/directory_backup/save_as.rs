@@ -2,45 +2,27 @@
 
 use super::*;
 
+#[path = "save_as/owner.rs"]
+mod owner;
 #[path = "save_as/picture_fork.rs"]
 mod picture_fork;
 #[path = "save_as/picture_history.rs"]
 mod picture_history;
+#[path = "save_as/retirement.rs"]
+mod retirement;
+#[path = "../../src/directory_backup/retirement_fixture.rs"]
+mod retirement_fixture;
+#[path = "../common/save_as.rs"]
+pub(super) mod wire;
 
 fn call(f: &mut Fixture, op: &str, params: Value) -> Result<Value, ErrorBody> {
-    f.rt.dispatch_op("save-as-id", op, params)
-        .into_iter()
-        .find_map(|event| {
-            if let Event::Result {
-                id,
-                ok,
-                data,
-                error,
-            } = event
-                && id == "save-as-id"
-            {
-                return Some(if ok {
-                    Ok(data.expect("result body"))
-                } else {
-                    Err(error.expect("error body"))
-                });
-            }
-            None
-        })
-        .expect("actual service result")
+    wire::call(&mut f.rt, op, params)
 }
 
 pub(super) fn pending_params(f: &mut Fixture, dest: &Path) -> Value {
-    let scope = call(f, "syn.project.save_as.status", json!({})).unwrap();
-    json!({
-        "project_id":scope["project_id"],
-        "expected_revision":scope["revision"],
-        "owner_epoch":scope["owner_epoch"],
-        "expected_head":scope["expected_head"],
-        "expected_saved_revision":scope["expected_saved_revision"],
-        "new_project_id":ProjectId::new(0x1717).to_tagged(),
-        "destination":dest,
-    })
+    let mut input = wire::request(&mut f.rt, dest);
+    input["new_project_id"] = json!(ProjectId::new(0x1717));
+    input
 }
 
 pub(super) fn begin(f: &mut Fixture, dest: &Path) -> u64 {
@@ -51,20 +33,41 @@ pub(super) fn begin(f: &mut Fixture, dest: &Path) -> u64 {
 }
 
 pub(super) fn wait_state(f: &mut Fixture, job: u64, expected: &str) -> Value {
-    let deadline = Instant::now() + Duration::from_secs(30);
-    while Instant::now() < deadline {
-        f.service.borrow_mut().app_mut().ui_pump();
-        let value = call(f, "syn.project.save_as.status", json!({"job":job})).unwrap();
-        if value["state"] == expected {
-            return value;
-        }
+    wire::wait(&mut f.rt, &f.service, job, expected)
+}
+
+fn commit_saved_project(root: &Path) {
+    for args in [
+        &["init", "--quiet", "--template="][..],
+        &["add", "--", "main.json"],
+        &["commit", "--quiet", "-m", "Saved project"],
+    ] {
+        let out = std::process::Command::new("git")
+            .current_dir(root)
+            .env_remove("GIT_INDEX_FILE")
+            .env_remove("GIT_OBJECT_DIRECTORY")
+            .args(["--git-dir=.git", "--work-tree=."])
+            .args([
+                "-c",
+                "user.name=Save As",
+                "-c",
+                "user.email=test@example.invalid",
+            ])
+            .args([
+                "-c",
+                "commit.gpgSign=false",
+                "-c",
+                "core.hooksPath=.git/no-hooks",
+            ])
+            .args(args)
+            .output()
+            .unwrap();
         assert!(
-            matches!(value["state"].as_str(), Some("copying" | "adopting")),
-            "expected {expected}, got {value}"
+            out.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
         );
-        std::thread::sleep(Duration::from_millis(5));
     }
-    panic!("Save As job did not finish");
 }
 
 fn unsaved_import(f: &Fixture) {
@@ -86,6 +89,84 @@ fn unsaved_import(f: &Fixture) {
     );
     let done = wait_job(app, &import_key(IMPORT_ID));
     assert_eq!(done["terminal"]["kind"], "committed-live", "{done}");
+}
+
+#[test]
+fn save_as_issues_distinct_ids_and_keeps_verified_copies_without_switching() {
+    let mut f = Fixture::new(true);
+    commit_saved_project(&f.source);
+    let before = files(&f.source);
+    let original = f.service.borrow().app().project_info();
+    let scope = call(&mut f, "syn.project.save_as.status", json!({})).unwrap();
+    let mut ids = vec![scope["project_id"].clone()];
+    for name in ["first", "second"] {
+        let target = f.root.0.join(name);
+        let mut request = pending_params(&mut f, &target);
+        request.as_object_mut().unwrap().remove("new_project_id");
+        let started = call(&mut f, "syn.project.save_as.begin", request).unwrap();
+        let job = started["job"].as_u64().unwrap();
+        let verified = wait_state(&mut f, job, "verified-copy");
+        assert!(!ids.contains(&verified["project_id"]));
+        ids.push(verified["project_id"].clone());
+        let kept = call(&mut f, "syn.project.save_as.keep", json!({"job":job})).unwrap();
+        assert_eq!(kept["state"], "kept-copy");
+        assert_eq!(kept["switched"], false);
+        assert_eq!(kept["receipt"]["project_id"], verified["project_id"]);
+        assert!(call(&mut f, "syn.project.save_as.adopt", json!({"job":job})).is_err());
+        let mut fresh = make_app();
+        let opened = fresh.project_open(target.to_str().unwrap()).unwrap();
+        assert_eq!(opened["project_id"], verified["project_id"]);
+        assert_eq!(opened["revision"], original["revision"]);
+        assert_eq!(opened["name"], "unsaved");
+        assert_eq!(fs::read_dir(target.join("snapshots")).unwrap().count(), 1);
+        assert!(!target.join(".git").exists());
+        assert_eq!(files(&f.source), before);
+        assert_eq!(f.service.borrow().app().project_info(), original);
+        assert_eq!(
+            call(&mut f, "syn.project.save_as.status", json!({})).unwrap(),
+            scope
+        );
+    }
+}
+
+#[test]
+fn save_as_refuses_late_source_raw_or_history_changes_outside_the_saved_head() {
+    for raw in [false, true] {
+        let mut f = Fixture::new(true);
+        let before = f.service.borrow().app().project_info();
+        let destination = f.root.0.join("changed-source");
+        let job = begin(&mut f, &destination);
+        let verified = wait_state(&mut f, job, "verified-copy");
+        let path = if raw {
+            f.blob_path()
+        } else {
+            let head = fs::read_to_string(f.source.join("HEAD")).unwrap();
+            fs::read_dir(f.source.join("snapshots"))
+                .unwrap()
+                .map(|e| e.unwrap().path())
+                .find(|p| p.file_name().unwrap() != head.as_str())
+                .unwrap()
+        };
+        let mut bytes = fs::read(&path).unwrap();
+        bytes[0] ^= 1;
+        fs::write(&path, bytes).unwrap();
+        let changed = files(&f.source);
+        call(&mut f, "syn.project.save_as.adopt", json!({"job":job})).unwrap();
+        let refused = wait_state(&mut f, job, "not-switched");
+        assert_eq!(refused["reason"], "source-basis-changed");
+        assert_eq!(files(&f.source), changed);
+        assert_eq!(f.service.borrow().app().project_info(), before);
+        let saved = fs::read(
+            destination
+                .join("snapshots")
+                .join(verified["head"].as_str().unwrap()),
+        )
+        .unwrap();
+        assert_eq!(
+            format!("sha256:{:x}", Sha256::digest(saved)),
+            verified["snapshot_sha256"]
+        );
+    }
 }
 
 #[test]

@@ -36,7 +36,7 @@ fn files(root: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
     result
 }
 
-fn seed(f: &Fixture) -> synvelis_project::LaneId {
+pub(super) fn seed(f: &Fixture) -> synvelis_project::LaneId {
     apply_project(
         f,
         ProjectOp::AddTrack {
@@ -268,6 +268,54 @@ fn assert_authored_copy(mut expected: BTreeMap<PathBuf, Vec<u8>>, target: &Path,
             name.display()
         );
     }
+}
+
+#[test]
+fn save_as_finalized_recording_reopens_actual_pcm_with_the_original_stage_offline() {
+    let Recorded {
+        mut f,
+        dir,
+        source,
+        stage,
+        project,
+        blob,
+        wav,
+        ..
+    } = recorded("save-as-finalized", 2);
+    apply_project(
+        &f,
+        ProjectOp::SetProjectName {
+            name: "unsaved after recording".into(),
+        },
+    );
+    let current = with_live(&f, Clone::clone);
+    let before = files(&source);
+    let stage_before = files(&stage);
+    let target = dir.join("fork");
+    let job = save_as::begin_migration(&mut f.rt, &target);
+    let verified = save_as::wait(&mut f.rt, &f.svc, job, "verified-copy");
+    assert_eq!(with_live(&f, Clone::clone), current);
+    assert_ne!(verified["project_id"], project.project_id.to_tagged());
+    assert_eq!(verified["migrated_retirements"], 0);
+    assert_eq!(
+        fs::read(target.join(blob.strip_prefix(&source).unwrap())).unwrap(),
+        wav
+    );
+    assert!(!target.join("capture").exists());
+    ok(&mut f.rt, "syn.project.save_as.adopt", json!({"job":job}));
+    save_as::wait(&mut f.rt, &f.svc, job, "switched");
+    let mut expected = current;
+    expected.project_id = serde_json::from_value(verified["project_id"].clone()).unwrap();
+    assert_eq!(with_live(&f, Clone::clone), expected);
+    assert_eq!(files(&source), before);
+    assert_eq!(files(&stage), stage_before);
+    drop(f);
+    fs::rename(&source, dir.join("old-project")).unwrap();
+    fs::rename(&stage, dir.join("old-stage")).unwrap();
+    let mut fresh = bundle_fixture();
+    ok(&mut fresh.rt, "syn.project.open", json!({"path":target}));
+    assert_eq!(with_live(&fresh, Clone::clone), expected);
+    assert_actual_master(&fresh, &target.join("media"));
 }
 
 #[test]
