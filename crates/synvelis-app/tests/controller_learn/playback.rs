@@ -1,5 +1,5 @@
 //! Actual App cadence + real RF mock subscription + callback clock.
-//! Domain preview/Undo qualification only, not rolling PCM or plugin ABI.
+//! Stopped previews, Undo and committed strip PCM, not rolling or plugin delivery.
 
 use super::*;
 
@@ -9,12 +9,14 @@ mod controller_screen;
 mod feedback;
 #[path = "playback/future.rs"]
 mod future;
+#[path = "playback/strip_pcm.rs"]
+mod strip_pcm;
 use ruviform_audio_core::midi_input::mock::MockPort;
 use synvelis_app::controller_input::{
     ControllerDomainBlock, ControllerDomainStatus, ControllerPortChoice,
 };
 use synvelis_project::{ControllerCcAddress, ControllerMappingId, ControllerMappingSpec};
-use synvelis_workspace::{AutomationMode, ControlSession, GestureEnd, WriterState};
+use synvelis_workspace::{AutomationMode, ControlSession, GestureEnd, WriteArm, WriterState};
 
 struct DomainFixture {
     root: Scratch,
@@ -51,9 +53,27 @@ fn mapping(
     id
 }
 
+fn stepped_target(c: &mut ProjectController) -> ParameterTargetId {
+    let id = ParameterTargetId::new(c.peek_raw_id());
+    apply(
+        c,
+        ProjectOp::AddParameterTarget {
+            name: "discrete".into(),
+            owner: ControlOwner::Project,
+            role: ParameterRole::Generic,
+            time_scope: AutomationTimeScope::ProjectMusical,
+            kind: ValueKind::Stepped { steps: 5 },
+            mapping: ParamMapping::Linear,
+            capability: None,
+            base: 0.5,
+        },
+    );
+    id
+}
+
 impl DomainFixture {
     fn new(mode: AutomationMode) -> Self {
-        Self::with_app(mode, Scratch::new(), app())
+        Self::with_app(mode, Scratch::new(), app(), stepped_target)
     }
 
     fn with_bundle(mode: AutomationMode) -> Self {
@@ -61,10 +81,15 @@ impl DomainFixture {
         let mut app = app();
         app.project_new(root.0.to_str().unwrap(), Some("controller persistence"))
             .unwrap();
-        Self::with_app(mode, root, app)
+        Self::with_app(mode, root, app, stepped_target)
     }
 
-    fn with_app(mode: AutomationMode, root: Scratch, mut app: SynvelisApp) -> Self {
+    fn with_app(
+        mode: AutomationMode,
+        root: Scratch,
+        mut app: SynvelisApp,
+        second_target: impl FnOnce(&mut ProjectController) -> ParameterTargetId,
+    ) -> Self {
         finite_clip(&mut app, &root.0);
         let ta = ParameterTargetId::new(MASTER_FADER_RAW);
         let (a, b, tb, ma, mb) = {
@@ -76,20 +101,7 @@ impl DomainFixture {
                     value: 0.5,
                 },
             );
-            let tb = ParameterTargetId::new(c.peek_raw_id());
-            apply(
-                c,
-                ProjectOp::AddParameterTarget {
-                    name: "discrete".into(),
-                    owner: ControlOwner::Project,
-                    role: ParameterRole::Generic,
-                    time_scope: AutomationTimeScope::ProjectMusical,
-                    kind: ValueKind::Stepped { steps: 5 },
-                    mapping: ParamMapping::Linear,
-                    capability: None,
-                    base: 0.5,
-                },
-            );
+            let tb = second_target(c);
             let a = slot(c, "a");
             let b = slot(c, "b");
             let ma = mapping(c, a, ta);
@@ -137,15 +149,19 @@ impl DomainFixture {
         }
     }
 
-    fn tick(&mut self, ms: u64, a: Option<u8>, b: Option<u8>) {
-        let before = self.app.controller_observed_clock().unwrap().0;
-        let stamp = before.frame() + 1;
+    fn enqueue_cc(&self, a: Option<u8>, b: Option<u8>) {
+        let stamp = self.app.controller_observed_clock().unwrap().0.frame() + 1;
         if let Some(raw) = a {
             self.pa.push(cc(&self.app, DOMAIN, stamp, raw));
         }
         if let Some(raw) = b {
             self.pb.push(cc(&self.app, OTHER, stamp, raw));
         }
+    }
+
+    fn tick(&mut self, ms: u64, a: Option<u8>, b: Option<u8>) {
+        let before = self.app.controller_observed_clock().unwrap().0;
+        self.enqueue_cc(a, b);
         let _ = self.control.pump_prefetch();
         self.callback.process(BLOCK).unwrap();
         let after = self.app.controller_observed_clock().unwrap().0;
@@ -332,6 +348,107 @@ fn actual_app_read_revoke_reselect_and_learn_reserve_only_its_exact_source() {
 }
 
 #[test]
+fn a_cancelled_ui_touch_resets_only_its_pickup_even_between_pumps() {
+    for poll_while_busy in [false, true] {
+        let mut f = DomainFixture::new(AutomationMode::Off);
+        let rev = revision(&f.app);
+        let at = synvelis_project::BeatPoint::ZERO;
+        f.tick(1, Some(0), Some(0));
+        assert_eq!(f.status(f.a), Some(ControllerDomainStatus::PickupWaiting));
+        f.app
+            .workspace_mut()
+            .session_mut()
+            .control_with(|control, project| {
+                control.gesture_begin(project, f.ta, at, rev).unwrap();
+                control.gesture_update(f.ta, at, 0.25).unwrap();
+            });
+        if poll_while_busy {
+            f.tick(2, None, None);
+            assert_eq!(f.reference(f.ta), 0.25_f64.to_bits());
+            assert_eq!(
+                f.status(f.a),
+                Some(ControllerDomainStatus::Blocked(ControllerDomainBlock::Busy))
+            );
+        }
+        f.app
+            .workspace_mut()
+            .session_mut()
+            .control_mut()
+            .gesture_cancel(f.ta)
+            .unwrap();
+        f.tick(3, Some(127), Some(127));
+        assert_eq!(f.status(f.a), Some(ControllerDomainStatus::PickupWaiting));
+        assert_eq!(f.reference(f.ta), 0.5_f64.to_bits());
+        assert_eq!(f.reference(f.tb), 1.0_f64.to_bits());
+        assert_eq!(revision(&f.app), rev);
+        f.tick(253, None, None);
+        assert_eq!(revision(&f.app).0, rev.0 + 1);
+        assert_eq!(f.base_value(f.ta), 0.5_f64.to_bits());
+        assert_eq!(f.base_value(f.tb), 1.0_f64.to_bits());
+    }
+}
+
+#[test]
+fn a_second_controller_cannot_reuse_a_crossing_after_the_first_writer_disappears() {
+    for mode in [AutomationMode::Off, AutomationMode::Read] {
+        let mut f = DomainFixture::with_app(mode, Scratch::new(), app(), |_| {
+            ParameterTargetId::new(MASTER_FADER_RAW)
+        });
+        let rev = revision(&f.app);
+        f.tick(0, Some(0), Some(0));
+        f.tick(1, Some(127), None);
+        assert_eq!(f.reference(f.ta), 1.0_f64.to_bits());
+        if mode == AutomationMode::Off {
+            assert!(f.app.revoke_controller_input(f.a));
+        }
+        // No poll saw the first writer while it was active. Read returns
+        // at the exact idle boundary, before the second port is processed.
+        f.tick(251, None, Some(127));
+        assert_eq!(
+            f.status(f.b),
+            Some(ControllerDomainStatus::PickupWaiting),
+            "{mode:?}"
+        );
+        assert_eq!(f.reference(f.tb), 0.5_f64.to_bits());
+        assert_eq!(revision(&f.app), rev);
+        f.tick(252, None, Some(0));
+        assert_eq!(f.reference(f.tb), 0.0_f64.to_bits());
+    }
+}
+
+#[test]
+fn arm_changes_reset_one_pickup_and_record_enable_changes_reset_both() {
+    for record_changed in [false, true] {
+        let mut f = DomainFixture::new(AutomationMode::Off);
+        let before = f.app.workspace().session().project().clone();
+        f.tick(1, Some(0), Some(0));
+        f.app
+            .workspace_mut()
+            .session_mut()
+            .control_with(|control, project| {
+                control.set_arm(project, f.ta, WriteArm::Armed).unwrap();
+                control.set_arm(project, f.ta, WriteArm::Disarmed).unwrap();
+                // No-op settings on the other target must preserve its crossing.
+                control.set_arm(project, f.tb, WriteArm::Disarmed).unwrap();
+                control
+                    .set_mode(project, f.tb, AutomationMode::Off)
+                    .unwrap();
+                control.set_record_enabled(record_changed);
+                control.set_record_enabled(false);
+            });
+        f.tick(2, Some(127), Some(127));
+        assert_eq!(f.status(f.a), Some(ControllerDomainStatus::PickupWaiting));
+        assert_eq!(f.reference(f.ta), 0.5_f64.to_bits());
+        if record_changed {
+            assert_eq!(f.status(f.b), Some(ControllerDomainStatus::PickupWaiting));
+        } else {
+            assert_eq!(f.reference(f.tb), 1.0_f64.to_bits());
+        }
+        assert_eq!(f.app.workspace().session().project(), &before);
+    }
+}
+
+#[test]
 fn actual_app_ui_owner_rolling_and_disabled_mapping_do_not_write() {
     let mut f = DomainFixture::new(AutomationMode::Off);
     let rev = revision(&f.app);
@@ -408,6 +525,79 @@ fn actual_app_ui_owner_rolling_and_disabled_mapping_do_not_write() {
     );
     assert_eq!(f.reference(f.ta), 0.5_f64.to_bits());
     assert_eq!(f.app.workspace().session().project(), &before);
+}
+
+#[test]
+fn replacing_the_active_graph_at_the_same_revision_requires_fresh_pickup() {
+    let mut f = DomainFixture::new(AutomationMode::Off);
+    let rev = revision(&f.app);
+    f.tick(0, Some(0), Some(0));
+    f.tick(1, None, Some(127));
+    assert_eq!(f.reference(f.tb), 1.0_f64.to_bits());
+    let old = f.control.rt_status().active_generation;
+    publish_current(&f.app, f.control.clone());
+    assert_eq!(f.control.rt_status().active_generation, old);
+    let planned = f.control.control_generation().unwrap();
+    assert_ne!(planned, old);
+    f.tick(2, Some(127), None);
+    assert_eq!(f.control.rt_status().active_generation, planned);
+    assert_eq!(f.status(f.a), Some(ControllerDomainStatus::PickupWaiting));
+    assert_eq!(f.reference(f.ta), 0.5_f64.to_bits());
+    assert_eq!(f.reference(f.tb), 0.5_f64.to_bits());
+    f.tick(252, None, None);
+    assert_eq!(revision(&f.app), rev);
+    assert!(f.pa.is_open() && f.pb.is_open());
+}
+
+#[test]
+fn a_superseded_off_plan_does_not_authorize_the_replacement_generation() {
+    let mut f = DomainFixture::new(AutomationMode::Off);
+    f.tick(0, Some(0), Some(0));
+    f.tick(1, Some(127), Some(127));
+    f.tick(2, None, Some(95));
+    let old = f.control.rt_status().active_generation;
+    f.tick(251, None, None);
+    let committed = f.app.workspace().session().project().clone();
+    let expected = f.control.control_generation().unwrap();
+    assert_ne!(old, expected);
+    assert_eq!(f.reference(f.tb), 0.75_f64.to_bits());
+    publish_current(&f.app, f.control.clone());
+    let replacement = f.control.control_generation().unwrap();
+    assert_ne!(expected, replacement);
+    f.tick(252, None, None);
+    assert_eq!(f.control.rt_status().active_generation, replacement);
+    assert_eq!(f.app.workspace().session().project(), &committed);
+    assert_eq!(f.reference(f.tb), 0.5_f64.to_bits());
+    assert_eq!(f.base_value(f.ta), 1.0_f64.to_bits());
+}
+
+#[test]
+fn an_off_commit_without_publication_cannot_adopt_an_older_pending_plan() {
+    let mut f = DomainFixture::new(AutomationMode::Off);
+    f.tick(0, Some(0), Some(0));
+    f.tick(1, Some(127), Some(127));
+    f.tick(2, None, Some(95));
+    let rev = revision(&f.app);
+    let active = f.control.rt_status().active_generation;
+    publish_current(&f.app, f.control.clone());
+    let older_plan = f.control.control_generation().unwrap();
+    assert_ne!(active, older_plan);
+    // Leave the physical callback attached, but deliver the edit to a
+    // different port. Its revision cannot have published the older plan.
+    f.app
+        .workspace_mut()
+        .session_mut()
+        .set_engine(Box::new(synvelis_workspace::EngineStub::default()));
+    f.app.set_ui_now(251);
+    f.app.ui_pump();
+    assert_eq!(revision(&f.app).0, rev.0 + 1);
+    assert_eq!(f.base_value(f.ta), 1.0_f64.to_bits());
+    assert_eq!(f.reference(f.tb), 0.75_f64.to_bits());
+    assert_eq!(f.control.rt_status().active_generation, active);
+    f.tick(252, None, None);
+    assert_eq!(f.control.rt_status().active_generation, older_plan);
+    assert_eq!(revision(&f.app).0, rev.0 + 1);
+    assert_eq!(f.base_value(f.tb), 0.5_f64.to_bits());
 }
 
 #[test]

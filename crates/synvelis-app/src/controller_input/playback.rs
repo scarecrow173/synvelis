@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 
 use synvelis_project::{
     BeatPoint, ControlOwner, ControllerCcAddress, ControllerMapping, ControllerMappingId,
-    ControllerSourceId, Error, ParameterTarget, ProjectRevision,
+    ControllerSourceId, Error, ParameterTarget, ParameterTargetId, ProjectRevision,
 };
 use synvelis_workspace::{
     AutomationMode, GestureEnd, LoopPassId, PlaybackStatus, ProjectSession, RecordingTransactionId,
@@ -32,6 +32,7 @@ pub(super) struct LiveAccess<'a> {
     pub slots: &'a BTreeMap<ControllerSourceId, ControllerGrantId>,
     pub owner: &'a ControllerInputOwner,
     pub clock: Option<&'a ControllerClockWitness>,
+    pub active_generation: u64,
 }
 
 impl LiveAccess<'_> {
@@ -127,16 +128,59 @@ pub(super) struct EndOutcome {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct TransportOwner {
+pub(super) struct TransportOwner {
     status: PlaybackStatus,
     epoch: ruviform_media_core::ClockEpochId,
     pass: LoopPassId,
     generation: Option<u64>,
+    pickup_generation: Option<u64>,
     position: BeatPoint,
     mode: AutomationMode,
     arm: WriteArm,
     record_enabled: bool,
     recording: Option<RecordingTransactionId>,
+}
+
+/// Per-address authority in addition to the queue's grant, revision and
+/// active generation. An unmapped CC can still become a reserved echo.
+#[derive(PartialEq, Eq)]
+pub(super) enum PendingBinding {
+    Unmapped,
+    Mapped {
+        mapping: ControllerMappingId,
+        target: ParameterTargetId,
+        transport: TransportOwner,
+    },
+}
+
+fn mapped_cc(
+    session: &ProjectSession,
+    source: ControllerSourceId,
+    sample: ControllerCcSample,
+) -> Result<Option<&ControllerMapping>, PlaybackBlock> {
+    let address = ControllerCcAddress::absolute7(sample.channel.get(), sample.controller.get())
+        .map_err(|_| PlaybackBlock::InvalidAddress)?;
+    Ok(session
+        .project()
+        .control
+        .controller_mappings
+        .values()
+        .find(|row| row.source == source && row.cc == address))
+}
+
+fn check_writer(
+    session: &ProjectSession,
+    target: ParameterTargetId,
+    lease: Option<&ControllerGestureLease>,
+) -> Result<(), PlaybackBlock> {
+    let control = session.control();
+    match lease {
+        Some(lease) if lease.target() != target || !control.owns_controller_gesture(lease) => {
+            Err(PlaybackBlock::StaleAuthority)
+        }
+        None if !control.controller_gesture_available(target) => Err(PlaybackBlock::Busy),
+        _ => Ok(()),
+    }
 }
 
 impl TransportOwner {
@@ -148,6 +192,7 @@ impl TransportOwner {
             epoch: playback.epoch,
             pass: playback.pass,
             generation: control.transport_generation(),
+            pickup_generation: control.controller_pickup_generation(target.id),
             position: playback.position,
             mode: control.mode(target.id),
             arm: control.arm(target.id),
@@ -159,6 +204,9 @@ impl TransportOwner {
     fn check_stopped(&self, target: &ParameterTarget) -> Result<(), PlaybackBlock> {
         if self.status != PlaybackStatus::Stopped || self.generation.is_none() {
             return Err(PlaybackBlock::RollingClockUnproven);
+        }
+        if self.pickup_generation.is_none() {
+            return Err(PlaybackBlock::StaleAuthority);
         }
         if !matches!(self.mode, AutomationMode::Off | AutomationMode::Read)
             || matches!(target.owner, ControlOwner::Processor(_))
@@ -286,19 +334,8 @@ impl BindingState {
         raw: u8,
         now_ms: u64,
     ) -> Result<SampleOutcome, PlaybackBlock> {
+        check_writer(session, self.basis.target.id, self.lease.as_ref())?;
         let reference = self.reference(session)?;
-        match &self.lease {
-            Some(lease) if !session.control().owns_controller_gesture(lease) => {
-                return Err(PlaybackBlock::StaleAuthority);
-            }
-            None if !session
-                .control()
-                .controller_gesture_available(self.basis.target.id) =>
-            {
-                return Err(PlaybackBlock::Busy);
-            }
-            _ => {}
-        }
         let proposal =
             self.pickup
                 .propose(self.basis.mapping.range, &self.basis.target, raw, reference)?;
@@ -341,6 +378,11 @@ impl BindingState {
                     let _ = session.control_mut().retire_controller_gesture(&lease);
                     return Err(PlaybackBlock::DeliveryUnproven);
                 }
+                // Only the mapping that successfully ended this exact
+                // lease can carry its pickup across the release.
+                self.basis.transport.pickup_generation = session
+                    .control()
+                    .controller_pickup_generation(lease.target());
                 Ok(result)
             }
             Err(error) => {
@@ -358,14 +400,56 @@ impl BindingState {
 pub(super) struct ControllerPlayback {
     bindings: BTreeMap<ControllerMappingId, BindingState>,
     last_ms: Option<u64>,
+    active_generation: Option<u64>,
+    stopped_off_plan: Option<u64>,
 }
 
 impl ControllerPlayback {
+    pub fn pending_binding(
+        &self,
+        session: &ProjectSession,
+        source: ControllerSourceId,
+        sample: ControllerCcSample,
+    ) -> Option<PendingBinding> {
+        let Some(mapping) = mapped_cc(session, source, sample).ok()? else {
+            return Some(PendingBinding::Unmapped);
+        };
+        let target = session.project().control.targets.get(&mapping.target)?;
+        let lease = self
+            .bindings
+            .get(&mapping.id)
+            .filter(|state| state.basis.grant == sample.grant)
+            .and_then(|state| state.lease.as_ref());
+        check_writer(session, target.id, lease).ok()?;
+        Some(PendingBinding::Mapped {
+            mapping: mapping.id,
+            target: target.id,
+            transport: TransportOwner::current(session, target),
+        })
+    }
+
     pub fn clear(&mut self, session: &mut ProjectSession) {
         for state in std::mem::take(&mut self.bindings).into_values() {
             state.retire(session);
         }
         self.last_ms = None;
+        self.active_generation = None;
+        self.stopped_off_plan = None;
+    }
+
+    /// A stopped `BaseEdit` can republish the graph. Only its exact plan
+    /// may preserve the revalidated bindings when observed active later.
+    pub fn note_stopped_off_plan(&mut self, generation: Option<u64>) {
+        self.stopped_off_plan = generation;
+    }
+
+    fn observe_graph_replacement(&mut self, active: u64) -> bool {
+        if self.active_generation == Some(active) {
+            return false;
+        }
+        let previous = self.active_generation.replace(active);
+        let expected = self.stopped_off_plan.take();
+        previous.is_some() && expected != Some(active)
     }
 
     pub fn retire_source(&mut self, session: &mut ProjectSession, source: ControllerSourceId) {
@@ -411,6 +495,7 @@ impl ControllerPlayback {
         now_ms: u64,
     ) -> Vec<EndOutcome> {
         let regressed = self.last_ms.is_some_and(|last| now_ms < last);
+        let graph_replaced = self.observe_graph_replacement(access.active_generation);
         if !regressed {
             self.last_ms = Some(now_ms);
         }
@@ -420,20 +505,22 @@ impl ControllerPlayback {
             let Some(mut state) = self.bindings.remove(&mapping) else {
                 continue;
             };
-            let retired = !state.basis.matches(session, access)
-                || state
-                    .lease
-                    .as_ref()
-                    .is_some_and(|lease| !session.control().owns_controller_gesture(lease));
-            if regressed || retired {
+            let blocked = if regressed {
+                Some(PlaybackBlock::ClockRegressed)
+            } else if let Err(block) =
+                check_writer(session, state.basis.target.id, state.lease.as_ref())
+            {
+                Some(block)
+            } else if graph_replaced || !state.basis.matches(session, access) {
+                Some(PlaybackBlock::StaleAuthority)
+            } else {
+                None
+            };
+            if let Some(reason) = blocked {
                 state.retire(session);
                 outcomes.push(EndOutcome {
                     mapping,
-                    result: Err(if regressed {
-                        PlaybackBlock::ClockRegressed
-                    } else {
-                        PlaybackBlock::StaleAuthority
-                    }),
+                    result: Err(reason),
                 });
             } else if state.idle.boundary(now_ms) == IdleBoundary::End {
                 let before = session.revision();
@@ -472,7 +559,7 @@ impl ControllerPlayback {
         session: &ProjectSession,
         access: &LiveAccess<'_>,
         prior: ProjectRevision,
-        edited: synvelis_project::ParameterTargetId,
+        edited: ParameterTargetId,
     ) {
         for state in self.bindings.values_mut() {
             if state.basis.revision == prior
@@ -515,6 +602,7 @@ impl ControllerPlayback {
                 && sample.frame.frame() <= clock.now.frame()
         });
         if sample.grant != read.grant
+            || self.active_generation != Some(access.active_generation)
             || !access.permits(read.source, read.grant)
             || session.revision() != read.revision
             || !read.clock.baseline.matches(session.controller())
@@ -523,20 +611,10 @@ impl ControllerPlayback {
             self.retire_read_basis(session, read);
             return SampleOutcome::Blocked(PlaybackBlock::StaleAuthority);
         }
-        let Ok(address) =
-            ControllerCcAddress::absolute7(sample.channel.get(), sample.controller.get())
-        else {
-            return SampleOutcome::Blocked(PlaybackBlock::InvalidAddress);
-        };
-        let Some(mapping) = session
-            .project()
-            .control
-            .controller_mappings
-            .values()
-            .find(|row| row.source == read.source && row.cc == address)
-            .cloned()
-        else {
-            return SampleOutcome::Unmapped;
+        let mapping = match mapped_cc(session, read.source, sample) {
+            Ok(Some(mapping)) => mapping.clone(),
+            Ok(None) => return SampleOutcome::Unmapped,
+            Err(block) => return SampleOutcome::Blocked(block),
         };
         let mapping_id = mapping.id;
         let mut previous = self.bindings.remove(&mapping_id);

@@ -4,6 +4,7 @@
 use super::{
     ClockAnchor, ClockDomainId, ControllerCcSample, ControllerClockWitness, ControllerGrantId,
     ControllerLearnId, MAX_READ, ProjectRevision, TimestampProvenance, map_stamp_to_frame,
+    playback::PendingBinding,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -24,6 +25,7 @@ pub(super) struct ReadContext<'a> {
     pub witness: &'a ControllerClockWitness,
     pub anchor: ClockAnchor,
     pub purpose: Purpose,
+    pub binding: &'a dyn Fn(ControllerCcSample) -> Option<PendingBinding>,
     pub accept_after: u64,
     pub lookahead_frames: u32,
 }
@@ -83,13 +85,13 @@ impl From<ReadContext<'_>> for Basis {
 /// queue and cannot expose a partial ready prefix.
 pub(super) struct PendingCc {
     basis: Basis,
-    pending: Vec<ControllerCcSample>,
+    pending: Vec<(ControllerCcSample, PendingBinding)>,
     retired: bool,
 }
 
 struct QualifiedBatch {
     ready: Vec<ControllerCcSample>,
-    pending: Vec<ControllerCcSample>,
+    pending: Vec<(ControllerCcSample, PendingBinding)>,
     retired: usize,
     echo_suppressed: usize,
 }
@@ -182,10 +184,10 @@ impl PendingCc {
             echo_suppressed: 0,
         };
         let mut last = None;
-        for (is_previous, sample) in previous
+        for (prior, sample) in previous
             .iter()
-            .map(|sample| (true, sample))
-            .chain(samples.iter().map(|sample| (false, sample)))
+            .map(|(sample, binding)| (Some(binding), sample))
+            .chain(samples.iter().map(|sample| (None, sample)))
         {
             Self::validate_sample(context, sample)?;
             let coordinate = (sample.stamp.ticks, sample.frame.frame());
@@ -200,7 +202,8 @@ impl PendingCc {
                 continue;
             }
             let now = context.witness.now.frame();
-            if !is_previous && sample.frame.frame() > now {
+            let future = sample.frame.frame() > now;
+            if prior.is_none() && future {
                 if context.purpose != Purpose::Normal {
                     return Err(FutureFault::FutureLearnUnsupported);
                 }
@@ -212,19 +215,25 @@ impl PendingCc {
                 result.echo_suppressed += 1;
                 continue;
             }
-            if sample.frame.frame() <= now {
-                // A same-witness poll cannot make a previous future
-                // sample current. Every ready sample has a real
-                // observed reservation covering its original frame.
-                result.ready.push(*sample);
-            } else {
-                if is_previous && advanced {
-                    // Never wait an unbounded number of callbacks
-                    // or extrapolate an unobserved reservation.
-                    return Err(FutureFault::UnreachedAtNextWitness);
-                }
-                result.pending.push(*sample);
+            if prior.is_some() && advanced && future {
+                return Err(FutureFault::UnreachedAtNextWitness);
             }
+            // Pin each future address on entry and recheck it on every
+            // later poll, including polls without a new callback.
+            if future || prior.is_some() {
+                let current = (context.binding)(*sample);
+                let Some(current) =
+                    current.filter(|binding| prior.is_none_or(|old| old == binding))
+                else {
+                    result.retired += 1;
+                    continue;
+                };
+                if future {
+                    result.pending.push((*sample, current));
+                    continue;
+                }
+            }
+            result.ready.push(*sample);
         }
         Ok(result)
     }
