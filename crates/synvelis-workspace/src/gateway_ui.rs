@@ -45,20 +45,20 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 use serde_json::{Value, json};
 use synvelis_gateway::mcp_permit::check_channel_kind;
 use synvelis_gateway::{
     APPLY_ID, APPROVE_ID, Activation, AdapterId, AdminPort, ApplyStatus, ApprovalPolicy,
-    ApprovalRecord, ApprovalStatus, AuthorizedTask, CallerIdentity, CancelLink, CommitOutcome,
-    CommitPort, ContentDigest, DerivedEffect, EffectKind, ErrorEnvelope, Gateway, GatewayError,
-    GatewayOutcome, Grant, GrantBinding, GrantRecord, GrantRef, JOB_CANCEL_ID, JobEngine, JobPhase,
-    JobRecord, JobRef, McpBounds, McpChannel, McpConfig, OperationId, OperationTarget,
-    OwnerConstraint, PermitIssue, PermitSpec, PermitStore, PolicyClock, PolicyInstant, PolicyStore,
-    Principal, PrincipalKind, ProposalEngine, ProposalRef, ProposalStatus, ProposalStore,
-    ProposalView, ResourceAttributes, ResourceKind, ResourceRef, ResourceScope, RetryOutcome,
-    SaveRecord, SemanticCommand, TaskRef,
+    ApprovalReceipt, ApprovalRecord, ApprovalStatus, AuthorizedTask, CallerIdentity, CancelLink,
+    CommitOutcome, CommitPort, ContentDigest, DerivedEffect, EffectKind, ErrorEnvelope, Gateway,
+    GatewayError, GatewayOutcome, Grant, GrantBinding, GrantRecord, GrantRef, JOB_CANCEL_ID,
+    JobEngine, JobPhase, JobRecord, JobRef, McpBounds, McpChannel, McpConfig, OperationId,
+    OperationTarget, OwnerConstraint, PermitIssue, PermitSpec, PermitStore, PolicyClock,
+    PolicyInstant, PolicyStore, Principal, PrincipalKind, ProposalEngine, ProposalRef,
+    ProposalStatus, ProposalStore, ProposalView, ResourceAttributes, ResourceKind, ResourceRef,
+    ResourceScope, RetryOutcome, SaveRecord, SemanticCommand, TaskRef,
 };
 use synvelis_project::{ProjectId, ProjectRevision};
 
@@ -744,6 +744,9 @@ pub enum SurfaceDecision {
 /// silently retarget it: the pinned digest is asserted on every action
 /// (SYS-03).
 pub struct ApprovalSurface {
+    /// Proposal and operation IDs can repeat in another owner. Keep the
+    /// original commit port's allocation identity without retaining the gate.
+    origin: Weak<dyn CommitPort>,
     /// The pinned proposal.
     proposal: ProposalRef,
     /// The asserted changeset digest.
@@ -790,6 +793,22 @@ pub struct ApprovalSurface {
 }
 
 impl ApprovalSurface {
+    pub(crate) fn approval_for(
+        &self,
+        gate: &dyn CommitPort,
+    ) -> Result<&ApprovalReceipt, ErrorEnvelope> {
+        if std::ptr::addr_eq(self.origin.as_ptr(), gate)
+            && let SurfaceDecision::Granted(record) = &self.decision
+            && let Some(receipt) = &record.receipt
+        {
+            return Ok(receipt);
+        }
+        Err(GatewayError::ApprovalInvalid {
+            reason: "no approval for this review and session gate".to_owned(),
+        }
+        .into())
+    }
+
     /// The pinned proposal id.
     #[must_use]
     pub fn proposal(&self) -> &ProposalRef {
@@ -1780,6 +1799,7 @@ impl GatewayUi {
             .and_then(|g| self.policy.grant(g))
             .map(|r| explain_grant(&r, self.clock.now()));
         ApprovalSurface {
+            origin: Arc::downgrade(&self.committer),
             proposal: view.proposal.clone(),
             digest: cs.digest.clone(),
             owner: view.owner.clone(),
@@ -1917,7 +1937,14 @@ fn linked_effects(effects: &[DerivedEffect]) -> Vec<LinkedEffect> {
 fn midi_note_rows(effects: &[DerivedEffect]) -> Vec<MidiNoteRow> {
     let mut rows = Vec::new();
     for effect in effects {
-        if effect.resource.kind() != ResourceKind::Source {
+        // Validation reads also carry before/after detail for the same
+        // source. Only mutations contribute a note diff, as in preview_value.
+        if effect.resource.kind() != ResourceKind::Source
+            || !matches!(
+                effect.kind,
+                EffectKind::Create | EffectKind::Write | EffectKind::Delete
+            )
+        {
             continue;
         }
         let source = tagged_resource(&effect.resource);
