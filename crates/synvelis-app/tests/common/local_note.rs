@@ -24,6 +24,8 @@ pub(super) struct Evidence {
     pub(super) credential: String,
     #[cfg(feature = "gpui-test")]
     pub(super) other: u64,
+    #[cfg(feature = "gpui-test")]
+    pub(super) snapshots: Arc<MemorySnapshotSource>,
 }
 
 pub(super) fn provision() -> (SynvelisApp, GatewayNoteReview, Evidence) {
@@ -68,7 +70,14 @@ pub(super) fn provision_with_reviewer_ttl(
     .caller_delegated("note-agent")
     .unwrap();
     let reviewer = Principal::new(PrincipalKind::Human, "reviewer").unwrap();
-    let (mut ui, gate) = review_gateway(session, root.path(), &clock, agent.clone());
+    let snapshots = Arc::new(MemorySnapshotSource::new());
+    let (mut ui, gate) = review_gateway(
+        session,
+        root.path(),
+        &clock,
+        agent.clone(),
+        snapshots.clone(),
+    );
     let credential = ui
         .issue_connection(PermitSpec {
             channel: McpChannel::Control,
@@ -113,6 +122,8 @@ pub(super) fn provision_with_reviewer_ttl(
             credential,
             #[cfg(feature = "gpui-test")]
             other,
+            #[cfg(feature = "gpui-test")]
+            snapshots,
         },
     )
 }
