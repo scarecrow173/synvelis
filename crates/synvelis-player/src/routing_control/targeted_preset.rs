@@ -233,6 +233,7 @@ impl RoutingControlDispatch {
             physical_calls: control.status().snapshot().physical_calls,
             observed_calls: node.preset_outcomes.observed,
             latency_warmup_calls: node.preset_outcomes.latency_warmup,
+            window_confirmed: node.observed_end == Some(node.preset_outcomes.physical_end),
         })
     }
 

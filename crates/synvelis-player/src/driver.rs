@@ -1181,15 +1181,9 @@ impl HeadlessDriver {
             if binding.loop_window.is_some() {
                 continue;
             }
-            let w = binding.window;
-            let target = if engine_frame < w.engine_start {
-                w.source_start
-            } else if engine_frame >= w.engine_start + w.engine_len {
-                w.source_start + w.source_len
-            } else {
-                w.source_start + (engine_frame - w.engine_start)
-            };
-            if self.handles[index].seek(SourceFrame(target)).is_ok() {
+            if let Some(target) = binding.window.seek_target(engine_frame)
+                && self.handles[index].seek(target).is_ok()
+            {
                 self.seek_nonces[index].fetch_add(1, Ordering::Relaxed);
             }
         }

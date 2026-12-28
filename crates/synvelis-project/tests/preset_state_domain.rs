@@ -591,3 +591,97 @@ fn failed_precommit_cas_and_stale_history_leave_every_live_witness_unchanged() {
     assert!(c.undo().unwrap());
     assert!(c.preset_history_pending(Undo));
 }
+
+#[test]
+fn correlated_save_after_preparation_vetoes_both_commits_without_a_revision_change() {
+    use synvelis_project::{
+        controller::{
+            PresetHistoryDirection::Undo,
+            history_provenance::{
+                ManifestCandidate, ManifestCorrelation, ManifestScanEvidence,
+                PluginStateProvenanceAnnotation, PluginStateSaveEvidence,
+                ProvenanceAnnotationOutcome,
+            },
+        },
+        plugin_state::{
+            PLUGIN_STATE_SCHEMA_VERSION, PluginStateBinding, PluginStateExternalDependencyEvidence,
+            PluginStateManifest, PluginStateOutcome, PluginStateRecord, StateCaptureQuality,
+        },
+    };
+    let (mut c, target) = fixture();
+    let mut blobs = InMemoryPluginStateStore::new();
+    let before = PluginPresetStateRef::stage(&mut blobs, target.clone(), b"before").unwrap();
+    let after = PluginPresetStateRef::stage(&mut blobs, target.clone(), b"after").unwrap();
+    let first = PreparedPresetStateChange::prepare(
+        &c,
+        c.live_revision(),
+        before.clone(),
+        after.clone(),
+        &blobs,
+    )
+    .unwrap();
+    let revision = c.commit_prepared_preset_state(first, &blobs).unwrap();
+    let step = c
+        .prepare_preset_history_step(Undo, &blobs)
+        .unwrap()
+        .unwrap();
+    let change =
+        PreparedPresetStateChange::prepare(&c, revision, after.clone(), before.clone(), &blobs)
+            .unwrap();
+    let lease = c.revision_lease();
+    let live = c.live().clone();
+    let history: Vec<_> = c.history_states().cloned().collect();
+    let saved = c.save(&mut InMemoryStore::new()).unwrap();
+    let bytes = serde_json::to_vec(&PluginStateManifest {
+        schema_version: PLUGIN_STATE_SCHEMA_VERSION,
+        project_id: target.project_id,
+        project_revision: revision.0,
+        project_head: Some(saved.head.clone()),
+        ordering_key: None,
+        entries: vec![PluginStateRecord {
+            processor_id: target.processor,
+            project_revision: revision.0,
+            stored_at: "after preparation".into(),
+            binding: Some(PluginStateBinding {
+                descriptor: target.plugin.descriptor,
+                version: target.plugin.version,
+                capability_revision: target.plugin.capability_revision,
+                host_runtime_instance: "fixture".into(),
+                graph_generation: 2,
+            }),
+            outcome: PluginStateOutcome::Captured {
+                quality: StateCaptureQuality::Quiescent,
+                blob_digest: before.digest(),
+                blob_len: before.byte_len(),
+            },
+            external_dependencies: PluginStateExternalDependencyEvidence::Unknown,
+            detail: None,
+        }],
+    })
+    .unwrap();
+    let name = blobs.save_manifest(&bytes).unwrap();
+    let outcome = c.annotate_plugin_state_provenance(&PluginStateProvenanceAnnotation {
+        project_revision: revision,
+        project_head: saved.head,
+        outcome: PluginStateSaveEvidence::Published {
+            manifest_name: Some(name.clone()),
+            manifest_digest: Some(ContentDigest::sha256(&bytes)),
+        },
+        scan: ManifestScanEvidence::Complete {
+            candidates: vec![ManifestCandidate { name, bytes }],
+        },
+    });
+    assert_eq!(outcome, ProvenanceAnnotationOutcome::Applied);
+    assert!(matches!(
+        c.live_content_provenance().manifest_correlation(),
+        ManifestCorrelation::Selected { .. }
+    ));
+    assert!(c.commit_prepared_preset_state(change, &blobs).is_err());
+    assert!(c.commit_prepared_preset_history(step, &blobs).is_err());
+    assert!(c.prepare_preset_history_step(Undo, &blobs).is_err());
+    assert!(PreparedPresetStateChange::prepare(&c, revision, after, before, &blobs).is_err());
+    assert!(lease.is_live());
+    assert_eq!(c.live(), &live);
+    assert_eq!(c.live_revision(), revision);
+    assert!(c.history_states().eq(&history));
+}

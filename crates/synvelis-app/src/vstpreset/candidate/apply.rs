@@ -35,6 +35,7 @@ use super::{
 };
 use crate::{
     SynvelisApp,
+    engine::StoppedPresetOwner,
     plugin_registry::PluginRegistryEntry,
     vstpreset::{Vst3PresetPreview, read_bounded, sha256_hex},
 };
@@ -91,7 +92,7 @@ mod stopped_export;
 
 struct OldWitness {
     host: Rc<RefCell<PluginHost>>,
-    handle: PluginHandle,
+    owner: StoppedPresetOwner,
     lifecycle: LifecycleState,
     provenance: Box<PluginProvenance>,
     parameters: ParameterSnapshot,
@@ -108,13 +109,14 @@ impl OldWitness {
         // All provenance/handle/generation checks outside this witness are
         // performed by the pinned prepare and publish gate.
         let mut host = self.host.borrow_mut();
+        let handle = self.owner.endpoint.handle;
         if let Some(capture) = self.capture.as_ref() {
             // Any normal target command, even a Query/Save, invalidates
             // this proof. Only the host's dedicated revalidation is allowed
             // after capture while our exclusive manual owner is held.
-            if host.lifecycle_state(self.handle) != Some(self.lifecycle)
+            if host.lifecycle_state(handle) != Some(self.lifecycle)
                 || !host
-                    .revalidate_quiesced_capture(self.handle, capture.proof())
+                    .revalidate_quiesced_capture(handle, capture.proof())
                     .map_err(|error| ProjectError::Validation(error.to_string()))?
             {
                 return Err(ProjectError::Validation(
@@ -123,22 +125,22 @@ impl OldWitness {
             }
             return Ok(());
         }
-        if host.lifecycle_state(self.handle) != Some(self.lifecycle)
+        if host.lifecycle_state(handle) != Some(self.lifecycle)
             || !matches!(
-                host.execute(HostCommand::QueryProvenance { handle: self.handle }),
+                host.execute(HostCommand::QueryProvenance { handle }),
                 Ok(HostReply::Provenance { provenance }) if provenance == self.provenance
             )
             || !matches!(
-                host.execute(HostCommand::SaveState { handle: self.handle }),
+                host.execute(HostCommand::SaveState { handle }),
                 Ok(HostReply::State { bytes }) if bytes == self.bytes
             )
             || !matches!(
-                host.execute(HostCommand::GetParameterSnapshot { handle: self.handle }),
+                host.execute(HostCommand::GetParameterSnapshot { handle }),
                 Ok(HostReply::ParameterSnapshot {
                     status: ParameterEnumerationStatus::Current(parameters),
                 }) if parameters == self.parameters
             )
-            || host.lifecycle_state(self.handle) != Some(self.lifecycle)
+            || host.lifecycle_state(handle) != Some(self.lifecycle)
         {
             return Err(ProjectError::Validation(
                 "preset predecessor changed".into(),
@@ -224,6 +226,7 @@ impl SynvelisApp {
         let session = self.workspace.session();
         if self.recorder.active()
             || session.transport().playing
+            || session.control().playback().status != synvelis_workspace::PlaybackStatus::Stopped
             || session.controller().snapshot_id_watermark() != session.project().id_watermark
         {
             return Err(ApplyError::UnsupportedBoundary);
@@ -256,6 +259,67 @@ impl SynvelisApp {
         Ok(())
     }
 
+    fn drain_preset_receipts(
+        &mut self,
+        engine: &crate::engine::SessionRoutingEngine,
+    ) -> Result<(), ApplyError> {
+        // The UI pump keeps the last observation when a drain cannot run.
+        // Adoption needs a new pass on the actual attached owner.
+        let host = self
+            .plugin_state_capture
+            .as_ref()
+            .ok_or(ApplyError::SelectionChanged)?
+            .preset_host();
+        let drain = self
+            .control_report_drain
+            .as_ref()
+            .filter(|drain| drain.is_for_host(&host))
+            .ok_or(ApplyError::UnsupportedBoundary)?;
+        let pass = engine
+            .control_drain_reports_with_project(drain, self.workspace.session().project())
+            .ok_or(ApplyError::UnsupportedBoundary)?;
+        self.ui.last_control_notice_drain = Some(pass.param_notices);
+        self.note_control_drain(pass.report);
+        let _ = self.drain_control_observations();
+        Ok(())
+    }
+
+    fn stopped_preset_observations_ready(&self, generation: u64) -> bool {
+        let nodes = self.workspace.session().project().routing.processors.len();
+        let report = &self.ui.last_control_drain;
+        let outcomes = &report.process_outcomes;
+        report.attached
+            && report.generation == generation
+            && !report.generation_gated
+            && !report.inactive_gated
+            && report.drained == nodes
+            && report.failed == 0
+            && report.unavailable == 0
+            && report.unrouted == 0
+            && report.errors.is_empty()
+            && outcomes.attached
+            && outcomes.generation == Some(generation)
+            && !outcomes.generation_gated
+            && !outcomes.inactive_gated
+            && outcomes.nodes_drained == nodes
+            && self
+                .ui
+                .last_control_notice_drain
+                .as_ref()
+                .is_some_and(|notice| {
+                    notice.attached
+                        && notice.generation == generation
+                        && !notice.generation_gated
+                        && !notice.inactive_gated
+                        && notice.drained == nodes
+                        && notice.failed == 0
+                        && notice.unavailable == 0
+                        && notice.unrouted == 0
+                        && notice.errors.is_empty()
+                        && notice.authority_changed.is_empty()
+                })
+    }
+
     fn capture_processing_witness(
         &self,
         engine: &crate::engine::SessionRoutingEngine,
@@ -264,13 +328,16 @@ impl SynvelisApp {
         provenance: Box<PluginProvenance>,
         cancel: &AtomicBool,
     ) -> Result<OldWitness, ApplyError> {
+        if !self.stopped_preset_observations_ready(generation) {
+            return Err(ApplyError::UnsupportedBoundary);
+        }
         let session = self.workspace.session();
-        let owner = session.controller().baseline_identity();
-        let control = engine
+        let baseline = session.controller().baseline_identity();
+        let (owner, control) = engine
             .quiescent_preset_capture_evidence(
                 session.project(),
                 session.revision(),
-                &owner,
+                &baseline,
                 generation,
                 endpoint.processor,
                 endpoint.handle,
@@ -303,7 +370,7 @@ impl SynvelisApp {
         };
         Ok(OldWitness {
             host: owner_host,
-            handle: endpoint.handle,
+            owner,
             lifecycle: LifecycleState::Processing,
             provenance,
             parameters: capture.parameters().clone(),
@@ -313,7 +380,7 @@ impl SynvelisApp {
     }
 
     /// Apply an explicitly confirmed preview to the sole selected VST3
-    /// on the existing manual stopped origin-aligned graph. An already
+    /// on the stopped manual graph at its current frame. An already
     /// stable non-processing owner uses the existing exact capture; a
     /// Processing owner requires explicit same-attach `HostQuiesced` proof.
     /// Neither path stops processing to create a capture boundary or
@@ -396,8 +463,7 @@ impl SynvelisApp {
             // Consume observations only through the existing production
             // drains, publishing the same diagnostics as ui_pump. Every
             // ordinary target command occurs before the proof is minted.
-            self.drain_control_param_notices();
-            self.drain_control_reports();
+            self.drain_preset_receipts(&engine)?;
             let (live, _) = self
                 .bind_vst3_preset_target(selected, registered)
                 .map_err(|_| ApplyError::SelectionChanged)?;
@@ -430,6 +496,9 @@ impl SynvelisApp {
                 .map_err(|_| ApplyError::OldStateChanged)?;
             witness
         } else {
+            if !engine.stopped_at_origin() {
+                return Err(ApplyError::UnsupportedBoundary);
+            }
             // The original non-processing exact qualification remains
             // independent. No existing quality label is redefined.
             let report = self
@@ -445,7 +514,10 @@ impl SynvelisApp {
                 .map_err(|error| ApplyError::Candidate(Error::Host(error)))?;
             OldWitness {
                 host: composition.preset_host(),
-                handle: target.handle,
+                owner: StoppedPresetOwner {
+                    endpoint,
+                    cursor: 0,
+                },
                 lifecycle,
                 provenance,
                 parameters: baseline.parameters,
@@ -557,10 +629,7 @@ impl SynvelisApp {
                 base_revision,
                 &owner,
                 generation,
-                synvelis_player::plugin_state::PluginStateEndpoint {
-                    processor,
-                    handle: old.handle,
-                },
+                old.owner,
                 candidate,
                 revision,
                 &old.host,
@@ -617,8 +686,6 @@ impl SynvelisApp {
             .ok_or(ApplyError::SelectionChanged)?
             .digest();
         let revision = prepared.next_revision();
-        self.drain_control_param_notices();
-        self.drain_control_reports();
         let cancel = AtomicBool::new(false);
         let (generation, witness) =
             self.existing_preset_witness(&engine, &previous, &store, &cancel)?;
@@ -646,18 +713,17 @@ impl SynvelisApp {
     }
 
     fn existing_preset_witness(
-        &self,
+        &mut self,
         engine: &crate::engine::SessionRoutingEngine,
         state: &PluginPresetStateRef,
         store: &dyn PluginStateStore,
         cancel: &AtomicBool,
     ) -> Result<(u64, OldWitness), ApplyError> {
-        let composition = self
+        let current = self.workspace.session().project();
+        let binding = self
             .plugin_state_capture
             .as_ref()
-            .ok_or(ApplyError::SelectionChanged)?;
-        let current = self.workspace.session().project();
-        let binding = composition
+            .ok_or(ApplyError::SelectionChanged)?
             .bind_for_project(current)
             .ok_or(ApplyError::SelectionChanged)?;
         let targeted = synvelis_player::RoutingControlDispatch::supports_stopped_targeted_preset(
@@ -685,6 +751,14 @@ impl SynvelisApp {
             self.preset_editor_closed(endpoint.handle)?;
         }
         let generation = binding.generation;
+        self.wait_for_manual_preset_audio(endpoint)
+            .map_err(Error::Selection)
+            .map_err(ApplyError::Candidate)?;
+        self.drain_preset_receipts(engine)?;
+        let composition = self
+            .plugin_state_capture
+            .as_ref()
+            .ok_or(ApplyError::SelectionChanged)?;
         let provenance = composition
             .preset_target_provenance(generation, endpoint)
             .map_err(|error| ApplyError::Candidate(Error::Host(error)))?;
@@ -707,6 +781,9 @@ impl SynvelisApp {
             }
             witness
         } else {
+            if !engine.stopped_at_origin() {
+                return Err(ApplyError::UnsupportedBoundary);
+            }
             let ParameterEnumerationStatus::Current(parameters) = composition
                 .preset_target_parameters(generation, endpoint)
                 .map_err(|error| ApplyError::Candidate(Error::Host(error)))?
@@ -715,7 +792,10 @@ impl SynvelisApp {
             };
             OldWitness {
                 host: composition.preset_host(),
-                handle: endpoint.handle,
+                owner: StoppedPresetOwner {
+                    endpoint,
+                    cursor: 0,
+                },
                 lifecycle,
                 provenance,
                 parameters,

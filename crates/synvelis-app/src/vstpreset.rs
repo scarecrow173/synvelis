@@ -5,6 +5,7 @@
 use std::ffi::OsStr;
 use std::io::{self, Read, Write};
 use std::num::NonZeroU64;
+use std::time::{Duration, Instant};
 
 use ruviform_io_file::{
     Durability, FileError, PublishFailure, PublishMode, PublishOptions, PublishParent,
@@ -18,7 +19,7 @@ use ruviform_plugin_host::{HostError, QuiescedCaptureError};
 use ruviform_plugin_vst3::preset::{
     PresetClassId, PresetError, PresetLayout, decode_v1, encode_v1,
 };
-use synvelis_player::plugin_state::PluginStateHost;
+use synvelis_player::plugin_state::{PluginStateEndpoint, PluginStateHost};
 use synvelis_project::{
     CaptureMode, PluginInstanceId, PluginStateBinding, PluginStateCapture, PluginStateCaptureError,
     PluginStatePort, ProcessorId, ProjectRevision,
@@ -51,6 +52,8 @@ pub enum Vst3PresetPreviewError {
     InvalidSelection,
     /// Live provenance query refused.
     Host(HostError),
+    /// The manual owner's L1 child still has an unanswered audio submit.
+    ProcessPending,
     /// The file reader failed.
     Read(io::Error),
     /// The complete input exceeded the product limit.
@@ -254,6 +257,36 @@ impl SynvelisApp {
         })
     }
 
+    // A synchronous control query queued behind a blocked ABI process can
+    // time out the ordinary command channel and lose the live instance.
+    // The manual pump cannot submit while this control operation runs.
+    // Counters can only veto the query. They cannot qualify a capture.
+    fn wait_for_manual_preset_audio(
+        &self,
+        endpoint: PluginStateEndpoint,
+    ) -> Result<(), Vst3PresetPreviewError> {
+        if self.routing_engine.is_none() {
+            return Ok(());
+        }
+        let host = self
+            .plugin_state_capture
+            .as_ref()
+            .ok_or(Vst3PresetPreviewError::NotAttached)?
+            .preset_host();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while host
+            .borrow()
+            .audio_counters(endpoint.handle)
+            .is_some_and(|audio| audio.completed_blocks != audio.submitted_blocks)
+        {
+            if Instant::now() >= deadline {
+                return Err(Vst3PresetPreviewError::ProcessPending);
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        Ok(())
+    }
+
     fn bind_vst3_preset_target(
         &self,
         selected: PluginInstanceId,
@@ -297,6 +330,7 @@ impl SynvelisApp {
         {
             return Err(E::SelectionMismatch);
         }
+        self.wait_for_manual_preset_audio(endpoint)?;
         let provenance = composition
             .preset_target_provenance(bound.generation, endpoint)
             .map_err(E::Host)?;

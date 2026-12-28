@@ -90,6 +90,8 @@ impl Donor {
             host.borrow().lifecycle_state(endpoint.handle),
             Some(LifecycleState::Processing)
         );
+        // seek(0) can enqueue a final block.
+        settle_before_readback(&host.borrow(), endpoint.handle);
         let HostReply::State { bytes } = host
             .borrow_mut()
             .execute(HostCommand::SaveState {
@@ -121,7 +123,7 @@ impl Donor {
         self.app.drain_control_param_notices();
         self.app.drain_control_reports();
         let session = self.app.workspace().session();
-        let evidence = self
+        let (owner, evidence) = self
             .app
             .routing_engine
             .as_ref()
@@ -135,6 +137,7 @@ impl Donor {
                 self.endpoint.handle,
             )
             .expect("actual observed stopped owner is capture eligible");
+        assert_eq!(owner.cursor, 0);
         assert!(evidence.physical_calls > 0);
         assert_eq!(
             evidence.observed_calls + evidence.latency_warmup_calls,

@@ -47,6 +47,10 @@ pub struct TransportState {
 /// evidence; they must not propagate into the session (the project
 /// commit already succeeded and the engine's last-good stays live).
 pub trait EnginePort {
+    /// A caller-driven engine can latch its current frame on an explicit
+    /// Stop without a graph rebuild. Independently clocked outputs continue.
+    fn on_transport_stopped(&mut self) {}
+
     /// A committed project revision advanced. Called after every
     /// successful apply/undo/redo — synchronously, on the session's
     /// thread.
@@ -808,6 +812,9 @@ impl ProjectSession {
     /// Sets transport rolling/stopped. Never touches the project.
     pub fn set_playing(&mut self, playing: bool) {
         self.transport.playing = playing;
+        if !playing && self.control.playback().status == crate::control::PlaybackStatus::Stopped {
+            self.engine.on_transport_stopped();
+        }
     }
 
     /// Undoes the last project command and notifies the engine port —

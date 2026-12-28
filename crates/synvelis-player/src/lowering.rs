@@ -58,6 +58,49 @@ pub struct ClipWindow {
     pub source_len: u64,
 }
 
+impl ClipWindow {
+    /// Non-looping seek, clamped to the two ends of the source region.
+    pub(crate) fn seek_target(
+        self,
+        engine_frame: u64,
+    ) -> Option<ruviform_media_reader::SourceFrame> {
+        let local = engine_frame.saturating_sub(self.engine_start);
+        let offset = if local >= self.engine_len {
+            self.source_len
+        } else {
+            local
+        };
+        self.source_start
+            .checked_add(offset)
+            .map(ruviform_media_reader::SourceFrame)
+    }
+}
+
+#[test]
+fn stopped_cursor_maps_to_the_clamped_source_window_without_wrapping() {
+    use ruviform_media_reader::SourceFrame;
+    let window = ClipWindow {
+        engine_start: 40,
+        engine_len: 8,
+        source_start: 17,
+        source_len: 8,
+    };
+    for (cursor, frame) in [(0, 17), (40, 17), (47, 24), (48, 25), (u64::MAX, 25)] {
+        assert_eq!(window.seek_target(cursor), Some(SourceFrame(frame)));
+    }
+    let late = ClipWindow {
+        engine_start: u64::MAX - 2,
+        ..window
+    };
+    assert_eq!(late.seek_target(u64::MAX), Some(SourceFrame(19)));
+    let overflow = ClipWindow {
+        source_start: u64::MAX - 2,
+        ..window
+    };
+    assert_eq!(overflow.seek_target(42), Some(SourceFrame(u64::MAX)));
+    assert_eq!(overflow.seek_target(43), None);
+}
+
 /// What a lowered playback node reads — its project provenance. The
 /// generic graph sees none of this; the binding keeps it for stats,
 /// prepared-source mapping and skip reporting.

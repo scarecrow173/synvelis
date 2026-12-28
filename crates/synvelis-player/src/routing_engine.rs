@@ -439,6 +439,7 @@ pub struct ActivePublicationCheckpoint {
     planned_generation: Option<u64>,
     host_capability_generation: u64,
     processed_frames: u64,
+    cursor: u64,
 }
 
 /// One processed block's node-domain call window — the physical
@@ -1435,6 +1436,7 @@ impl RoutingEngine {
             planned_generation: self.ledger.planned_generation,
             host_capability_generation,
             processed_frames: self.processed_frames.load(Ordering::Relaxed),
+            cursor: self.cursor,
         })
     }
 
@@ -1486,7 +1488,6 @@ impl RoutingEngine {
         generation != 0
             && self.rt.is_some()
             && self.state == DriverState::Stopped
-            && self.cursor == 0
             && self.graph.generation() == generation
             && self.graph.published_plan().generation == generation
             && self.rt_status().active_generation == generation
@@ -1506,6 +1507,7 @@ impl RoutingEngine {
             checkpoint.generation,
             checkpoint.host_capability_generation,
         ) && checkpoint.engine.ptr_eq(&Arc::downgrade(&self.clock))
+            && self.cursor == checkpoint.cursor
             && self.source_map.as_ref() == Some(&checkpoint.source_map)
             && self.ledger.published_request_id == checkpoint.receipt.request_id
             && self.ledger.observed_frames == checkpoint.receipt.frames_observed
@@ -2239,15 +2241,9 @@ impl RoutingEngine {
             if binding.loop_window.is_some() {
                 continue;
             }
-            let w = binding.window;
-            let target = if engine_frame < w.engine_start {
-                w.source_start
-            } else if engine_frame >= w.engine_start + w.engine_len {
-                w.source_start + w.source_len
-            } else {
-                w.source_start + (engine_frame - w.engine_start)
-            };
-            if self.handles[index].seek(SourceFrame(target)).is_ok() {
+            if let Some(target) = binding.window.seek_target(engine_frame)
+                && self.handles[index].seek(target).is_ok()
+            {
                 self.seek_nonces[index].fetch_add(1, Ordering::Relaxed);
             }
         }

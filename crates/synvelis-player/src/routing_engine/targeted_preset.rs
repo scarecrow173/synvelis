@@ -187,7 +187,6 @@ impl PreparedRouting {
         old_control: &VendedAttachment,
     ) -> Result<ProcessorControl, RoutingFault> {
         if engine.state() != DriverState::Stopped
-            || engine.cursor() != 0
             || engine.rt_status().active_generation != self.base_generation
         {
             return Err(RoutingFault::SpeculativeMismatch);
@@ -218,6 +217,20 @@ impl PreparedRouting {
             || !exact_plan_geometry(engine.graph.published_plan(), &self.compiled.plan)
         {
             return Err(RoutingFault::UnsupportedFormatOrTimeMap);
+        }
+        // Only the unplayed candidate may move. Its producer still has
+        // the initial source-start request queued by stage_playbacks.
+        if engine.cursor() != 0 {
+            for (index, binding) in self.playbacks.iter().enumerate() {
+                let frame = binding
+                    .window
+                    .seek_target(engine.cursor())
+                    .ok_or(RoutingFault::UnsupportedFormatOrTimeMap)?;
+                self.handles[index]
+                    .seek_discard_pending(frame)
+                    .map_err(|_| RoutingFault::MissingSource)?;
+                self.seek_nonces[index].fetch_add(1, Ordering::Relaxed);
+            }
         }
         self.connections[0]
             .take_control(&*engine.host, engine.engine.sample_rate)
@@ -442,7 +455,8 @@ fn exact_playbacks(a: &[PlaybackBinding], b: &[PlaybackBinding]) -> bool {
         })
 }
 
-fn lossless_node(s: &NodeStatusSnapshot) -> bool {
+/// Both selected capture and sibling reuse need an unbroken control history.
+pub(crate) fn lossless_node(s: &NodeStatusSnapshot) -> bool {
     s.physical_calls > 0
         && [
             s.undeliverable_spans,

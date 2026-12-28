@@ -8,9 +8,14 @@ use serde::{Deserialize, Serialize};
 use crate::{
     ContentDigest, Error, PluginInstanceId, PluginRef, ProcessorId, Project, ProjectController,
     ProjectId, ProjectRevision,
-    controller::{ProjectBaselineIdentity, ProjectRevisionLease},
+    controller::{
+        ProjectBaselineIdentity, ProjectRevisionLease,
+        history_provenance::{HistoryContentProvenance, ManifestCorrelation},
+    },
     plugin_instance::PluginInstanceIdentity,
-    plugin_state::{PluginStateStore, PluginStateStoreError},
+    plugin_state::{
+        PluginStateOutcome, PluginStateStore, PluginStateStoreError, parse_plugin_state_manifest,
+    },
 };
 
 /// The shared bound for one opaque preset state blob. File/container
@@ -212,6 +217,55 @@ impl PluginPresetStateRef {
         self.target == other.target && self.encoding == other.encoding
     }
 
+    // The preset transaction bypasses post-Undo manifest restoration.
+    // A uniquely correlated Save can veto a conflicting state, never
+    // qualify the bytes (even a matching BestEffort still needs the
+    // independently verified reference and live capture).
+    pub(crate) fn check_saved_state(
+        &self,
+        provenance: &HistoryContentProvenance,
+        store: &dyn PluginStateStore,
+    ) -> Result<(), Error> {
+        let ManifestCorrelation::Selected {
+            manifest_name,
+            manifest_digest,
+        } = provenance.manifest_correlation()
+        else {
+            return Ok(());
+        };
+        let bytes = store
+            .read_manifest(manifest_name)
+            .map_err(|e| Error::Store(e.to_string()))?;
+        // Selected already pins the exact schema, project, revision and
+        // HEAD. Only those same manifest bytes may supply this check.
+        if ContentDigest::sha256(&bytes) != *manifest_digest {
+            return Err(Error::Validation("saved preset manifest changed".into()));
+        }
+        let manifest = parse_plugin_state_manifest(&bytes).map_err(Error::Validation)?;
+        let mut records = manifest
+            .entries
+            .iter()
+            .filter(|r| r.processor_id == self.target.processor);
+        let Some(record) = records.next() else {
+            return Ok(());
+        };
+        if records.next().is_some() || record.project_revision != manifest.project_revision {
+            return Err(Error::Validation("ambiguous saved preset record".into()));
+        }
+        if let PluginStateOutcome::Captured {
+            blob_digest,
+            blob_len,
+            ..
+        } = record.outcome
+            && (blob_digest != self.digest || blob_len != self.byte_len)
+        {
+            return Err(Error::Validation(
+                "preset state conflicts with the correlated Save".into(),
+            ));
+        }
+        Ok(())
+    }
+
     pub(crate) fn validate_owner(
         &self,
         project_id: ProjectId,
@@ -296,6 +350,7 @@ impl PreparedPresetStateChange {
             ));
         }
         candidate.validate_owner(original.project_id, processor, owner)?;
+        previous.check_saved_state(controller.live_content_provenance(), store)?;
         previous
             .read_verified(store)
             .map_err(|error| Error::Validation(error.to_string()))?;
@@ -354,7 +409,13 @@ impl PreparedPresetStateChange {
                 "preset state preparation baseline changed".into(),
             ));
         }
-        for project in [&self.predecessor, &self.candidate] {
+        for (project, provenance) in [
+            (
+                &self.predecessor,
+                Some(controller.live_content_provenance()),
+            ),
+            (&self.candidate, None),
+        ] {
             let state = project
                 .plugin_instances
                 .instances
@@ -363,6 +424,9 @@ impl PreparedPresetStateChange {
                 .ok_or_else(|| {
                     Error::Validation("prepared preset state reference missing".into())
                 })?;
+            if let Some(provenance) = provenance {
+                state.check_saved_state(provenance, store)?;
+            }
             state
                 .read_verified(store)
                 .map_err(|error| Error::Validation(error.to_string()))?;
