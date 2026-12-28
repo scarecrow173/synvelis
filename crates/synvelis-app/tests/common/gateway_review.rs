@@ -158,6 +158,7 @@ pub(super) fn review_gateway(
     root: &Path,
     clock: &Arc<ManualClock>,
     caller: CallerIdentity,
+    snapshots: Arc<MemorySnapshotSource>,
 ) -> (
     GatewayUi,
     Arc<CommitGate<MutexFence, ProjectBaselineIdentity>>,
@@ -169,7 +170,6 @@ pub(super) fn review_gateway(
     let disk = DirectoryBundleStore::open_existing(root.join("project")).unwrap();
     let bytes = disk.read_snapshot(&disk.head().unwrap().unwrap()).unwrap();
     let base: SnapshotEnvelope = serde_json::from_slice(&bytes).unwrap();
-    let snapshots = Arc::new(MemorySnapshotSource::new());
     snapshots.commit(base.project_id, base.revision, base.project);
     let oracle = Arc::new(ProjectOracle::new(
         snapshots.pin(base.project_id, base.revision).unwrap(),
@@ -285,6 +285,8 @@ pub(super) struct Observed {
     pub(super) project: Project,
     pub(super) revision: ProjectRevision,
     pub(super) history: Vec<Project>,
+    pub(super) can_undo: bool,
+    pub(super) can_redo: bool,
     pub(super) saved: SavedState,
     pub(super) head: Vec<u8>,
     pub(super) builds: u64,
@@ -313,6 +315,8 @@ pub(super) fn observe(session: &ProjectSession, root: &Path) -> Observed {
         project: session.project().clone(),
         revision: session.revision(),
         history: controller.history_states().cloned().collect(),
+        can_undo: controller.undo_candidate().is_some(),
+        can_redo: controller.redo_candidate().is_some(),
         saved: controller.saved().unwrap().clone(),
         head: fs::read(root.join("project/HEAD")).unwrap(),
         builds: session.engine().graph_builds(),
