@@ -78,6 +78,115 @@ fn gain(frame: usize) -> f32 {
 }
 
 #[test]
+fn rt_current_master_reference_is_revocable_single_use_and_pre_modulation() {
+    use synvelis_player::routing_engine::MasterQueueError;
+    use synvelis_project::control::ManualReference;
+
+    let (root, mut c, _) = loop_fixture("current-master");
+    add_step(&mut c, ParameterTargetId::new(MASTER_FADER_RAW));
+    let (mut control, mut rt) = loop_engine().split_rt_ownership();
+    let rev = c.live_revision();
+    let build = control
+        .prepare(
+            &request(1, rev),
+            c.live(),
+            rev,
+            deps_for(c.live(), &root.join("media")),
+        )
+        .unwrap()
+        .expect_built();
+    control.publish(build, c.live(), rev).unwrap();
+    let device = control.device_input().unwrap();
+    let mut start = 0;
+    let mut process = |control: &mut synvelis_player::routing_engine::RoutingControl,
+                       rt: &mut synvelis_player::routing_engine::RoutingRt,
+                       reference: f32| {
+        control.collect();
+        assert_eq!(control.rt_status().plan_retire_overflows, 0);
+        assert_no_alloc::assert_no_alloc(|| rt.process(LOOP_BLOCK).unwrap());
+        let output = rt.output_reader(device).unwrap();
+        for ch in 0..2 {
+            for i in 0..LOOP_BLOCK {
+                let frame = start + i;
+                let dry = synvelis_player::fixture::fixture_sample_f32(ch, 10 + frame % 3);
+                let modulation = gain(frame) - 0.5;
+                assert_eq!(
+                    output.data.channel(ch).unwrap()[i].to_bits(),
+                    (dry * (reference + modulation)).to_bits(),
+                    "frame {frame}, channel {ch}"
+                );
+            }
+        }
+        start += LOOP_BLOCK;
+    };
+    process(&mut control, &mut rt, 0.5);
+    let fader = ParameterRole::Fader;
+    let manual = ManualReference::held(0.125);
+    let first = control.observed_callback().unwrap();
+    let queued = control
+        .queue_master_reference(&first, first.device_end, fader, manual)
+        .unwrap();
+    assert!(!queued.delivered_in(&first));
+    assert_eq!(
+        control
+            .queue_master_reference(&first, first.device_end, fader, ManualReference::held(1.0))
+            .unwrap_err(),
+        MasterQueueError::QueueFull
+    );
+    process(&mut control, &mut rt, 0.125);
+    let second = control.observed_callback().unwrap();
+    assert!(queued.delivered_in(&second));
+    process(&mut control, &mut rt, 0.5);
+    let third = control.observed_callback().unwrap();
+    assert!(!queued.delivered_in(&third));
+    drop(queued);
+    assert_eq!(
+        control
+            .queue_master_reference(&second, second.device_end, fader, manual)
+            .unwrap_err(),
+        MasterQueueError::Stale
+    );
+    assert_eq!(
+        control
+            .queue_master_reference(&third, first.device_end, fader, manual)
+            .unwrap_err(),
+        MasterQueueError::Stale
+    );
+    assert_eq!(
+        control
+            .queue_master_reference(&third, third.device_end, ParameterRole::Pan, manual)
+            .unwrap_err(),
+        MasterQueueError::Unsupported
+    );
+    drop(
+        control
+            .queue_master_reference(&third, third.device_end, fader, manual)
+            .unwrap(),
+    );
+    process(&mut control, &mut rt, 0.5);
+    let fourth = control.observed_callback().unwrap();
+    let manual_return = ManualReference {
+        value: 0.0,
+        automation_weight: 0.5,
+    };
+    let returned = control
+        .queue_master_reference(&fourth, fourth.device_end, fader, manual_return)
+        .unwrap();
+    process(&mut control, &mut rt, 0.25);
+    let fifth = control.observed_callback().unwrap();
+    assert!(returned.delivered_in(&fifth));
+    drop(returned);
+    let missed = control
+        .queue_master_reference(&fifth, fifth.device_end, fader, manual)
+        .unwrap();
+    rt.process(0).unwrap();
+    process(&mut control, &mut rt, 0.5);
+    assert!(!missed.delivered_in(&control.observed_callback().unwrap()));
+    assert_eq!(rt.strip_control_faults(), 0);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn split_baked_strip_callback_is_allocation_free_and_sample_exact() {
     let (root, mut c, _) = loop_fixture("baked-strip-rt");
     let target = ParameterTargetId::new(MASTER_FADER_RAW);

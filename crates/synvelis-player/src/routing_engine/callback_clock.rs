@@ -9,7 +9,11 @@ use std::sync::{
 };
 
 use ruviform_media_core::{ClockEpochId, EngineFrame, MediaTime, TimeBase};
+use synvelis_project::control::ManualReference;
 use synvelis_project::{BuildMode, Project, RoutingBuildKey, StripId};
+
+mod manual;
+pub use manual::{MasterQueueError, QueuedMasterReference};
 
 use super::{ObservedBlock, RoutingControl};
 
@@ -84,6 +88,8 @@ pub(super) struct CallbackClock {
     node_start: AtomicU64,
     frames: AtomicU64,
     tempo_revision: AtomicU64,
+    next_graph_head: AtomicU64,
+    master: [manual::MasterSlot; 2],
 }
 
 impl CallbackClock {
@@ -92,16 +98,20 @@ impl CallbackClock {
         // exhaustion. The release/acquire fences around the payload also
         // cover the SDK's relaxed terminal and status counter accesses.
         let ticket = self.sequence.load(Ordering::Relaxed).saturating_add(1) | 1;
+        for slot in &self.master {
+            slot.snapshot();
+        }
         self.sequence.store(ticket, Ordering::Relaxed);
         fence(Ordering::Release);
         self.frames.store(0, Ordering::Relaxed);
         ticket
     }
 
-    pub(super) fn finish(&self, ticket: u64, success: bool, frames: usize) {
+    pub(super) fn finish(&self, ticket: u64, success: bool, frames: usize, cursor: u64) {
         if !success || self.frames.load(Ordering::Relaxed) != frames as u64 {
             self.frames.store(0, Ordering::Relaxed);
         }
+        self.next_graph_head.store(cursor, Ordering::Relaxed);
         self.sequence
             .store(ticket.saturating_add(1), Ordering::Release);
     }
@@ -132,7 +142,11 @@ impl MasterCursor {
         })
     }
 
-    pub(crate) fn observe(&mut self, frames: usize) {
+    pub(crate) fn observe(
+        &mut self,
+        frames: usize,
+        supported: [bool; 2],
+    ) -> [Option<ManualReference>; 2] {
         self.clock
             .generation
             .store(self.generation, Ordering::Relaxed);
@@ -142,6 +156,8 @@ impl MasterCursor {
         self.clock.node_start.store(self.next, Ordering::Relaxed);
         self.clock.frames.store(frames as u64, Ordering::Relaxed);
         self.next = self.next.saturating_add(frames as u64);
+        let call = self.clock.sequence.load(Ordering::Relaxed);
+        std::array::from_fn(|i| self.clock.master[i].take(supported[i], call, self.generation))
     }
 }
 
@@ -170,6 +186,7 @@ impl RoutingControl {
         let tempo_revision = clock.tempo_revision.load(Ordering::Relaxed);
         let graph_epoch = engine.strip_control_epoch.load(Ordering::Relaxed);
         let start = i64::try_from(engine.clock.load(Ordering::Relaxed)).ok()?;
+        let next = i64::try_from(clock.next_graph_head.load(Ordering::Relaxed)).ok()?;
         let faults = engine.strip_control_faults();
         fence(Ordering::Acquire);
         if clock.sequence.load(Ordering::Relaxed) != sequence {
@@ -197,6 +214,9 @@ impl RoutingControl {
         end.checked_sub(u64::from(call_frames))?;
         call_start_frame.checked_add(u64::from(call_frames))?;
         let graph_end = start.checked_add(i64::from(call_frames))?;
+        if next != graph_end {
+            return None;
+        }
         let base = TimeBase::sample_rate(engine.engine.sample_rate).ok()?;
         Some(ObservedCallback {
             block: ObservedBlock {

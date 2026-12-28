@@ -378,11 +378,19 @@ impl GraphProcessor for StripProcessor {
         if frames == 0 {
             return;
         }
-        if let Some(cursor) = &mut self.master_cursor {
-            cursor.observe(frames);
-        }
-        let has_dynamic = self.dynamic.is_some();
-        let dynamic = self.dynamic.as_mut().and_then(|stage| stage.fill(frames));
+        let manual = self.master_cursor.as_mut().map_or([None; 2], |cursor| {
+            let available = self
+                .dynamic
+                .as_ref()
+                .map_or([false; 2], strip_control::DynamicStrip::available);
+            cursor.observe(frames, available)
+        });
+        let stage = self
+            .dynamic
+            .as_mut()
+            .filter(|stage| stage.needs_evaluation(&manual));
+        let has_dynamic = stage.is_some();
+        let dynamic = stage.and_then(|stage| stage.fill(frames, manual));
         let input = io.input(0);
         let mut post = io.output(0);
         let mut pre = io.output(1);

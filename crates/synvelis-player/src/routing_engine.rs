@@ -41,7 +41,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 mod callback_clock;
 use callback_clock::CallbackClock;
 pub(crate) use callback_clock::MasterCursor;
-pub use callback_clock::ObservedCallback;
+pub use callback_clock::{MasterQueueError, ObservedCallback, QueuedMasterReference};
 
 use ruviform_audio::typed::probe::{ProbeConfig, ProbeCounts, ProbeEvent};
 use ruviform_audio::typed::{
@@ -570,6 +570,7 @@ pub struct RoutingEngine {
 /// to prepare/publish/reconcile calls on the non-RT side.
 pub struct RoutingControl {
     engine: RoutingEngine,
+    master_ticket: u64,
 }
 
 /// Callback-owned RT half after [`RoutingEngine::split_rt_ownership`].
@@ -611,7 +612,8 @@ impl RoutingRt {
                 .fetch_add(frames as u64, Ordering::Relaxed);
             self.cursor = self.cursor.saturating_add(frames as u64);
         }
-        self.callback_clock.finish(ticket, result.is_ok(), frames);
+        self.callback_clock
+            .finish(ticket, result.is_ok(), frames, self.cursor);
         result
     }
 
@@ -1054,7 +1056,7 @@ impl RoutingEngine {
         lowered: &SemanticLowered,
         project: &Project,
     ) -> Result<Option<StripControlGraph>, RoutingFault> {
-        StripControlGraph::prepare(
+        StripControlGraph::prepare_strips(
             project,
             self.engine,
             lowered.node_roles.values().filter_map(|role| match role {
@@ -1062,6 +1064,12 @@ impl RoutingEngine {
                 _ => None,
             }),
             Arc::clone(&self.strip_control_faults),
+            key.build_mode == BuildMode::Realtime
+                && lowered
+                    .spec
+                    .connections()
+                    .iter()
+                    .all(|edge| edge.delay() == ruviform_graph::EdgeDelay::Zero),
         )
         .map(|controls| {
             controls.map(|graph| {
@@ -2675,7 +2683,13 @@ impl RoutingEngine {
             processed_frames: Arc::clone(&self.processed_frames),
             cursor: self.cursor,
         };
-        (RoutingControl { engine: self }, half)
+        (
+            RoutingControl {
+                engine: self,
+                master_ticket: 0,
+            },
+            half,
+        )
     }
 }
 

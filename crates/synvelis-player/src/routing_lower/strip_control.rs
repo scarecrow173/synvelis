@@ -15,7 +15,7 @@ use ruviform_media_core::{MediaTime, TempoMap, TimeBase};
 use synvelis_project::{
     BeatPoint, ControlGraph, ControlOwner, ControlPosition, Error, EvalPlan, EvalScratch,
     ParamMapping, ParameterRole, Project, StripId,
-    control::{MusicalControlTarget, has_authored_time_control},
+    control::{ManualReference, MusicalControlTarget, has_authored_time_control},
 };
 
 use super::{SemanticLowered, SemanticNodeRole};
@@ -33,6 +33,7 @@ struct Target {
 struct Strip {
     fader: Option<Target>,
     pan: Option<Target>,
+    manual_only: bool,
     // Frozen once from the actual compiled plan before the generation
     // can process. Separate generations never share this cell.
     input_latency: Arc<AtomicU64>,
@@ -73,8 +74,18 @@ impl StripControlGraph {
         included: impl IntoIterator<Item = StripId>,
         faults: Arc<AtomicU64>,
     ) -> Result<Option<Self>, Error> {
+        Self::prepare_strips(project, engine, included, faults, false)
+    }
+
+    pub(crate) fn prepare_strips(
+        project: &Project,
+        engine: EngineConfig,
+        included: impl IntoIterator<Item = StripId>,
+        faults: Arc<AtomicU64>,
+        live_master: bool,
+    ) -> Result<Option<Self>, Error> {
         let included: BTreeSet<_> = included.into_iter().collect();
-        let controlled: Vec<_> = project
+        let mut controlled: BTreeSet<_> = project
             .control
             .targets
             .values()
@@ -90,15 +101,32 @@ impl StripControlGraph {
                 _ => None,
             })
             .collect();
+        let mut manual_only = None;
+        if live_master
+            && let Some(master) = project.routing.buses.get(&project.routing.master)
+            && included.contains(&master.strip)
+            && !super::post_output_muted(project, master.strip)
+            && project.control.controller_mappings.values().any(|mapping| {
+                mapping.enabled
+                    && project
+                        .control
+                        .targets
+                        .get(&mapping.target)
+                        .is_some_and(|t| {
+                            t.owner == ControlOwner::Strip(master.strip)
+                                && matches!(t.role, ParameterRole::Fader | ParameterRole::Pan)
+                        })
+            })
+            && controlled.insert(master.strip)
+        {
+            manual_only = Some(master.strip);
+        }
         if controlled.is_empty() {
             return Ok(None);
         }
         let plan = ControlGraph::compile(project)?;
         let mut strips = BTreeMap::new();
         for strip in controlled {
-            if strips.contains_key(&strip) {
-                continue;
-            }
             let bind = |role| {
                 project
                     .control
@@ -118,11 +146,20 @@ impl StripControlGraph {
                     })
                     .transpose()
             };
+            let targets =
+                bind(ParameterRole::Fader).and_then(|fader| Ok((fader, bind(ParameterRole::Pan)?)));
+            // An optional controller mapping cannot invalidate an otherwise
+            // static strip with unsupported controls.
+            if targets.is_err() && manual_only == Some(strip) {
+                continue;
+            }
+            let (fader, pan) = targets?;
             strips.insert(
                 strip,
                 Strip {
-                    fader: bind(ParameterRole::Fader)?,
-                    pan: bind(ParameterRole::Pan)?,
+                    fader,
+                    pan,
+                    manual_only: manual_only == Some(strip),
                     input_latency: Arc::new(AtomicU64::new(UNBOUND_LATENCY)),
                 },
             );
@@ -279,11 +316,23 @@ pub(super) struct DynamicStrip {
 }
 
 impl DynamicStrip {
+    pub(super) fn available(&self) -> [bool; 2] {
+        [
+            self.binding.fader.is_some(),
+            self.shared.channels > 1 && self.binding.pan.is_some(),
+        ]
+    }
+
+    pub(super) fn needs_evaluation(&self, manual: &[Option<ManualReference>; 2]) -> bool {
+        !self.binding.manual_only || manual.iter().any(Option::is_some)
+    }
+
     fn plain(
         &mut self,
         target: Option<Target>,
         pos: ControlPosition,
         fallback: f64,
+        manual: Option<ManualReference>,
     ) -> Option<f64> {
         let Some(target) = target else {
             return Some(fallback);
@@ -291,22 +340,22 @@ impl DynamicStrip {
         let norm = self
             .shared
             .plan
-            .eval_bound_musical_rt_at(target.bound, pos, &mut self.scratch)
+            .eval_bound_musical_reference_rt_at(target.bound, pos, manual, &mut self.scratch)
             .ok()?;
         let value = target.mapping.denormalize(norm, 0.0, 1.0);
         value.is_finite().then_some(value.clamp(0.0, 1.0))
     }
 
     #[allow(clippy::cast_possible_truncation)] // bounded normalized gains to f32, same strip law
-    fn gains_at(&mut self, frame: i64) -> Option<[f32; 2]> {
+    fn gains_at(&mut self, frame: i64, manual: [Option<ManualReference>; 2]) -> Option<[f32; 2]> {
         let time = MediaTime::new(frame, self.shared.base);
         let beat = BeatPoint::from_beat(self.shared.tempo.media_to_beat(time).ok()?);
         let pos = ControlPosition::at(beat, time);
-        let gain = self.plain(self.binding.fader, pos, 1.0)? as f32;
+        let gain = self.plain(self.binding.fader, pos, 1.0, manual[0])? as f32;
         if self.shared.channels <= 1 || self.binding.pan.is_none() {
             return Some([gain, gain]);
         }
-        let pan = self.plain(self.binding.pan, pos, 0.5)?;
+        let pan = self.plain(self.binding.pan, pos, 0.5, manual[1])?;
         let angle = (pan * std::f64::consts::FRAC_PI_2) as f32;
         Some([gain * angle.cos(), gain * angle.sin()])
     }
@@ -335,7 +384,13 @@ impl DynamicStrip {
         self.expected_head.map(|_| ())
     }
 
-    fn evaluate_block(&mut self, head: u64, latency: i64, frames: usize) -> Option<u64> {
+    fn evaluate_block(
+        &mut self,
+        head: u64,
+        latency: i64,
+        frames: usize,
+        manual: [Option<ManualReference>; 2],
+    ) -> Option<u64> {
         self.qualify_live_head(head, frames, u64::try_from(latency).ok()?)?;
         let mut unqualified = 0;
         for index in 0..frames {
@@ -345,7 +400,7 @@ impl DynamicStrip {
                 unqualified += 1;
             } else {
                 let frame = i64::try_from(physical).ok()?.checked_sub(latency)?;
-                self.values[index] = self.gains_at(frame)?;
+                self.values[index] = self.gains_at(frame, manual)?;
             }
         }
         Some(unqualified)
@@ -355,7 +410,11 @@ impl DynamicStrip {
     /// the whole post block; unqualified post-seek history silences only
     /// the affected prefix, and both are explicitly counted.
     /// Offline publish observes the same fault counter.
-    pub(super) fn fill(&mut self, frames: usize) -> Option<&[[f32; 2]]> {
+    pub(super) fn fill(
+        &mut self,
+        frames: usize,
+        manual: [Option<ManualReference>; 2],
+    ) -> Option<&[[f32; 2]]> {
         if frames > self.values.len() {
             self.faults.fetch_add(1, Ordering::Relaxed);
             return None;
@@ -365,7 +424,7 @@ impl DynamicStrip {
             .clock
             .head(frames)
             .zip(latency)
-            .and_then(|(head, latency)| self.evaluate_block(head, latency, frames));
+            .and_then(|(head, latency)| self.evaluate_block(head, latency, frames, manual));
         match result {
             Some(0) => {}
             Some(unqualified) => {
@@ -485,7 +544,7 @@ mod tests {
             .input_latency
             .store(0, Ordering::Release);
         let mut stage = graph.stage(strip, StripClock::Sequential(31)).unwrap();
-        assert_eq!(stage.fill(4).unwrap(), &[[0.75; 2]; 4]);
+        assert_eq!(stage.fill(4, [None; 2]).unwrap(), &[[0.75; 2]; 4]);
         assert_eq!(faults.load(Ordering::Relaxed), 0);
     }
 
@@ -509,7 +568,7 @@ mod tests {
         .unwrap()
         .with_live_timing(Arc::clone(&epoch), Arc::clone(&unqualified));
         let mut unbound = graph.stage(strip, StripClock::Sequential(0)).unwrap();
-        assert_eq!(unbound.fill(4).unwrap(), &[[0.0; 2]; 4]);
+        assert_eq!(unbound.fill(4, [None; 2]).unwrap(), &[[0.0; 2]; 4]);
         assert_eq!(faults.load(Ordering::Relaxed), 1);
 
         // Unit fixture certifies a 3-frame input offset; integration
@@ -521,18 +580,18 @@ mod tests {
         let mut stage = graph
             .stage(strip, StripClock::Live(Arc::clone(&clock)))
             .unwrap();
-        assert_eq!(stage.fill(4).unwrap(), &[[0.75; 2]; 4]);
+        assert_eq!(stage.fill(4, [None; 2]).unwrap(), &[[0.75; 2]; 4]);
         assert_eq!(unqualified.load(Ordering::Relaxed), 0);
         epoch.fetch_add(1, Ordering::Release);
         clock.store(11, Ordering::Relaxed);
         assert_eq!(
-            stage.fill(4).unwrap(),
+            stage.fill(4, [None; 2]).unwrap(),
             &[[0.0; 2], [0.0; 2], [0.0; 2], [0.75; 2]]
         );
         assert_eq!(unqualified.load(Ordering::Relaxed), 3);
         assert_eq!(faults.load(Ordering::Relaxed), 2);
         clock.store(15, Ordering::Relaxed);
-        assert_eq!(stage.fill(4).unwrap(), &[[0.75; 2]; 4]);
+        assert_eq!(stage.fill(4, [None; 2]).unwrap(), &[[0.75; 2]; 4]);
 
         // A newly activated generation at non-zero time must also not
         // falsely certify potentially retained upstream delay history.
@@ -540,7 +599,7 @@ mod tests {
             .stage(strip, StripClock::Live(Arc::clone(&clock)))
             .unwrap();
         assert_eq!(
-            new_stage.fill(4).unwrap(),
+            new_stage.fill(4, [None; 2]).unwrap(),
             &[[0.0; 2], [0.0; 2], [0.0; 2], [0.75; 2]]
         );
         assert_eq!(unqualified.load(Ordering::Relaxed), 6);
@@ -551,7 +610,7 @@ mod tests {
             .stage(strip, StripClock::Live(Arc::clone(&clock)))
             .unwrap();
         assert_eq!(
-            reanchored.fill(4).unwrap(),
+            reanchored.fill(4, [None; 2]).unwrap(),
             &[[0.0; 2], [0.0; 2], [0.0; 2], [0.75; 2]]
         );
         assert_eq!(unqualified.load(Ordering::Relaxed), 9);
@@ -593,7 +652,7 @@ mod tests {
             .input_latency
             .store(0, Ordering::Release);
         let mut stage = graph.stage(strip, StripClock::Sequential(100)).unwrap();
-        assert_eq!(stage.fill(2).unwrap(), &[[0.0; 2]; 2]);
+        assert_eq!(stage.fill(2, [None; 2]).unwrap(), &[[0.0; 2]; 2]);
         assert_eq!(faults.load(Ordering::Relaxed), 1);
     }
 }
