@@ -91,6 +91,14 @@ fn run_with_gates(dir: &Path) {
             fs::remove_file(dir.join(name)).unwrap();
         }
     }
+    // The Project save and BestEffort plugin-state read have separate
+    // receipts. A blocked process must prevent the latter from starting.
+    let saved = f.app.project_save().unwrap();
+    assert_eq!(saved["saved"], true);
+    let state = &saved["plugin_state"];
+    assert_eq!(state["status"], "not_captured", "{state}");
+    assert_eq!(state["not_captured_reason"], "process_pending");
+    assert!(state["manifest_name"].is_null());
     f.expect_retained_at(2 * PRESET_SPAN + PRESET_BLOCK, 2 * PRESET_SPAN, 0.5, |f| {
         let counters = host.borrow().audio_counters(handle).unwrap();
         assert_eq!(counters.submitted_blocks, counters.completed_blocks + 1);

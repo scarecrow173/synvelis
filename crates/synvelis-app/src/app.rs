@@ -171,6 +171,8 @@ enum PluginStateNotCapturedReason {
     GenerationInactive,
     /// The project has no routing processors to capture.
     ProcessorsEmpty,
+    /// A stopped manual owner still has an unanswered L1 process call.
+    ProcessPending,
 }
 
 /// Failure class of a plugin-state save attempt.
@@ -2435,6 +2437,25 @@ impl SynvelisApp {
         };
         let generation = binding.generation;
         let coverage_issues = binding.coverage_issues;
+        // A normal Save can immediately precede a preset operation. Do
+        // not let its BestEffort read invalidate the stopped attachment's
+        // last completion. The Project snapshot has already landed.
+        let session = self.workspace.session();
+        if self.routing_engine.is_some()
+            && !session.transport().playing
+            && session.control().playback().status == synvelis_workspace::PlaybackStatus::Stopped
+            && project.routing.processors.len() == 1
+            && let [endpoint] = binding.endpoints.as_slice()
+            && !capture.wait_for_audio_completion(*endpoint)
+        {
+            let mut report = PluginStateSaveReport::not_captured(
+                saved,
+                PluginStateNotCapturedReason::ProcessPending,
+            );
+            report.capture_generation = Some(generation);
+            report.coverage_issues = coverage_issues;
+            return report;
+        }
         let Some(bundle_store) = self.store.as_ref() else {
             let mut report = PluginStateSaveReport::base(saved, PluginStateSaveStatus::Failed);
             report.capture_generation = Some(generation);

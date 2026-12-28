@@ -5,7 +5,6 @@
 use std::ffi::OsStr;
 use std::io::{self, Read, Write};
 use std::num::NonZeroU64;
-use std::time::{Duration, Instant};
 
 use ruviform_io_file::{
     Durability, FileError, PublishFailure, PublishMode, PublishOptions, PublishParent,
@@ -257,10 +256,6 @@ impl SynvelisApp {
         })
     }
 
-    // A synchronous control query queued behind a blocked ABI process can
-    // time out the ordinary command channel and lose the live instance.
-    // The manual pump cannot submit while this control operation runs.
-    // Counters can only veto the query. They cannot qualify a capture.
     fn wait_for_manual_preset_audio(
         &self,
         endpoint: PluginStateEndpoint,
@@ -268,21 +263,12 @@ impl SynvelisApp {
         if self.routing_engine.is_none() {
             return Ok(());
         }
-        let host = self
+        let capture = self
             .plugin_state_capture
             .as_ref()
-            .ok_or(Vst3PresetPreviewError::NotAttached)?
-            .preset_host();
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while host
-            .borrow()
-            .audio_counters(endpoint.handle)
-            .is_some_and(|audio| audio.completed_blocks != audio.submitted_blocks)
-        {
-            if Instant::now() >= deadline {
-                return Err(Vst3PresetPreviewError::ProcessPending);
-            }
-            std::thread::sleep(Duration::from_millis(1));
+            .ok_or(Vst3PresetPreviewError::NotAttached)?;
+        if !capture.wait_for_audio_completion(endpoint) {
+            return Err(Vst3PresetPreviewError::ProcessPending);
         }
         Ok(())
     }

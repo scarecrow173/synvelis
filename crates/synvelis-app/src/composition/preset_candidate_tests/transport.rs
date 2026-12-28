@@ -416,7 +416,7 @@ fn real_preset_history_cannot_discard_a_different_correlated_save() {
     let preview = f.select();
     let receipt = f.apply(&preview).unwrap();
     f.app.transport_set(true);
-    check_adoption(
+    let selected_handle = check_adoption(
         &f.app,
         f.processor,
         Some(old),
@@ -425,6 +425,7 @@ fn real_preset_history_cannot_discard_a_different_correlated_save() {
         0.5,
         PRESET_SPAN,
     );
+    let host = f.app.plugin_state_capture.as_ref().unwrap().preset_host();
     let store = f.app.store.as_ref().unwrap().plugin_state_store().unwrap();
     assert!(
         f.app
@@ -440,7 +441,11 @@ fn real_preset_history_cannot_discard_a_different_correlated_save() {
     f.send_gain(0, 0.5);
     let _ = render_preset_blocks(&f.app);
     f.app.transport_set(false);
+    // Save immediately, with no test-side wait for the final audio reply.
     f.app.project_save().unwrap();
+    let audio = host.borrow().audio_counters(selected_handle).unwrap();
+    assert_eq!(audio.submitted_blocks, audio.completed_blocks);
+    assert_eq!(audio.child_rejected_completions, 0);
     let correlation = f
         .app
         .workspace()
