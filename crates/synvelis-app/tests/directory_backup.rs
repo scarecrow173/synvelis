@@ -6,6 +6,8 @@ mod common;
 mod freeze_backup;
 #[path = "../../synvelis-test-support/fixtures/native_cut_mkv.rs"]
 mod native_cut_mkv;
+#[path = "directory_backup/plugin_backup.rs"]
+mod plugin_backup;
 #[path = "directory_backup/save_as.rs"]
 mod save_as;
 #[path = "directory_backup/smpte_backup.rs"]
