@@ -208,6 +208,10 @@ impl PluginPresetStateRef {
         self.byte_len
     }
 
+    pub(crate) fn same_binding(&self, other: &Self) -> bool {
+        self.target == other.target && self.encoding == other.encoding
+    }
+
     pub(crate) fn validate_owner(
         &self,
         project_id: ProjectId,
@@ -271,11 +275,6 @@ impl PreparedPresetStateChange {
             ProjectRevision(expected.0.checked_add(1).ok_or_else(|| {
                 Error::Validation("preset state project revision exhausted".into())
             })?);
-        if previous.target != candidate.target || previous.encoding != candidate.encoding {
-            return Err(Error::Validation(
-                "preset state pair has different artifact or target".into(),
-            ));
-        }
         let processor = previous.target.processor;
         let original = controller.live();
         let owner = original
@@ -284,6 +283,18 @@ impl PreparedPresetStateChange {
             .get(&processor)
             .ok_or_else(|| Error::NotFound(format!("preset state owner {processor}")))?;
         previous.validate_owner(original.project_id, processor, owner)?;
+        // A fresh capture may update the bytes, but it must not silently
+        // rebind an already-authored instance and strand the older Undo edge.
+        if !previous.same_binding(&candidate)
+            || owner
+                .authored_state
+                .as_ref()
+                .is_some_and(|state| !state.same_binding(&previous))
+        {
+            return Err(Error::Validation(
+                "preset state binding differs from the owner or candidate".into(),
+            ));
+        }
         candidate.validate_owner(original.project_id, processor, owner)?;
         previous
             .read_verified(store)

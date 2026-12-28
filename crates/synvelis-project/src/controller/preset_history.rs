@@ -55,7 +55,7 @@ fn verify_pair(
 ) -> Result<(), Error> {
     let old = state_at(original, processor)?;
     let new = state_at(candidate, processor)?;
-    if old.target() != new.target() || old.encoding() != new.encoding() {
+    if !old.same_binding(new) {
         return Err(Error::Validation("preset history binding changed".into()));
     }
     for state in [old, new] {

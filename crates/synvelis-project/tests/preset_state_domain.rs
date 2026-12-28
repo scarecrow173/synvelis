@@ -447,6 +447,83 @@ fn preset_history_commits_once_and_only_moves_through_prepared_adoption() {
 }
 
 #[test]
+fn a_consistent_new_pair_cannot_replace_an_authored_artifact_class_or_layout() {
+    use synvelis_project::controller::PresetHistoryDirection::{Redo, Undo};
+    let (mut c, target) = fixture();
+    let mut blobs = InMemoryPluginStateStore::new();
+    let before = PluginPresetStateRef::stage(&mut blobs, target.clone(), b"before").unwrap();
+    let after = PluginPresetStateRef::stage(&mut blobs, target.clone(), b"after").unwrap();
+    let first = PreparedPresetStateChange::prepare(
+        &c,
+        c.live_revision(),
+        before.clone(),
+        after.clone(),
+        &blobs,
+    )
+    .unwrap();
+    let revision = c.commit_prepared_preset_state(first, &blobs).unwrap();
+    let live = c.live().clone();
+    let history: Vec<_> = c.history_states().cloned().collect();
+    let lease = c.revision_lease();
+    for changed in [
+        Vst3PresetStateTarget {
+            artifact_digest: ContentDigest::sha256(b"different binary"),
+            ..target.clone()
+        },
+        Vst3PresetStateTarget {
+            class_id: [8; 16],
+            ..target.clone()
+        },
+        Vst3PresetStateTarget {
+            layout: Vst3PresetStateLayout::Single,
+            ..target.clone()
+        },
+    ] {
+        let old = PluginPresetStateRef::stage(&mut blobs, changed.clone(), b"after").unwrap();
+        let new = PluginPresetStateRef::stage(&mut blobs, changed, b"new").unwrap();
+        assert!(PreparedPresetStateChange::prepare(&c, revision, old, new, &blobs).is_err());
+        assert_eq!(c.live(), &live);
+        assert_eq!(c.live_revision(), revision);
+        assert!(lease.is_live());
+        assert!(c.history_states().eq(&history));
+    }
+    // Reuse the same two immutable blobs on a second, unsaved edge. A
+    // digest shared with the live image must survive both history stacks.
+    let second =
+        PreparedPresetStateChange::prepare(&c, revision, after.clone(), before.clone(), &blobs)
+            .unwrap();
+    c.commit_prepared_preset_state(second, &blobs).unwrap();
+    for (direction, expected) in [
+        (Undo, &after),
+        (Undo, &before),
+        (Redo, &after),
+        (Redo, &before),
+    ] {
+        let step = c
+            .prepare_preset_history_step(direction, &blobs)
+            .unwrap()
+            .unwrap();
+        let previous = c.live_revision();
+        assert_eq!(
+            c.commit_prepared_preset_history(step, &blobs).unwrap(),
+            ProjectRevision(previous.0 + 1)
+        );
+        assert_eq!(
+            c.live().plugin_instances.instances[&target.processor]
+                .authored_state
+                .as_ref(),
+            Some(expected)
+        );
+        assert_eq!(
+            c.retained_preset_state_digests(),
+            BTreeSet::from([before.digest(), after.digest()])
+        );
+        assert!(c.live_content_provenance().saved_state().is_none());
+        assert!(blobs.head().unwrap().is_none());
+    }
+}
+
+#[test]
 fn failed_precommit_cas_and_stale_history_leave_every_live_witness_unchanged() {
     use synvelis_project::controller::PresetHistoryDirection::Undo;
     let (mut c, target) = fixture();
