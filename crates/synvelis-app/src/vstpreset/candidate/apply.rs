@@ -557,9 +557,14 @@ impl SynvelisApp {
                 base_revision,
                 &owner,
                 generation,
-                processor,
+                synvelis_player::plugin_state::PluginStateEndpoint {
+                    processor,
+                    handle: old.handle,
+                },
                 candidate,
                 revision,
+                &old.host,
+                &old.parameters,
                 precommit,
             )
         }

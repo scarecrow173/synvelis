@@ -1,20 +1,157 @@
-//! Finite stopped multiowner preset adoption. The old control surface is
+//! Finite stopped preset adoption. The old control surface is
 //! kept out of the candidate until graph + history have committed together.
 use super::{
-    Arc, BTreeMap, ControlGraph, ControlOwner, GenerationSurface, PluginBindingSession,
-    ProcessOutcomeProvenance, ProcessOutcomeSubstitution, ProcessStatus, ProcessorId, Project,
-    ProjectRevision, QuiescentPresetControlEvidence, ReadbackOwner, RoutingControlDispatch,
-    SurfaceReport, TraceContext, port_capability_generation,
+    BTreeMap, ControlOwner, GenerationSurface, NodeSurface, ParamCatalog,
+    ParameterEnumerationStatus, PluginBindingSession, PluginReportDrain, PluginStateEndpoint,
+    ProcessOutcomeProvenance, ProcessOutcomeSubstitution, ProcessStatus, ProcessorControl,
+    ProcessorId, Project, ProjectRevision, QuiescentPresetControlEvidence, ReadbackOwner,
+    RoutingControlDispatch, RoutingSourceMap, TraceContext, port_capability_generation,
 };
 use crate::routing_engine::{
-    RoutingEngine, RoutingPrecommitError,
+    PreparedRouting, RoutingEngine, RoutingPrecommitError,
     targeted_preset::{ReusePublishError, VendedAttachment, exact_pair, project_scope},
 };
+use ruviform_plugin_core::ParameterSnapshot;
 use ruviform_plugin_host::{PluginHost, QuiescedStateCapture};
 use std::{cell::RefCell, path::Path, rc::Rc};
 use synvelis_project::{RoutingActivationReceipt, RoutingCompileRequest, RoutingFault};
 
 impl RoutingControlDispatch {
+    fn prepare_preset_surface(
+        map: &RoutingSourceMap,
+        candidate: &Project,
+        target: ProcessorId,
+        control: ProcessorControl,
+        catalogs: &ParamCatalog,
+    ) -> Result<GenerationSurface, RoutingFault> {
+        let context = TraceContext {
+            project_id: map.project_id,
+            project_revision: map.project_revision,
+            graph_generation: map.generation,
+        };
+        let mut next = GenerationSurface::prepare(context, candidate, catalogs)
+            .map_err(|_| RoutingFault::BadSourceMap)?;
+        let node = Self::make_node(&mut next, candidate, target, control)
+            .ok_or(RoutingFault::PluginUnavailable)?;
+        next.nodes.insert(target, node);
+        next.report.controlled_processors.push(target);
+        let musical = Self::sync_surface_musical_transport(&mut next, candidate, true);
+        if !musical.refresh_errors.is_empty()
+            || !next.report.unbound.is_empty()
+            || !next.report.without_control.is_empty()
+        {
+            return Err(RoutingFault::PluginCapabilityChanged);
+        }
+        Ok(next)
+    }
+
+    fn install_preset_surface(&mut self, next: GenerationSurface, old: NodeSurface) {
+        self.retiring_target = Some((next.generation, old));
+        self.last_observed_loop_discontinuity = false;
+        self.last_block = None;
+        self.surface = Some(next);
+    }
+
+    /// Stage a single stopped processor's new control bindings and verify
+    /// the actual, still-unplayed Dedicated instance. Only the reserved
+    /// graph publication may commit history. The old control stays alive
+    /// until the first observed block of the published generation.
+    ///
+    /// # Errors
+    /// Any ownership, state, parameter, control or reservation refusal
+    /// leaves the old control surface in place.
+    #[doc(hidden)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "The old observed owner and the prepared Project are independently pinned."
+    )]
+    pub fn publish_stopped_preset<E>(
+        &mut self,
+        engine: &mut RoutingEngine,
+        mut prepared: PreparedRouting,
+        candidate: &Project,
+        revision: ProjectRevision,
+        previous: PluginStateEndpoint,
+        host: &Rc<RefCell<PluginHost>>,
+        parameters: &ParameterSnapshot,
+        precommit: impl FnOnce() -> Result<(), E>,
+    ) -> Result<RoutingActivationReceipt, RoutingPrecommitError<E>> {
+        let refuse = || RoutingPrecommitError::Routing(RoutingFault::SpeculativeMismatch);
+        let target = previous.processor;
+        let prior_generation = engine.rt_status().active_generation;
+        if !self.is_quiescent_for_preset(prior_generation, target)
+            || self.retiring_target.is_some()
+            || candidate.routing.processors.len() != 1
+        {
+            return Err(refuse());
+        }
+        let state = candidate
+            .plugin_instances
+            .instances
+            .get(&target)
+            .and_then(|owner| owner.authored_state.as_ref())
+            .ok_or_else(refuse)?;
+        let surface = self.surface.as_mut().ok_or_else(refuse)?;
+        if surface.trace_context.project_id != candidate.project_id
+            || !Self::surface_is_current(surface, candidate)
+        {
+            return Err(refuse());
+        }
+        let old = surface.nodes.get_mut(&target).ok_or_else(refuse)?;
+        if !old.parameter_snapshot.as_ref().is_some_and(|endpoint| {
+            endpoint.is_report_source(&PluginReportDrain::new(Rc::clone(host)), previous.handle)
+        }) || !matches!(old.dispatch.boundary_dispatch_mut().parameter_status(),
+            Some(ParameterEnumerationStatus::Current(bound)) if bound == parameters)
+        {
+            return Err(refuse());
+        }
+        let old_control =
+            VendedAttachment::from_control(target, old.dispatch.node(), old.dispatch.control())
+                .ok_or_else(refuse)?;
+        let control = prepared
+            .take_preset_control(engine, previous, &old_control)
+            .map_err(RoutingPrecommitError::Routing)?;
+        let mut next = Self::prepare_preset_surface(
+            &prepared.source_map,
+            candidate,
+            target,
+            control,
+            &surface.catalogs,
+        )
+        .map_err(RoutingPrecommitError::Routing)?;
+        let node = next.nodes.get_mut(&target).ok_or_else(refuse)?;
+        let proof =
+            VendedAttachment::from_control(target, node.dispatch.node(), node.dispatch.control())
+                .ok_or_else(refuse)?;
+        let actual = prepared
+            .check_preset_control(engine, host, state, &proof)
+            .map_err(RoutingPrecommitError::Routing)?;
+        // Generation tokens belong to individual host instances. Compare
+        // capabilities across instances, and the exact snapshot on the new one.
+        if next.plan != surface.plan
+            || actual.params() != parameters.params()
+            || !matches!(node.dispatch.boundary_dispatch_mut().parameter_status(),
+                Some(ParameterEnumerationStatus::Current(bound)) if *bound == actual)
+        {
+            return Err(RoutingPrecommitError::Routing(
+                RoutingFault::PluginCapabilityChanged,
+            ));
+        }
+        let receipt = engine.publish_with_precommit(
+            prepared,
+            candidate,
+            revision,
+            prior_generation,
+            precommit,
+        )?;
+        let old = surface
+            .nodes
+            .remove(&target)
+            .expect("the old surface is exclusively held");
+        self.install_preset_surface(next, old);
+        Ok(receipt)
+    }
+
     /// Exact ordinary two-track scope; active modulation, authored plugin
     /// parameter bindings, TIM03 and all other graphs keep their existing
     /// typed refusal. A newly edited project follows the ordinary rebuild.
@@ -199,42 +336,17 @@ impl RoutingControlDispatch {
                 Some(captured),
             )
             .map_err(|reason| RoutingPrecommitError::Routing(reason.fault()))?;
-        let map = prepared.source_map();
-        let generation = map.generation;
-        let trace_context = TraceContext {
-            project_id: map.project_id,
-            project_revision: map.project_revision,
-            graph_generation: generation,
-        };
-        let plan = ControlGraph::compile(candidate)
-            .map_err(|_| RoutingPrecommitError::Routing(RoutingFault::BadSourceMap))?;
-        let mut next = GenerationSurface {
-            generation,
-            current_owner: Arc::new(()),
-            capability_generation: port_capability_generation(candidate),
-            clock_epoch_diverged: false,
-            targeted_window_invalid: false,
-            trace_context,
-            nodes: BTreeMap::new(),
-            catalogs: surface.catalogs.clone(),
-            scratch: plan.scratch(),
-            plan,
-            report: SurfaceReport {
-                generation,
-                ..SurfaceReport::default()
-            },
-        };
         let control = prepared.take_target_control(engine).ok_or_else(refuse)?;
-        let node = Self::make_node(&mut next, candidate, target, control).ok_or_else(refuse)?;
-        next.nodes.insert(target, node);
-        next.report.controlled_processors.push(target);
-        let musical = Self::sync_surface_musical_transport(&mut next, candidate, true);
-        if !musical.refresh_errors.is_empty()
-            || !next.report.unbound.is_empty()
-            || !next.report.without_control.is_empty()
-        {
-            return Err(refuse());
-        }
+        let mut next = Self::prepare_preset_surface(
+            prepared.source_map(),
+            candidate,
+            target,
+            control,
+            &surface.catalogs,
+        )
+        .map_err(RoutingPrecommitError::Routing)?;
+        let generation = next.generation;
+        let trace_context = next.trace_context;
         let mut new_node = next.nodes.remove(&target).ok_or_else(refuse)?;
         let graph_node = new_node.dispatch.node();
         let new_proof =
@@ -303,10 +415,7 @@ impl RoutingControlDispatch {
         next.nodes.insert(retained_id, retained);
         next.nodes.insert(target, new_node);
         next.report.controlled_processors = next.nodes.keys().copied().collect();
-        self.retiring_target = Some((generation, old_target));
-        self.last_observed_loop_discontinuity = false;
-        self.last_block = None;
-        self.surface = Some(next);
+        self.install_preset_surface(next, old_target);
         Ok(receipt)
     }
 
