@@ -39,6 +39,9 @@ pub(super) fn wait_state(f: &mut Fixture, job: u64, expected: &str) -> Value {
 fn commit_saved_project(root: &Path) {
     for args in [
         &["init", "--quiet", "--template="][..],
+        // Detached maintenance can change .git/objects between files() snapshots.
+        &["config", "--local", "maintenance.auto", "false"],
+        &["config", "--local", "gc.auto", "0"],
         &["add", "--", "main.json"],
         &["commit", "--quiet", "-m", "Saved project"],
     ] {
