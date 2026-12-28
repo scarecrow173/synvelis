@@ -4,16 +4,29 @@ use ruviform_ui::{
     WindowDriver, WindowId,
     ipc::{Event, Intent},
 };
-use ruviform_ui_gpui::{GpuiDriver, ViewMountPin};
+use ruviform_ui_gpui::{DockPublishedSource, GpuiDriver, ViewMountPin};
 use serde_json::json;
 
 use super::NativeShell;
 use crate::{
-    dock_screen::{OP, Request, Routed},
-    screens::{MountSpec, PendingMount},
+    dock_screen::{DeckMove, OP, Published, Request, Routed},
+    screens::{DeckAction, MountSpec, PendingMount, main_view_id, secondary_view_id},
 };
 
 impl NativeShell {
+    /// Read the mounted service and RF receipts independently of GPUI paint.
+    #[cfg(any(feature = "gpui-test", feature = "real-os-scenario"))]
+    pub fn inspect_dock<R>(
+        &self,
+        read: impl FnOnce(
+            &crate::SynvelisApp,
+            Option<ruviform_ui::DockMountReceipt>,
+            Option<ruviform_ui_gpui::DockPublishedPair>,
+        ) -> R,
+    ) -> R {
+        self.dock_port.inspect(read)
+    }
+
     /// Record the actual host pin supplied by composition. A composite
     /// never guesses its physical host from its logical tabs.
     pub fn install_dock_host(&mut self, driver: GpuiDriver, pin: ViewMountPin) {
@@ -25,6 +38,9 @@ impl NativeShell {
     /// overwrite the combined root, even during its first attach.
     #[must_use]
     pub fn is_composite_dock_mount(&self, window: WindowId, mounts: &[PendingMount]) -> bool {
+        if self.dock_port.has_projection(window) {
+            return true;
+        }
         if !self.dock_port.registered(window) {
             return false;
         }
@@ -113,10 +129,100 @@ impl NativeShell {
         result
     }
 
-    // B1 does not pretend that the old individual-spec saga is an
-    // atomic transfer of a multi-view root. The standalone Detach path
-    // remains available; B2 will connect the external-authority pair.
-    pub(super) fn reject_unwired_composite_move(
+    fn deck_move(&self) -> Option<DeckMove> {
+        let runtime = self.runtime_mounts.as_ref()?;
+        let main_id = main_view_id();
+        let deck_id = secondary_view_id();
+        let main = self.view_window(&main_id)?;
+        let source = self.view_window(&deck_id)?;
+        if !self.dock_port.has_projection(source)
+            || !self.dock_port.has_projection(main)
+            || !self.is_ready(main)
+            || !self.is_ready(source)
+            || !matches!(runtime.source(&main_id, main)?.spec_kind, MountSpec::Main)
+            || !matches!(
+                runtime.source(&deck_id, source)?.spec_kind,
+                MountSpec::Secondary
+            )
+        {
+            return None;
+        }
+        Some(DeckMove {
+            main,
+            source,
+            main_generation: *self.view_generation.get(&main_id)?,
+            deck_generation: *self.view_generation.get(&deck_id)?,
+        })
+    }
+
+    pub(super) fn dock_turn(&self, measure: bool, driver: &mut dyn WindowDriver) {
+        if measure
+            && !self.dock_port.busy()
+            && let Some(deck) = self.deck_move()
+            && let Err(error) = self.dock_port.start(deck, None)
+        {
+            tracing::warn!(?error, "native Dock release rejected");
+        }
+        self.dock_port.advance(&self.windows, driver);
+    }
+
+    pub(super) fn dock_button(
+        &self,
+        window: WindowId,
+        id: &str,
+        action: DeckAction,
+        driver: &mut dyn WindowDriver,
+    ) {
+        let result = self
+            .deck_move()
+            .filter(|deck| deck.source == window)
+            .ok_or_else(|| "no live mounted Transport Deck".to_owned())
+            .and_then(|deck| {
+                self.dock_port
+                    .start(deck, Some((action, id.to_owned())))
+                    .map_err(|e| e.to_string())
+            });
+        if let Err(error) = result {
+            Self::reject_view_command(driver, window, id.to_owned(), error);
+        }
+    }
+
+    pub(super) fn finish_dock_move(&mut self, driver: &mut dyn WindowDriver) {
+        let Some(Published {
+            pair,
+            binding,
+            main,
+            driver: gpui,
+        }) = self.dock_port.finish(driver)
+        else {
+            return;
+        };
+        let view = secondary_view_id();
+        let source = pair.operation.source();
+        let runtime = self.runtime_mounts.as_ref().expect("mounted Dock transfer");
+        let mut mount = runtime
+            .source(&view, source)
+            .expect("source kept until commit");
+        mount.window = pair.report.to;
+        runtime.commit_move(mount);
+        self.sync_view_binding(&view, &binding["to"], &binding["generation"]);
+        if let Some(output) = &self.picture_output {
+            output.bind(&gpui, main);
+        }
+        if let Some(host) = self.appearance_host.as_mut() {
+            host.dock_published(pair);
+        }
+        self.dock_port.replay_projections(driver);
+        if let DockPublishedSource::Empty(_) = pair.source
+            && !self.views.values().any(|window| *window == source)
+        {
+            driver.request_close(source);
+        }
+    }
+
+    // Unscoped IPC must not start an independent one-root saga for either
+    // endpoint. Only the mounted button and validated release carry authority.
+    pub(super) fn reject_unscoped_dock_move(
         &self,
         origin: WindowId,
         intent: &Intent,
@@ -129,18 +235,21 @@ impl NativeShell {
             .as_str()
             .and_then(super::parse_window_id_str);
         let composite_source = source.is_some_and(|w| self.dock_port.has_projection(w));
-        let composite_target = target.is_some_and(|w| self.dock_port.has_projection(w));
+        let composite_target =
+            target.is_some_and(|w| self.dock_port.has_projection(w) || self.dock_port.reserved(w));
         let blocked = (intent.op.starts_with("syn.window.dock_")
             && (composite_source || composite_target))
             || (composite_source
                 && matches!(intent.op.as_str(), "syn.view.detach" | "syn.view.close"))
-            || (composite_source && intent.op == "syn.view.attach" && source != target);
+            || ((composite_source || composite_target)
+                && intent.op == "syn.view.attach"
+                && source != target);
         if blocked {
             Self::reject_view_command(
                 driver,
                 origin,
                 intent.id.clone(),
-                "cross-window composite Dock transfer is not connected yet".into(),
+                "use the mounted Dock tab or its move button".into(),
             );
         }
         blocked

@@ -9,7 +9,9 @@ use std::sync::mpsc::{Receiver, TryRecvError};
 use ruviform_ui::ipc::{ErrorBody, Event, codes};
 use ruviform_ui::view::ViewHost;
 use ruviform_ui::{UiError, WindowDriver, WindowId, WindowSpec};
-use ruviform_ui_gpui::{FixedThemeTarget, GpuiDriver, ViewMount};
+use ruviform_ui_gpui::{
+    DockPublishedPair, DockPublishedSource, FixedThemeTarget, GpuiDriver, ViewMount,
+};
 use serde_json::json;
 use synvelis_app::shell::AppearanceHost;
 use synvelis_theme::{Appearance, ResolvedTheme, ThemeCatalog, ThemeError, ThemePreferences};
@@ -215,6 +217,29 @@ impl AppearanceHost for LiveAppearanceHost {
                 &applied_preferences(pending.command_id, &pending.preferences, saved),
             );
         }
+    }
+
+    fn dock_published(&mut self, pair: DockPublishedPair) {
+        let mut state = self.app.state.borrow_mut();
+        state.targets.remove(&pair.operation.source());
+        let mut targets = Vec::new();
+        let mut register = |pin: ruviform_ui_gpui::ViewMountPin| {
+            let target =
+                FixedThemeTarget::new(pin.window, pin.view, pin.attach_epoch, pin.generation);
+            state.targets.insert(pin.window, target);
+            targets.push(target);
+        };
+        if let DockPublishedSource::Occupied(pin) = pair.source {
+            register(pin);
+        }
+        register(pair.target);
+        let theme = state.appearance.current().clone();
+        drop(state);
+        self.driver.queue_fixed_theme(targets, theme, |result| {
+            if let Err(error) = result {
+                tracing::warn!(%error, "could not restore appearance on relocated Dock hosts");
+            }
+        });
     }
 
     fn destroyed(&mut self, window: WindowId) {

@@ -1,6 +1,9 @@
 //! Finite product Dock composition for the main and Secondary views.
 //! The real `WorkspaceManager` owns every Dock tree. This module holds
-//! only the projection's command routing metadata and temporary specs.
+//! only the projection's command routing metadata and staged resources.
+
+mod relocation;
+pub(crate) use relocation::{DeckMove, Published};
 
 use crate::SynvelisApp;
 use ruviform_ui::{
@@ -14,13 +17,14 @@ use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
 
 use ruviform_ui::window::WindowHandle;
 use ruviform_ui::{
-    DockNode, DockProjection, DockView, ViewInstanceId, WindowDriver, WindowId,
+    DockExternalRelocator, DockNode, DockProjection, DockView, ViewInstanceId, WindowDriver,
+    WindowId,
     view::{ComponentKey, ComponentSpec, ViewSpec},
 };
 use synvelis_workspace::WorkspaceManager;
 
 use crate::screens::{
-    MainScreenState, main_screen_spec, main_view_instance, secondary_screen_spec,
+    DeckAction, MainScreenState, deck_screen_spec, main_screen_spec, main_view_instance,
     secondary_view_instance,
 };
 
@@ -188,64 +192,37 @@ impl BodyScope {
     }
 }
 
-pub(crate) struct PresentedDock {
-    pub(crate) window: WindowId,
-    pub(crate) active: ViewInstanceId,
-    pub(crate) revision: u64,
-    pub(crate) layout: ruviform_ui::DockTree,
-    pub(crate) projection: DockProjection,
-    pub(crate) routes: Routes,
+struct DockBodies {
+    revision: u64,
+    definitions: BTreeMap<ViewInstanceId, DockView>,
+    routes: Routes,
 }
 
-impl PresentedDock {
-    /// Build only the finite already registered Main/Secondary two-tab
-    /// layout. All other windows retain their existing mount path.
-    pub(crate) fn build<H: WindowHandle>(
+impl DockBodies {
+    fn build<H: WindowHandle>(
         workspace: &WorkspaceManager<H>,
-        window: WindowId,
+        views: &[ViewInstanceId],
         state: &MainScreenState,
         revision: u64,
         main_tab: usize,
-    ) -> Result<Option<Self>, String> {
-        let Some(tree) = workspace.dock().tree(window) else {
-            return Ok(None);
-        };
-        let DockNode::Tabs { views, active } = tree.root() else {
-            return Ok(None);
-        };
-        let main = main_view_instance();
-        let secondary = secondary_view_instance();
-        if views.len() != 2 || !views.contains(&main) || !views.contains(&secondary) {
-            return Ok(None);
-        }
-        let active = views
-            .get(*active)
-            .copied()
-            .ok_or("invalid Dock active index")?;
+        action: DeckAction,
+    ) -> Result<Self, String> {
         let mut definitions = BTreeMap::new();
         let mut routes = BTreeMap::new();
-        for (view, mut spec) in [
-            (main, main_screen_spec(state)),
-            (secondary, secondary_screen_spec(state)),
-        ] {
+        for &view in views {
+            let mut spec = if view == main_view_instance() {
+                main_screen_spec(state)
+            } else if view == secondary_view_instance() {
+                deck_screen_spec(state, action)
+            } else {
+                return Err("unsupported product Dock view".into());
+            };
             let title = workspace
                 .descriptor(view)
                 .map_err(|e| e.to_string())?
                 .title
                 .clone();
-            // B1 composes already-attached tabs; the acknowledged
-            // cross-window Detach action remains on standalone decks
-            // until the external-authority pair transaction (B2).
-            if view == secondary
-                && let ComponentSpec::Panel(panel) = &mut spec.root
-            {
-                panel
-                    .children
-                    .retain(|c| c.key().0 != "screen2.dock.detach");
-            }
-            // Main's nested tab is local UI state; rebuilding the outer
-            // scoped binding must not reset an already selected tab.
-            if view == main
+            if view == main_view_instance()
                 && let ComponentSpec::Panel(panel) = &mut spec.root
                 && let Some(ComponentSpec::Tabs(tabs)) = panel
                     .children
@@ -273,26 +250,66 @@ impl PresentedDock {
                 },
             );
         }
-        let projection = DockProjection::build(
-            workspace.dock(),
-            window,
-            &format!("synvelis-{revision}"),
-            |v| definitions.remove(&v),
-        )
-        .map_err(|e| e.to_string())?
-        .ok_or("two-tab Dock projection disappeared")?;
-        Ok(Some(Self {
-            window,
-            active,
+        Ok(Self {
             revision,
-            layout: tree.clone(),
-            projection,
+            definitions,
             routes,
-        }))
+        })
     }
 
-    pub(crate) fn spec(&self) -> &ViewSpec {
-        self.projection.spec()
+    fn lookup(&self, view: ViewInstanceId) -> Option<DockView> {
+        self.definitions.get(&view).cloned()
+    }
+
+    fn unchanged(&self, published: &PresentedDock) -> bool {
+        let ComponentSpec::DockTabs { tabs, .. } = &published.spec.root else {
+            return false;
+        };
+        self.revision == published.revision
+            && published.layout.views().zip(&tabs.tabs).all(|(view, tab)| {
+                self.definitions.get(&view).is_some_and(|definition| {
+                    definition.title == tab.title && definition.body == *tab.child
+                })
+            })
+    }
+
+    fn presented(
+        &self,
+        window: WindowId,
+        layout: &ruviform_ui::DockTree,
+        spec: &ViewSpec,
+    ) -> PresentedDock {
+        let DockNode::Tabs { views, active } = layout.root() else {
+            unreachable!("only the main and deck tab leaf can be prepared")
+        };
+        PresentedDock {
+            window,
+            active: views[*active],
+            revision: self.revision,
+            layout: layout.clone(),
+            spec: spec.clone(),
+            routes: self
+                .routes
+                .iter()
+                .filter(|(_, control)| views.contains(&control.view))
+                .map(|(key, route)| (key.clone(), route.clone()))
+                .collect(),
+        }
+    }
+}
+
+pub(crate) struct PresentedDock {
+    window: WindowId,
+    active: ViewInstanceId,
+    revision: u64,
+    layout: ruviform_ui::DockTree,
+    spec: ViewSpec,
+    routes: Routes,
+}
+
+impl PresentedDock {
+    fn spec(&self) -> &ViewSpec {
+        &self.spec
     }
 
     pub(crate) fn resolve(&self, binding: &str, target: &str) -> Option<&ScopedControl> {
@@ -306,6 +323,25 @@ impl PresentedDock {
             (route.view == view && route.original == target && route.target == target)
                 .then_some(binding.as_str())
         })
+    }
+
+    fn replay(
+        &self,
+        projections: &BTreeMap<(ViewInstanceId, String), Event>,
+        driver: &mut dyn WindowDriver,
+        initial: bool,
+    ) {
+        for ((view, target), event) in projections {
+            if (initial || self.active == *view)
+                && let Some(scoped) = self.binding_for_target(*view, target)
+            {
+                let mut event = event.clone();
+                if let Event::Notify { data, .. } = &mut event {
+                    data["control_id"] = Value::from(scoped);
+                }
+                driver.post_event(self.window, &event);
+            }
+        }
     }
 }
 
@@ -345,6 +381,7 @@ fn restore_selection(
     window: WindowId,
     previous: ViewInstanceId,
     failed: &PresentedDock,
+    projection: &DockProjection,
 ) -> Result<Value, ErrorBody> {
     let invalid = |detail| ErrorBody::new(codes::INVALID_PARAMS, detail);
     if app.workspace.dock().tree(window) != Some(&failed.layout) {
@@ -357,7 +394,7 @@ fn restore_selection(
         .iter()
         .position(|view| *view == previous)
         .ok_or_else(|| invalid("old selected view missing"))?;
-    let ComponentSpec::Tabs(tabs) = &failed.spec().root else {
+    let ComponentSpec::DockTabs { tabs, .. } = &failed.spec().root else {
         return Err(invalid("old projected leaf missing"));
     };
     let intent = CommandIntent::Action {
@@ -376,7 +413,7 @@ fn restore_selection(
     };
     if app
         .workspace
-        .select_dock_projection(&failed.projection, &intent)
+        .select_dock_projection(projection, &intent)
         .map_err(|e| ErrorBody::new(codes::INVALID_PARAMS, e.to_string()))?
         != Some(previous)
     {
@@ -460,8 +497,12 @@ struct Rollback {
     receipt: String,
 }
 
-#[derive(Default)]
 struct State {
+    controller: DockExternalRelocator,
+    service: std::rc::Weak<RefCell<crate::AppService>>,
+    transfer: Option<relocation::Transfer>,
+    #[cfg(any(feature = "gpui-test", feature = "real-os-scenario"))]
+    last_pair: Option<ruviform_ui_gpui::DockPublishedPair>,
     mounts: BTreeMap<WindowId, MountedDock>,
     next_revision: u64,
     request: Option<Request>,
@@ -470,8 +511,124 @@ struct State {
     projections: BTreeMap<(ViewInstanceId, String), Event>,
 }
 
+impl Default for State {
+    fn default() -> Self {
+        Self {
+            controller: DockExternalRelocator::new("synvelis").with_interaction_limits(|_, _| None),
+            service: std::rc::Weak::new(),
+            transfer: None,
+            #[cfg(any(feature = "gpui-test", feature = "real-os-scenario"))]
+            last_pair: None,
+            mounts: BTreeMap::new(),
+            next_revision: 0,
+            request: None,
+            staged: None,
+            projections: BTreeMap::new(),
+        }
+    }
+}
+
+impl State {
+    fn revision(&mut self) -> Result<u64, String> {
+        self.next_revision = self
+            .next_revision
+            .checked_add(1)
+            .ok_or("Dock scope exhausted")?;
+        Ok(self.next_revision)
+    }
+
+    fn refresh(
+        &mut self,
+        app: &mut SynvelisApp,
+        window: WindowId,
+        main_tab: usize,
+        published: Option<&Rc<PresentedDock>>,
+    ) -> Result<Rc<PresentedDock>, String> {
+        let layout = app
+            .workspace
+            .dock()
+            .tree(window)
+            .ok_or("no live Dock layout")?
+            .clone();
+        let DockNode::Tabs { views, .. } = layout.root() else {
+            return Err("unsupported product Dock layout".into());
+        };
+        let action = if views.contains(&main_view_instance()) {
+            DeckAction::Detach
+        } else {
+            DeckAction::Redock
+        };
+        let old = published.filter(|p| p.layout == layout);
+        let revision = if let Some(old) = old {
+            old.revision
+        } else {
+            self.revision()?
+        };
+        let source = app.main_screen_cell();
+        let build = |app: &SynvelisApp, revision| {
+            DockBodies::build(
+                &app.workspace,
+                views,
+                &source.borrow(),
+                revision,
+                main_tab,
+                action,
+            )
+        };
+        let mut bodies = build(app, revision)?;
+        if let Some(old) = old {
+            // A fresh SDK projection consumes a drag generation. Leave an
+            // unchanged painted leaf and any capture on it alone.
+            if bodies.unchanged(old)
+                && self
+                    .controller
+                    .projection(window)
+                    .is_some_and(|p| p.spec() == old.spec())
+            {
+                return Ok(old.clone());
+            }
+            if old.routes != bodies.routes {
+                app.ui.controls.cancel_hidden_view_gestures(
+                    app.workspace.session_mut(),
+                    &format!("view-{}", old.active.get()),
+                );
+                app.ui_pump();
+                bodies = build(app, self.revision()?)?;
+            }
+        }
+        let projection = self
+            .controller
+            .project(app.workspace.dock(), window, |view| bodies.lookup(view))
+            .map_err(|e| e.to_string())?
+            .ok_or("Dock projection disappeared")?;
+        Ok(Rc::new(bodies.presented(
+            window,
+            &layout,
+            projection.spec(),
+        )))
+    }
+}
+
 #[derive(Clone, Default)]
 pub(crate) struct Port(Rc<RefCell<State>>);
+
+// RF needs a synchronous borrow of the same AppService that UiRuntime owns.
+struct MountedService(Rc<RefCell<crate::AppService>>);
+
+impl ruviform_ui::Service for MountedService {
+    fn ops(&self) -> &'static [ruviform_ui::OpInfo] {
+        crate::OPS
+    }
+
+    fn call(
+        &mut self,
+        op: &str,
+        params: &Value,
+        ctx: &mut ruviform_ui::ServiceContext<'_>,
+    ) -> Result<ruviform_ui::CallOutcome, ErrorBody> {
+        self.0.borrow_mut().call(op, params, ctx)
+    }
+}
 
 pub(crate) enum Routed {
     Product { revision: u64, view: ViewInstanceId },
@@ -479,6 +636,12 @@ pub(crate) enum Routed {
 }
 
 impl Port {
+    pub(crate) fn bind(&self, service: crate::AppService) -> impl ruviform_ui::Service + 'static {
+        let service = Rc::new(RefCell::new(service.with_dock_port(self.clone())));
+        self.0.borrow_mut().service = Rc::downgrade(&service);
+        MountedService(service)
+    }
+
     pub(crate) fn install(&self, driver: GpuiDriver, pin: ViewMountPin) {
         self.0.borrow_mut().mounts.insert(
             pin.window,
@@ -513,6 +676,7 @@ impl Port {
 
     pub(crate) fn begin_refresh(&self, window: WindowId, dirty: bool) -> bool {
         let mut state = self.0.borrow_mut();
+        let busy = state.transfer.is_some();
         let Some(mount) = state.mounts.get_mut(&window) else {
             return false;
         };
@@ -520,7 +684,10 @@ impl Port {
             mount.dirty = true;
             mount.retry = false;
         }
-        mount.pending.is_none() && std::mem::take(&mut mount.dirty)
+        !busy
+            && mount.pending.is_none()
+            && mount.driver.dock_preview().is_none()
+            && std::mem::take(&mut mount.dirty)
     }
 
     pub(crate) fn request(&self, request: Request) -> Result<(), String> {
@@ -583,7 +750,11 @@ impl Port {
             previous, failed, ..
         } = &request
         {
-            return restore_selection(app, window, *previous, failed);
+            let projection = state
+                .controller
+                .projection(window)
+                .ok_or_else(|| invalid("no rollback projection"))?;
+            return restore_selection(app, window, *previous, failed, projection);
         }
         if let Request::Verify { revision, view, .. } = &request {
             return verify_authority(app, window, published.as_deref(), *revision, *view);
@@ -600,9 +771,14 @@ impl Port {
             if state.next_revision == u64::MAX {
                 return Err(invalid("Dock scope exhausted"));
             }
+            let projection = state
+                .controller
+                .projection(window)
+                .filter(|p| p.spec() == previous.spec())
+                .ok_or_else(|| invalid("Dock host does not match the active projection"))?;
             let selected = app
                 .workspace
-                .select_dock_projection(&previous.projection, &intent)
+                .select_dock_projection(projection, &intent)
                 .map_err(|e| ErrorBody::new(codes::INVALID_PARAMS, e.to_string()))?
                 .ok_or_else(|| invalid("unrelated Dock selection"))?;
             tracing::info!(%window, view_id = %format!("view-{}", selected.get()), "native Dock selection committed");
@@ -615,46 +791,11 @@ impl Port {
             }
         }
         state.staged = None;
-        // Preserve the scope on normal data refreshes, but never reuse
-        // an old scope on a layout/active-tab change, including ABA.
-        let layout = app.workspace.dock().tree(window);
-        let revision = if let Some(p) = published.as_ref().filter(|p| Some(&p.layout) == layout) {
-            p.revision
-        } else {
-            state.next_revision = state
-                .next_revision
-                .checked_add(1)
-                .ok_or_else(|| invalid("Dock scope exhausted"))?;
-            state.next_revision
-        };
-        let source = app.main_screen_cell();
-        let mut rebuilt =
-            PresentedDock::build(&app.workspace, window, &source.borrow(), revision, main_tab)
-                .map_err(|e| ErrorBody::new(codes::INVALID_PARAMS, e))?;
-        if let (Some(old), Some(next)) = (&published, &rebuilt)
-            && old.revision == next.revision
-            && old.routes != next.routes
-        {
-            state.next_revision = state
-                .next_revision
-                .checked_add(1)
-                .ok_or_else(|| invalid("Dock scope exhausted"))?;
-            app.ui.controls.cancel_hidden_view_gestures(
-                app.workspace.session_mut(),
-                &format!("view-{}", old.active.get()),
-            );
-            app.ui_pump();
-            rebuilt = PresentedDock::build(
-                &app.workspace,
-                window,
-                &source.borrow(),
-                state.next_revision,
-                main_tab,
-            )
+        let next = state
+            .refresh(app, window, main_tab, published.as_ref())
             .map_err(|e| ErrorBody::new(codes::INVALID_PARAMS, e))?;
-        }
-        state.staged = rebuilt.map(Rc::new);
-        Ok(json!({"projected":state.staged.is_some()}))
+        state.staged = Some(next);
+        Ok(json!({"projected":true}))
     }
 
     pub(crate) fn submit_staged(
@@ -701,15 +842,7 @@ impl Port {
                 mount.retry = false;
                 // Deliver current per-view projections to the new scoped
                 // bindings only after the actual driver acknowledged it.
-                for ((view, target), event) in &state.projections {
-                    if let Some(scoped) = next.binding_for_target(*view, target) {
-                        let mut event = event.clone();
-                        if let Event::Notify { data, .. } = &mut event {
-                            data["control_id"] = Value::from(scoped);
-                        }
-                        sender.post_event(window, &event);
-                    }
-                }
+                next.replay(&state.projections, &mut sender, published.is_none());
             } else {
                 // Do not publish stale routes. The next event re-reads
                 // the authoritative model and tries a fresh projection.
@@ -745,6 +878,15 @@ impl Port {
         Ok(())
     }
 
+    pub(crate) fn replay_projections(&self, driver: &mut dyn WindowDriver) {
+        let state = self.0.borrow();
+        for mount in state.mounts.values() {
+            if let Some(current) = &mount.published {
+                current.replay(&state.projections, driver, false);
+            }
+        }
+    }
+
     pub(crate) fn route(&self, window: WindowId, params: &mut Value) -> Result<Routed, String> {
         let state = self.0.borrow();
         let mount = state.mounts.get(&window).ok_or("no native Dock host")?;
@@ -752,7 +894,8 @@ impl Port {
             .published
             .as_ref()
             .ok_or("Dock projection not acknowledged")?;
-        if mount.rollback.is_some()
+        if state.transfer.is_some()
+            || mount.rollback.is_some()
             || mount
                 .pending
                 .as_ref()
@@ -791,7 +934,7 @@ impl Port {
         {
             return Err("foreign or stale mounted Dock origin".into());
         }
-        if let ComponentSpec::Tabs(tabs) = &current.spec().root
+        if let ComponentSpec::DockTabs { tabs, .. } = &current.spec().root
             && tabs
                 .selection
                 .as_ref()
@@ -878,6 +1021,9 @@ impl Port {
         let Some(current) = mount.published.as_ref() else {
             return mount.pending.is_none().then(|| event.clone());
         };
+        if current.active != view {
+            return None;
+        }
         let binding = current.binding_for_target(view, target)?;
         let mut result = event.clone();
         if let Event::Notify { data, .. } = &mut result {
@@ -901,10 +1047,8 @@ mod tests {
             app.op_view_attach(&json!({"window_id":"w1","view_id":view}))
                 .unwrap();
         }
-        let cell = app.main_screen_cell();
-        let current = PresentedDock::build(&app.workspace, window, &cell.borrow(), 1, 1)
-            .unwrap()
-            .unwrap();
+        let mut state = State::default();
+        let current = state.refresh(&mut app, window, 1, None).unwrap();
         let active = app.workspace.active_view_in(window).unwrap();
         assert_eq!(current.active, active);
         let target = synvelis_workspace::controls_ui::TRANSPORT_POSITION_TARGET;
@@ -923,7 +1067,7 @@ mod tests {
             current.resolve(secondary, target).is_some(),
             active == secondary_view_instance()
         );
-        let ComponentSpec::Tabs(tabs) = &current.spec().root else {
+        let ComponentSpec::DockTabs { tabs, .. } = &current.spec().root else {
             panic!("two tab root")
         };
         let other = 1 - tabs.active;
@@ -938,15 +1082,13 @@ mod tests {
         };
         let picked = app
             .workspace
-            .select_dock_projection(&current.projection, &intent)
+            .select_dock_projection(state.controller.projection(window).unwrap(), &intent)
             .unwrap()
             .unwrap();
         assert_ne!(picked, active);
         assert_eq!(app.workspace.active_view_in(window), Some(picked));
         assert_eq!(app.workspace.dock().owner_of(active), Some(window));
-        let next = PresentedDock::build(&app.workspace, window, &cell.borrow(), 2, 1)
-            .unwrap()
-            .unwrap();
+        let next = state.refresh(&mut app, window, 1, Some(&current)).unwrap();
         assert_eq!(next.active, picked);
         assert!(next.resolve(main, target).is_none());
         assert!(next.resolve(secondary, target).is_none());
