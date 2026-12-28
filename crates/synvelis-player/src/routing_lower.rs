@@ -320,6 +320,7 @@ struct ConnectionEnds {
 pub struct StripProcessor {
     gains: [f32; 2],
     dynamic: Option<strip_control::DynamicStrip>,
+    pub(crate) master_cursor: Option<crate::routing_engine::MasterCursor>,
 }
 
 impl StripProcessor {
@@ -329,6 +330,7 @@ impl StripProcessor {
         Self {
             gains,
             dynamic: None,
+            master_cursor: None,
         }
     }
 
@@ -342,6 +344,7 @@ impl StripProcessor {
     ) -> Self {
         Self {
             gains,
+            master_cursor: None,
             dynamic: controls
                 .and_then(|graph| graph.stage(strip, strip_control::StripClock::Live(clock))),
         }
@@ -358,6 +361,7 @@ impl StripProcessor {
     ) -> Self {
         Self {
             gains,
+            master_cursor: None,
             dynamic: controls
                 .and_then(|graph| graph.stage(strip, strip_control::StripClock::Sequential(start))),
         }
@@ -373,6 +377,9 @@ impl GraphProcessor for StripProcessor {
         let frames = io.frames();
         if frames == 0 {
             return;
+        }
+        if let Some(cursor) = &mut self.master_cursor {
+            cursor.observe(frames);
         }
         let has_dynamic = self.dynamic.is_some();
         let dynamic = self.dynamic.as_mut().and_then(|stage| stage.fill(frames));
