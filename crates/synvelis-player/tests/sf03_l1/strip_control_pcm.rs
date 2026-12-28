@@ -115,6 +115,10 @@ fn split_baked_strip_callback_is_allocation_free_and_sample_exact() {
     let device = control.device_input().unwrap();
     assert_no_alloc::permit_alloc(|| {});
     rt.process(LOOP_BLOCK).unwrap();
+    assert_eq!(
+        control.observed_callback().unwrap().block.call_start_frame,
+        0
+    );
     let mut actual = [0.0_f32; 4096];
     assert_no_alloc::assert_no_alloc(|| {
         for chunk in actual.as_chunks_mut::<LOOP_BLOCK>().0 {
@@ -492,6 +496,9 @@ fn split_nonzero_pdc_callback_is_allocation_free_and_sample_exact() {
     let device = control.device_input().unwrap();
     assert_no_alloc::permit_alloc(|| {});
     rt.process(LOOP_BLOCK).unwrap();
+    assert_eq!(control.non_finite_output_frames(), LOOP_BLOCK as u64);
+    assert_eq!(control.rt_status().fault_flags, 0);
+    assert!(control.observed_callback().is_none());
     let delay = usize::try_from(latency).unwrap();
     let mut actual = [0.0_f32; 4096];
     assert_no_alloc::assert_no_alloc(|| {
