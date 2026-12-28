@@ -6746,6 +6746,7 @@ dependencies = [
  "sha2 0.10.9",
  "stats_alloc",
  "synvelis-automation",
+ "synvelis-gateway",
  "synvelis-library",
  "synvelis-player",
  "synvelis-project",
@@ -6755,6 +6756,7 @@ dependencies = [
  "synvelis-test-support",
  "synvelis-theme",
  "synvelis-workspace",
+ "tempfile",
  "tracing",
 ]
 

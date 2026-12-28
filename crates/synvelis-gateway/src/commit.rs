@@ -50,6 +50,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use sha2::{Digest as _, Sha256};
+use synvelis_project::controller::ProjectBaselineIdentity;
 use synvelis_project::{
     Command, IdGenerator, Project, ProjectController, ProjectId, ProjectOp, ProjectRevision,
     ProjectStore, SCHEMA_VERSION, SnapshotEnvelope,
@@ -66,7 +67,10 @@ use crate::journal::{self, FileJournal};
 use crate::outcome::{ErrorEnvelope, GatewayError};
 use crate::policy::GrantPolicy;
 use crate::prepare::{PreparedRecord, prepared_effects};
-use crate::proposal::{ApplyEvent, ApplyStatus, ProposalStore};
+use crate::proposal::{
+    ApplyEvent, ApplyRecord, ApplyStatus, ApprovalReceipt, ApprovalStatus, ProposalStore,
+    ProposalView,
+};
 use crate::request::{CallerIdentity, OperationRequest, Principal, PrincipalKind};
 use crate::store::{AuthorizedTask, PolicyStore, ProactivePermit};
 
@@ -484,9 +488,11 @@ struct Ledger {
 ///
 /// `F` is the fence implementation. Production wiring is
 /// `CommitGate::new` (mutex fence). Tests install a scheduled fence to
-/// enumerate revoke/commit orderings deterministically.
-pub struct CommitGate<F: CommitFence = MutexFence> {
-    controller: Mutex<ProjectController>,
+/// enumerate revoke/commit orderings deterministically. The default
+/// writer is owned. [`CommitGate::for_session`] retains only the identity
+/// of a session's loaded baseline and borrows its writer per operation.
+pub struct CommitGate<F: CommitFence = MutexFence, W = Mutex<ProjectController>> {
+    writer: W,
     /// Post-apply divergence: a commit mutated the live project but its
     /// durable outcome could not be recorded. The gate refuses every
     /// further project mutation until `open` re-baselines — a `save`
@@ -509,13 +515,43 @@ impl<F: CommitFence> CommitGate<F> {
         deps: GateDeps,
         fence: F,
     ) -> Self {
+        Self::with_writer(
+            Mutex::new(controller),
+            journal,
+            project,
+            deps,
+            fence,
+            Ledger::default(),
+        )
+    }
+
+    /// The live revision — read outside the fence for reporting only.
+    #[must_use]
+    pub fn live_revision(&self) -> ProjectRevision {
+        self.lock_controller().live_revision()
+    }
+
+    fn lock_controller(&self) -> MutexGuard<'_, ProjectController> {
+        self.writer.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+impl<F: CommitFence, W> CommitGate<F, W> {
+    fn with_writer(
+        writer: W,
+        journal: FileJournal,
+        project: ProjectId,
+        deps: GateDeps,
+        fence: F,
+        ledger: Ledger,
+    ) -> Self {
         Self {
-            controller: Mutex::new(controller),
+            writer,
             diverged: std::sync::atomic::AtomicBool::new(false),
             journal: Mutex::new(journal),
             deps,
             fence,
-            ledger: Mutex::new(Ledger::default()),
+            ledger: Mutex::new(ledger),
             project,
         }
     }
@@ -524,21 +560,6 @@ impl<F: CommitFence> CommitGate<F> {
     #[must_use]
     pub fn project(&self) -> ProjectId {
         self.project
-    }
-
-    /// The live revision — read outside the fence for reporting only.
-    #[must_use]
-    pub fn live_revision(&self) -> ProjectRevision {
-        self.controller
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .live_revision()
-    }
-
-    fn lock_controller(&self) -> MutexGuard<'_, ProjectController> {
-        self.controller
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
     }
 
     fn lock_journal(&self) -> MutexGuard<'_, FileJournal> {
@@ -616,7 +637,9 @@ impl<F: CommitFence> CommitGate<F> {
             fingerprint: Self::payload_fingerprint(req),
         })
     }
+}
 
+impl<F: CommitFence> CommitGate<F> {
     // ----- recovery / restart -----
 
     /// Restart path: replays the journal, restores the newest committed
@@ -844,15 +867,14 @@ impl<F: CommitFence> CommitGate<F> {
         report.recovered_revision = controller.live_revision();
 
         Ok((
-            Self {
-                controller: Mutex::new(controller),
-                diverged: std::sync::atomic::AtomicBool::new(false),
-                journal: Mutex::new(journal),
+            Self::with_writer(
+                Mutex::new(controller),
+                journal,
+                project_id,
                 deps,
                 fence,
-                ledger: Mutex::new(ledger),
-                project: project_id,
-            },
+                ledger,
+            ),
             report,
         ))
     }
@@ -904,7 +926,9 @@ impl<F: CommitFence> CommitGate<F> {
                 .insert(key, (idem.fingerprint.clone(), outcome));
         }
     }
+}
 
+impl<F: CommitFence, W> CommitGate<F, W> {
     /// What the journal/ledger can prove about an operation attempt.
     #[must_use]
     pub fn reconcile(&self, operation: OperationId) -> RetryOutcome {
@@ -941,7 +965,9 @@ impl<F: CommitFence> CommitGate<F> {
     pub fn fingerprint_of(req: &OperationRequest) -> String {
         Self::payload_fingerprint(req)
     }
+}
 
+impl<F: CommitFence> CommitGate<F> {
     // ----- the apply → commit path -----
 
     /// Drives one accepted apply to its settled outcome (production
@@ -965,7 +991,169 @@ impl<F: CommitFence> CommitGate<F> {
         proposal: &ProposalRef,
         hooks: &mut dyn CommitHooks,
     ) -> Result<CommitReceipt, ErrorEnvelope> {
-        self.fence.section(|| self.commit_in_fence(proposal, hooks))
+        self.fence
+            .section(|| self.commit_in_fence(|| self.lock_controller(), proposal, hooks, None))
+    }
+}
+
+impl<F: CommitFence> CommitGate<F, ProjectBaselineIdentity> {
+    /// Bind a fresh gate to a loaded session without taking its controller.
+    /// The owner lends its writer only for the synchronous, non-RT call.
+    ///
+    /// # Errors
+    /// A journal with prior records needs recovery, never an empty ledger.
+    pub fn for_session(
+        controller: &ProjectController,
+        journal: FileJournal,
+        deps: GateDeps,
+        fence: F,
+    ) -> io::Result<Self> {
+        if journal.next_seq() != 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "session gate requires a fresh journal",
+            ));
+        }
+        Ok(Self::with_writer(
+            controller.baseline_identity(),
+            journal,
+            controller.live().project_id,
+            deps,
+            fence,
+            Ledger::default(),
+        ))
+    }
+
+    fn check_owner(&self, controller: &ProjectController) -> Result<(), ErrorEnvelope> {
+        if !self.writer.matches(controller) || controller.live().project_id != self.project {
+            return Err(GatewayError::ProposalUnavailable {
+                reason: "review belongs to a different project session".to_owned(),
+            }
+            .into());
+        }
+        Ok(())
+    }
+
+    /// Settle the already accepted apply for one reviewed MIDI note. The
+    /// receipt is an assertion about the review. The store must independently
+    /// hold its consumption by this exact operation.
+    ///
+    /// # Errors
+    /// A different session or review is refused before touching the attempt.
+    /// The normal commit path reports authorization, CAS and journal failures.
+    pub fn commit_review(
+        &self,
+        controller: &mut ProjectController,
+        operation: OperationId,
+        reviewed: &ApprovalReceipt,
+    ) -> Result<CommitReceipt, ErrorEnvelope> {
+        self.fence.section(|| {
+            self.check_owner(controller)?;
+            self.commit_in_fence(
+                || controller,
+                &reviewed.proposal,
+                &mut NoHooks,
+                Some((operation, reviewed)),
+            )
+        })
+    }
+
+    /// Undo a reviewed commit only while it is the tip of this session.
+    ///
+    /// # Errors
+    /// Refuses a missing commit, a different owner or a moved tip. The
+    /// ordinary history step checks human authority and journals the undo.
+    pub fn undo_review(
+        &self,
+        controller: &mut ProjectController,
+        caller: &CallerIdentity,
+        operation: OperationId,
+        proposal: &ProposalRef,
+    ) -> Result<bool, ErrorEnvelope> {
+        self.history_step(
+            caller,
+            || {
+                self.check_owner(controller)?;
+                let RetryOutcome::Settled(CommitOutcome::Committed(receipt)) =
+                    self.reconcile(operation)
+                else {
+                    return Err(GatewayError::ProposalUnavailable {
+                        reason: "no committed review to undo".to_owned(),
+                    }
+                    .into());
+                };
+                if receipt.proposal.as_ref() != Some(proposal) {
+                    return Err(GatewayError::ApprovalInvalid {
+                        reason: "commit belongs to another review".to_owned(),
+                    }
+                    .into());
+                }
+                if receipt.revision != controller.live_revision() {
+                    return Err(GatewayError::RevisionConflict {
+                        expected: receipt.revision.0,
+                        actual: controller.live_revision().0,
+                    }
+                    .into());
+                }
+                Ok(controller)
+            },
+            ProjectController::undo,
+        )
+    }
+}
+
+impl<F: CommitFence, W> CommitGate<F, W> {
+    fn verify_review(
+        &self,
+        view: &ProposalView,
+        apply: &ApplyRecord,
+        operation: OperationId,
+        reviewed: &ApprovalReceipt,
+    ) -> Result<(), ErrorEnvelope> {
+        if reviewed.digest != view.changeset.digest {
+            return Err(GatewayError::DigestMismatch {
+                proposal: view.proposal.as_str().to_owned(),
+            }
+            .into());
+        }
+        if reviewed.project != self.project
+            || view.changeset.base.project != self.project
+            || reviewed.for_principal.kind() != PrincipalKind::Agent
+            || reviewed.task.is_none()
+            || apply.operation != operation
+            || !view.approval.as_ref().is_some_and(|approval| {
+                approval.status == ApprovalStatus::Consumed
+                    && apply.approval.as_ref() == Some(&approval.approval)
+                    && approval.receipt.as_ref() == Some(reviewed)
+            })
+        {
+            return Err(GatewayError::ApprovalInvalid {
+                reason: "apply does not match the consumed review".to_owned(),
+            }
+            .into());
+        }
+        // A dead proposal loses its preparation. Let the common path settle
+        // that attempt (or replay its recorded verdict) even after expiry.
+        let (ApplyStatus::CommitRequested, Some(record)) = (apply.status, &view.record) else {
+            return Ok(());
+        };
+        let mode = reviewed
+            .grant
+            .as_ref()
+            .and_then(|id| self.deps.policy.grant(id))
+            .map(|grant| grant.grant.approval_policy);
+        if mode != Some(ApprovalPolicy::ApproveToApply)
+            || !matches!(record.project_op(), Some(ProjectOp::AddMidiNote { .. }))
+        {
+            return Err(GatewayError::Denied {
+                stage: AuthorizationStage::Commit,
+                reason: Some(
+                    "session review requires one ApproveToApply MIDI note addition".to_owned(),
+                ),
+            }
+            .into());
+        }
+        Ok(())
     }
 
     /// Cancels an apply attempt through the same fence every commit
@@ -1011,10 +1199,12 @@ impl<F: CommitFence> CommitGate<F> {
     }
 
     /// The fence section — every ordering-sensitive step lives here.
-    fn commit_in_fence(
+    fn commit_in_fence<C: std::ops::DerefMut<Target = ProjectController>>(
         &self,
+        writer: impl FnOnce() -> C,
         proposal: &ProposalRef,
         hooks: &mut dyn CommitHooks,
+        review: Option<(OperationId, &ApprovalReceipt)>,
     ) -> Result<CommitReceipt, ErrorEnvelope> {
         // A post-apply record failure poisons the gate: the live
         // project moved without a durable outcome, so every further
@@ -1041,6 +1231,9 @@ impl<F: CommitFence> CommitGate<F> {
             }
             .into());
         };
+        if let Some((operation, receipt)) = review {
+            self.verify_review(&view, &apply, operation, receipt)?;
+        }
         // An apply that already settled replays its recorded outcome —
         // the ledger is the authority, so a retry never re-applies. One
         // still waiting on a receipt is a plain refusal, not an
@@ -1110,12 +1303,18 @@ impl<F: CommitFence> CommitGate<F> {
             }
             ledger.pending.insert(ledger_key.clone());
             drop(ledger);
-            let result =
-                self.commit_authorized(req, proposal, &record, hooks, Some(ledger_key.as_str()));
+            let result = self.commit_authorized(
+                &mut writer(),
+                req,
+                proposal,
+                &record,
+                hooks,
+                Some(ledger_key.as_str()),
+            );
             self.lock_ledger().pending.remove(&ledger_key);
             return result;
         }
-        self.commit_authorized(req, proposal, &record, hooks, None)
+        self.commit_authorized(&mut writer(), req, proposal, &record, hooks, None)
     }
 
     /// Steps between authorization and durable record — the part an
@@ -1123,13 +1322,13 @@ impl<F: CommitFence> CommitGate<F> {
     #[allow(clippy::too_many_lines)]
     fn commit_authorized(
         &self,
+        controller: &mut ProjectController,
         req: &OperationRequest,
         proposal: &ProposalRef,
         record: &PreparedRecord,
         hooks: &mut dyn CommitHooks,
         pending_key: Option<&str>,
     ) -> Result<CommitReceipt, ErrorEnvelope> {
-        let mut controller = self.lock_controller();
         let principal = req.caller().principal().clone();
         let idem = Self::idem_record(req);
 
@@ -1384,7 +1583,7 @@ impl<F: CommitFence> CommitGate<F> {
                         },
                     );
                 };
-                match crate::variant::execute(&mut controller, ports, intent, &approval_ticket) {
+                match crate::variant::execute(controller, ports, intent, &approval_ticket) {
                     Ok(receipt) => {
                         // The domain committed inside the fence — the
                         // controller's live revision is the commit's
@@ -1750,7 +1949,9 @@ impl<F: CommitFence> CommitGate<F> {
             }
         }
     }
+}
 
+impl<F: CommitFence> CommitGate<F> {
     // ----- manual path (trusted human authority, GT-012) -----
 
     /// A manual (human-authority) mutation — no grant/approval path, but
@@ -1865,7 +2066,11 @@ impl<F: CommitFence> CommitGate<F> {
     /// `Denied` when the caller is not a trusted human; store/journal
     /// failures otherwise. `Ok(false)` reports an empty stack.
     pub fn undo(&self, caller: &CallerIdentity) -> Result<bool, ErrorEnvelope> {
-        self.history_step(caller, ProjectController::undo)
+        self.history_step(
+            caller,
+            || Ok(self.lock_controller()),
+            ProjectController::undo,
+        )
     }
 
     /// Re-applies the most recently undone content.
@@ -1874,7 +2079,11 @@ impl<F: CommitFence> CommitGate<F> {
     /// `Denied` when the caller is not a trusted human; store/journal
     /// failures otherwise. `Ok(false)` reports an empty stack.
     pub fn redo(&self, caller: &CallerIdentity) -> Result<bool, ErrorEnvelope> {
-        self.history_step(caller, ProjectController::redo)
+        self.history_step(
+            caller,
+            || Ok(self.lock_controller()),
+            ProjectController::redo,
+        )
     }
 
     /// Read-only access to the single writer (tests/reporting — never
@@ -1882,14 +2091,17 @@ impl<F: CommitFence> CommitGate<F> {
     pub fn inspect<R>(&self, f: impl FnOnce(&ProjectController) -> R) -> R {
         f(&self.lock_controller())
     }
+}
 
+impl<F: CommitFence, W> CommitGate<F, W> {
     /// One fenced+journaled history navigation step — a history
     /// mutation is a human-authority commit, same class as
     /// `commit_manual`: any unauthenticated caller must never rewind
     /// committed work, and the durable record names the real caller.
-    fn history_step(
+    fn history_step<C: std::ops::DerefMut<Target = ProjectController>>(
         &self,
         caller: &CallerIdentity,
+        writer: impl FnOnce() -> Result<C, ErrorEnvelope>,
         step: impl FnOnce(&mut ProjectController) -> Result<bool, synvelis_project::Error>,
     ) -> Result<bool, ErrorEnvelope> {
         if caller.principal().kind() != PrincipalKind::Human {
@@ -1907,7 +2119,7 @@ impl<F: CommitFence> CommitGate<F> {
                 }
                 .into());
             }
-            let mut controller = self.lock_controller();
+            let mut controller = writer()?;
             let base_revision = controller.live_revision();
             let changed = step(&mut controller).map_err(|e| {
                 ErrorEnvelope::from(GatewayError::Internal {
@@ -2052,7 +2264,9 @@ impl<F: CommitFence> CommitGate<F> {
             })
         })
     }
+}
 
+impl<F: CommitFence> CommitGate<F> {
     /// Publishes a snapshot HEAD through the fence — serialized with
     /// commits so HEAD can never rewind to an older state after a newer
     /// one published (REC-10).
@@ -2126,6 +2340,22 @@ impl<F: CommitFence> crate::mcp_server::CommitPort for CommitGate<F> {
 
     fn cancel(&self, proposal: &ProposalRef, _reason: &str) -> Result<bool, ErrorEnvelope> {
         self.cancel_apply(proposal)
+    }
+}
+
+/// The activity feed can reconcile against the session's ledger. An
+/// unscoped port never has the session writer or a reviewed operation.
+impl<F: CommitFence> crate::mcp_server::CommitPort for CommitGate<F, ProjectBaselineIdentity> {
+    fn commit(&self, _proposal: &ProposalRef) -> Result<CommitReceipt, ErrorEnvelope> {
+        Err(GatewayError::Denied {
+            stage: AuthorizationStage::Commit,
+            reason: Some("review requires the project session writer".to_owned()),
+        }
+        .into())
+    }
+
+    fn reconcile(&self, operation: OperationId) -> RetryOutcome {
+        self.reconcile(operation)
     }
 }
 
