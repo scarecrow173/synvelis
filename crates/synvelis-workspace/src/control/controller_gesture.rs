@@ -1,7 +1,7 @@
 //! Opaque non-RT ownership of controller gestures and their held writers.
 //! A target ID or a matching revision is correlation, not owner identity.
 
-use std::sync::Arc;
+use std::{collections::BTreeMap, sync::Arc};
 
 use synvelis_project::{
     BeatPoint, ControlOwner, Error, ParameterTargetId, Project, ProjectRevision,
@@ -10,6 +10,28 @@ use synvelis_project::{
 use super::{
     AutomationMode, ControlSession, GestureEnd, PlaybackStatus, WriterCloseReason, WriterState,
 };
+
+/// A waiting pickup has no lease. Remember intervening changes even if a
+/// user restores the same mode or cancels a UI touch between input polls.
+#[derive(Debug, Default)]
+pub(super) struct PickupGenerations {
+    latest: u64,
+    reset: u64,
+    targets: BTreeMap<ParameterTargetId, u64>,
+}
+
+impl PickupGenerations {
+    pub(super) fn invalidate(&mut self, target: ParameterTargetId) {
+        self.latest = self.latest.saturating_add(1);
+        self.targets.insert(target, self.latest);
+    }
+
+    fn invalidate_all(&mut self) {
+        self.latest = self.latest.saturating_add(1);
+        self.reset = self.latest;
+        self.targets.clear();
+    }
+}
 
 /// An opaque lease minted by the current control session. A stale or
 /// foreign lease cannot update, end or retire a replacement writer.
@@ -45,6 +67,20 @@ impl From<Error> for ControllerGestureError {
 }
 
 impl ControlSession {
+    /// Invalidation marker for pending input and pickup intervals on this
+    /// target. Equality is meaningful only within the same loaded session.
+    /// A match does not grant write access. Exhaustion disables pickup.
+    #[must_use]
+    pub fn controller_pickup_generation(&self, target: ParameterTargetId) -> Option<u64> {
+        let generations = &self.pickup_generations;
+        let current = generations
+            .targets
+            .get(&target)
+            .copied()
+            .unwrap_or(generations.reset);
+        (current != u64::MAX).then_some(current)
+    }
+
     /// Whether this exact lease still owns active or held runtime state.
     /// Equal target/revision/arm/epoch alone never establish ownership.
     #[must_use]
@@ -147,6 +183,9 @@ impl ControlSession {
         if !self.owns_controller_gesture(lease) {
             return Err(ControllerGestureError::Retired);
         }
+        // A competing mapping may have waited throughout this group
+        // without a poll ever observing the writer.
+        self.pickup_generations.invalidate(lease.target);
         let result = self.gesture_end_inner(project, lease.target);
         if result.is_err() {
             self.close_target_runtime(lease.target, WriterCloseReason::ControllerAuthorityChanged);
@@ -164,6 +203,7 @@ impl ControlSession {
         if !self.owns_controller_gesture(lease) {
             return false;
         }
+        self.pickup_generations.invalidate(lease.target);
         self.close_target_runtime(lease.target, WriterCloseReason::ControllerAuthorityChanged);
         true
     }
@@ -224,6 +264,7 @@ impl ControlSession {
     }
 
     pub(super) fn close_controller_owners(&mut self) {
+        self.pickup_generations.invalidate_all();
         while let Some(target) = self.controller_owners.keys().next().copied() {
             self.close_target_runtime(target, WriterCloseReason::ControllerAuthorityChanged);
         }
