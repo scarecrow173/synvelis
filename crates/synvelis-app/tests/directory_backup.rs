@@ -50,8 +50,8 @@ static SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
 struct OwnedRoot(PathBuf);
 impl OwnedRoot {
-    fn new() -> Self {
-        let parent = fs::canonicalize(synvelis_test_support::test_tmp_dir()).unwrap();
+    fn under(parent: &Path) -> Self {
+        let parent = fs::canonicalize(parent).unwrap();
         loop {
             let n = SEQUENCE.fetch_add(1, Ordering::Relaxed);
             let path = parent.join(format!("syn1708-{}-{n}", std::process::id()));
@@ -152,7 +152,7 @@ struct Fixture {
 
 impl Fixture {
     fn new(import: bool) -> Self {
-        let root = OwnedRoot::new();
+        let root = OwnedRoot::under(&synvelis_test_support::test_tmp_dir());
         let source = root.0.join("project");
         let mut app = make_app();
         app.project_new(source.to_str().unwrap(), Some("base"))
@@ -539,6 +539,40 @@ fn select_other_bundle(f: &Fixture, path: &Path) {
     rename(app, "other saved");
     app.project_save().unwrap();
     rename(app, "other unsaved");
+}
+
+#[cfg(any(unix, windows))]
+#[cfg_attr(windows, ignore = "requires permission to create directory symlinks")]
+#[test]
+fn directory_backup_rejects_a_linked_ancestor_that_project_new_accepts() {
+    #[cfg(unix)]
+    use std::os::unix::fs::symlink as symlink_dir;
+    #[cfg(windows)]
+    use std::os::windows::fs::symlink_dir;
+
+    let mut f = Fixture::new(false);
+    let physical = f.root.0.join("private");
+    let alias = f.root.0.join("var");
+    fs::create_dir_all(physical.join("folders")).unwrap();
+    symlink_dir(&physical, &alias).unwrap();
+    let tmp = alias.join("folders");
+    let root = OwnedRoot::under(&tmp);
+    let linked_root = tmp.join(root.0.file_name().unwrap());
+    let project = linked_root.join("project");
+    select_other_bundle(&f, &project);
+    let saved_head = fs::read(project.join("HEAD")).unwrap();
+
+    let linked_target = linked_root.join("backup");
+    let params = f.params(&linked_target);
+    let error = f.backup(params).unwrap_err();
+    assert_eq!(error.message, "invalid-destination-parent");
+    assert_eq!(error.details.unwrap()["destination_created"], false);
+    assert!(!linked_target.try_exists().unwrap());
+
+    let params = f.params(&root.0.join("backup"));
+    let receipt = f.backup(params).unwrap();
+    assert_eq!(receipt["state"], "verified");
+    assert_eq!(fs::read(linked_target.join("HEAD")).unwrap(), saved_head);
 }
 
 fn same_saved_numbers(a: &Value, b: &Value) {
