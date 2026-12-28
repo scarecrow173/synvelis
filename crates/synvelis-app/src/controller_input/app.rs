@@ -14,7 +14,7 @@ use synvelis_player::routing_control::{CurrentPluginReadback, PluginReadbackBloc
 use synvelis_project::{
     Command, ControllerCcAddress, ControllerMapping, ControllerMappingId, ControllerMappingSpec,
     ControllerSourceId, Error as ProjectError, ParameterTargetId, ProjectOp, ProjectRevision,
-    controller::ProjectBaselineIdentity,
+    RoutingActivationState, controller::ProjectBaselineIdentity,
 };
 
 use synvelis_workspace::{GestureEnd, ProjectSession};
@@ -222,10 +222,21 @@ enum ClockRoute {
 }
 
 impl ClockRoute {
-    fn control_generation(&self) -> Option<u64> {
-        match self {
-            Self::Legacy(engine) => engine.control_generation(),
-            Self::Split(engine) => engine.control_generation(),
+    fn published_generation(&self, session: &ProjectSession) -> Option<u64> {
+        let receipt = match self {
+            Self::Legacy(engine) => engine.receipt(),
+            Self::Split(engine) => engine.receipt(),
+        }?;
+        let key = receipt.build_key?;
+        if key.project_id != session.project().project_id
+            || key.project_revision != session.revision()
+        {
+            return None;
+        }
+        match receipt.state {
+            RoutingActivationState::Published { generation, .. }
+            | RoutingActivationState::Active { generation, .. } => Some(generation),
+            _ => None,
         }
     }
 
@@ -506,7 +517,9 @@ impl ControllerInputApp {
             .any(|outcome| matches!(outcome.result, Ok(GestureEnd::BaseEdit { .. })))
         {
             self.playback.note_stopped_off_plan(
-                self.route.as_ref().and_then(ClockRoute::control_generation),
+                self.route
+                    .as_ref()
+                    .and_then(|route| route.published_generation(session)),
             );
         }
         for outcome in outcomes {

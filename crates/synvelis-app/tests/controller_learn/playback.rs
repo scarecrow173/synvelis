@@ -572,6 +572,35 @@ fn a_superseded_off_plan_does_not_authorize_the_replacement_generation() {
 }
 
 #[test]
+fn an_off_commit_without_publication_cannot_adopt_an_older_pending_plan() {
+    let mut f = DomainFixture::new(AutomationMode::Off);
+    f.tick(0, Some(0), Some(0));
+    f.tick(1, Some(127), Some(127));
+    f.tick(2, None, Some(95));
+    let rev = revision(&f.app);
+    let active = f.control.rt_status().active_generation;
+    publish_current(&f.app, f.control.clone());
+    let older_plan = f.control.control_generation().unwrap();
+    assert_ne!(active, older_plan);
+    // Leave the physical callback attached, but deliver the edit to a
+    // different port. Its revision cannot have published the older plan.
+    f.app
+        .workspace_mut()
+        .session_mut()
+        .set_engine(Box::new(synvelis_workspace::EngineStub::default()));
+    f.app.set_ui_now(251);
+    f.app.ui_pump();
+    assert_eq!(revision(&f.app).0, rev.0 + 1);
+    assert_eq!(f.base_value(f.ta), 1.0_f64.to_bits());
+    assert_eq!(f.reference(f.tb), 0.75_f64.to_bits());
+    assert_eq!(f.control.rt_status().active_generation, active);
+    f.tick(252, None, None);
+    assert_eq!(f.control.rt_status().active_generation, older_plan);
+    assert_eq!(revision(&f.app).0, rev.0 + 1);
+    assert_eq!(f.base_value(f.tb), 0.5_f64.to_bits());
+}
+
+#[test]
 fn actual_app_engine_replacement_retires_active_previews_without_off_commit() {
     let mut f = DomainFixture::new(AutomationMode::Off);
     let before = f.app.workspace().session().project().clone();
