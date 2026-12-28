@@ -550,6 +550,7 @@ enum SavedProfile {
     Ordinary,
     RetiredClosed,
     Opaque,
+    OpaquePinned,
     Picture,
     Freeze,
     PictureFreeze,
@@ -580,6 +581,7 @@ impl SavedProfile {
             Self::Ordinary => "ordinary-saved-directory/1",
             Self::RetiredClosed => "retired-closed-directory/1",
             Self::Opaque => "opaque-saved-directory/1",
+            Self::OpaquePinned => "opaque-pinned-saved-directory/1",
             Self::Picture => "picture-saved-directory/1",
             Self::Freeze => "freeze-saved-directory/1",
             Self::PictureFreeze => "picture-freeze-saved-directory/1",
@@ -807,9 +809,14 @@ fn plan(
     }
     let mut content = BTreeMap::new();
     let mut lengths = BTreeMap::new();
-    let plugin_state = plugin_state
-        .map(|profile| profile.finish(&mut metadata, &mut content, &mut lengths))
-        .transpose()?;
+    let plugin_state = if let Some(opaque) = plugin_state {
+        let (verified, witness) =
+            opaque.finish(root, &mut metadata, &mut content, &mut lengths, cancelled)?;
+        profile = verified;
+        Some(witness)
+    } else {
+        None
+    };
     check_sidecars(
         root,
         &entries,
@@ -1122,12 +1129,16 @@ fn backup_from_root(
         {
             return Err(Failure::new("inventory-changed"));
         }
-        for (name, proof) in &proofs {
+        let check_readback = |name: &str, proof: &FileProof| -> Result<()> {
             if file_proof(source, name, cancelled, None)? != *proof
                 || file_proof(&dest, name, cancelled, None)? != *proof
             {
                 return Err(Failure::new("content-changed"));
             }
+            Ok(())
+        };
+        for (name, proof) in &proofs {
+            check_readback(name, proof)?;
         }
         if !lease.still_ours()
             || !same_directory(source, source_path)?
@@ -1186,6 +1197,13 @@ fn backup_from_root(
         }
         if let Some(witness) = &plan.plugin_state {
             witness.reopen(&reopened)?;
+            // A stable pointer and candidate list can hide a same-name
+            // replacement between the pre-publication readback and reopen.
+            for (name, proof) in &proofs {
+                if witness.contains(name) {
+                    check_readback(name, proof)?;
+                }
+            }
         }
         // The existing Controller load is the authority for reopening
         // retirement metadata and initializing the live allocator. It

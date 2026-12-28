@@ -12,10 +12,11 @@ use synvelis_project::{
     CaptureMode, Command, ContentDigest, CounterIdGenerator, PluginRef, ProcessorBinding,
     ProcessorId, Project, ProjectController, ProjectId, ProjectOp, StateQualityPolicy,
     plugin_state::{
-        CaptureObservation, PluginStateBinding, PluginStateCapture, PluginStateCaptureError,
-        PluginStateExternalDependencyEvidence, PluginStatePort, PluginStateSaveRequest,
-        PluginStateSession, PluginStateStore, StateCaptureQuality, digest_hex,
-        select_correlated_plugin_state_manifest,
+        CaptureObservation, PluginExternalAssetKind, PluginExternalAssetPin,
+        PluginExternalAssetPinEvidence, PluginExternalAssetRef, PluginStateBinding,
+        PluginStateCapture, PluginStateCaptureError, PluginStateExternalDependencyEvidence,
+        PluginStatePort, PluginStateSaveRequest, PluginStateSession, PluginStateStore,
+        StateCaptureQuality, digest_hex, select_correlated_plugin_state_manifest,
     },
     preset_state::{PluginPresetStateRef, Vst3PresetStateLayout, Vst3PresetStateTarget},
     store::SnapshotEnvelope,
@@ -528,6 +529,96 @@ fn opaque_backup_refuses_unknown_dependencies_and_wrong_historical_selection() {
         &root.0.join("wrong-copy"),
         "unsupported-authored-plugin-state",
     );
+}
+
+fn with_historical_pin(root: &Path) -> (Fixture, String) {
+    let f = Fixture::new(root, "source");
+    let bundle = DirectoryBundleStore::open_existing(&f.source).unwrap();
+    let digest = ContentDigest::sha256(EXTRA);
+    let pinned = capture(
+        &bundle,
+        &f.first_project,
+        &f.first,
+        OLD,
+        PluginStateExternalDependencyEvidence::Referenced {
+            assets: vec![PluginExternalAssetPinEvidence {
+                reference: PluginExternalAssetRef {
+                    processor: f.old_state.target().processor,
+                    kind: PluginExternalAssetKind::ImpulseResponse,
+                    locator: "historical impulse".into(),
+                },
+                pin: PluginExternalAssetPin::Pinned { digest },
+            }],
+        },
+        "historical-pinned",
+    );
+    (f, pinned)
+}
+
+#[test]
+fn opaque_backup_checks_pins_even_on_superseded_historical_captures() {
+    let root = Temp::new();
+    let (f, pinned) = with_historical_pin(&root.0);
+    let digest = ContentDigest::sha256(EXTRA);
+    let target = root.0.join("copy");
+    let receipt = backup(&f.source, &target, f.id, &f.current, &|| false).unwrap();
+    assert_eq!(receipt["profile"], "opaque-pinned-saved-directory/1");
+    assert_eq!(files(&target), files(&f.source));
+    let copied = DirectoryBundleStore::open_existing(&target).unwrap();
+    let state = copied.plugin_state_read_view();
+    let selected = select_correlated_plugin_state_manifest(
+        &candidates(&state),
+        f.id,
+        f.first.revision.0,
+        Some(&f.first.head),
+    )
+    .unwrap();
+    assert_eq!(selected.name, pinned);
+    assert_eq!(f.old_state.read_verified(&state).unwrap(), OLD);
+    assert_eq!(state.read_blob(&digest).unwrap(), EXTRA);
+
+    let bundle = DirectoryBundleStore::open_existing(&f.source).unwrap();
+    capture(
+        &bundle,
+        &f.first_project,
+        &f.first,
+        OLD,
+        PluginStateExternalDependencyEvidence::SelfContained,
+        "historical-later",
+    );
+    fs::remove_file(f.blob_path(digest)).unwrap();
+    refuses(
+        &f,
+        &root.0.join("incomplete"),
+        "missing-plugin-state-dependency",
+    );
+}
+
+#[test]
+fn opaque_backup_rechecks_plugin_bytes_at_reopen() {
+    for (source, bytes) in [(true, EXTRA), (false, EXTRA), (false, OLD)] {
+        let root = Temp::new();
+        let (f, _) = with_historical_pin(&root.0);
+        let target = root.0.join("copy");
+        let at = if source { &f.source } else { &target };
+        let blob = at
+            .join("plugin-state/blobs")
+            .join(digest_hex(&ContentDigest::sha256(bytes)));
+        let changed = Cell::new(false);
+        let result = backup(&f.source, &target, f.id, &f.current, &|| {
+            if target.join("HEAD").is_file() && !changed.replace(true) {
+                fs::write(&blob, vec![0x42; bytes.len()]).unwrap();
+            }
+            false
+        });
+        assert!(changed.get());
+        let Err(failure) = result else {
+            panic!("verified a changed plugin object at {blob:?}")
+        };
+        assert!(failure.destination_created);
+        assert_eq!(failure.reason, "content-changed");
+        assert_eq!(fs::read(blob).unwrap(), vec![0x42; bytes.len()]);
+    }
 }
 
 #[test]
