@@ -1,6 +1,5 @@
 //! Complete known ordinary branch payloads for fixed Saved same-ID backup.
-//! Existing store bytes and scope digests are authoritative; no new lineage
-//! rules, source-project identity or external provenance is minted here.
+//! Existing store bytes, scope digests and local Saved pins are authoritative.
 
 use super::*;
 use synvelis_project::{
@@ -18,6 +17,27 @@ fn unsupported() -> Failure {
 
 fn invalid() -> Failure {
     Failure::new("invalid-branch-content")
+}
+
+pub(super) fn check_source(
+    root: &RootedDir,
+    entries: &Inventory,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<()> {
+    interrupted(cancelled)?;
+    // A candidate can be written before the Saved HEAD points to it.
+    let unchanged = if entries.contains_key("branch-content") {
+        inventory(root, true, cancelled)? == *entries
+    } else {
+        matches!(
+            root.metadata(&relative("branch-content")?, FollowMode::NoFollow),
+            Err(error) if error.kind() == FileErrorKind::NotFound
+        )
+    };
+    if !unchanged {
+        return Err(Failure::new("inventory-changed"));
+    }
+    Ok(())
 }
 
 /// Store object path in the existing `DirectoryBranchContentStore` namespace.
@@ -61,48 +81,98 @@ impl BranchContentStore for RootedRead<'_> {
     }
 }
 
-// The normal fork/add origin is a fixed Live identity in the selected
-// project. A restored/external identity remains legal persisted history
-// elsewhere; this first backup profile simply does not qualify it.
-fn local_origin(identity: &SnapshotIdentity, project: ProjectId) -> bool {
-    identity.project_id == project
-        && identity.source == SnapshotOrigin::Live
-        && matches!(&identity.locator, FixedSnapshotLocator::Live { project_id, .. } if *project_id == project)
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct SavedPin {
+    digest: ContentDigest,
+    schema_version: u32,
+    projection_version: u32,
 }
 
 #[derive(Default)]
 pub(super) struct BranchProof {
     pub(super) has_payload: bool,
+    pins: BTreeMap<ProjectRevision, SavedPin>,
 }
 
 impl BranchProof {
+    // A pin can precede its snapshot in inventory order (r10 before r9).
+    // The resolver-local capture counter is not part of the stored bytes.
+    pub(super) fn bind_snapshot(
+        &mut self,
+        revision: ProjectRevision,
+        identity: &SnapshotIdentity,
+    ) -> Result<()> {
+        let pin = SavedPin {
+            digest: identity.digest,
+            schema_version: identity.schema_version,
+            projection_version: identity.projection_version,
+        };
+        if self
+            .pins
+            .insert(revision, pin)
+            .is_some_and(|old| old != pin)
+        {
+            return Err(Failure::new("invalid-branch-origin"));
+        }
+        Ok(())
+    }
+
+    fn check_origin(
+        &mut self,
+        identity: &SnapshotIdentity,
+        project: ProjectId,
+        revision: ProjectRevision,
+        entries: &Inventory,
+    ) -> Result<()> {
+        if identity.project_id != project {
+            return Err(unsupported());
+        }
+        match (identity.source, &identity.locator) {
+            (SnapshotOrigin::Live, FixedSnapshotLocator::Live { project_id, .. })
+                if *project_id == project =>
+            {
+                Ok(())
+            }
+            (SnapshotOrigin::Saved, FixedSnapshotLocator::Saved { project_id, head })
+                if *project_id == project =>
+            {
+                let origin = snapshot_revision(head)
+                    .filter(|origin| *origin < revision)
+                    .ok_or(Failure::new("invalid-branch-origin"))?;
+                if entries.get(&format!("snapshots/{head}")) != Some(&NodeKind::File) {
+                    return Err(Failure::new("missing-branch-origin"));
+                }
+                self.bind_snapshot(origin, identity)
+            }
+            _ => Err(unsupported()),
+        }
+    }
+
     pub(super) fn verify_snapshot(
         &mut self,
         root: &RootedDir,
         entries: &Inventory,
         project: &Project,
+        revision: ProjectRevision,
         roots: &mut Roots,
         cancelled: &dyn Fn() -> bool,
     ) -> Result<()> {
         let store = RootedRead { root, cancelled };
         for set in project.variant_sets.values() {
             interrupted(cancelled)?;
-            if !local_origin(&set.origin, project.project_id)
-                || !matches!(
-                    &set.scope,
-                    VariantScope::AudioClip { .. }
-                        | VariantScope::MidiClip { .. }
-                        | VariantScope::Arrangement { .. }
-                        | VariantScope::StripFields { .. }
-                )
-            {
+            self.check_origin(&set.origin, project.project_id, revision, entries)?;
+            if !matches!(
+                &set.scope,
+                VariantScope::AudioClip { .. }
+                    | VariantScope::MidiClip { .. }
+                    | VariantScope::Arrangement { .. }
+                    | VariantScope::StripFields { .. }
+            ) {
                 return Err(unsupported());
             }
             for branch in set.branches.values() {
                 interrupted(cancelled)?;
-                if !local_origin(&branch.created_from, project.project_id) {
-                    return Err(unsupported());
-                }
+                self.check_origin(&branch.created_from, project.project_id, revision, entries)?;
                 let BranchContentRef::Captured {
                     payload_digest,
                     scope_digest,
@@ -145,5 +215,115 @@ impl BranchProof {
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::retirement_fixture::Temp;
+    use super::*;
+    use std::cell::Cell;
+    use synvelis_project::{
+        CounterIdGenerator, ProjectController,
+        variant::{
+            DirectoryBranchContentStore, StripDomainMask, StripField, StripFieldsAdapter,
+            fork_variant_set,
+        },
+    };
+
+    #[test]
+    fn directory_backup_rechecks_historical_branch_objects_and_snapshots_after_publication() {
+        let root = Temp::new();
+        let source = root.0.join("source");
+        let mut store = DirectoryBundleStore::create(&source).unwrap();
+        let id = ProjectId::new(1716);
+        let project = Project::new(id, "branch history");
+        let strip = project.routing.buses[&project.routing.master].strip;
+        let mut owner = ProjectController::new(project, Box::new(CounterIdGenerator::new(1)));
+        let fork = fork_variant_set(
+            &mut owner,
+            &StripFieldsAdapter::new(),
+            &mut DirectoryBranchContentStore::for_bundle(&source),
+            &SnapshotResolver::new(),
+            VariantScope::StripFields {
+                strip,
+                fields: StripDomainMask(BTreeSet::from([StripField::Mute])),
+            },
+            &SnapshotCancel::new(),
+        )
+        .unwrap();
+        let old = owner.save(&mut store).unwrap();
+        let branch = &owner.live().variant_sets[&fork.variant_set].branches[&fork.candidate];
+        let BranchContentRef::Captured { payload_digest, .. } = &branch.content else {
+            panic!("expected captured branch")
+        };
+        let object = object_name(payload_digest).unwrap();
+        assert!(owner.undo().unwrap());
+        assert!(owner.live().variant_sets.is_empty());
+        let saved = owner.save(&mut store).unwrap();
+
+        for (kind, name) in [
+            ("object", object),
+            ("snapshot", format!("snapshots/{}", old.head)),
+        ] {
+            let original = fs::read(source.join(&name)).unwrap();
+            let mut changed = original.clone();
+            changed[0] ^= 1;
+            for at_source in [true, false] {
+                let dest = root.0.join(format!("copy-{kind}-{at_source}"));
+                let path = if at_source { &source } else { &dest }.join(&name);
+                let injected = Cell::new(false);
+                let result = backup(&source, &dest, id, &saved, &|| {
+                    if dest.join("HEAD").is_file() && !injected.replace(true) {
+                        fs::write(&path, &changed).unwrap();
+                    }
+                    false
+                });
+                assert!(injected.get());
+                let Err(error) = result else {
+                    panic!("verified changed branch history at {path:?}")
+                };
+                assert_eq!(error.reason, "content-changed");
+                assert!(error.destination_created);
+                assert_eq!(fs::read(&path).unwrap(), changed);
+                if at_source {
+                    fs::write(&path, &original).unwrap();
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn directory_backup_refuses_a_branch_root_first_published_during_reopen() {
+        let root = Temp::new();
+        let source = root.0.join("source");
+        let mut store = DirectoryBundleStore::create(&source).unwrap();
+        let id = ProjectId::new(1716);
+        let mut owner = ProjectController::new(
+            Project::new(id, "ordinary"),
+            Box::new(CounterIdGenerator::new(1)),
+        );
+        let saved = owner.save(&mut store).unwrap();
+        let bytes = serde_json::to_vec(owner.live()).unwrap();
+        let digest = ContentDigest::sha256(&bytes);
+        let dest = root.0.join("copy");
+        let injected = Cell::new(false);
+        let result = backup(&source, &dest, id, &saved, &|| {
+            if dest.join("HEAD").is_file() && !injected.replace(true) {
+                DirectoryBranchContentStore::for_bundle(&source)
+                    .put(&digest, &bytes)
+                    .unwrap();
+            }
+            false
+        });
+        assert!(injected.get());
+        let error = result.unwrap_err();
+        assert_eq!(error.reason, "inventory-changed");
+        assert!(error.destination_created);
+        assert_eq!(store.head().unwrap().as_deref(), Some(saved.head.as_str()));
+        assert_eq!(
+            fs::read(source.join(object_name(&digest).unwrap())).unwrap(),
+            bytes
+        );
     }
 }

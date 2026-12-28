@@ -655,6 +655,7 @@ fn plan(
     let mut has_smpte = false;
     let mut freezes = freeze_profile::FreezeProof::default();
     let mut recordings = recording_profile::Verifier::default();
+    let has_branch_root = entries.contains_key("branch-content");
     let mut branches = branch_profile::BranchProof::default();
     let mut roots = Roots::default();
     let resolver = SnapshotResolver::new();
@@ -705,6 +706,9 @@ fn plan(
             profile.include(SavedProfile::Recording)?;
             recordings.verify_snapshot(root, fixed.projection.project(), cancelled)?;
         }
+        if has_branch_root {
+            branches.bind_snapshot(revision, &fixed.identity)?;
+        }
         if !fixed.projection.project().variant_sets.is_empty() {
             if extra_live.is_some() {
                 return Err(Failure::new("unsupported-branch-profile"));
@@ -714,6 +718,7 @@ fn plan(
                 root,
                 &entries,
                 fixed.projection.project(),
+                revision,
                 &mut roots,
                 cancelled,
             )?;
@@ -786,7 +791,7 @@ fn plan(
     }
     // An orphan-only root is not a verified Saved branch profile.
     if (profile == SavedProfile::Branch && !branches.has_payload)
-        || (profile != SavedProfile::Branch && entries.contains_key("branch-content"))
+        || (profile != SavedProfile::Branch && has_branch_root)
     {
         return Err(Failure::new("unsupported-branch-profile"));
     }
@@ -1241,6 +1246,14 @@ fn backup_from_root(
         };
         check_retirement_source(source, &plan, cancelled)?;
         check_plugin_state_source(source, &plan, cancelled)?;
+        if plan.profile == SavedProfile::Branch {
+            // Reopening the current HEAD alone cannot see a replaced
+            // historical reference, its payload, or its raw dependencies.
+            for (name, proof) in &proofs {
+                check_readback(name, proof)?;
+            }
+        }
+        branch_profile::check_source(source, &plan.entries, cancelled)?;
         if !lease.still_ours() {
             return Err(Failure::new("saved-basis-changed"));
         }
