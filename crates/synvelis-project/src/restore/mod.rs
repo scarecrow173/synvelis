@@ -990,6 +990,72 @@ fn fork_project(snapshot: &ImmutableSnapshot, new_id: ProjectId) -> Project {
     fork
 }
 
+/// Start a fresh owner from the same immutable projection used by Restore As
+/// Copy. A frozen track's authored cut names the active Project, whereas a
+/// branch's origin describes the original snapshot and stays verbatim.
+///
+/// # Errors
+/// Reject a non-Live or mismatched identity, an invalid cut, or a new owner
+/// that would violate Project invariants.
+pub fn fork_live_project(
+    snapshot: &ImmutableSnapshot,
+    new_id: ProjectId,
+    source_branches: &dyn crate::variant::BranchContentStore,
+    target_branches: &mut dyn crate::variant::BranchContentStore,
+) -> Result<crate::ProjectController, crate::Error> {
+    let FixedSnapshotLocator::Live {
+        project_id,
+        live_revision,
+    } = snapshot.identity.locator
+    else {
+        return Err(crate::Error::WrongOwner("Live fork".into()));
+    };
+    let source = snapshot.projection.project();
+    if project_id != source.project_id
+        || project_id != snapshot.identity.project_id
+        || project_id == new_id
+        || new_id.raw() == 0
+        || snapshot.identity.source != crate::snapshot::SnapshotOrigin::Live
+        || snapshot.projection.source_revision() != Some(live_revision)
+    {
+        return Err(crate::Error::WrongOwner("Live fork".into()));
+    }
+    let mut fork = fork_project(snapshot, new_id);
+    crate::variant::engine::fork_candidates(
+        &mut fork,
+        project_id,
+        source_branches,
+        target_branches,
+    )
+    .map_err(|error| crate::Error::Validation(error.to_string()))?;
+    for (id, original) in &source.frozen_tracks {
+        original.validate_for(source)?;
+        let mut cut = original.cut;
+        cut.project = new_id;
+        let (authoring, recipe) = crate::track_freeze::freeze_cut_identity(
+            &fork,
+            &cut,
+            &original.output,
+            &original.inputs,
+        )?;
+        let binding = fork
+            .frozen_tracks
+            .get_mut(id)
+            .ok_or_else(|| crate::Error::Validation("missing frozen track".into()))?;
+        binding.cut = cut;
+        binding.authoring = authoring;
+        binding.recipe = recipe;
+    }
+    fork.validate_references()?;
+    fork.check_id_watermark()?;
+    let allocator = crate::CounterIdGenerator::new(fork.id_watermark);
+    Ok(crate::ProjectController::new_at_revision(
+        fork,
+        live_revision,
+        Box::new(allocator),
+    ))
+}
+
 fn stable_id_counts(project: &Project) -> BTreeMap<String, u64> {
     let mut counts = BTreeMap::new();
     let mut bump = |key: &str, n: usize| {
@@ -1395,7 +1461,8 @@ fn materialize(
 /// Every `Captured` payload digest referenced by the snapshot's
 /// variant sets — the exact set the restored project's candidate
 /// operations will resolve through its own `branch-content/` store.
-fn captured_payload_digests(snapshot: &ImmutableSnapshot) -> BTreeSet<ContentDigest> {
+#[must_use]
+pub fn captured_payload_digests(snapshot: &ImmutableSnapshot) -> BTreeSet<ContentDigest> {
     snapshot
         .projection
         .project()

@@ -268,6 +268,11 @@ fn directory_backup_checks_embedded_smf_originals_in_saved_history() {
     assert_eq!(error.message, "invalid-smf-original");
     assert_eq!(error.details.unwrap()["destination_created"], false);
     assert!(!dest.exists());
+    let fork = f.root.0.join("fork");
+    let job = crate::save_as::begin(&mut f, &fork);
+    let failed = crate::save_as::wait_state(&mut f, job, "incomplete");
+    assert_eq!(failed["reason"], "invalid-smf-original");
+    assert!(!fork.exists());
     fs::write(&old, &saved).unwrap();
     assert_eq!(f.backup(params).unwrap()["state"], "verified");
     assert_eq!(

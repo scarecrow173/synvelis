@@ -238,6 +238,30 @@ fn assert_native(c: &ProjectController, root: &Path, save: &NativeSave) {
 }
 
 #[test]
+fn save_as_native_matroska_and_freeze_reopen_with_the_original_offline() {
+    let (frozen, _, picture) = native_pair();
+    let (_root, dest, reopened) = fork_frozen(frozen);
+    assert_native(reopened.workspace().session().controller(), &dest, &picture);
+}
+
+#[test]
+fn save_as_mixed_freeze_rejects_a_second_container_even_when_only_historical() {
+    use crate::save_as::wire;
+    let FrozenSaves { mut fixture, .. } = frozen_saves();
+    save_native(&fixture, true, NativeFacts::Exact);
+    save_picture(&fixture, false, PictureFacts::Exact);
+    let before = files(&fixture.source);
+    let owner = fixture.service.borrow().app().project_info();
+    let dest = fixture.root.0.join("mixed-fork");
+    let job = wire::begin_migration(&mut fixture.rt, &dest);
+    let refused = wire::wait(&mut fixture.rt, &fixture.service, job, "incomplete");
+    assert_eq!(refused["reason"], "unsupported-project-profile");
+    assert!(!dest.exists());
+    assert_eq!(fixture.service.borrow().app().project_info(), owner);
+    assert_eq!(files(&fixture.source), before);
+}
+
+#[test]
 fn native_matroska_freeze_same_saved_edition_and_history_reopen() {
     let (
         FrozenSaves {
