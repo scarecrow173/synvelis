@@ -1301,6 +1301,9 @@ fn backup_from_root(
             plan.profile,
             SavedProfile::Ordinary
                 | SavedProfile::Picture
+                | SavedProfile::Freeze
+                | SavedProfile::PictureFreeze
+                | SavedProfile::MatroskaFreeze
                 | SavedProfile::Recording
                 | SavedProfile::RetiredClosed
                 | SavedProfile::Media
