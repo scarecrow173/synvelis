@@ -21,7 +21,8 @@ pub use feedback::{
     OutputFault as ControllerOutputFault,
 };
 pub use playback::{
-    PlaybackBlock as ControllerDomainBlock, SampleOutcome as ControllerDomainStatus,
+    ControllerPluginStage, PlaybackBlock as ControllerDomainBlock,
+    SampleOutcome as ControllerDomainStatus,
 };
 pub use rolling::ControllerRollingPosition;
 

@@ -87,6 +87,10 @@ pub enum PlaybackBlock {
     /// This finite domain bridge cannot establish actual RT delivery.
     /// Never persist a plugin value as a substitute for that delivery.
     DeliveryUnproven,
+    /// The atomic scheduled group was refused before any node enqueue.
+    PluginQueueFull,
+    /// The current plugin window or its binding refused the group.
+    PluginStageRefused,
     /// A different UI or controller writer already owns the target.
     Busy,
     /// Non-RT idle-group time moved backwards.
@@ -115,6 +119,26 @@ impl From<ControllerGestureError> for PlaybackBlock {
     }
 }
 
+/// One input included in an accepted plugin plan. Application and output
+/// reports must be examined separately on the host ledger.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ControllerPluginStage {
+    /// Mapping owning the gesture.
+    pub mapping: ControllerMappingId,
+    /// Unmodified input timestamp.
+    pub stamp: ruviform_media_core::InputStamp,
+    /// Corresponding device start frame.
+    pub frame: ruviform_media_core::EngineFrame,
+    /// Verified beat at the graph input.
+    pub beat: BeatPoint,
+    /// Normalized manual reference before modulation.
+    pub value: f64,
+    /// Full generation-scoped instance and target.
+    pub binding: synvelis_player::PluginParameterBinding,
+    /// Scheduled physical node frame, capability, plan and correlation.
+    pub install: synvelis_player::routing_control::ScheduledPlanInstallEvidence,
+}
+
 /// Latest controller observation. Only Delivered confirms a master call.
 #[derive(Clone, Debug, PartialEq)]
 pub enum SampleOutcome {
@@ -139,6 +163,9 @@ pub enum SampleOutcome {
         /// Original mapping.
         mapping: ControllerMappingId,
     },
+    /// Accepted by the current node queue. This does not certify plugin
+    /// execution, a returned `ParamReport` or cancellability after enqueue.
+    PluginStaged(Box<ControllerPluginStage>),
     /// A successful current master strip callback consumed this sample.
     /// This is not a plugin application report.
     Delivered {
@@ -502,7 +529,9 @@ impl ControllerPlayback {
             transport: TransportOwner::current(session, target),
             // The idle poll may release a writer before immediate handoff.
             // Only deferred input needs permission to keep this binding now.
-            writer_available: check_writer(session, target.id, lease).is_ok(),
+            writer_available: check_writer(session, target.id, lease).is_ok()
+                && !(session.control().playback().status == PlaybackStatus::Playing
+                    && matches!(target.owner, ControlOwner::Processor(_))),
         })
     }
 

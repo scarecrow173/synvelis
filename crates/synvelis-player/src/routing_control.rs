@@ -110,6 +110,7 @@ use crate::process_boundary::{
 use crate::routing_engine::{RoutingControl, RoutingEngine};
 use crate::trace::{DispatchTraceAdapter, TraceAdapterConfig, TraceContext};
 
+mod controller;
 mod reported_readback;
 use reported_readback::ReadbackOwner;
 pub use reported_readback::{CurrentPluginReadback, PluginReadbackBlock};
@@ -882,9 +883,6 @@ impl std::error::Error for ControlDispatchError {}
 /// attach/sync [`SurfaceReport`].
 struct GenerationSurface {
     generation: u64,
-    /// Process-local surface owner for current-only admission, distinct
-    /// from a recyclable numeric generation or project identity.
-    current_owner: Arc<()>,
     /// Capability generation pinned at attach — sessions carry the
     /// same pin; freshness is always checked against the *live*
     /// project value, never this snapshot.
@@ -918,7 +916,6 @@ impl GenerationSurface {
         let plan = ControlGraph::compile(project).map_err(ControlDispatchError::Project)?;
         Ok(Self {
             generation,
-            current_owner: Arc::new(()),
             capability_generation: port_capability_generation(project),
             clock_epoch_diverged: false,
             targeted_window_invalid: false,
@@ -1020,6 +1017,7 @@ impl PresetOutcomeLedger {
 
 /// One chain processor's verified control pair.
 struct NodeSurface {
+    controller: controller::ControllerNode,
     session: PluginBindingSession,
     dispatch: DispatchTraceAdapter,
     parameter_snapshot: Option<PluginParameterSnapshotEndpoint>,
@@ -1239,13 +1237,28 @@ pub struct CurrentControlPin {
 }
 
 impl CurrentControlPin {
-    fn same_owner(&self, other: &Self) -> bool {
+    /// Same uninterrupted attachment, host authority and transport.
+    /// Individual plan installs and observed windows can advance.
+    #[must_use]
+    pub fn same_run(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.owner, &other.owner)
             && self.processor == other.processor
             && self.revision == other.revision
             && self.generation == other.generation
-            && self.axes == other.axes
-            && self.observed_end == other.observed_end
+            && self.axes.epoch == other.axes.epoch
+            && self.axes.transport == other.axes.transport
+    }
+
+    /// Identical receipt axes and physical head in the same run.
+    #[must_use]
+    pub fn same_owner(&self, other: &Self) -> bool {
+        self.same_run(other) && self.axes == other.axes && self.observed_end == other.observed_end
+    }
+
+    /// Processor owning the observed physical call.
+    #[must_use]
+    pub const fn processor(&self) -> ProcessorId {
+        self.processor
     }
 
     /// Next node-window head following the actually observed window.
@@ -1927,6 +1940,7 @@ impl RoutingControlDispatch {
         // Raw reports have no producer capability epoch. No later scan
         // on this handle can re-arm the finite initial readback owner.
         node.readback.retire();
+        node.controller.retire();
         // A failed scan must not leave the preceding capability writable.
         if Self::query_node_parameter_status(node) {
             Self::discard_queued_writes(&mut self.queue, project, processor);
@@ -2453,6 +2467,9 @@ impl RoutingControlDispatch {
         };
         report.attached = true;
         report.generation = surface.generation;
+        for node in surface.nodes.values_mut() {
+            node.controller.notices_current = false;
+        }
         if generation != surface.generation {
             report.generation_gated = true;
         } else if active_generation != Some(surface.generation) {
@@ -2460,20 +2477,23 @@ impl RoutingControlDispatch {
         } else {
             let mut notices = Vec::new();
             let targeted_unverified = Self::targeted_window_unverified(&surface);
-            let mut authority_changed = false;
             for endpoint in endpoints {
                 let Some(node) = surface.nodes.get_mut(&endpoint.processor) else {
                     report.unrouted += 1;
                     continue;
                 };
-                let bound = Self::trusted_readback_bound(
-                    node,
-                    actual,
-                    endpoint.handle,
-                    surface.generation,
-                    surface.trace_context.project_revision,
-                    surface.clock_epoch_diverged || targeted_unverified,
-                );
+                let trusted = |node: &mut NodeSurface| {
+                    Self::trusted_readback_bound(
+                        node,
+                        actual,
+                        endpoint.handle,
+                        surface.generation,
+                        surface.trace_context.project_revision,
+                        surface.clock_epoch_diverged || targeted_unverified,
+                    )
+                    .is_some()
+                };
+                let trusted_before = trusted(node);
                 notices.clear();
                 match drain(endpoint.handle, &mut notices) {
                     Ok(ReportDrain::Drained) => {
@@ -2485,17 +2505,12 @@ impl RoutingControlDispatch {
                         {
                             // Only the actual post-report notice pass with the
                             // same live registry publication can confirm a marker.
-                            if bound.is_some()
-                                && Self::trusted_readback_bound(
-                                    node,
-                                    actual,
-                                    endpoint.handle,
-                                    surface.generation,
-                                    surface.trace_context.project_revision,
-                                    surface.clock_epoch_diverged || targeted_unverified,
-                                )
-                                .is_some()
-                            {
+                            node.controller.notices_current = actual.is_some_and(|drain| {
+                                node.parameter_snapshot.as_ref().is_some_and(|snapshot| {
+                                    snapshot.is_report_source(drain, endpoint.handle)
+                                })
+                            });
+                            if trusted_before && trusted(node) {
                                 node.readback.notices_current();
                             }
                             continue;
@@ -2504,7 +2519,6 @@ impl RoutingControlDispatch {
                         report.rescans += 1;
                         if Self::query_node_parameter_status(node) {
                             report.authority_changed.push(endpoint.processor);
-                            authority_changed = true;
                             Self::discard_queued_writes(
                                 &mut self.queue,
                                 project,
@@ -2536,7 +2550,12 @@ impl RoutingControlDispatch {
                     }
                 }
             }
-            if authority_changed {
+            for node in surface.nodes.values_mut() {
+                if !node.controller.notices_current {
+                    node.controller.retire();
+                }
+            }
+            if !report.authority_changed.is_empty() {
                 let catalogs = surface.catalogs.clone();
                 Self::refresh_surface(&mut surface, project, &catalogs);
             }
@@ -2838,6 +2857,8 @@ impl RoutingControlDispatch {
         let mut out = BTreeMap::new();
         let mut discontinuity = false;
         for (processor, node) in &mut surface.nodes {
+            node.controller.observed = None;
+            node.controller.notices_current = false;
             let start_frame = call_start_frame + node.targeted_offset.unwrap_or(0);
             let end_frame = start_frame.saturating_add(u64::from(call_frames));
             let (cycle, node_discontinuity) =
@@ -3380,16 +3401,12 @@ impl RoutingControlDispatch {
                         });
                     }
                     ScheduledControlBatchItem::Automation(scheduled) => {
-                        let targets: Vec<ParameterTargetId> = node
-                            .session
-                            .bindings()
-                            .map(|binding| binding.synvelis_target)
-                            .filter(|target| {
-                                project.control.targets.get(target).is_some_and(|target| {
-                                    target.owner == ControlOwner::Processor(batch.processor)
-                                })
-                            })
-                            .collect();
+                        let targets = Self::automation_targets(
+                            node,
+                            batch.processor,
+                            project,
+                            &surface.report,
+                        );
                         if targets.is_empty() {
                             Err(BoundaryStageError::Dispatch(DispatchError::Empty))?;
                         }
@@ -3642,7 +3659,7 @@ impl RoutingControlDispatch {
             return Err(CurrentControlError::Busy);
         }
         Ok(CurrentControlPin {
-            owner: Arc::clone(&surface.current_owner),
+            owner: Arc::clone(&node.controller.owner),
             processor,
             revision,
             generation: surface.generation,
@@ -3671,17 +3688,29 @@ impl RoutingControlDispatch {
         request: CurrentControlRequest<'_>,
         active_generation: Option<u64>,
     ) -> Result<ScheduledControlStageReport, CurrentControlError> {
+        let pin = request.pin;
+        let current =
+            self.capture_current_control(project, revision, pin.processor, active_generation)?;
+        if !pin.same_owner(&current) {
+            return Err(CurrentControlError::RetiredPin);
+        }
+        if request.references.is_empty() {
+            return Err(CurrentControlError::InvalidReference);
+        }
+        self.stage_current_batch(project, request)
+    }
+
+    fn stage_current_batch(
+        &mut self,
+        project: &Project,
+        request: CurrentControlRequest<'_>,
+    ) -> Result<ScheduledControlStageReport, CurrentControlError> {
         let CurrentControlRequest {
             pin,
             window_frames,
             scheduled,
             references,
         } = request;
-        let current =
-            self.capture_current_control(project, revision, pin.processor, active_generation)?;
-        if !pin.same_owner(&current) {
-            return Err(CurrentControlError::RetiredPin);
-        }
         let values = self.validate_current_reference_batch(
             project,
             pin,
@@ -3703,7 +3732,7 @@ impl RoutingControlDispatch {
             project,
             &batch,
             Vec::new(),
-            active_generation,
+            Some(pin.generation),
             Some(&manual),
         )
         .map_err(CurrentControlError::Stage)
@@ -3761,9 +3790,6 @@ impl RoutingControlDispatch {
             })
         }) {
             return Err(CurrentControlError::Busy);
-        }
-        if references.is_empty() {
-            return Err(CurrentControlError::InvalidReference);
         }
         let mut values = BTreeMap::new();
         for reference in references {
@@ -4233,6 +4259,7 @@ impl RoutingControlDispatch {
             surface.trace_context,
         );
         let mut node = NodeSurface {
+            controller: controller::ControllerNode::default(),
             session,
             parameter_snapshot: control.parameter_snapshot,
             readback: ReadbackOwner::new(surface.trace_context.project_revision, None, false),
@@ -4497,6 +4524,28 @@ impl RoutingControlDispatch {
         }
     }
 
+    // A dynamic host keeps retired tokens for typed rejection. Neither a
+    // scheduled plan nor an ordinary tick may evaluate those bindings.
+    fn automation_targets(
+        node: &NodeSurface,
+        processor: ProcessorId,
+        project: &Project,
+        report: &SurfaceReport,
+    ) -> Vec<ParameterTargetId> {
+        node.session
+            .bindings()
+            .map(|b| b.synvelis_target)
+            .filter(|target| {
+                (node.parameter_snapshot.is_none() || !report.unbound.contains_key(target))
+                    && project
+                        .control
+                        .targets
+                        .get(target)
+                        .is_some_and(|t| t.owner == ControlOwner::Processor(processor))
+            })
+            .collect()
+    }
+
     /// Collects automation evaluations into per-node batches.
     fn collect_automation(
         surface: &mut GenerationSurface,
@@ -4507,20 +4556,7 @@ impl RoutingControlDispatch {
         report: &mut TickReport,
     ) {
         for (processor, node) in &mut surface.nodes {
-            let targets: Vec<ParameterTargetId> = node
-                .session
-                .bindings()
-                .map(|b| b.synvelis_target)
-                .filter(|target| {
-                    (node.parameter_snapshot.is_none()
-                        || !surface.report.unbound.contains_key(target))
-                        && project
-                            .control
-                            .targets
-                            .get(target)
-                            .is_some_and(|t| t.owner == ControlOwner::Processor(*processor))
-                })
-                .collect();
+            let targets = Self::automation_targets(node, *processor, project, &surface.report);
             for target in targets {
                 report.evaluated += 1;
                 match node.session.eval_event(
