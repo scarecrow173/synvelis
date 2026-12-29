@@ -18,6 +18,7 @@ use ruviform_plugin_host::{
     QuiescedStateCapture,
 };
 use ruviform_plugin_vst3::preset::{PresetClassId, PresetLayout};
+use synvelis_player::PresetActivation;
 use synvelis_project::{
     ContentDigest, Error as ProjectError, PluginInstanceId, PluginRef, ProcessorId,
     ProjectRevision, RoutingActivationReceipt,
@@ -901,18 +902,12 @@ impl SynvelisApp {
         }
         // Undo can expose an ordinary edit on top of the stack. Its
         // rebuild must not supersede a pending or failed preset activation.
-        if let Some(result) = self.control_route().and_then(|route| {
-            route.with_dispatch(|dispatch| {
-                if dispatch.preset_activation_failed() {
-                    Err(ApplyError::ActivationFailed)
-                } else if dispatch.preset_activation_pending() {
-                    Err(ApplyError::ActivationPending)
-                } else {
-                    Ok(())
-                }
-            })
+        match self.control_route().and_then(|route| {
+            route.with_dispatch(synvelis_player::RoutingControlDispatch::preset_activation)
         }) {
-            result?;
+            Some(PresetActivation::Failed) => return Err(ApplyError::ActivationFailed),
+            Some(PresetActivation::Pending) => return Err(ApplyError::ActivationPending),
+            Some(PresetActivation::Ready) | None => {}
         }
         if !controller.preset_history_pending(direction) {
             return Ok(None);

@@ -33,13 +33,24 @@ pub(crate) struct SplitPreset {
     pub(crate) generation: u64,
     host: Rc<RefCell<PluginHost>>,
     handle: PluginHandle,
-    pub(super) block_completed: Cell<bool>,
+    completed_at_publish: u64,
+    pub(super) progress: Cell<SplitProgress>,
     failure_observed: Cell<bool>,
+    #[cfg(feature = "binding-replay-test")]
+    held_lifecycle: Cell<Option<LifecycleState>>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum SplitProgress {
+    Published,
+    MasterCompleted,
+    Active,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum PresetStatus {
     Ready,
+    AwaitingReply,
     Unobserved,
     Failed,
 }
@@ -52,39 +63,119 @@ impl SplitPreset {
         let [replacement] = prepared.connections.as_slice() else {
             return Err(RoutingFault::SpeculativeMismatch);
         };
+        let handle = replacement
+            .state_handle
+            .ok_or(RoutingFault::PluginUnavailable)?;
+        let baseline = host
+            .try_borrow()
+            .map_err(|_| RoutingFault::SpeculativeMismatch)?
+            .audio_counters(handle)
+            .ok_or(RoutingFault::PluginUnavailable)?;
+        // An older in-flight submission could otherwise supply the proof.
+        if baseline.completed_blocks != baseline.submitted_blocks
+            || baseline.child_rejected_completions != 0
+        {
+            return Err(RoutingFault::PluginUnavailable);
+        }
         Ok(Self {
             generation: prepared.generation,
             host: Rc::clone(host),
-            handle: replacement
-                .state_handle
-                .ok_or(RoutingFault::PluginUnavailable)?,
-            block_completed: Cell::new(false),
+            handle,
+            completed_at_publish: baseline.completed_blocks,
+            progress: Cell::new(SplitProgress::Published),
             failure_observed: Cell::new(false),
+            #[cfg(feature = "binding-replay-test")]
+            held_lifecycle: Cell::new(None),
         })
     }
 
     pub(crate) fn completed_generation(&self) -> Option<u64> {
-        self.block_completed.get().then_some(self.generation)
+        (self.progress.get() != SplitProgress::Published).then_some(self.generation)
+    }
+
+    pub(crate) fn confirmed(&self) -> bool {
+        self.progress.get() == SplitProgress::Active
     }
 
     pub(crate) fn failed(&self) -> bool {
         self.failure_observed.get()
     }
 
-    pub(crate) fn status(&self) -> PresetStatus {
-        // Read the exact mint's mirror without consuming any host notices.
-        // Teardown also borrows this host exclusively. Defer both on contention.
+    /// Only the activation poll may pair a reply with the master fence.
+    /// Other callers can revoke the surface immediately, but cannot
+    /// release history, reuse the graph or deliver writes ahead of it.
+    pub(crate) fn control_status(&self) -> PresetStatus {
+        if self.failed() {
+            return PresetStatus::Failed;
+        }
+        match self.status() {
+            PresetStatus::Ready if !self.confirmed() => PresetStatus::AwaitingReply,
+            status => status,
+        }
+    }
+
+    pub(super) fn status(&self) -> PresetStatus {
+        // Retirement borrows this host exclusively. Defer that fence on
+        // contention, including when an earlier poll already observed failure.
         let Ok(host) = self.host.try_borrow_mut() else {
             return PresetStatus::Unobserved;
         };
-        match host.lifecycle_state(self.handle) {
-            Some(LifecycleState::Processing) => PresetStatus::Ready,
-            None | Some(LifecycleState::Failed | LifecycleState::Destroyed) => {
-                self.failure_observed.set(true);
-                PresetStatus::Failed
-            }
+        if self.failed() {
+            return PresetStatus::Failed;
+        }
+        let status = self.sample(&host);
+        if status == PresetStatus::Failed {
+            self.failure_observed.set(true);
+        }
+        status
+    }
+
+    fn sample(&self, host: &PluginHost) -> PresetStatus {
+        let Some(audio) = host.audio_counters(self.handle) else {
+            return PresetStatus::Failed;
+        };
+        if audio.completed_blocks < self.completed_at_publish
+            || audio.child_rejected_completions != 0
+        {
+            return PresetStatus::Failed;
+        }
+        // The SDK counts a flagged reply as completed before incrementing
+        // the rejection count under its demux lock. Reacquire that lock
+        // after seeing the first completion before accepting its evidence.
+        let replied = audio.completed_blocks > self.completed_at_publish;
+        if replied
+            && !self.confirmed()
+            && host.audio_counters(self.handle).is_none_or(|a| {
+                a.completed_blocks < audio.completed_blocks || a.child_rejected_completions != 0
+            })
+        {
+            return PresetStatus::Failed;
+        }
+        let lifecycle = host.lifecycle_state(self.handle);
+        #[cfg(feature = "binding-replay-test")]
+        let lifecycle = self.held_lifecycle.get().or(lifecycle);
+        match lifecycle {
+            Some(LifecycleState::Processing) if replied => PresetStatus::Ready,
+            Some(LifecycleState::Processing) => PresetStatus::AwaitingReply,
+            None | Some(LifecycleState::Failed | LifecycleState::Destroyed) => PresetStatus::Failed,
             _ => PresetStatus::Unobserved,
         }
+    }
+}
+
+#[cfg(feature = "binding-replay-test")]
+impl crate::RoutingControlDispatch {
+    /// Delay only observation of the current runner's lifecycle transition.
+    /// Audio counters, submissions and completion telemetry stay live.
+    #[doc(hidden)]
+    pub fn hold_preset_lifecycle_for_test(&self, hold: bool) {
+        let preset = self.split_preset.as_ref().unwrap();
+        let snapshot = hold.then(|| {
+            let state = preset.host.borrow().lifecycle_state(preset.handle).unwrap();
+            assert_eq!(state, LifecycleState::Processing);
+            state
+        });
+        preset.held_lifecycle.set(snapshot);
     }
 }
 
@@ -356,7 +447,8 @@ impl super::RoutingControl {
     /// Replace the only plugin of a playing, static graph. The callback
     /// keeps each clip consumer and its producer across the switch.
     /// The caller commits the prepared history edge inside the reservation.
-    /// Success is Published only. Poll for a completed master block.
+    /// Success is Published only. Poll for both a completed master block
+    /// and a child audio reply from this publication.
     ///
     /// # Errors
     /// Refuses changed owners, incompatible candidates, command saturation

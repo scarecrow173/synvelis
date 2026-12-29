@@ -238,6 +238,7 @@ fn activate(
     pump();
     assert_eq!(submitted(next.handle), 1);
     assert_eq!(prior.map(|(_, old)| submitted(old)), before);
+    settle_before_readback(&host.borrow(), next.handle);
     // An active UI tick on a bound target dispatches its base value.
     // The live preset lane requires no intervening parameter writes.
     if bind_gain {

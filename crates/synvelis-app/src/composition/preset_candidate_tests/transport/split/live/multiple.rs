@@ -233,12 +233,13 @@ fn rt_live_two_tracks_reject_retired_gain_and_hear_only_the_new_write() {
     assert!(replay(&current).unwrap().is_none());
     let mut pcm = std::array::from_fn(|_| vec![0.0; PRESET_SPAN]);
     pump(&mut pcm, 0);
-    assert_eq!(
-        control
-            .poll_activation()
-            .unwrap()
-            .observed_active_generation,
-        Some(next)
+    let host = f.app.plugin_state_capture.as_ref().unwrap().preset_host();
+    let handle = control.plugin_state_handles(next)[0].handle;
+    settle_before_readback(&host.borrow(), handle);
+    let receipt = control.poll_activation().unwrap();
+    assert_eq!(receipt.observed_active_generation, Some(next));
+    assert!(
+        matches!(receipt.state, RoutingActivationState::Active { generation, .. } if generation == next)
     );
     let session = f.app.workspace().session();
     let write = FastControlWrite {

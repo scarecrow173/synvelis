@@ -1111,6 +1111,19 @@ fn tick_report_json(report: &TickReport) -> Value {
         "stale": report.stale,
         "queue_delivered": report.queue_delivered,
         "queue_dropped": report.queue_dropped,
+        "queue_revoked": report.queue_revoked.iter().map(|discard| {
+            let write = &discard.write;
+            json!({
+                "generation": discard.generation,
+                "reason": format!("{:?}", discard.reason),
+                "target": write.target.to_tagged(),
+                "position": media_time_json(write.position),
+                "value": write.value,
+                "means": format!("{:?}", write.means),
+                "project_revision": write.project_revision.0,
+                "transport_generation": write.transport_generation.map(ruviform_media_core::TransportGeneration::get),
+            })
+        }).collect::<Vec<_>>(),
         "queue_retained": report.queue_retained,
         "evaluated": report.evaluated,
         "eval_skipped": report.eval_skipped,

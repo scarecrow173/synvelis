@@ -91,7 +91,7 @@ use crate::routing_lower::{
     ClipGainGraph, GainProcessor, LiveInputBinding, SemanticInput, SemanticLowered,
     SemanticNodeRole, StripControlGraph, StripProcessor, engine_format, lower_semantic_with_inputs,
 };
-use targeted_preset::{PresetStatus, SplitPreset};
+use targeted_preset::{PresetStatus, SplitPreset, SplitProgress};
 
 /// Failure from the prospective publication path. External commit refusal
 /// is not stale Project input or a queue failure.
@@ -445,7 +445,7 @@ impl Ledger {
     fn preset_status(&self) -> PresetStatus {
         self.split_preset
             .as_ref()
-            .map_or(PresetStatus::Ready, |preset| preset.status())
+            .map_or(PresetStatus::Ready, |preset| preset.control_status())
     }
 }
 
@@ -2510,8 +2510,17 @@ impl RoutingEngine {
         })
     }
 
-    fn completed_activation(&mut self) -> Option<PendingActivation> {
+    fn completed_master(&mut self) -> Option<PendingActivation> {
         let mut pending = self.ledger.pending.take()?;
+        if self
+            .ledger
+            .split_preset
+            .as_ref()
+            .is_some_and(|preset| preset.completed_generation() == Some(pending.generation))
+        {
+            // A later in-flight callback cannot revoke the first fence.
+            return Some(pending);
+        }
         pending.frames = match pending.progress {
             ActivationProgress::SincePublish(start) => self
                 .processed_frames
@@ -2528,33 +2537,54 @@ impl RoutingEngine {
         Some(pending)
     }
 
-    // The L1 runner can fail before or after the first block. The SDK
-    // still completes callbacks with silence. Completion fences retirement,
-    // but only a processing replacement can become last-good.
+    // A completed master block fences retirement even on warmup or
+    // substituted silence. Only a real child reply can confirm the switch.
     fn observe_activation(&mut self) {
-        let completed = self.completed_activation();
-        let status = self.ledger.preset_status();
-        if status == PresetStatus::Unobserved {
-            if let Some(pending) = completed {
-                self.ledger.pending = Some(pending);
-            }
-            return;
-        }
+        let completed = self.completed_master();
+        let status = self
+            .ledger
+            .split_preset
+            .as_ref()
+            .map_or(PresetStatus::Ready, |preset| preset.status());
         if let Some(pending) = completed {
-            self.retire_predecessors(pending.generation);
-            if let Some(preset) = &self.ledger.split_preset {
-                preset.block_completed.set(true);
+            if status != PresetStatus::Unobserved {
+                self.observe_master_completion(&pending);
             }
-            self.ledger.observed_frames = pending.frames;
-            if let Some(receipt) = &mut self.ledger.receipt {
-                receipt.observed_active_generation = Some(pending.generation);
-            }
-            if status == PresetStatus::Ready {
-                self.record_active(pending);
+            match status {
+                PresetStatus::Ready => {
+                    if let Some(preset) = &self.ledger.split_preset {
+                        preset.progress.set(SplitProgress::Active);
+                    }
+                    self.record_active(pending);
+                }
+                PresetStatus::AwaitingReply | PresetStatus::Unobserved => {
+                    self.ledger.pending = Some(pending);
+                }
+                PresetStatus::Failed => {}
             }
         }
         if status == PresetStatus::Failed {
             self.record_preset_failure();
+        }
+    }
+
+    fn observe_master_completion(&mut self, pending: &PendingActivation) {
+        if let Some(preset) = &self.ledger.split_preset {
+            if preset.completed_generation().is_some() {
+                return;
+            }
+            preset.progress.set(SplitProgress::MasterCompleted);
+        }
+        self.retire_predecessors(pending.generation);
+        self.ledger.observed_frames = pending.frames;
+        if let Some(receipt) = &mut self.ledger.receipt {
+            receipt.observed_active_generation = Some(pending.generation);
+            if receipt.request_id == Some(pending.request_id)
+                && receipt.build_key.as_ref() == Some(&pending.key)
+                && matches!(receipt.state, RoutingActivationState::Published { .. })
+            {
+                receipt.frames_observed = pending.frames;
+            }
         }
     }
 
@@ -2781,9 +2811,9 @@ impl RoutingEngine {
         pushed
     }
 
-    /// Polls lock-free RT activation/frame telemetry and updates the
-    /// activation receipt. Non-RT only; safe to call while a split
-    /// callback owner continues processing.
+    /// Polls RT activation/frame telemetry and updates the activation
+    /// receipt. A live preset also reads the host's child audio counters.
+    /// Non-RT only; safe to call while the callback continues processing.
     pub fn poll_activation(&mut self) -> Option<&RoutingActivationReceipt> {
         self.observe_activation();
         self.receipt()

@@ -276,6 +276,104 @@ fn rt_split_replacement_counts_only_completed_new_master_blocks() {
     );
 }
 
+fn missing_preset(generation: u64) -> Rc<SplitPreset> {
+    // The empty host has no such handle. This exercises missing-instance
+    // accounting without relying on a child, IPC or wall-clock scheduling.
+    Rc::new(SplitPreset {
+        generation,
+        host: Rc::new(RefCell::new(PluginHost::new())),
+        handle: PluginHandle::new(0, 1),
+        completed_at_publish: 0,
+        progress: Cell::new(SplitProgress::Published),
+        failure_observed: Cell::new(false),
+        #[cfg(feature = "binding-replay-test")]
+        held_lifecycle: Cell::new(None),
+    })
+}
+
+#[test]
+fn rt_split_revoke_survives_a_rebuild_and_releases_capacity_once() {
+    use crate::{
+        FastControlBlockKind, FastControlDiscard, FastControlOutcome, FastControlWrite,
+        ParamCatalog, PresetActivation, RoutingControlDispatch,
+    };
+    use ruviform_media_core::{MediaTime, TimeBase};
+    use ruviform_plugin_core::ParamWriteMeans;
+    use synvelis_project::{BeatPoint, ParameterTargetId};
+
+    let (project, mut owner, _rt, replacement) = staged_replacement();
+    let base = replacement.base_generation;
+    let revision = replacement.key.project_revision;
+    let generation = replacement.generation;
+    let catalogs = ParamCatalog::default();
+    let mut dispatch = RoutingControlDispatch::attach(&mut owner, base, &project, &catalogs)
+        .unwrap()
+        .with_queue_capacity(1);
+    let write = FastControlWrite {
+        target: ParameterTargetId::new(1),
+        value: 0.375,
+        means: ParamWriteMeans::TimedEvent,
+        position: MediaTime::new(0, TimeBase::new(1, RATE).unwrap()),
+        project_revision: revision,
+        transport_generation: None,
+    };
+    let enqueue = |d: &mut RoutingControlDispatch| d.fast_control(&project, write.clone(), None);
+    assert_eq!(
+        enqueue(&mut dispatch),
+        FastControlOutcome::Queued { depth: 1 }
+    );
+    let lost = missing_preset(base);
+    dispatch.split_preset = Some(Rc::clone(&lost));
+    {
+        let _busy = lost.host.borrow_mut();
+        assert_eq!(dispatch.preset_activation(), PresetActivation::Pending);
+        assert_eq!(dispatch.queue_depth(), 1);
+    }
+    assert_eq!(dispatch.preset_activation(), PresetActivation::Failed);
+    assert!(lost.failed());
+    owner
+        .engine
+        .publish_with_precommit(replacement, &project, revision, base, || Ok::<_, ()>(()))
+        .unwrap();
+    dispatch
+        .sync(&mut owner, generation, &project, &catalogs)
+        .unwrap();
+    assert_eq!(dispatch.preset_activation(), PresetActivation::Ready);
+    assert_eq!(
+        enqueue(&mut dispatch),
+        FastControlOutcome::Blocked(FastControlBlockKind::QueueFull)
+    );
+
+    let tick = |d: &mut RoutingControlDispatch| {
+        d.tick(
+            &project,
+            BeatPoint::new(0, 1).unwrap(),
+            write.position,
+            None,
+        )
+    };
+    let first = tick(&mut dispatch);
+    assert!(first.gated);
+    assert_eq!(first.generation, generation);
+    assert_eq!((first.queue_delivered, first.queue_dropped), (0, 1));
+    assert_eq!(
+        first.queue_revoked,
+        [FastControlDiscard {
+            generation: base,
+            reason: RoutingFault::PluginUnavailable,
+            write: write.clone(),
+        }]
+    );
+    assert_eq!(
+        enqueue(&mut dispatch),
+        FastControlOutcome::Queued { depth: 1 }
+    );
+    let again = tick(&mut dispatch);
+    assert_eq!((again.queue_delivered, again.queue_dropped), (0, 0));
+    assert_eq!(again.queue_revoked, []);
+    assert_eq!(dispatch.queue_depth(), 1);
+}
+
 #[test]
 fn rt_missing_split_preset_retires_without_overwriting_a_later_refusal() {
     let (project, mut owner, mut rt, replacement) = staged_replacement();
@@ -286,15 +384,7 @@ fn rt_missing_split_preset_retires_without_overwriting_a_later_refusal() {
         .engine
         .publish_with_precommit(replacement, &project, revision, base, || Ok::<_, ()>(()))
         .unwrap();
-    // The empty host has no such handle. This exercises missing-instance
-    // accounting without relying on a child, IPC or wall-clock scheduling.
-    let lost = Rc::new(SplitPreset {
-        generation,
-        host: Rc::new(RefCell::new(PluginHost::new())),
-        handle: PluginHandle::new(0, 1),
-        block_completed: Cell::new(false),
-        failure_observed: Cell::new(false),
-    });
+    let lost = missing_preset(generation);
     owner.engine.ledger.split_preset = Some(Rc::clone(&lost));
     let ticket = rt.callback_clock.begin();
     rt.rt.process(17, &rt.ctx).unwrap();

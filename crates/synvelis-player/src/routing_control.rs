@@ -92,8 +92,8 @@ use ruviform_plugin_host::{
 use synvelis_project::trace::ProbeObservation;
 use synvelis_project::{
     BeatPoint, ClipId, ControlGraph, ControlOwner, ControlTrace, EvalPlan, EvalScratch,
-    ParameterTargetId, ProcessorId, Project, ProjectRevision, RoutingSourceMap, lower_event,
-    port_capability_generation,
+    ParameterTargetId, ProcessorId, Project, ProjectRevision, RoutingFault, RoutingSourceMap,
+    lower_event, port_capability_generation,
 };
 
 use crate::binding::{
@@ -177,7 +177,7 @@ impl RoutingControlPlane for RoutingControl {
 /// `position`/`means` are the delivery stamp; `project_revision` is
 /// correlation evidence for trace keys — replay identity is decided
 /// by binding re-resolution, never by the revision stamp.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct FastControlWrite {
     /// Semantic target the write addresses.
     pub target: ParameterTargetId,
@@ -194,6 +194,28 @@ pub struct FastControlWrite {
     /// binds the lowered event to the caller-named transport position
     /// epoch through the upstream plan-builder contract.
     pub transport_generation: Option<TransportGeneration>,
+}
+
+/// One accepted write revoked before delivery by a failed publication.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FastControlDiscard {
+    /// The generation that lost the binding, even after another rebuild.
+    pub generation: u64,
+    /// Reason the accepted write could no longer be delivered.
+    pub reason: RoutingFault,
+    /// Original semantic target, value and timing pins.
+    pub write: FastControlWrite,
+}
+
+/// Whether the next history edge can use the current preset.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PresetActivation {
+    /// No outstanding switch and the current instance is available.
+    Ready,
+    /// Awaiting evidence or unable to inspect the current instance.
+    Pending,
+    /// The published instance is no longer usable.
+    Failed,
 }
 
 /// Why a fast-control write was refused instead of delivered or
@@ -568,9 +590,10 @@ pub struct TickReport {
     pub clock_epochs: ClockEpochSurfaceState,
     /// Queue writes accepted into this tick's dispatch batches.
     pub queue_delivered: usize,
-    /// Queue writes dropped during drain (defunct binding, lowering
-    /// rejection, owner/capability drift).
+    /// Queue writes dropped during drain or revoked since the prior tick.
     pub queue_dropped: usize,
+    /// Failed preset revocations included in `queue_dropped`, in FIFO order.
+    pub queue_revoked: Vec<FastControlDiscard>,
     /// Queue writes retained because the node's bounded channel was
     /// full — retried on the next active tick.
     pub queue_retained: usize,
@@ -1362,6 +1385,9 @@ pub struct RoutingControlDispatch {
     queue_capacity: usize,
     surface: Option<GenerationSurface>,
     queue: VecDeque<FastControlWrite>,
+    // Revocation may run in a poll or a direct write before the next tick.
+    // Keep these receipts across surface swaps and within the FIFO budget.
+    revoked: Vec<FastControlDiscard>,
     last_block: Option<FastControlBlock>,
     /// Whether the most recent [`Self::observe_block`] call observed
     /// a probe-relevant transport discontinuity — a loop wrap the
@@ -1408,6 +1434,7 @@ impl RoutingControlDispatch {
             queue_capacity: 64,
             surface: None,
             queue: VecDeque::new(),
+            revoked: Vec::new(),
             last_block: None,
             last_observed_loop_discontinuity: false,
             retiring_target: None,
@@ -1420,8 +1447,8 @@ impl RoutingControlDispatch {
     }
 
     /// Overrides the fast-control queue capacity (default 64).
-    /// Queued writes beyond capacity are rejected `QueueFull` — older
-    /// entries are never evicted.
+    /// Unreported revocations count toward capacity until the next tick.
+    /// Excess writes are rejected with `QueueFull` and never evict older entries.
     #[must_use]
     pub fn with_queue_capacity(mut self, capacity: usize) -> Self {
         self.queue_capacity = capacity;
@@ -1434,42 +1461,50 @@ impl RoutingControlDispatch {
         self.surface.as_ref().map(|s| s.generation)
     }
 
-    /// Whether a published preset is waiting for the control owner to
-    /// observe its first completed block.
+    /// Whether the retirement fence or child confirmation is still pending.
     #[must_use]
-    pub const fn preset_activation_pending(&self) -> bool {
+    pub fn preset_activation_pending(&self) -> bool {
         self.retiring_target.is_some()
+            || self
+                .split_preset
+                .as_ref()
+                .is_some_and(|p| !p.failed() && !p.confirmed())
     }
 
-    /// The current live preset has lost its processing instance.
+    /// Check the current owner for history operations, including ordinary
+    /// edits exposed by a preset Undo.
     #[must_use]
-    pub fn preset_activation_failed(&self) -> bool {
-        self.split_preset
-            .as_ref()
-            .is_some_and(|preset| preset.failed() || preset.status() == PresetStatus::Failed)
+    pub fn preset_activation(&mut self) -> PresetActivation {
+        match self.check_split_preset() {
+            PresetStatus::Failed => PresetActivation::Failed,
+            PresetStatus::Ready if self.retiring_target.is_none() => PresetActivation::Ready,
+            _ => PresetActivation::Pending,
+        }
     }
 
     /// Revoke the failed replacement's bindings and discard all writes
     /// queued since its publication. The predecessor is still fenced by
     /// the first completed master block, even on the failure path.
-    fn revoke_preset_control(&mut self) {
-        self.queue.clear();
+    fn revoke_preset_control(&mut self, generation: u64) {
+        self.revoked
+            .extend(self.queue.drain(..).map(|write| FastControlDiscard {
+                generation,
+                reason: RoutingFault::PluginUnavailable,
+                write,
+            }));
         self.surface = None;
         self.last_observed_loop_discontinuity = false;
     }
 
-    fn check_split_preset(&mut self) -> bool {
+    fn check_split_preset(&mut self) -> PresetStatus {
         let Some(preset) = &self.split_preset else {
-            return true;
+            return PresetStatus::Ready;
         };
-        match preset.status() {
-            PresetStatus::Ready => true,
-            PresetStatus::Unobserved => false,
-            PresetStatus::Failed => {
-                self.revoke_preset_control();
-                false
-            }
+        let status = preset.control_status();
+        if status == PresetStatus::Failed {
+            self.revoke_preset_control(preset.generation);
         }
+        status
     }
 
     /// Apply the control-side effects of a non-RT activation poll.
@@ -1483,7 +1518,7 @@ impl RoutingControlDispatch {
             // revoke a surface while returning a just-issued Active receipt.
             let generation = preset.generation;
             if preset.failed() {
-                self.revoke_preset_control();
+                self.revoke_preset_control(generation);
             }
             self.retire_preset_control(generation);
         } else if let synvelis_project::RoutingActivationState::Active { generation, .. } =
@@ -1837,7 +1872,7 @@ impl RoutingControlDispatch {
     /// a stale generation, foreign instance/node, clock mismatch, or
     /// binding-scope drift rejects atomically and reaches neither the
     /// dispatch ledger nor the plugin. `Ok(None)` means the surface is
-    /// not the RT-active generation, so nothing was staged.
+    /// awaiting RT activation or child confirmation, so nothing was staged.
     ///
     /// # Errors
     /// [`BindingError::TargetNotBound`] when the surface or processor
@@ -1850,8 +1885,12 @@ impl RoutingControlDispatch {
         event: &TimedParamEvent,
         active_generation: Option<u64>,
     ) -> Result<Option<Arc<TransportPlan<EventKind>>>, BindingError> {
-        if !self.check_split_preset() {
-            return Err(BindingError::TargetNotBound);
+        match self.check_split_preset() {
+            PresetStatus::Ready => {}
+            PresetStatus::AwaitingReply => return Ok(None),
+            PresetStatus::Unobserved | PresetStatus::Failed => {
+                return Err(BindingError::TargetNotBound);
+            }
         }
         let Some(surface) = self.surface.as_mut() else {
             return Err(BindingError::TargetNotBound);
@@ -1963,7 +2002,7 @@ impl RoutingControlDispatch {
         catalogs: &ParamCatalog,
     ) -> Result<SyncOutcome, ControlDispatchError> {
         let trace_context = Self::trace_context(engine, generation)?;
-        if !self.check_split_preset()
+        if self.check_split_preset() != PresetStatus::Ready
             && self
                 .split_preset
                 .as_ref()
@@ -2084,7 +2123,9 @@ impl RoutingControlDispatch {
     /// `pos` and `position` must denote the same transport instant in
     /// the beat and media domains. When the surface is gated or stale
     /// the tick dispatches nothing and reports why; queued fast
-    /// controls drain only on an active, current surface.
+    /// controls drain only on an active, current surface. For a live preset
+    /// that also requires the activation poll to confirm a child audio reply.
+    /// Revocations are reported once, including on gated or detached ticks.
     pub fn tick(
         &mut self,
         project: &Project,
@@ -2092,8 +2133,13 @@ impl RoutingControlDispatch {
         position: MediaTime,
         active_generation: Option<u64>,
     ) -> TickReport {
-        let mut report = TickReport::default();
-        if !self.check_split_preset() {
+        let status = self.check_split_preset();
+        let mut report = TickReport {
+            queue_dropped: self.revoked.len(),
+            queue_revoked: std::mem::take(&mut self.revoked),
+            ..TickReport::default()
+        };
+        if status != PresetStatus::Ready {
             if let Some(surface) = &self.surface {
                 report.attached = true;
                 report.generation = surface.generation;
@@ -2169,9 +2215,12 @@ impl RoutingControlDispatch {
         active_generation: Option<u64>,
     ) -> FastControlOutcome {
         self.last_block = None;
-        if !self.check_split_preset() && self.surface.is_some() {
-            return self.block(FastControlBlock::StaleSurface);
-        }
+        let active_generation = match self.check_split_preset() {
+            PresetStatus::Ready => active_generation,
+            PresetStatus::AwaitingReply => None,
+            PresetStatus::Unobserved => return self.block(FastControlBlock::StaleSurface),
+            PresetStatus::Failed => return self.block(FastControlBlock::NoSurface),
+        };
         let Some(mut surface) = self.surface.take() else {
             return self.block(FastControlBlock::NoSurface);
         };
@@ -2227,7 +2276,7 @@ impl RoutingControlDispatch {
                 // Node channel full — retain the write for the next
                 // active drain only while the consumer queue has space.
                 // Older accepted writes keep their place when it is full.
-                if self.queue.len() >= self.queue_capacity {
+                if self.queue_full() {
                     return self.block(FastControlBlock::QueueFull);
                 }
                 self.queue.push_front(write);
@@ -4264,8 +4313,12 @@ impl RoutingControlDispatch {
         FastControlOutcome::Blocked(kind)
     }
 
+    fn queue_full(&self) -> bool {
+        self.queue.len() + self.revoked.len() >= self.queue_capacity
+    }
+
     fn enqueue(&mut self, write: FastControlWrite) -> FastControlOutcome {
-        if self.queue.len() >= self.queue_capacity {
+        if self.queue_full() {
             return self.block(FastControlBlock::QueueFull);
         }
         self.queue.push_back(write);

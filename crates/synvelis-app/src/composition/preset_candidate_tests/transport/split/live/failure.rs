@@ -8,6 +8,9 @@ use synvelis_project::RoutingFault;
 
 const BLOCKS: usize = PRESET_SPAN / PRESET_BLOCK;
 
+#[path = "failure/activation.rs"]
+mod activation;
+
 fn measure(split: &mut SessionRoutingSplit, blocks: usize) -> [Vec<f32>; 2] {
     let SessionRoutingSplit { control, callback } = split;
     let device = control.device_input().unwrap();
@@ -141,6 +144,28 @@ impl Replacement {
             .unwrap()
     }
 
+    fn tick(&self) -> synvelis_player::TickReport {
+        self.split
+            .control
+            .control_tick(
+                self.f.app.workspace().session().project(),
+                synvelis_project::BeatPoint::new(0, 1).unwrap(),
+                self.write.position,
+            )
+            .unwrap()
+    }
+
+    fn assert_revoked(&self, tick: &synvelis_player::TickReport, writes: &[&FastControlWrite]) {
+        assert_eq!(tick.queue_delivered, 0);
+        assert_eq!(tick.queue_dropped, writes.len());
+        assert_eq!(tick.queue_revoked.len(), writes.len());
+        for (discard, write) in tick.queue_revoked.iter().zip(writes) {
+            assert_eq!(discard.generation, self.next.graph_generation);
+            assert_eq!(discard.reason, RoutingFault::PluginUnavailable);
+            assert_eq!(&discard.write, *write);
+        }
+    }
+
     fn reject_replay(&self, binding: &PluginParameterBinding) -> BindingError {
         let event = TimedParamEvent {
             position: self.write.position,
@@ -237,19 +262,13 @@ fn rt_live_failed_replacement_cannot_activate_on_silence() {
     assert_eq!(submits(r.old_handle), before);
     assert_eq!(submits(r.handle), 0);
     // The raw generation has switched before the activation poll.
-    let tick = r
-        .split
-        .control
-        .control_tick(
-            r.f.app.workspace().session().project(),
-            synvelis_project::BeatPoint::new(0, 1).unwrap(),
-            r.write.position,
-        )
-        .unwrap();
+    let tick = r.tick();
     assert_eq!(
         (tick.nodes_dispatched, tick.events, tick.queue_delivered),
         (0, 0, 0)
     );
+    r.assert_revoked(&tick, &[&r.write]);
+    r.assert_revoked(&r.tick(), &[]);
     assert_eq!(
         r.split.control.with_control_dispatch(|d| d.queue_depth()),
         Some(0)
@@ -279,6 +298,18 @@ fn rt_live_failed_before_switch_revokes_queued_control_and_fences_retirement() {
     assert_eq!(r.fast_control(), FastControlOutcome::Queued { depth: 1 });
     lose_child(&r.host, r.handle);
     r.f.app.ui_pump();
+    r.assert_revoked(&r.f.app.last_control_tick().unwrap(), &[&r.write]);
+    let status = r.f.app.op_control_status();
+    let tick = &status["tick"];
+    assert_eq!(tick["queue_dropped"], 1);
+    assert_eq!(tick["queue_delivered"], 0);
+    let discard = &tick["queue_revoked"][0];
+    assert_eq!(discard["generation"], r.next.graph_generation);
+    assert_eq!(discard["reason"], "PluginUnavailable");
+    assert_eq!(discard["target"], r.write.target.to_tagged());
+    assert_eq!(discard["position"]["ticks"], r.write.position.value());
+    assert_eq!(discard["value"], r.write.value);
+    assert_eq!(discard["project_revision"], r.published.revision.0);
     assert_exit(&r.host, r.handle);
     r.assert_failed(old, old, 0);
     r.assert_committed();
@@ -295,6 +326,7 @@ fn rt_live_failed_before_switch_revokes_queued_control_and_fences_retirement() {
     );
     assert_silent(&measure(&mut r.split, BLOCKS));
     r.f.app.ui_pump();
+    r.assert_revoked(&r.f.app.last_control_tick().unwrap(), &[]);
     r.assert_failed(r.next.graph_generation, old, PRESET_SPAN);
     assert_eq!(r.host.borrow().lifecycle_state(r.old_handle), None);
     assert!(r.split.control.plugin_state_handles(old).is_empty());
