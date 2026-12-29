@@ -199,7 +199,10 @@ fn verified_copy(f: Fixture) -> (OwnedRoot, PathBuf, SynvelisApp) {
     verified_copy_as(f, "picture-freeze-saved-directory/1")
 }
 
-fn verified_copy_as(mut f: Fixture, expected_profile: &str) -> (OwnedRoot, PathBuf, SynvelisApp) {
+pub(super) fn verified_copy_as(
+    mut f: Fixture,
+    expected_profile: &str,
+) -> (OwnedRoot, PathBuf, SynvelisApp) {
     let dest = f.root.0.join("mixed-copy");
     // Unsaved Live edits must never enter the fixed Saved copy.
     rename(f.service.borrow_mut().app_mut(), "unsaved mixed backup");
@@ -353,21 +356,6 @@ fn mixed_history_picture_then_freeze_never_coexists_in_one_snapshot() {
         0,
         root.0.join("past-only-freeze.wav"),
     );
-}
-
-fn refusal(f: &mut Fixture, name: &str, reason: &str) {
-    let before = files(&f.source);
-    let live = f.service.borrow().app().project_info();
-    let dest = f.root.0.join(name);
-    let params = f.params(&dest);
-    let error = f.backup(params).unwrap_err();
-    assert_eq!(error.message, reason);
-    let details = error.details.unwrap();
-    assert_eq!(details["state"], "incomplete");
-    assert_eq!(details["destination_created"], false);
-    assert!(!dest.exists());
-    assert_eq!(files(&f.source), before);
-    assert_eq!(f.service.borrow().app().project_info(), live);
 }
 
 #[test]
