@@ -594,10 +594,51 @@ impl ParamDispatch {
         }
         let plan = Arc::new(builder.build());
         self.install_plan(Arc::clone(&plan), None)?;
-        self.ledger.mark_plan_replaced();
-        self.ledger.record_plan(&plan, &self.table, self.node);
+        self.record_plan(&plan);
         self.last_plan = Some(Arc::clone(&plan));
         Ok(Some(plan))
+    }
+
+    fn record_plan(&mut self, plan: &TransportPlan<EventKind>) {
+        self.ledger.mark_plan_replaced();
+        let tokens = &self.last_plan_tokens;
+        if self.revoked_capability.is_none() || tokens.is_empty() {
+            self.ledger.record_plan(plan, &self.table, self.node);
+            return;
+        }
+        if self.validate_minted_capability(plan, tokens).is_err() {
+            return;
+        }
+        if tokens
+            .iter()
+            .all(|token| self.table.target_for(self.node, token.param()) == Some(token.target()))
+        {
+            self.ledger.record_plan(plan, &self.table, self.node);
+            return;
+        }
+        // `ruviform#2099`: the pinned SDK's reverse lookup can select a
+        // historical token retained for typed rejection. Give the ledger
+        // only this plan's validated owners. This temporary table is never
+        // used for write admission or installed on the node.
+        let Some(status @ ParameterEnumerationStatus::Current(_)) = self.parameter_status() else {
+            return;
+        };
+        let mut owners = ParamTargetTable::new();
+        if owners
+            .sync_parameter_status(self.node, status.clone(), &self.control)
+            .is_err()
+        {
+            return;
+        }
+        for token in tokens {
+            if owners
+                .bind_with_capability(token.target(), self.node, token.param())
+                .is_err()
+            {
+                return;
+            }
+        }
+        self.ledger.record_plan(plan, &owners, self.node);
     }
 
     fn next_plan_builder(&mut self) -> TransportPlanBuilder<EventKind> {
@@ -1125,9 +1166,7 @@ impl ParamDispatch {
     /// plan whose correlated scheduler receipt reports application.
     pub fn apply_minted_ledger(&mut self, minted: &MintedPlan) {
         self.commit_minted_composition(minted);
-        self.ledger.mark_plan_replaced();
-        self.ledger
-            .record_plan(&minted.plan, &self.table, self.node);
+        self.record_plan(&minted.plan);
     }
 
     fn live_composition_snapshot(&self) -> CompositionSnapshot {
@@ -1410,10 +1449,9 @@ impl ParamDispatch {
         }
         let plan = Arc::new(builder.build());
         self.install_plan(Arc::clone(&plan), Some(&tokens))?;
-        self.ledger.mark_plan_replaced();
-        self.ledger.record_plan(&plan, &self.table, self.node);
-        self.last_plan = Some(Arc::clone(&plan));
         self.last_plan_tokens = tokens;
+        self.record_plan(&plan);
+        self.last_plan = Some(Arc::clone(&plan));
         Ok(plan)
     }
 
@@ -1542,8 +1580,7 @@ impl ParamDispatch {
         }
         let plan = Arc::new(builder.build());
         self.install_plan(Arc::clone(&plan), None)?;
-        self.ledger.mark_plan_replaced();
-        self.ledger.record_plan(&plan, &self.table, self.node);
+        self.record_plan(&plan);
         self.last_plan = Some(Arc::clone(&plan));
         self.staged_midi = events.to_vec();
         Ok(plan)
@@ -1591,8 +1628,7 @@ impl ParamDispatch {
         }
         let plan = Arc::new(builder.build());
         self.install_plan(Arc::clone(&plan), None)?;
-        self.ledger.mark_plan_replaced();
-        self.ledger.record_plan(&plan, &self.table, self.node);
+        self.record_plan(&plan);
         self.last_plan = Some(Arc::clone(&plan));
         self.staged_midi.clear();
         Ok(plan)

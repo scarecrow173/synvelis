@@ -1699,7 +1699,25 @@ pub fn compose_split_routing_engine(
     config: SessionEngineConfig,
     plugins: Vec<ProductPlugin>,
 ) -> Result<SessionRoutingSplit, HostError> {
-    let processors = processors_for_routes(plugins, Vec::new(), Vec::new())?;
+    compose_split_routing_engine_with_plugins(
+        app,
+        config,
+        ProductPluginComposition::in_process(plugins),
+    )
+}
+
+/// Attach split ownership with the same explicit L1 routes, host snapshots
+/// and process-boundary declarations as the unsplit product composition.
+///
+/// # Errors
+/// Returns the host registration error before replacing the attachment.
+pub fn compose_split_routing_engine_with_plugins(
+    app: &mut SynvelisApp,
+    config: SessionEngineConfig,
+    plugins: ProductPluginComposition,
+) -> Result<SessionRoutingSplit, HostError> {
+    let processors =
+        processors_for_routes(plugins.plugins, plugins.out_of_process, plugins.boundaries)?;
     Ok(finish_split_composition(app, config, processors))
 }
 

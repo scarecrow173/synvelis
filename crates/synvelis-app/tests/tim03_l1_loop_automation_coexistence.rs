@@ -14,20 +14,25 @@ mod common;
 
 use std::env;
 use std::path::PathBuf;
+use std::time::{Duration, Instant};
 
 use common::tim03_l1::*;
 use ruviform_media_core::{
     InBlockTransportSupport, ScheduleBudget, TransportCommand, TransportSpan,
 };
 use ruviform_plugin_core::EventKind;
-use ruviform_plugin_host::OutOfProcessSpec;
+use ruviform_plugin_host::{OutOfProcessSpec, ProcessOutcomeProvenance};
 use ruviform_ui::BackendReport;
 use serde_json::{Value, json};
-use synvelis_app::composition::compose_routing_engine_with_out_of_process_and_boundaries;
+use synvelis_app::composition::{
+    PluginHostFailureObserver, compose_routing_engine_with_out_of_process_and_boundaries_observed,
+};
 use synvelis_app::engine::{
     TransportApplicationCommand, TransportApplicationReport, TransportConversionRole,
 };
 use synvelis_app::{ProductOutOfProcessPlugin, SessionRoutingEngine, SynvelisApp};
+use synvelis_player::driver::PumpPolicy;
+use synvelis_player::plugin_state::PluginStateEndpoint;
 use synvelis_player::{BoundaryDeclaration, TimingPrecision};
 use synvelis_project::{
     AutomationPoint, AutomationRegion, AutomationTimeScope, BeatPoint, BeatRange, ConflictPolicy,
@@ -84,6 +89,69 @@ fn append_play_report(
     }
     acc.crc = acc.crc.wrapping_mul(31).wrapping_add(report.crc);
     acc.frames += report.frames;
+}
+
+// This non-RT driver tests the output of two real children. A timed sleep
+// can still leave either one in flight, yielding passthrough or silence.
+// No call is retried, and completion alone is not the output oracle.
+fn wait_for_children(observer: &PluginHostFailureObserver, endpoints: &[PluginStateEndpoint]) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    for endpoint in endpoints {
+        loop {
+            let counters = observer.audio_counters(endpoint.handle).unwrap();
+            assert_eq!(
+                (
+                    counters.dropped_submits,
+                    counters.results_dropped,
+                    counters.results_failed_observed
+                ),
+                (0, 0, 0),
+                "lost child work for {:?}: {counters:?}",
+                endpoint.processor
+            );
+            if counters.completed_blocks == counters.submitted_blocks {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "pending child {:?}: {counters:?}",
+                endpoint.processor
+            );
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+}
+
+fn assert_observed_calls(
+    app: &mut SynvelisApp,
+    generation: u64,
+    processors: [ProcessorId; 2],
+    first_head: u64,
+    window: usize,
+    blocks: usize,
+) {
+    app.drain_control_reports();
+    let drain = app.last_control_drain().process_outcomes;
+    assert_eq!(drain.generation, Some(generation));
+    assert_eq!(drain.loss_brackets.len(), processors.len());
+    for bracket in &drain.loss_brackets {
+        assert_eq!(bracket.outcome_overflows_after, 0, "{bracket:?}");
+    }
+    for id in processors {
+        let mut calls = drain.outcomes.iter().filter(|call| call.processor == id);
+        for i in 0..blocks {
+            let call = calls.next().expect("missing process outcome");
+            assert_eq!(call.generation, generation);
+            assert_eq!(call.report.start, first_head + (i * window) as u64);
+            assert_eq!(call.report.frames, u32::try_from(window).unwrap());
+            assert_eq!(
+                call.report.provenance,
+                ProcessOutcomeProvenance::Observed,
+                "{call:?}"
+            );
+        }
+        assert!(calls.next().is_none());
+    }
 }
 
 fn conversion_frame(report: &TransportApplicationReport, role: TransportConversionRole) -> i64 {
@@ -507,7 +575,7 @@ fn exercise_positive_row(
         first_relative,
         second_relative,
     );
-    let engine = compose_routing_engine_with_out_of_process_and_boundaries(
+    let observed = compose_routing_engine_with_out_of_process_and_boundaries_observed(
         &mut app,
         session_config_with_block_frames(root.join("media"), window),
         Vec::new(),
@@ -527,6 +595,7 @@ fn exercise_positive_row(
         ],
     )
     .expect("production instrument/gain coexistence composition");
+    let engine = observed.engine;
     let revision = app.workspace().session().revision();
     app.workspace_mut()
         .session_mut()
@@ -542,11 +611,23 @@ fn exercise_positive_row(
         activate_generation_paced(&engine, "loop/automation coexistence activation");
     assert_eq!(engine.control_generation(), Some(generation));
     assert_eq!(engine.control_frame_base(), Some(frame_base()));
+    let endpoints = engine.plugin_state_handles(generation);
+    assert_eq!(endpoints.len(), 2);
+    let run_block = || {
+        wait_for_children(&observed.failure_observer, &endpoints);
+        let report = engine.run(1, PumpPolicy::Every(1)).unwrap();
+        assert_eq!(report.frames, window as u64);
+        assert_eq!(report.pcm.len(), 2);
+        report
+    };
     // Activation may already have produced an initial instrument click. Flush
     // the L1 lookahead pipeline before the measured public transport batch;
     // those frames are not part of the row's positive evidence.
-    run_paced_with_block_frames(&engine, 4, window);
+    for _ in 0..4 {
+        run_block();
+    }
     let _ = engine.control_drain_observations();
+    app.drain_control_reports();
 
     let initial_commands = [
         TransportApplicationCommand::SetLoop {
@@ -581,8 +662,7 @@ fn exercise_positive_row(
     let first_tick = tick_evidence(&gain_initial);
     let first_plan = plan_snapshot(&engine, project.gain_processor);
     let first_head = first.call_start.frame();
-    let first_run = run_paced_with_block_frames(&engine, 1, window);
-    let mut measured = first_run;
+    let mut measured = run_block();
     let mut cycles = engine.control_drain_observations();
 
     let second = engine
@@ -597,9 +677,19 @@ fn exercise_positive_row(
     let second_plan = plan_snapshot(&engine, project.gain_processor);
     let second_head = second.call_start.frame();
     assert_eq!(second_head, first_head + window as u64);
-    let rest = run_paced_with_block_frames(&engine, total_blocks - 1, window);
-    append_play_report(&mut measured, rest);
+    for _ in 1..total_blocks {
+        append_play_report(&mut measured, run_block());
+    }
+    wait_for_children(&observed.failure_observer, &endpoints);
     cycles.extend(engine.control_drain_observations());
+    assert_observed_calls(
+        &mut app,
+        generation,
+        [project.instrument_processor, project.gain_processor],
+        first_head,
+        window,
+        total_blocks,
+    );
 
     let (first_call, first_frame_offset, first_position) =
         find_dispatched(&cycles, project.gain_target, FIRST_NORMALIZED);
@@ -660,7 +750,8 @@ fn exercise_positive_row(
         "environment": {"os": env::consts::OS, "arch": env::consts::ARCH},
         "artifacts": artifacts.clone(),
         "production_wiring": {
-            "seam": "compose_routing_engine_with_out_of_process_and_boundaries",
+            "seam": "compose_routing_engine_with_out_of_process_and_boundaries_observed",
+            "observed_process_calls_per_chain": total_blocks,
             "generation": generation,
             "instrument_chain": "independent track strip: production SetLoop/Seek/Play -> PluginNode -> real ABI test_instrument",
             "gain_chain": "independent track strip: constant imported media -> real ABI test_gain driven by production ProjectOp automation",

@@ -165,6 +165,12 @@ impl SynvelisApp {
                     ))) => {
                         format!("Blocked late CC at project frame {}", pos.position.value())
                     }
+                    Some(ControllerDomainStatus::PluginStaged(receipt)) => {
+                        format!(
+                            "Plugin CC staged for node frame {}",
+                            receipt.install.absolute_apply.frame()
+                        )
+                    }
                     Some(value) => format!("{value:?}"),
                     None => "No current observation".into(),
                 };

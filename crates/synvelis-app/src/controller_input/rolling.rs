@@ -1,13 +1,20 @@
-//! Correspondence between a carried CC stamp and a completed master
+//! Correspondence between a carried CC stamp and a completed graph
 //! callback. Only the live RT owner can supply the current head.
 
 use std::{collections::BTreeMap, ops::Range, rc::Rc};
 
 use ruviform_media_core::{EngineFrame, InputStamp, MediaTime, TempoMap};
-use synvelis_player::routing_engine::{ObservedBlock, ObservedCallback};
+use synvelis_player::{
+    PluginParameterBinding, TickReport,
+    routing_control::{
+        CurrentControlError, CurrentControlPin, CurrentControlReference, CurrentControlRequest,
+        ScheduledAutomationControl, ScheduledPlanInstallEvidence,
+    },
+    routing_engine::{ObservedBlock, ObservedCallback},
+};
 use synvelis_project::{
-    AutomationTimeScope, BeatPoint, ControllerMappingId, ParameterRole, ProjectRevision,
-    RuntimeInstanceId, strip_channel_target_id,
+    AutomationTimeScope, BeatPoint, ControlOwner, ControllerMappingId, ParameterRole,
+    ParameterTargetId, ProjectRevision, RuntimeInstanceId, strip_channel_target_id,
 };
 use synvelis_workspace::{LoopPassId, PlaybackStatus, ProjectSession};
 
@@ -17,9 +24,8 @@ use super::{
 };
 use crate::SessionRoutingControl;
 
-/// A late input's measured position in the built-in graph. This cannot
-/// be used as a plugin clock, a future scheduling token or an application
-/// receipt.
+/// A late input's measured position on the graph input clock. It cannot
+/// authorize a later write or establish plugin delivery.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ControllerRollingPosition {
     /// Mapping on the current Project revision.
@@ -34,7 +40,7 @@ pub struct ControllerRollingPosition {
     pub runtime: RuntimeInstanceId,
     /// Half-open interval between consecutive measured device cursors.
     pub device: Range<EngineFrame>,
-    /// Actual master window relative to this graph generation.
+    /// Actual callback window relative to this graph generation.
     pub node: ObservedBlock,
     /// Half-open interval on the graph's project frame clock.
     pub graph: Range<MediaTime>,
@@ -56,11 +62,46 @@ pub struct ControllerRollingPosition {
 
 pub(super) struct RollingBoundary {
     pub(super) callback: ObservedCallback,
+    pub(super) plugin: Option<PluginBoundary>,
     clock: ControllerClockWitness,
     tempo: Rc<TempoMap>,
     transport_generation: u64,
     pass: LoopPassId,
     owners: BTreeMap<ControllerMappingId, (ControllerGrantId, u64)>,
+}
+
+pub(super) struct PluginBoundary {
+    pub pin: CurrentControlPin,
+    pub bindings: BTreeMap<ParameterTargetId, PluginParameterBinding>,
+}
+
+impl PluginBoundary {
+    fn capture(
+        session: &ProjectSession,
+        engine: &SessionRoutingControl,
+        callback: &ObservedCallback,
+    ) -> Option<Self> {
+        let project = session.project();
+        engine.with_control_dispatch(|dispatch| {
+            let pin = dispatch.capture_controller_node(project, session.revision(), callback)?;
+            let bindings: BTreeMap<_, _> = project
+                .control
+                .controller_mappings
+                .values()
+                .filter(|mapping| mapping.enabled)
+                .filter_map(|mapping| project.control.targets.get(&mapping.target))
+                .filter(|target| {
+                    target.owner == ControlOwner::Processor(pin.processor())
+                        && target.role == ParameterRole::ProcessorParam
+                        && target.time_scope == AutomationTimeScope::ProjectMusical
+                        && target.capability.is_some()
+                        && !target.is_readonly()
+                })
+                .filter_map(|target| Some((target.id, dispatch.binding(target.id)?)))
+                .collect();
+            (!bindings.is_empty()).then_some(Self { pin, bindings })
+        })?
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -198,6 +239,7 @@ impl RollingBoundary {
             return None;
         }
         Some(Self {
+            plugin: PluginBoundary::capture(session, engine, &callback),
             callback,
             clock: clock.clone(),
             tempo,
@@ -227,9 +269,14 @@ impl RollingBoundary {
             let target = project.control.targets.get(&mapping.target)?;
             if mapping.enabled
                 && Some(grant) != learning
-                && targets.contains(&Some(target.id))
+                && ((targets.contains(&Some(target.id))
+                    && target.capability.is_none()
+                    && (self.callback.master_fader || self.callback.master_pan))
+                    || self
+                        .plugin
+                        .as_ref()
+                        .is_some_and(|p| p.bindings.contains_key(&target.id)))
                 && target.time_scope == AutomationTimeScope::ProjectMusical
-                && target.capability.is_none()
                 && let Some(pickup) = playback.pickup_origin(session, mapping.id, target.id)
             {
                 self.owners.insert(mapping.id, (grant, pickup));
@@ -242,18 +289,71 @@ impl RollingBoundary {
         &self,
         rt: &synvelis_player::routing_engine::RoutingRt,
     ) -> Option<BeatPoint> {
-        let head = rt.current_master_head(&self.callback)?;
+        let head = if self.plugin.is_some() {
+            rt.current_input_head(&self.callback)?
+        } else {
+            rt.current_master_head(&self.callback)?
+        };
         Some(BeatPoint::from_beat(self.tempo.media_to_beat(head).ok()?))
     }
 
+    pub fn stage_plugin(
+        &self,
+        session: &ProjectSession,
+        engine: &SessionRoutingControl,
+        pos: BeatPoint,
+        frames: usize,
+        references: &[CurrentControlReference],
+    ) -> Option<Result<(TickReport, ScheduledPlanInstallEvidence), CurrentControlError>> {
+        let request = CurrentControlRequest {
+            pin: &self.plugin.as_ref()?.pin,
+            window_frames: u32::try_from(frames).ok()?,
+            scheduled: ScheduledAutomationControl {
+                pos,
+                position: self.callback.graph.end,
+                offset_frames: 0,
+            },
+            references,
+        };
+        engine.with_control_dispatch(|dispatch| {
+            dispatch.tick_at_controller_head(
+                session.project(),
+                session.revision(),
+                &self.callback,
+                request,
+            )
+        })
+    }
+
+    pub fn same_head(&self, prior: &Self) -> bool {
+        prior.callback.is_latest()
+            && self.callback.same_graph(&prior.callback)
+            && self.same_authority(prior)
+            && self
+                .plugin
+                .as_ref()
+                .zip(prior.plugin.as_ref())
+                .is_none_or(|(now, old)| now.pin.same_owner(&old.pin))
+    }
+
+    fn same_authority(&self, prior: &Self) -> bool {
+        if self.transport_generation != prior.transport_generation || self.pass != prior.pass {
+            return false;
+        }
+        match (&self.plugin, &prior.plugin) {
+            (None, None) => true,
+            (Some(now), Some(old)) => now.pin.same_run(&old.pin) && now.bindings == old.bindings,
+            _ => false,
+        }
+    }
+
     pub fn after<'a>(&'a self, prior: &'a Self) -> Option<RollingWindow<'a>> {
-        (self.callback.follows(&prior.callback)
-            && self.transport_generation == prior.transport_generation
-            && self.pass == prior.pass)
-            .then_some(RollingWindow {
+        (self.callback.follows(&prior.callback) && self.same_authority(prior)).then_some(
+            RollingWindow {
                 prior,
                 current: self,
-            })
+            },
+        )
     }
 }
 
@@ -265,10 +365,17 @@ impl RollingWindow<'_> {
                 .contains(&sample.frame.frame())
     }
 
-    pub fn supports(self, role: ParameterRole) -> bool {
-        match role {
-            ParameterRole::Fader => self.current.callback.master_fader,
-            ParameterRole::Pan => self.current.callback.master_pan,
+    pub fn supports(self, target: &synvelis_project::ParameterTarget) -> bool {
+        match target.role {
+            ParameterRole::Fader => {
+                target.capability.is_none() && self.current.callback.master_fader
+            }
+            ParameterRole::Pan => target.capability.is_none() && self.current.callback.master_pan,
+            ParameterRole::ProcessorParam => self
+                .current
+                .plugin
+                .as_ref()
+                .is_some_and(|p| p.bindings.contains_key(&target.id)),
             _ => false,
         }
     }

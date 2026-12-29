@@ -32,6 +32,13 @@
 //! `syn.project.reload`, `syn.project.info`, `syn.transport.set`, `syn.workspace.mount` —
 //! see [`service::OPS`].
 
+#[cfg(test)]
+extern crate self as synvelis_app;
+#[cfg(test)]
+#[path = "../tests/common/tim03_l1.rs"]
+#[allow(dead_code)]
+mod tim03_l1;
+
 pub mod app;
 pub mod automation;
 pub mod binding;
@@ -106,6 +113,7 @@ pub use composition::{
     compose_product_routing_with_plugins, compose_routing_engine,
     compose_routing_engine_with_live_inputs, compose_routing_engine_with_out_of_process,
     compose_routing_engine_with_out_of_process_and_live_inputs, compose_split_routing_engine,
+    compose_split_routing_engine_with_plugins,
 };
 pub use credentials::{
     AssetCredentialResolver, CREDENTIAL_ENVELOPE_PREFIX, CREDENTIAL_STORE_SERVICE,

@@ -3028,9 +3028,13 @@ impl SynvelisApp {
     /// frames. Called by every UI op at its tail — the outbox always
     /// carries the full consequence of the op.
     pub fn ui_pump(&mut self) {
-        if let Some(AppControlRoute::Split(control)) = self.control_route() {
-            let _ = control.poll_activation();
-            let _ = control.collect();
+        self.ui_pump_with_control(Self::pump_control);
+    }
+
+    pub(crate) fn ui_pump_with_control<R>(&mut self, control: impl FnOnce(&mut Self) -> R) -> R {
+        if let Some(AppControlRoute::Split(split)) = self.control_route() {
+            let _ = split.poll_activation();
+            let _ = split.collect();
         }
         self.poll_frozen_save_jobs();
         self.poll_directory_save_as_job();
@@ -3085,7 +3089,7 @@ impl SynvelisApp {
         self.controller_learn_view_before_read();
         self.pump_controller_inputs();
         self.controller_learn_view_after_read();
-        self.pump_control();
+        let result = control(self);
         self.drain_control_reports();
         // TIM-02: live MIDI input の pump は non-RT cadenceでのみ行う。
         // owner は現在の control generation から handle を毎回引き直し、
@@ -3096,6 +3100,7 @@ impl SynvelisApp {
         self.pump_plugin_dock_sessions();
         #[cfg(feature = "native")]
         self.pump_picture_preview();
+        result
     }
 
     fn pump_control_delivery_projection(&mut self) {
@@ -3112,7 +3117,7 @@ impl SynvelisApp {
     /// `(beat, media)` instant pair — no engine or no attached
     /// surface means nothing runs and `last_control_tick` stays
     /// `None`; no position is ever fabricated.
-    fn pump_control(&mut self) {
+    pub(crate) fn pump_control(&mut self) {
         let Some(engine) = self.control_route() else {
             self.ui.last_control_tick = None;
             return;
