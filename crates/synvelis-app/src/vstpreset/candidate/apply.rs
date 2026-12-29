@@ -47,6 +47,8 @@ use crate::{
 pub enum Vst3PresetApplyError {
     /// The operation does not support the current control/graph boundary.
     UnsupportedBoundary,
+    /// History cannot advance until the published preset is active.
+    ActivationPending,
     /// No bundle-local state store belongs to this Project.
     StoreUnavailable,
     /// The old plugin editor must be closed before instance replacement.
@@ -505,6 +507,7 @@ impl SynvelisApp {
     /// at its current frame. Stopped manual owners capture an exact
     /// predecessor. A playing split owner can replace an already restored
     /// authored preset on a static graph with no intervening control plan.
+    /// Direct playbacks keep their individual source windows and cursors.
     /// Its Undo restores that authored state, not private playback history.
     /// The callback starts the replacement's own latency warmup.
     ///
@@ -885,19 +888,26 @@ impl SynvelisApp {
         &mut self,
         direction: PresetHistoryDirection,
     ) -> Result<Option<Vst3PresetApplyReceipt>, Vst3PresetApplyError> {
-        if !self
-            .workspace
-            .session()
-            .controller()
-            .preset_history_pending(direction)
-        {
+        let controller = self.workspace.session().controller();
+        let candidate = match direction {
+            PresetHistoryDirection::Undo => controller.undo_candidate(),
+            PresetHistoryDirection::Redo => controller.redo_candidate(),
+        };
+        if candidate.is_none() {
+            return Ok(None);
+        }
+        // Undo can expose an ordinary edit on top of the stack. Its
+        // rebuild must not supersede a still-pending preset activation.
+        if self.control_route().is_some_and(|route| {
+            route.with_dispatch(|dispatch| dispatch.preset_activation_pending()) == Some(true)
+        }) {
+            return Err(ApplyError::ActivationPending);
+        }
+        if !controller.preset_history_pending(direction) {
             return Ok(None);
         }
         let store = self.preset_store()?;
-        let prepared = self
-            .workspace
-            .session()
-            .controller()
+        let prepared = controller
             .prepare_preset_history_step(direction, &store)
             .map_err(ApplyError::Domain)?
             .ok_or(ApplyError::SelectionChanged)?;

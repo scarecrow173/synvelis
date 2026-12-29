@@ -13,12 +13,12 @@ use synvelis_project::{
 
 type Pair = [(ProcessorId, PluginInstanceId); 2];
 
-fn add_split_track(
+pub(super) fn add_channel_track(
     app: &mut SynvelisApp,
     root: &std::path::Path,
-    entry: &PluginRegistryEntry,
     channel: usize,
-) -> (ProcessorId, PluginInstanceId) {
+    source_start: usize,
+) -> synvelis_project::StripId {
     let path = root.join(format!("channel-{channel}.wav"));
     let mut bytes = wav_pcm16(2, 48_000, PRESET_SOURCE_FRAMES);
     let (frames, remainder) = bytes[44..].as_chunks_mut::<4>();
@@ -51,7 +51,8 @@ fn add_split_track(
     apply_project(controller, ProjectOp::AddTrackStrip { track_id: track });
     apply_project(controller, ProjectOp::AddLane { track_id: track });
     let lane = controller.live().tracks[&track].lane_ids[0];
-    let frames = i64::try_from(PRESET_SOURCE_FRAMES).unwrap();
+    let start = i64::try_from(source_start).unwrap();
+    let end = i64::try_from(PRESET_SOURCE_FRAMES).unwrap();
     apply_project(
         controller,
         ProjectOp::AddClip {
@@ -59,19 +60,29 @@ fn add_split_track(
             source_id: src,
             placement: ClipPlacement {
                 anchor: TimeAnchor::Absolute(MediaTimeValue::new(0, 1, 48_000).unwrap()),
-                extent: ClipExtent::Absolute(MediaDuration::new(frames, 1, 48_000).unwrap()),
+                extent: ClipExtent::Absolute(MediaDuration::new(end - start, 1, 48_000).unwrap()),
             },
             playback: ClipPlayback {
                 source_region: SourceRange::try_new(
-                    SourceFrame::new(0).unwrap(),
-                    SourceFrame::new(frames).unwrap(),
+                    SourceFrame::new(start).unwrap(),
+                    SourceFrame::new(end).unwrap(),
                 )
                 .unwrap(),
                 mapping: PlaybackMapping::Natural,
             },
         },
     );
-    let strip = controller.live().routing.strip_of_track(track).unwrap().id;
+    controller.live().routing.strip_of_track(track).unwrap().id
+}
+
+fn add_split_track(
+    app: &mut SynvelisApp,
+    root: &std::path::Path,
+    entry: &PluginRegistryEntry,
+    channel: usize,
+) -> (ProcessorId, PluginInstanceId) {
+    let strip = add_channel_track(app, root, channel, 0);
+    let controller = app.workspace_mut().session_mut().controller_mut();
     apply_project(
         controller,
         ProjectOp::InsertProcessor {
@@ -127,7 +138,7 @@ fn block(app: &SynvelisApp) -> Vec<Vec<f32>> {
     assert_eq!(r.frames, PRESET_BLOCK as u64);
     r.pcm
 }
-fn assert_channel(samples: &[f32], ch: usize, start: Option<usize>, gain: f32) {
+pub(super) fn assert_channel(samples: &[f32], ch: usize, start: Option<usize>, gain: f32) {
     assert_eq!(samples.len(), PRESET_BLOCK);
     for (i, x) in samples.iter().enumerate() {
         let expected = start.map_or(0.0, |start| fixture_sample_f32(ch, start + i) * gain);

@@ -293,7 +293,7 @@ impl super::RoutingControl {
     }
 
     /// Replace the only plugin of a playing, static graph. The callback
-    /// keeps the exact clip consumer and its producer across the switch.
+    /// keeps each clip consumer and its producer across the switch.
     /// The caller commits the prepared history edge inside the reservation.
     /// Success is Published only. Poll for a completed master block.
     ///

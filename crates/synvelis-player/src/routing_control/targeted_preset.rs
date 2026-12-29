@@ -74,7 +74,7 @@ impl RoutingControlDispatch {
         {
             return Err(RoutingFault::PluginUnavailable);
         }
-        if self.retiring_target.is_some()
+        if self.preset_activation_pending()
             || old.boundary.is_some()
             || !endpoint.is_report_source(&PluginReportDrain::new(Rc::clone(host)), previous.handle)
             || !old
@@ -229,7 +229,7 @@ impl RoutingControlDispatch {
         let prior_generation = engine.rt_status().active_generation;
         if !engine.owns_stopped_rt()
             || !self.is_quiescent_for_preset(prior_generation, target)
-            || self.retiring_target.is_some()
+            || self.preset_activation_pending()
             || candidate.routing.processors.len() != 1
         {
             return Err(refuse());
@@ -319,7 +319,7 @@ impl RoutingControlDispatch {
         generation: u64,
         processor: ProcessorId,
     ) -> bool {
-        if !self.queue.is_empty() || self.retiring_target.is_some() {
+        if !self.queue.is_empty() || self.preset_activation_pending() {
             return false;
         }
         let Some(surface) = self.surface.as_ref() else {
