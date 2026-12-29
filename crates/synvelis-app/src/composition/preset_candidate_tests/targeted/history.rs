@@ -17,8 +17,6 @@ fn real_stopped_sibling_preset_history_distributed() {
     alternate("test_stateful", PresetLayout::Distributed, 1);
 }
 
-// The origin seek drains one more block. An unchanged endpoint still owes
-// us the last input and that silent drain. A new endpoint warms up instead.
 fn play_and_stop(
     app: &SynvelisApp,
     pair: Pair,
@@ -30,28 +28,17 @@ fn play_and_stop(
     let host = app.plugin_state_capture.as_ref().unwrap().preset_host();
     let generation = engine.receipt().unwrap().published_generation.unwrap();
     for i in 0..PRESET_LOOKAHEAD + 4 {
-        let result = engine.run(1, PumpPolicy::Every(1)).unwrap();
-        let (active, handles) = active_pair(app, pair);
-        assert_eq!(active, generation);
+        let pcm = block(app);
+        assert_eq!(active_pair(app, pair).0, generation);
         for ch in 0..2 {
-            let calls = starts[ch] / PRESET_BLOCK as u64 + i as u64 + 1;
-            await_submit(&host.borrow(), handles[ch], calls);
-            let start = if i == 0 && starts[ch] != 0 {
-                Some(PRESET_SPAN - PRESET_BLOCK)
-            } else {
-                i.checked_sub(PRESET_LOOKAHEAD).map(|k| k * PRESET_BLOCK)
-            };
-            assert_channel(&result.pcm[ch], ch, start, gains[ch]);
+            assert_channel(&pcm[ch], ch, source_frame(i, starts[ch] != 0), gains[ch]);
         }
     }
-    engine.stop_manual_targeted_test_at_origin();
-    let _ = engine.control_drain_observations();
-    let (_, handles) = active_pair(app, pair);
-    physical_drain(app, &host, generation, pair, *starts, PRESET_LOOKAHEAD + 5);
+    let handles = stop_and_drain(app, pair, *starts);
     for ch in 0..2 {
         starts[ch] += (PRESET_SPAN + PRESET_BLOCK) as u64;
-        await_staged(
-            &mut host.borrow_mut(),
+        await_submit(
+            &host.borrow(),
             handles[ch],
             starts[ch] / PRESET_BLOCK as u64,
         );

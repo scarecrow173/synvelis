@@ -130,16 +130,46 @@ fn pair_app(
     compose_product_routing_with_policy(&mut app, Some(bundle), policy).unwrap();
     (app, pair)
 }
+// Pace both manual graphs by their actual replies, including the extra
+// seek call. Only the PCM and physical reports below certify output.
+fn drive_pair<T>(
+    app: &SynvelisApp,
+    drive: impl FnOnce(&crate::engine::SessionRoutingEngine) -> T,
+) -> T {
+    let engine = app.routing_engine.as_ref().unwrap();
+    let host = app.plugin_state_capture.as_ref().unwrap().preset_host();
+    let generation = engine.receipt().unwrap().published_generation.unwrap();
+    let endpoints = engine.plugin_state_handles(generation);
+    assert_eq!(endpoints.len(), 2);
+    let expected: Vec<_> = endpoints
+        .into_iter()
+        .map(|endpoint| {
+            let handle = endpoint.handle;
+            let prior = host.borrow().audio_counters(handle).unwrap();
+            (handle, prior.submitted_blocks + 1)
+        })
+        .collect();
+    let result = drive(engine);
+    for (handle, count) in expected {
+        await_staged(&mut host.borrow_mut(), handle, count);
+    }
+    result
+}
+
 fn block(app: &SynvelisApp) -> Vec<Vec<f32>> {
-    std::thread::sleep(std::time::Duration::from_millis(20));
-    let r = app
-        .routing_engine
-        .as_ref()
-        .unwrap()
-        .run(1, PumpPolicy::Every(1))
-        .unwrap();
-    assert_eq!(r.frames, PRESET_BLOCK as u64);
-    r.pcm
+    let result = drive_pair(app, |engine| engine.run(1, PumpPolicy::Every(1)).unwrap());
+    assert_eq!(result.frames, PRESET_BLOCK as u64);
+    result.pcm
+}
+
+// At the new origin a retained endpoint still owes the last input and
+// the silent seek drain. A replacement is in latency warmup instead.
+fn source_frame(i: usize, retained: bool) -> Option<usize> {
+    if i == 0 && retained {
+        Some(PRESET_SPAN - PRESET_BLOCK)
+    } else {
+        i.checked_sub(PRESET_LOOKAHEAD).map(|k| k * PRESET_BLOCK)
+    }
 }
 pub(super) fn assert_channel(samples: &[f32], ch: usize, start: Option<usize>, gain: f32) {
     assert_eq!(samples.len(), PRESET_BLOCK);
@@ -242,13 +272,19 @@ fn physical_drain(
         }
     }
 }
-fn stop_pair(app: &SynvelisApp, reference: &SynvelisApp) {
-    // Actual manual seek observer forwards the quiesce pass on each owner.
-    for app in [app, reference] {
-        let engine = app.routing_engine.as_ref().unwrap();
+fn stop_pair(app: &SynvelisApp) {
+    drive_pair(app, |engine| {
         engine.stop_manual_targeted_test_at_origin();
         let _ = engine.control_drain_observations();
-    }
+    });
+}
+
+fn stop_and_drain(app: &SynvelisApp, pair: Pair, starts: [u64; 2]) -> [PluginHandle; 2] {
+    stop_pair(app);
+    let (generation, handles) = active_pair(app, pair);
+    let host = app.plugin_state_capture.as_ref().unwrap().preset_host();
+    physical_drain(app, &host, generation, pair, starts, PRESET_LOOKAHEAD + 5);
+    handles
 }
 fn run_initial(app: &SynvelisApp, reference: &SynvelisApp) {
     for i in 0..PRESET_LOOKAHEAD + 4 {
@@ -256,12 +292,7 @@ fn run_initial(app: &SynvelisApp, reference: &SynvelisApp) {
         let b = block(reference);
         for ch in 0..2 {
             compare_channel(&a[ch], &b[ch]);
-            assert_channel(
-                &a[ch],
-                ch,
-                i.checked_sub(PRESET_LOOKAHEAD).map(|i| i * PRESET_BLOCK),
-                1.0,
-            );
+            assert_channel(&a[ch], ch, source_frame(i, false), 1.0);
         }
     }
 }
@@ -300,12 +331,8 @@ fn drive_replacement(
         let a = block(app);
         let b = block(reference);
         compare_channel(&a[1], &b[1]);
-        assert_channel(
-            &a[0],
-            0,
-            i.checked_sub(PRESET_LOOKAHEAD).map(|i| i * PRESET_BLOCK),
-            gain,
-        );
+        assert_channel(&b[1], 1, source_frame(i, true), 1.0);
+        assert_channel(&a[0], 0, source_frame(i, false), gain);
         if i == 0 {
             assert_eq!(host.borrow().lifecycle_state(old[0]), None);
         }
@@ -329,7 +356,7 @@ fn real_stopped_two_track_targeted_preset_apply_undo_redo_preserves_nontarget() 
     let scratch = root.path();
     let (entry, policy) = registered_policy("test_stateful_single");
     let (mut app, pair) = pair_app(&scratch.join("actual"), &entry, policy.clone());
-    let (reference, _) = pair_app(&scratch.join("reference"), &entry, policy.clone());
+    let (reference, reference_pair) = pair_app(&scratch.join("reference"), &entry, policy.clone());
     run_initial(&app, &reference);
     let host = app.plugin_state_capture.as_ref().unwrap().preset_host();
     let (original_generation, old) = active_pair(&app, pair);
@@ -348,15 +375,8 @@ fn real_stopped_two_track_targeted_preset_apply_undo_redo_preserves_nontarget() 
         .control_endpoint_detach_token(pair[1].0)
         .unwrap();
     let non_target_state = actual_state(&host, old[1]);
-    stop_pair(&app, &reference);
-    physical_drain(
-        &app,
-        &host,
-        original_generation,
-        pair,
-        [0, 0],
-        PRESET_LOOKAHEAD + 5,
-    );
+    stop_and_drain(&app, pair, [0, 0]);
+    stop_and_drain(&reference, reference_pair, [0, 0]);
     let before = app.workspace().session().project().clone();
     let revision = app.workspace().session().revision();
     let history = app
@@ -421,7 +441,8 @@ fn real_stopped_two_track_targeted_preset_apply_undo_redo_preserves_nontarget() 
     );
     assert_eq!(actual_state(&host, h1[1]), non_target_state);
 
-    stop_pair(&app, &reference);
+    stop_pair(&app);
+    stop_and_drain(&reference, reference_pair, [span; 2]);
     let undone = app.op_project_undo().unwrap();
     assert_eq!(
         undone["preset_publication"]["digest"],
@@ -442,7 +463,8 @@ fn real_stopped_two_track_targeted_preset_apply_undo_redo_preserves_nontarget() 
     );
     assert_eq!(actual_state(&host, h2[1]), non_target_state);
 
-    stop_pair(&app, &reference);
+    stop_pair(&app);
+    stop_and_drain(&reference, reference_pair, [span * 2; 2]);
     let redone = app.op_project_redo().unwrap();
     assert_eq!(
         redone["preset_publication"]["digest"],
@@ -454,6 +476,7 @@ fn real_stopped_two_track_targeted_preset_apply_undo_redo_preserves_nontarget() 
     );
     let (g3, h3) = drive_replacement(&app, &reference, &host, pair, h2, 0.5);
     physical_drain(&app, &host, g3, pair, [0, span * 3], PRESET_LOOKAHEAD + 4);
+    stop_and_drain(&reference, reference_pair, [span * 3; 2]);
     assert_eq!(h3[1], old[1]);
     assert_eq!(actual_state(&host, h3[1]), non_target_state);
     assert_eq!(
@@ -487,7 +510,7 @@ fn real_stopped_two_track_targeted_preset_apply_undo_redo_preserves_nontarget() 
     );
     for i in 0..PRESET_LOOKAHEAD + 4 {
         let a = block(&reopened);
-        let source = i.checked_sub(PRESET_LOOKAHEAD).map(|i| i * PRESET_BLOCK);
+        let source = source_frame(i, false);
         assert_channel(&a[0], 0, source, 0.5);
         assert_channel(&a[1], 1, source, 1.0);
     }
