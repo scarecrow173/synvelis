@@ -476,6 +476,19 @@ fn input_identities<'a>(
 }
 
 impl FrozenTrack {
+    /// Check the binding selected for playback or explicit restoration.
+    /// Unfreeze retains the media, so even a valid candidate can be obsolete.
+    /// The caller still has to verify the media bytes.
+    ///
+    /// # Errors
+    /// The track selected another binding, was unfrozen, or the cut is invalid.
+    pub fn validate_selected_for(&self, project: &Project) -> Result<(), Error> {
+        if project.frozen_tracks.get(&self.cut.track) != Some(self) {
+            return Err(invalid("freeze binding is no longer selected"));
+        }
+        self.validate_for(project)
+    }
+
     /// Recheck the persisted cut, original metadata, recipe and derived
     /// media address. This deliberately performs no filesystem reads.
     ///

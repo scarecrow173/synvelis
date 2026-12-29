@@ -205,8 +205,8 @@ fn checked_snapshot_error(error: BlobSnapshotError) -> ResolveError {
     }
 }
 
-/// Recheck the original pin set; the returned IDs are precisely originals
-/// that are absent. An I/O, content or metadata mismatch is not a missing
+/// Recheck the selected binding and return the IDs of absent originals.
+/// An I/O, content or metadata mismatch is not a missing
 /// original. This method deliberately permits absence for Frozen playback;
 /// an explicit Unfreeze must require the returned list to be empty.
 ///
@@ -220,7 +220,7 @@ pub fn verify_frozen_originals(
     cancel: &CancellationToken,
 ) -> Result<Vec<SourceId>, ResolveError> {
     checkpoint(cancel)?;
-    binding.validate_for(project).map_err(corrupt)?;
+    binding.validate_selected_for(project).map_err(corrupt)?;
     let mut missing = Vec::new();
     let mut remaining = FREEZE_SOURCE_TOTAL_MAX_BYTES;
     for (&id, pin) in &binding.inputs {
@@ -317,8 +317,9 @@ impl FrozenPlaybackReady {
 }
 
 /// Non-RT preparation of a frozen binding from its canonical project media
-/// root. Missing originals alone are tolerated; any changed original
-/// identity, invalid cut or missing/corrupt output is unavailable.
+/// root. The binding must still be selected by this project snapshot.
+/// Missing originals alone are tolerated; any changed original identity,
+/// invalid cut or missing/corrupt output is unavailable.
 ///
 /// # Errors
 /// Returns the underlying metadata, resolver, verification or decoder
