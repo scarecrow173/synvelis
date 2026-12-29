@@ -3,11 +3,12 @@
 //! was returned at the output deadline.
 
 use crate::host::PcmHorizon;
+use ruviform_audio_plugin_bridge::REPORT_CHANNEL_CAPACITY;
 
 use super::{
-    NodeStatusSnapshot, NodeSurface, ProcessOutcomeBatch, ProcessOutcomeProvenance,
-    ProcessOutcomeReport, ProcessOutcomeSubstitution, ProcessStatus, ProcessorId,
-    RoutingControlDispatch,
+    GenerationSurface, NodeStatusSnapshot, NodeSurface, ProcessOutcomeBatch,
+    ProcessOutcomeProvenance, ProcessOutcomeReport, ProcessOutcomeSubstitution, ProcessStatus,
+    ProcessorId, RoutingControlDispatch, SplitPreset,
 };
 
 /// Plugin output for one attachment, independent of graph activation.
@@ -17,9 +18,10 @@ pub enum PresetAudioReadiness {
     #[default]
     Pending,
     /// The first physical call after the negotiated lookahead returned
-    /// this exact, observed, non-error result. Silence may be valid PCM.
+    /// this exact, observed, non-error result. Later calls can still fail.
+    /// Silence may be valid PCM.
     Observed(ProcessOutcomeReport),
-    /// The initial stream cannot certify this attachment. Rebuild to retry.
+    /// This stream cannot certify the attachment. Rebuild to retry.
     Failed(PresetOutputFailure),
 }
 
@@ -30,6 +32,9 @@ pub enum PresetOutputFailure {
     Outcome(ProcessOutcomeReport),
     /// At least one process outcome was lost.
     Overflow,
+    /// The public consumer left more than one channel of due reports
+    /// in the non-RT monitor. No SDK overflow is implied.
+    Undrained,
     /// The physical call windows did not cover a continuous stream from zero.
     Discontinuous,
     /// The exact publication's control or latency evidence is unavailable.
@@ -108,6 +113,27 @@ impl PresetOutcomeLedger {
         }
     }
 
+    // PhysicalCall precedes the endpoint call. Use it only as a hint
+    // to read the channel. An in-flight call need not have a report yet.
+    pub(super) fn needs_sample(&self, physical_calls: u64) -> bool {
+        !matches!(self.readiness, PresetAudioReadiness::Failed(_))
+            && physical_calls > self.latency_warmup.saturating_add(self.observed)
+    }
+
+    // Polls can run indefinitely between public drains. Allow a finite
+    // warmup prefix plus one channel of due reports. The observed calls
+    // form a suffix of every valid stream, so check its oldest excess slot.
+    pub(super) fn check_backlog(&mut self, held: &[ProcessOutcomeReport]) {
+        if held
+            .iter()
+            .rev()
+            .nth(REPORT_CHANNEL_CAPACITY)
+            .is_some_and(|call| call.provenance == ProcessOutcomeProvenance::Observed)
+        {
+            self.fail(PresetOutputFailure::Undrained);
+        }
+    }
+
     pub(super) fn fully_observed(self, status: &NodeStatusSnapshot) -> bool {
         matches!(self.readiness, PresetAudioReadiness::Observed(_))
             && crate::routing_engine::targeted_preset::lossless_node(status)
@@ -133,7 +159,7 @@ impl NodeSurface {
         }
     }
 
-    fn first_output(&mut self) -> PresetAudioReadiness {
+    fn sample_output(&mut self) -> PresetAudioReadiness {
         if self.preset_outcomes.horizon.is_none() {
             return PresetAudioReadiness::Failed(PresetOutputFailure::Unavailable);
         }
@@ -141,17 +167,42 @@ impl NodeSurface {
         if status.outcome_overflows != 0 {
             self.preset_outcomes.fail(PresetOutputFailure::Overflow);
         }
-        // While pending, the entire accepted prefix consists of warmup
-        // reports. The count only tells us there is a new report to drain.
-        if self.preset_outcomes.readiness == PresetAudioReadiness::Pending
-            && status.physical_calls > self.preset_outcomes.latency_warmup
-        {
-            self.held_outcomes = Some(self.take_outcomes());
+        if self.preset_outcomes.needs_sample(status.physical_calls) {
+            let batch = self.take_outcomes();
+            self.preset_outcomes.check_backlog(&batch.outcomes);
+            self.held_outcomes = Some(batch);
         }
         if status.endpoint_errors != 0 {
             self.preset_outcomes.fail(PresetOutputFailure::Unavailable);
         }
         self.preset_outcomes.readiness
+    }
+}
+
+impl SplitPreset {
+    // Activation, control and the public drain share this attachment.
+    // Preserve the first miss even after revocation drops the surface.
+    pub(super) fn sample_output(
+        &self,
+        surface: Option<&mut GenerationSurface>,
+    ) -> PresetAudioReadiness {
+        if let failure @ PresetAudioReadiness::Failed(_) = self.output.get() {
+            return failure;
+        }
+        let unavailable = PresetAudioReadiness::Failed(PresetOutputFailure::Unavailable);
+        if self.failed() {
+            return unavailable;
+        }
+        let readiness = surface
+            .filter(|s| s.generation == self.generation)
+            .and_then(|s| s.nodes.get_mut(&self.processor))
+            .and_then(|node| {
+                (node.dispatch.control().endpoint_detach_token() == Some(self.endpoint))
+                    .then_some(node)
+            })
+            .map_or(unavailable, NodeSurface::sample_output);
+        self.output.set(readiness);
+        readiness
     }
 }
 
@@ -168,44 +219,25 @@ impl RoutingControlDispatch {
         if let Some(preset) = &self.split_preset
             && preset.generation == generation
             && preset.processor == processor
-            && preset.failed()
         {
-            return Some(match preset.output.get() {
-                failure @ PresetAudioReadiness::Failed(_) => failure,
-                _ => PresetAudioReadiness::Failed(PresetOutputFailure::Unavailable),
-            });
+            return Some(preset.sample_output(self.surface.as_mut()));
         }
         let surface = self
             .surface
             .as_mut()
             .filter(|s| s.generation == generation)?;
         let node = surface.nodes.get_mut(&processor)?;
-        Some(node.first_output())
+        Some(node.sample_output())
     }
 
     /// Feed the engine before it polls the master. The ordinary report
     /// drain may have already harvested any prefix of this same sequence.
     #[doc(hidden)]
     pub fn sample_preset_output(&mut self, active_generation: u64) {
-        let Some(preset) = &self.split_preset else {
-            return;
-        };
-        if preset.generation != active_generation || preset.confirmed() || preset.failed() {
-            return;
+        if let Some(preset) = &self.split_preset
+            && preset.generation == active_generation
+        {
+            preset.sample_output(self.surface.as_mut());
         }
-        let readiness = self
-            .surface
-            .as_mut()
-            .filter(|s| s.generation == active_generation)
-            .and_then(|s| s.nodes.get_mut(&preset.processor))
-            .and_then(|node| {
-                (node.dispatch.control().endpoint_detach_token() == Some(preset.endpoint))
-                    .then_some(node)
-            })
-            .map_or(
-                PresetAudioReadiness::Failed(PresetOutputFailure::Unavailable),
-                NodeSurface::first_output,
-            );
-        preset.output.set(readiness);
     }
 }

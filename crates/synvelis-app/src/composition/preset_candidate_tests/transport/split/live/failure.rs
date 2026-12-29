@@ -10,6 +10,8 @@ const BLOCKS: usize = PRESET_SPAN / PRESET_BLOCK;
 
 #[path = "failure/activation.rs"]
 mod activation;
+#[path = "failure/active_output.rs"]
+mod active_output;
 #[path = "failure/admission.rs"]
 mod admission;
 
@@ -34,8 +36,8 @@ fn measure(f: &ProjectFixture, split: &mut SessionRoutingSplit, blocks: usize) -
     })
 }
 
-// The test explicitly holds or has killed this child. Do not wait for
-// replies that must be absent in the fault window.
+// The test holds replies, has killed the child, or expects a busy slot.
+// Do not wait for replies that must be absent in the fault window.
 fn measure_unanswered(split: &mut SessionRoutingSplit, blocks: usize) -> [Vec<f32>; 2] {
     measure_with(split, blocks, |_| {})
 }
@@ -435,8 +437,12 @@ fn rt_live_failed_after_activation_revokes_the_active_binding() {
         .reconcile(session.project(), session.revision());
     assert_eq!(report.fault, Some(RoutingFault::PluginUnavailable));
     r.assert_failed(next, next, PRESET_SPAN);
+    assert_rebuilt_from_committed_state(&mut r, 3 * PRESET_SPAN);
+}
 
-    // Renaming would normally reuse an equivalent graph. The dead
+fn assert_rebuilt_from_committed_state(r: &mut Replacement, elapsed: usize) {
+    let next = r.next.graph_generation;
+    // Renaming would normally reuse an equivalent graph. The failed
     // instance must be replaced from the already committed state.
     let session = r.f.app.workspace_mut().session_mut();
     session
@@ -456,12 +462,12 @@ fn rt_live_failed_after_activation_revokes_the_active_binding() {
         .handle;
     assert_ne!(new_handle, r.handle);
     assert_old_state(&r.host, new_handle, r.f.layout, 0.25);
-    // The ordinary rebuild starts a new reader at frame zero. After 18
-    // elapsed blocks, two 8-block refills are entirely behind the device
-    // cursor. The third catches up at block 20. Assert both the resync
+    // The ordinary rebuild starts a new reader at frame zero. Starting at
+    // block 15 or 18, two 8-block refills fall behind the moving device
+    // cursor. The third catches up. Assert both the resync
     // silence and the separate two-block VST3 lookahead.
     let catch_up = 2 * PRESET_BLOCK;
-    let first = 3 * PRESET_SPAN + catch_up;
+    let first = elapsed + catch_up;
     let pcm = measure(&r.f, &mut r.split, BLOCKS + 2);
     assert_silent(&std::array::from_fn(|ch| pcm[ch][..catch_up].to_vec()));
     let aligned = std::array::from_fn(|ch| pcm[ch][catch_up..].to_vec());

@@ -206,7 +206,7 @@ pub struct FastControlWrite {
 pub enum FastControlDiscardReason {
     /// A published replacement lost its plugin.
     PluginUnavailable,
-    /// The published preset could not prove its first due output.
+    /// The published preset lost output evidence, possibly after activation.
     PresetOutputUnavailable,
     /// The processor's parameter authority changed before delivery.
     ParameterAuthorityChanged(ProcessorId),
@@ -1447,8 +1447,8 @@ impl RoutingControlDispatch {
                 .is_some_and(|p| !p.failed() && !p.confirmed())
     }
 
-    /// Check the current owner for history operations, including ordinary
-    /// edits exposed by a preset Undo.
+    /// Refresh the current owner for history or plan reuse. A failed
+    /// owner loses its bindings and queued writes even ahead of the UI poll.
     #[must_use]
     pub fn preset_activation(&mut self) -> PresetActivation {
         match self.check_split_preset() {
@@ -1477,6 +1477,11 @@ impl RoutingControlDispatch {
         let Some(preset) = &self.split_preset else {
             return PresetStatus::Ready;
         };
+        // Writes and history can arrive before the next activation poll.
+        // Only that poll can confirm the initial master fence.
+        if preset.confirmed() {
+            preset.sample_output(self.surface.as_mut());
+        }
         let status = preset.control_status();
         if status == PresetStatus::Failed {
             self.revoke_preset_control(preset.generation);
@@ -4963,6 +4968,74 @@ mod preset_outcome_ledger_tests {
             assert_eq!(ledger.readiness, PresetAudioReadiness::Observed(stream[4]));
             assert_eq!((ledger.observed, ledger.physical_end), (2, 768));
         }
+    }
+
+    #[test]
+    fn a_later_short_call_can_disqualify_an_observed_stream() {
+        for split in 1..256 {
+            let stream = split_stream(split);
+            let mut ledger = indexed();
+            ledger.observe(&batch(stream[..5].to_vec()));
+            assert_eq!(ledger.readiness, PresetAudioReadiness::Observed(stream[4]));
+            assert!(!ledger.needs_sample(5));
+
+            // Sampling during the next physical call sees no report yet.
+            assert!(ledger.needs_sample(6));
+            ledger.observe(&batch(Vec::new()));
+            assert!(ledger.needs_sample(6));
+            assert_eq!(ledger.readiness, PresetAudioReadiness::Observed(stream[4]));
+
+            let missing = ProcessOutcomeReport {
+                provenance: ProcessOutcomeProvenance::Unobservable(
+                    ProcessOutcomeUnobservability::Missing,
+                ),
+                ..stream[5]
+            };
+            let later = ProcessOutcomeReport {
+                start: 768,
+                ..stream[4]
+            };
+            ledger.observe(&batch(vec![missing, later]));
+            assert_eq!(
+                ledger.readiness,
+                PresetAudioReadiness::Failed(PresetOutputFailure::Outcome(missing))
+            );
+            assert!(!ledger.needs_sample(8));
+        }
+    }
+
+    #[test]
+    fn warmup_reports_do_not_consume_the_due_output_budget() {
+        use ruviform_audio_plugin_bridge::REPORT_CHANNEL_CAPACITY;
+        let mut ledger = indexed();
+        let mut held: Vec<_> = (0..512)
+            .map(|start| ProcessOutcomeReport {
+                start,
+                frames: 1,
+                ..outcome(
+                    ProcessOutcomeProvenance::Substituted(
+                        ProcessOutcomeSubstitution::LatencyWarmup,
+                    ),
+                    ProcessStatus::Continue,
+                )
+            })
+            .collect();
+        held.extend((0..=REPORT_CHANNEL_CAPACITY).map(|i| ProcessOutcomeReport {
+            start: 512 + i as u64,
+            frames: 1,
+            ..outcome(ProcessOutcomeProvenance::Observed, ProcessStatus::Continue)
+        }));
+        let extra = held.pop().unwrap();
+        ledger.observe(&batch(held.clone()));
+        ledger.check_backlog(&held);
+        assert_eq!(ledger.readiness, PresetAudioReadiness::Observed(held[512]));
+        ledger.observe(&batch(vec![extra]));
+        held.push(extra);
+        ledger.check_backlog(&held);
+        assert_eq!(
+            ledger.readiness,
+            PresetAudioReadiness::Failed(PresetOutputFailure::Undrained)
+        );
     }
 
     #[test]
