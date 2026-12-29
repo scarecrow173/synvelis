@@ -13,6 +13,9 @@ use synvelis_project::{
 
 type Pair = [(ProcessorId, PluginInstanceId); 2];
 
+#[path = "targeted/history.rs"]
+mod history;
+
 pub(super) fn add_channel_track(
     app: &mut SynvelisApp,
     root: &std::path::Path,
@@ -230,13 +233,12 @@ fn physical_drain(
                 o.endpoint_detach_token,
                 engine.control_endpoint_detach_token(*processor)
             );
-            assert!(matches!(
-                o.report.provenance,
+            let expected = if o.report.start < (PRESET_LOOKAHEAD * PRESET_BLOCK) as u64 {
+                ProcessOutcomeProvenance::Substituted(ProcessOutcomeSubstitution::LatencyWarmup)
+            } else {
                 ProcessOutcomeProvenance::Observed
-                    | ProcessOutcomeProvenance::Substituted(
-                        ProcessOutcomeSubstitution::LatencyWarmup
-                    )
-            ));
+            };
+            assert_eq!(o.report.provenance, expected);
         }
     }
 }

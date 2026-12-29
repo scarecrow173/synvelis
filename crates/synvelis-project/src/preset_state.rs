@@ -266,6 +266,19 @@ impl PluginPresetStateRef {
         Ok(())
     }
 
+    pub(crate) fn verify_for_adoption(
+        &self,
+        provenance: Option<&HistoryContentProvenance>,
+        store: &dyn PluginStateStore,
+    ) -> Result<(), Error> {
+        if let Some(provenance) = provenance {
+            self.check_saved_state(provenance, store)?;
+        }
+        self.read_verified(store)
+            .map_err(|error| Error::Validation(error.to_string()))?;
+        Ok(())
+    }
+
     pub(crate) fn validate_owner(
         &self,
         project_id: ProjectId,
@@ -285,6 +298,25 @@ impl PluginPresetStateRef {
         }
         Ok(())
     }
+}
+
+/// A targeted adoption keeps other physical instances attached. Their
+/// authored bytes still have to survive the edit for a later Undo or open.
+pub(crate) fn verify_retained_presets(
+    controller: &ProjectController,
+    selected: ProcessorId,
+    store: &dyn PluginStateStore,
+) -> Result<(), Error> {
+    let project = controller.live();
+    for (&id, owner) in &project.plugin_instances.instances {
+        if id != selected
+            && let Some(state) = &owner.authored_state
+        {
+            state.validate_owner(project.project_id, id, owner)?;
+            state.verify_for_adoption(Some(controller.live_content_provenance()), store)?;
+        }
+    }
+    Ok(())
 }
 
 /// Read-only candidate Project images for a later transactional engine
@@ -350,13 +382,9 @@ impl PreparedPresetStateChange {
             ));
         }
         candidate.validate_owner(original.project_id, processor, owner)?;
-        previous.check_saved_state(controller.live_content_provenance(), store)?;
-        previous
-            .read_verified(store)
-            .map_err(|error| Error::Validation(error.to_string()))?;
-        candidate
-            .read_verified(store)
-            .map_err(|error| Error::Validation(error.to_string()))?;
+        verify_retained_presets(controller, processor, store)?;
+        previous.verify_for_adoption(Some(controller.live_content_provenance()), store)?;
+        candidate.verify_for_adoption(None, store)?;
         let image = |state: PluginPresetStateRef| -> Result<Project, Error> {
             let mut project = original.clone();
             project
@@ -409,6 +437,7 @@ impl PreparedPresetStateChange {
                 "preset state preparation baseline changed".into(),
             ));
         }
+        verify_retained_presets(controller, self.processor, store)?;
         for (project, provenance) in [
             (
                 &self.predecessor,
@@ -424,12 +453,7 @@ impl PreparedPresetStateChange {
                 .ok_or_else(|| {
                     Error::Validation("prepared preset state reference missing".into())
                 })?;
-            if let Some(provenance) = provenance {
-                state.check_saved_state(provenance, store)?;
-            }
-            state
-                .read_verified(store)
-                .map_err(|error| Error::Validation(error.to_string()))?;
+            state.verify_for_adoption(provenance, store)?;
         }
         Ok(())
     }

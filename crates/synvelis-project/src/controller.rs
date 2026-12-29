@@ -497,8 +497,9 @@ impl ProjectController {
             .map_err(crate::routing_tx::RoutingEditError::into_error)
     }
 
-    /// Read-only prospective content of the next undo. Session owners
-    /// can check external media admission without moving history.
+    /// Stored Undo image for admission checks without moving history.
+    /// For a preset edge, [`Self::prepare_preset_history_step`] supplies
+    /// the candidate with any subsequently verified sibling attachment.
     #[must_use]
     pub fn undo_candidate(&self) -> Option<&Project> {
         self.undo.last().map(|entry| &entry.project)
