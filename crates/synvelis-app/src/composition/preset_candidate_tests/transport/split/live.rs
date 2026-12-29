@@ -1,11 +1,14 @@
 //! Real Dedicated VST3 replacements on a single callback owner.
 use super::*;
 use std::{path::Path, sync::atomic::AtomicBool};
+use synvelis_player::PluginParameterBinding;
 
 // A held restore spans more guard retirements than the SDK queue
 // can buffer without servicing the active graph.
 const RESTORE_BLOCKS: usize = 6;
 
+#[path = "live/failure.rs"]
+mod failure;
 #[path = "live/multiple.rs"]
 mod multiple;
 
@@ -31,6 +34,23 @@ fn live_fixture(layout: PresetLayout, bind_gain: bool) -> (ProjectFixture, Sessi
     let preview = f.select();
     f.apply(&preview).unwrap();
     reconnect(f, &policy)
+}
+
+fn gain_binding(f: &ProjectFixture, control: &SessionRoutingControl) -> PluginParameterBinding {
+    let target = f
+        .app
+        .workspace()
+        .session()
+        .project()
+        .control
+        .targets
+        .values()
+        .find(|target| target.owner == synvelis_project::ControlOwner::Processor(f.processor))
+        .unwrap();
+    control
+        .with_control_dispatch(|d| d.binding(target.id))
+        .unwrap()
+        .unwrap()
 }
 
 fn reconnect(

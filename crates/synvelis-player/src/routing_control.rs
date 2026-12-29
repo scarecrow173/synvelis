@@ -72,6 +72,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use ruviform_audio_plugin_bridge::{NodeStatusSnapshot, ProcessOutcomeBatch, ProcessOutcomeReport};
@@ -107,7 +108,10 @@ use crate::process_boundary::{
     BoundaryKind, BoundaryPoint, BoundarySessionError, PrecisionProvenance, ProcessBoundaryPlan,
     ProcessBoundarySession, ScheduledBoundaryCommand, ScheduledBoundaryItem, WrapSim,
 };
-use crate::routing_engine::{RoutingControl, RoutingEngine};
+use crate::routing_engine::{
+    RoutingControl, RoutingEngine,
+    targeted_preset::{PresetStatus, SplitPreset},
+};
 use crate::trace::{DispatchTraceAdapter, TraceAdapterConfig, TraceContext};
 
 mod controller;
@@ -1373,6 +1377,7 @@ pub struct RoutingControlDispatch {
     // Old target control is kept through the new RT-observed activation;
     // it is never a source of commands for the newly attached surface.
     retiring_target: Option<(u64, NodeSurface)>,
+    pub(crate) split_preset: Option<Rc<SplitPreset>>,
     #[cfg(feature = "binding-replay-test")]
     oversize_next_preset: bool,
 }
@@ -1406,6 +1411,7 @@ impl RoutingControlDispatch {
             last_block: None,
             last_observed_loop_discontinuity: false,
             retiring_target: None,
+            split_preset: None,
             #[cfg(feature = "binding-replay-test")]
             oversize_next_preset: false,
         };
@@ -1435,10 +1441,69 @@ impl RoutingControlDispatch {
         self.retiring_target.is_some()
     }
 
+    /// The current live preset has lost its processing instance.
+    #[must_use]
+    pub fn preset_activation_failed(&self) -> bool {
+        self.split_preset
+            .as_ref()
+            .is_some_and(|preset| preset.failed() || preset.status() == PresetStatus::Failed)
+    }
+
+    /// Revoke the failed replacement's bindings and discard all writes
+    /// queued since its publication. The predecessor is still fenced by
+    /// the first completed master block, even on the failure path.
+    fn revoke_preset_control(&mut self) {
+        self.queue.clear();
+        self.surface = None;
+        self.last_observed_loop_discontinuity = false;
+    }
+
+    fn check_split_preset(&mut self) -> bool {
+        let Some(preset) = &self.split_preset else {
+            return true;
+        };
+        match preset.status() {
+            PresetStatus::Ready => true,
+            PresetStatus::Unobserved => false,
+            PresetStatus::Failed => {
+                self.revoke_preset_control();
+                false
+            }
+        }
+    }
+
+    /// Apply the control-side effects of a non-RT activation poll.
+    #[doc(hidden)]
+    pub fn observe_preset_activation(
+        &mut self,
+        receipt: &synvelis_project::RoutingActivationReceipt,
+    ) {
+        if let Some(preset) = &self.split_preset {
+            // Use the ledger's sample for this poll. A second read could
+            // revoke a surface while returning a just-issued Active receipt.
+            let generation = preset.generation;
+            if preset.failed() {
+                self.revoke_preset_control();
+            }
+            self.retire_preset_control(generation);
+        } else if let synvelis_project::RoutingActivationState::Active { generation, .. } =
+            receipt.state
+        {
+            self.retire_preset_control(generation);
+        }
+    }
+
     /// Release the old control after a completed block of its successor.
     /// A split owner polls activation without driving manual observation.
     #[doc(hidden)]
     pub fn retire_preset_control(&mut self, generation: u64) {
+        if self
+            .split_preset
+            .as_ref()
+            .is_some_and(|preset| preset.completed_generation() != Some(generation))
+        {
+            return;
+        }
         if self
             .retiring_target
             .as_ref()
@@ -1785,6 +1850,9 @@ impl RoutingControlDispatch {
         event: &TimedParamEvent,
         active_generation: Option<u64>,
     ) -> Result<Option<Arc<TransportPlan<EventKind>>>, BindingError> {
+        if !self.check_split_preset() {
+            return Err(BindingError::TargetNotBound);
+        }
         let Some(surface) = self.surface.as_mut() else {
             return Err(BindingError::TargetNotBound);
         };
@@ -1895,6 +1963,19 @@ impl RoutingControlDispatch {
         catalogs: &ParamCatalog,
     ) -> Result<SyncOutcome, ControlDispatchError> {
         let trace_context = Self::trace_context(engine, generation)?;
+        if !self.check_split_preset()
+            && self
+                .split_preset
+                .as_ref()
+                .is_some_and(|preset| preset.generation == generation)
+        {
+            return Err(ControlDispatchError::Dispatch(
+                DispatchError::WriteRejected {
+                    means: "bind".into(),
+                    rejection: "preset_unavailable".into(),
+                },
+            ));
+        }
         if let Some(surface) = self.surface.as_mut()
             && surface.generation == generation
         {
@@ -1917,6 +1998,7 @@ impl RoutingControlDispatch {
         Self::sync_surface_musical_transport(&mut surface, project, false);
         let report = surface.report.clone();
         self.retiring_target = None;
+        self.split_preset = None;
         self.surface = Some(surface);
         Ok(SyncOutcome::Swapped(report))
     }
@@ -2011,6 +2093,14 @@ impl RoutingControlDispatch {
         active_generation: Option<u64>,
     ) -> TickReport {
         let mut report = TickReport::default();
+        if !self.check_split_preset() {
+            if let Some(surface) = &self.surface {
+                report.attached = true;
+                report.generation = surface.generation;
+                report.gated = true;
+            }
+            return report;
+        }
         let Some(mut surface) = self.surface.take() else {
             return report;
         };
@@ -2079,6 +2169,9 @@ impl RoutingControlDispatch {
         active_generation: Option<u64>,
     ) -> FastControlOutcome {
         self.last_block = None;
+        if !self.check_split_preset() && self.surface.is_some() {
+            return self.block(FastControlBlock::StaleSurface);
+        }
         let Some(mut surface) = self.surface.take() else {
             return self.block(FastControlBlock::NoSurface);
         };

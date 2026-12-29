@@ -23,9 +23,70 @@ use ruviform_plugin_host::{
     HostCommand, HostReply, PluginHandle, PluginHost, QuiescedStateCapture, RunnerSharing,
 };
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     path::{Path, PathBuf},
 };
+
+/// Non-RT evidence shared by the activation ledger and control dispatch.
+/// The latest build receipt may belong to a different, refused attempt.
+pub(crate) struct SplitPreset {
+    pub(crate) generation: u64,
+    host: Rc<RefCell<PluginHost>>,
+    handle: PluginHandle,
+    pub(super) block_completed: Cell<bool>,
+    failure_observed: Cell<bool>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PresetStatus {
+    Ready,
+    Unobserved,
+    Failed,
+}
+
+impl SplitPreset {
+    fn new(
+        prepared: &PreparedRouting,
+        host: &Rc<RefCell<PluginHost>>,
+    ) -> Result<Self, RoutingFault> {
+        let [replacement] = prepared.connections.as_slice() else {
+            return Err(RoutingFault::SpeculativeMismatch);
+        };
+        Ok(Self {
+            generation: prepared.generation,
+            host: Rc::clone(host),
+            handle: replacement
+                .state_handle
+                .ok_or(RoutingFault::PluginUnavailable)?,
+            block_completed: Cell::new(false),
+            failure_observed: Cell::new(false),
+        })
+    }
+
+    pub(crate) fn completed_generation(&self) -> Option<u64> {
+        self.block_completed.get().then_some(self.generation)
+    }
+
+    pub(crate) fn failed(&self) -> bool {
+        self.failure_observed.get()
+    }
+
+    pub(crate) fn status(&self) -> PresetStatus {
+        // Read the exact mint's mirror without consuming any host notices.
+        // Teardown also borrows this host exclusively. Defer both on contention.
+        let Ok(host) = self.host.try_borrow_mut() else {
+            return PresetStatus::Unobserved;
+        };
+        match host.lifecycle_state(self.handle) {
+            Some(LifecycleState::Processing) => PresetStatus::Ready,
+            None | Some(LifecycleState::Failed | LifecycleState::Destroyed) => {
+                self.failure_observed.set(true);
+                PresetStatus::Failed
+            }
+            _ => PresetStatus::Unobserved,
+        }
+    }
+}
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum ReuseRefusal {
@@ -339,6 +400,8 @@ impl super::RoutingControl {
         let prepared = self
             .prepare_split_preset(dispatch, request, candidate, deps, previous)
             .map_err(RoutingPrecommitError::Routing)?;
+        let replacement =
+            Rc::new(SplitPreset::new(&prepared, host).map_err(RoutingPrecommitError::Routing)?);
         let engine = &mut self.engine;
         engine.collect();
         if engine.rt_status().fault_flags != 0 {
@@ -363,6 +426,9 @@ impl super::RoutingControl {
         if result.is_err() {
             engine.ledger.receipt = active;
             engine.ledger.planned_generation = planned;
+        } else {
+            engine.ledger.split_preset = Some(Rc::clone(&replacement));
+            dispatch.split_preset = Some(replacement);
         }
         result
     }

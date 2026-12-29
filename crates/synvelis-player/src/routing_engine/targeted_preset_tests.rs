@@ -7,7 +7,7 @@ use crate::import::{ImportRequest, import_local};
 use crate::lowering::EngineConfig;
 use crate::lowering::plan_playbacks;
 use crate::resolver;
-use crate::routing_engine::{RoutingDeps, RoutingPrepare};
+use crate::routing_engine::{RoutingControl, RoutingDeps, RoutingPrepare, RoutingRt};
 use ruviform_plugin_core::ProcessStatus;
 use ruviform_plugin_core::{AdapterIdentity, ArtifactSha256, L1ArtifactLaunch, PluginDescriptor};
 use ruviform_plugin_host::{
@@ -199,8 +199,7 @@ fn request(id: u64, revision: ProjectRevision) -> RoutingCompileRequest {
     }
 }
 
-#[test]
-fn rt_split_replacement_counts_only_completed_new_master_blocks() {
+fn staged_replacement() -> (Project, RoutingControl, RoutingRt, PreparedRouting) {
     let project = Project::new(ProjectId::new(1440), "live replacement");
     let revision = ProjectRevision(0);
     let config = EngineConfig {
@@ -239,6 +238,14 @@ fn rt_split_replacement_counts_only_completed_new_master_blocks() {
         Some(base)
     );
     let replacement = stage(&mut owner.engine, 2, true);
+    (project, owner, rt, replacement)
+}
+
+#[test]
+fn rt_split_replacement_counts_only_completed_new_master_blocks() {
+    let (project, mut owner, mut rt, replacement) = staged_replacement();
+    let base = replacement.base_generation;
+    let revision = replacement.key.project_revision;
     let generation = replacement.generation;
 
     // Stop at the actual callback edges: the old master has run when the
@@ -267,6 +274,59 @@ fn rt_split_replacement_counts_only_completed_new_master_blocks() {
     assert!(
         matches!(receipt.state, RoutingActivationState::Active { generation: g, .. } if g == generation)
     );
+}
+
+#[test]
+fn rt_missing_split_preset_retires_without_overwriting_a_later_refusal() {
+    let (project, mut owner, mut rt, replacement) = staged_replacement();
+    let base = replacement.base_generation;
+    let revision = replacement.key.project_revision;
+    let generation = replacement.generation;
+    owner
+        .engine
+        .publish_with_precommit(replacement, &project, revision, base, || Ok::<_, ()>(()))
+        .unwrap();
+    // The empty host has no such handle. This exercises missing-instance
+    // accounting without relying on a child, IPC or wall-clock scheduling.
+    let lost = Rc::new(SplitPreset {
+        generation,
+        host: Rc::new(RefCell::new(PluginHost::new())),
+        handle: PluginHandle::new(0, 1),
+        block_completed: Cell::new(false),
+        failure_observed: Cell::new(false),
+    });
+    owner.engine.ledger.split_preset = Some(Rc::clone(&lost));
+    let ticket = rt.callback_clock.begin();
+    rt.rt.process(17, &rt.ctx).unwrap();
+    let failure = owner.poll_activation().unwrap();
+    assert_eq!(failure.fault, Some(RoutingFault::PluginUnavailable));
+    assert_eq!(failure.last_good_generation, Some(base));
+    assert_eq!(failure.frames_observed, 0);
+    assert!(lost.failed());
+    assert_eq!(lost.completed_generation(), None);
+
+    let stale = request(3, ProjectRevision(1));
+    let result = owner.prepare(
+        &stale,
+        &project,
+        revision,
+        RoutingDeps {
+            canonical_of: &|_| None,
+            clips: Vec::new(),
+            inputs: Vec::new(),
+            engine_config_generation: 1,
+            source_format_generation: 1,
+        },
+    );
+    assert!(matches!(result, Err(RoutingFault::StaleProjectSnapshot)));
+    let refusal = owner.receipt().unwrap().clone();
+    assert_eq!(refusal.request_id, Some(stale.request_id));
+    rt.processed_frames.fetch_add(17, Ordering::Relaxed);
+    rt.callback_clock.finish(ticket, true, 17);
+    assert_eq!(owner.poll_activation(), Some(&refusal));
+    assert_eq!(lost.completed_generation(), Some(generation));
+    assert_eq!(owner.engine.ledger.last_good_generation, Some(base));
+    assert!(owner.engine.ledger.pending.is_none());
 }
 
 #[expect(clippy::too_many_arguments)] // Exact current owner and independently resolved runner/module receipts.

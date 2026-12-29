@@ -1963,10 +1963,8 @@ impl<B: SessionRoutingBackend + ProbeTracePort> SessionRoutingEngine<B> {
     pub fn poll_activation(&self) -> Option<RoutingActivationReceipt> {
         let mut inner = self.inner.borrow_mut();
         let receipt = inner.bridge.poll_activation()?;
-        if let synvelis_project::RoutingActivationState::Active { generation, .. } = receipt.state
-            && let Some(dispatch) = inner.dispatch.as_mut()
-        {
-            dispatch.retire_preset_control(generation);
+        if let Some(dispatch) = inner.dispatch.as_mut() {
+            dispatch.observe_preset_activation(&receipt);
         }
         Some(receipt)
     }

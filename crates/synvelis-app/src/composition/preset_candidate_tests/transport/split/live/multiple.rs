@@ -2,7 +2,7 @@
 use super::*;
 use crate::composition::preset_candidate_tests::targeted::{add_channel_track, assert_channel};
 use ruviform_plugin_core::{ParamEvent, ParamValue, ParamWriteMeans, TimedParamEvent};
-use synvelis_player::{BindingError, FastControlOutcome, FastControlWrite, PluginParameterBinding};
+use synvelis_player::{BindingError, FastControlOutcome, FastControlWrite};
 
 // A non-block-aligned source start distinguishes a reset or crossover.
 const STARTS: [usize; 2] = [0, 137];
@@ -78,23 +78,6 @@ fn rt_live_distributed_switches_both_tracks_while_playing() {
         std::fs::write(dir.join("process-armed"), b"").unwrap();
         transaction(PresetLayout::Distributed, Some(dir), Playback::TwoTracks);
     });
-}
-
-fn gain_binding(f: &ProjectFixture, control: &SessionRoutingControl) -> PluginParameterBinding {
-    let target = f
-        .app
-        .workspace()
-        .session()
-        .project()
-        .control
-        .targets
-        .values()
-        .find(|target| target.owner == synvelis_project::ControlOwner::Processor(f.processor))
-        .unwrap();
-    control
-        .with_control_dispatch(|d| d.binding(target.id))
-        .unwrap()
-        .unwrap()
 }
 
 fn reject_missing_playback(f: &mut ProjectFixture, preview: &Vst3PresetPreview) {

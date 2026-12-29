@@ -49,6 +49,9 @@ pub enum Vst3PresetApplyError {
     UnsupportedBoundary,
     /// History cannot advance until the published preset is active.
     ActivationPending,
+    /// The published preset lost its runner. A fresh graph is required
+    /// before another history step can use this Project.
+    ActivationFailed,
     /// No bundle-local state store belongs to this Project.
     StoreUnavailable,
     /// The old plugin editor must be closed before instance replacement.
@@ -897,11 +900,19 @@ impl SynvelisApp {
             return Ok(None);
         }
         // Undo can expose an ordinary edit on top of the stack. Its
-        // rebuild must not supersede a still-pending preset activation.
-        if self.control_route().is_some_and(|route| {
-            route.with_dispatch(|dispatch| dispatch.preset_activation_pending()) == Some(true)
+        // rebuild must not supersede a pending or failed preset activation.
+        if let Some(result) = self.control_route().and_then(|route| {
+            route.with_dispatch(|dispatch| {
+                if dispatch.preset_activation_failed() {
+                    Err(ApplyError::ActivationFailed)
+                } else if dispatch.preset_activation_pending() {
+                    Err(ApplyError::ActivationPending)
+                } else {
+                    Ok(())
+                }
+            })
         }) {
-            return Err(ApplyError::ActivationPending);
+            result?;
         }
         if !controller.preset_history_pending(direction) {
             return Ok(None);

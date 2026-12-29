@@ -91,6 +91,7 @@ use crate::routing_lower::{
     ClipGainGraph, GainProcessor, LiveInputBinding, SemanticInput, SemanticLowered,
     SemanticNodeRole, StripControlGraph, StripProcessor, engine_format, lower_semantic_with_inputs,
 };
+use targeted_preset::{PresetStatus, SplitPreset};
 
 /// Failure from the prospective publication path. External commit refusal
 /// is not stale Project input or a queue failure.
@@ -415,6 +416,7 @@ enum ActivationProgress {
 struct Ledger {
     receipt: Option<RoutingActivationReceipt>,
     pending: Option<PendingActivation>,
+    split_preset: Option<Rc<SplitPreset>>,
     last_good_generation: Option<u64>,
     planned_generation: Option<u64>,
     published_generation: Option<u64>,
@@ -437,6 +439,14 @@ struct Ledger {
     /// `PluginCapabilityChanged` instead of hiding behind the
     /// project fingerprint.
     published_host_capability_generation: Option<u64>,
+}
+
+impl Ledger {
+    fn preset_status(&self) -> PresetStatus {
+        self.split_preset
+            .as_ref()
+            .map_or(PresetStatus::Ready, |preset| preset.status())
+    }
 }
 
 /// One-use proof of the actual Active receipt before a prospective
@@ -1005,7 +1015,7 @@ impl RoutingEngine {
                 .iter()
                 .zip(&self.inputs)
                 .all(|(spec, binding)| spec.strip == binding.strip);
-        if !inputs_match {
+        if !inputs_match || self.ledger.preset_status() != PresetStatus::Ready {
             return None;
         }
         let live = &source_map.build_key;
@@ -1560,6 +1570,7 @@ impl RoutingEngine {
             && self.ledger.pending.is_none()
             && self.ledger.published_generation == Some(generation)
             && self.ledger.last_good_generation == Some(generation)
+            && self.ledger.preset_status() == PresetStatus::Ready
             && self.ledger.published_host_capability_generation == Some(host_generation)
             && self.host.capability_generation() == host_generation
             && self
@@ -1760,6 +1771,7 @@ impl RoutingEngine {
                 }
                 self.ledger.published_generation = Some(generation);
                 self.ledger.published_request_id = Some(request_id);
+                self.ledger.split_preset = None;
                 // The publish gate already proved this equals the
                 // live host generation — pin it so `reconcile` and
                 // the `NoRebuild` probe detect later host drift.
@@ -1923,7 +1935,7 @@ impl RoutingEngine {
 
         // Mismatches are pushed in precedence order — the first one
         // determines the receipt fault.
-        let fault = mismatches
+        let mut fault = mismatches
             .iter()
             .map(|mismatch| Self::fault_for(*mismatch, retire_advanced))
             .next();
@@ -1936,6 +1948,11 @@ impl RoutingEngine {
                     last_good_generation: self.ledger.last_good_generation,
                 },
             );
+        } else if self.ledger.preset_status() == PresetStatus::Failed {
+            // The build inputs still match. The execution context for
+            // this exact publication is gone.
+            self.record_preset_failure();
+            fault = Some(RoutingFault::PluginUnavailable);
         }
         RoutingReconcileReport {
             plan_key: Some(source_map.build_key),
@@ -2493,13 +2510,8 @@ impl RoutingEngine {
         })
     }
 
-    /// Compares the RT-observed active generation against the pending
-    /// publish and, on agreement after real frames, transitions the
-    /// receipt to `Active` and records last-good.
-    fn observe_activation(&mut self) {
-        let Some(mut pending) = self.ledger.pending.take() else {
-            return;
-        };
+    fn completed_activation(&mut self) -> Option<PendingActivation> {
+        let mut pending = self.ledger.pending.take()?;
         pending.frames = match pending.progress {
             ActivationProgress::SincePublish(start) => self
                 .processed_frames
@@ -2511,22 +2523,42 @@ impl RoutingEngine {
         };
         if pending.frames == 0 || self.rt_status().active_generation != pending.generation {
             self.ledger.pending = Some(pending);
+            return None;
+        }
+        Some(pending)
+    }
+
+    // The L1 runner can fail before or after the first block. The SDK
+    // still completes callbacks with silence. Completion fences retirement,
+    // but only a processing replacement can become last-good.
+    fn observe_activation(&mut self) {
+        let completed = self.completed_activation();
+        let status = self.ledger.preset_status();
+        if status == PresetStatus::Unobserved {
+            if let Some(pending) = completed {
+                self.ledger.pending = Some(pending);
+            }
             return;
         }
-        let PendingActivation {
-            key,
-            request_id,
-            generation,
-            project_revision: revision,
-            frames,
-            ..
-        } = pending;
-        self.ledger.last_good_generation = Some(generation);
-        self.ledger.observed_frames = frames;
-        // RT observed this generation active — it is the latest
-        // published plan (activation only records against `pending`),
-        // so every other generation's plan is retired and its host
-        // instances tear down.
+        if let Some(pending) = completed {
+            self.retire_predecessors(pending.generation);
+            if let Some(preset) = &self.ledger.split_preset {
+                preset.block_completed.set(true);
+            }
+            self.ledger.observed_frames = pending.frames;
+            if let Some(receipt) = &mut self.ledger.receipt {
+                receipt.observed_active_generation = Some(pending.generation);
+            }
+            if status == PresetStatus::Ready {
+                self.record_active(pending);
+            }
+        }
+        if status == PresetStatus::Failed {
+            self.record_preset_failure();
+        }
+    }
+
+    fn retire_predecessors(&mut self, generation: u64) {
         self.connections.retain(|g, _| *g == generation);
         for retired in self
             .nonfinite_events
@@ -2537,6 +2569,51 @@ impl RoutingEngine {
         {
             self.nonfinite_retired.insert(retired);
         }
+    }
+
+    fn record_preset_failure(&mut self) {
+        let Some(receipt) = &mut self.ledger.receipt else {
+            return;
+        };
+        if receipt.request_id != self.ledger.published_request_id
+            || receipt.build_key.as_ref() != self.source_map.as_ref().map(|map| &map.build_key)
+            || !matches!(
+                receipt.state,
+                RoutingActivationState::Published { .. }
+                    | RoutingActivationState::Active { .. }
+                    | RoutingActivationState::Blocked {
+                        fault: RoutingFault::ActivationNotObserved,
+                        ..
+                    }
+                    | RoutingActivationState::Failed {
+                        fault: RoutingFault::PluginUnavailable,
+                        ..
+                    }
+            )
+        {
+            return;
+        }
+        receipt.state = RoutingActivationState::Failed {
+            fault: RoutingFault::PluginUnavailable,
+            last_good_generation: self.ledger.last_good_generation,
+        };
+        receipt.fault = Some(RoutingFault::PluginUnavailable);
+        receipt.frames_observed = self
+            .ledger
+            .pending
+            .as_ref()
+            .map_or(self.ledger.observed_frames, |pending| pending.frames);
+    }
+
+    fn record_active(&mut self, pending: PendingActivation) {
+        let PendingActivation {
+            key,
+            request_id,
+            generation,
+            project_revision: revision,
+            ..
+        } = pending;
+        self.ledger.last_good_generation = Some(generation);
         // RT ran the published plan, not necessarily the latest attempt.
         // A prepare or refusal can already have replaced its receipt. Keep
         // that attempt's identity, milestone, fault and frame count; update
@@ -2557,7 +2634,6 @@ impl RoutingEngine {
                 || receipt.request_id != Some(request_id)
                 || receipt.build_key.as_ref() != Some(&key)
             {
-                receipt.observed_active_generation = Some(generation);
                 receipt.last_good_generation = Some(generation);
                 if let RoutingActivationState::Blocked {
                     last_good_generation,
