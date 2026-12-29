@@ -1,7 +1,9 @@
 //! The session's stopped flag cannot fence a continuously pumped RT owner.
 use super::*;
 use ruviform_audio_plugin_bridge::EndpointDetachToken;
-use ruviform_plugin_host::{ProcessOutcomeProvenance, ProcessOutcomeSubstitution};
+use ruviform_plugin_host::{
+    LivenessProbe, LivenessProbePoll, ProcessOutcomeProvenance, ProcessOutcomeSubstitution,
+};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use synvelis_project::preset_state::{
@@ -172,19 +174,28 @@ fn measured_block(
     pcm: &mut [Vec<f32>; 2],
     block: usize,
 ) {
+    measured_span(callback, device, pcm, block * PRESET_BLOCK, PRESET_BLOCK);
+}
+
+fn measured_span(
+    callback: &mut crate::SessionRoutingCallback,
+    device: synvelis_player::PortId,
+    pcm: &mut [Vec<f32>; 2],
+    start: usize,
+    frames: usize,
+) {
     let info = allocation_counter::measure(|| {
-        callback.process(PRESET_BLOCK).unwrap();
+        callback.process(frames).unwrap();
         let output = callback.rt().output_reader(device).unwrap();
-        let start = block * PRESET_BLOCK;
         for (channel, plane) in pcm.iter_mut().enumerate() {
-            plane[start..start + PRESET_BLOCK]
-                .copy_from_slice(&output.data.channel(channel).unwrap()[..PRESET_BLOCK]);
+            plane[start..start + frames]
+                .copy_from_slice(&output.data.channel(channel).unwrap()[..frames]);
         }
     });
     assert_eq!(
         (info.count_total, info.count_current),
         (0, 0),
-        "block {block}"
+        "frame {start}"
     );
 }
 
@@ -209,6 +220,8 @@ enum Attempt {
     Valid,
     CorruptDuringRestore,
 }
+
+type PumpAttempt = Option<(Attempt, Vec<LivenessProbe>)>;
 
 fn staged_states(f: &ProjectFixture, gain: f64) -> (PluginPresetStateRef, PluginPresetStateRef) {
     let project = f.app.workspace().session().project();
@@ -284,7 +297,7 @@ fn split_pump<const RESTORE_BLOCKS: usize>(
     pcm: &mut [Vec<f32>; 2],
     gate: Option<&replies::Restore<'_>>,
     cas_path: &std::path::Path,
-    requests: &Receiver<Option<Attempt>>,
+    requests: &Receiver<PumpAttempt>,
     completed: &Sender<()>,
 ) -> crate::SessionRoutingCallback {
     drop(callback.rt().output_reader(device).unwrap());
@@ -296,17 +309,20 @@ fn split_pump<const RESTORE_BLOCKS: usize>(
             wait_for(|| std::fs::read(gate.dir.join("armed")).is_ok_and(|data| data == b"restore"));
         }
         let count = if held.is_some() { RESTORE_BLOCKS } else { 1 };
-        for _ in 0..count {
+        for i in 0..count {
+            let fence = held.filter(|_| count > 1).map(|gate| {
+                let probe = &attempt.as_ref().unwrap().1[i];
+                assert_eq!(probe.poll(), LivenessProbePoll::Pending);
+                (gate, probe)
+            });
             measured_block(&mut callback, device, pcm, block);
             block += 1;
-            if let Some(gate) = held
-                && count > 1
-            {
-                gate.after_callback(block, None);
+            if let Some((gate, probe)) = fence {
+                gate.after_callback(block, probe, None);
             }
         }
         if let Some(gate) = held {
-            if attempt == Some(Attempt::CorruptDuringRestore) {
+            if matches!(attempt, Some((Attempt::CorruptDuringRestore, _))) {
                 std::fs::write(cas_path, b"corrupt").unwrap();
             }
             std::fs::write(gate.dir.join("go"), b"").unwrap();
@@ -403,7 +419,7 @@ fn exercise_checks(
     gate: Option<&std::path::Path>,
     cases: &[(Attempt, &PluginPresetStateRef)],
     good: &PluginPresetStateRef,
-    start: &Sender<Option<Attempt>>,
+    start: &Sender<PumpAttempt>,
     completed: &Receiver<()>,
 ) -> (u64, EndpointDetachToken) {
     let session = f.app.workspace().session();
@@ -459,7 +475,7 @@ fn exercise_checks(
             }
             std::fs::remove_file(dir.join("go")).unwrap();
         }
-        start.send(Some(case)).unwrap();
+        start.send(Some((case, Vec::new()))).unwrap();
         verify_check(
             f.app
                 .check_live_vst3_preset_graph(revision, generation, token, state),

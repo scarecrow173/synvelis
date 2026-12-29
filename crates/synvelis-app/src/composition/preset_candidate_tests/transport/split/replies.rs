@@ -1,9 +1,10 @@
-//! Test-only pipe barriers around the real Dedicated runner. Delay EOF
-//! across a real exit, or copy replies while the owner is inside `setState`
-//! and cannot lend its `!Send` `PluginHost` to the callback thread. Never
-//! touch the measured callback or generate protocol messages.
+//! Test-only barriers around the real Dedicated runner. The non-Send
+//! owner is inside setState. Its SDK reader handles one complete frame
+//! before it reads the next, so an answered probe behind `BlockDone`
+//! fences host result staging. Reading bytes from a pipe would not.
 use super::*;
 use ruviform_plugin_core::{ProcessStatus, wire};
+use ruviform_plugin_host::{LivenessProbe, LivenessProbeKind, LivenessProbePoll};
 use std::{
     fs, io,
     path::Path,
@@ -14,6 +15,40 @@ use std::{
 };
 
 const LOGS: &str = "block-replies";
+
+/// The replacement has no pre-issued probes. Once the control owner
+/// returns, it can fence the replacement directly on its actual handle.
+#[derive(Default)]
+pub(super) struct Publication {
+    pub(super) returned: AtomicBool,
+    staged_through: AtomicU64,
+}
+
+impl Publication {
+    pub(super) fn service(
+        &self,
+        host: &mut PluginHost,
+        old: PluginHandle,
+        new: PluginHandle,
+        finished: impl Fn() -> bool,
+    ) {
+        let mut staged = 0;
+        wait_for(|| {
+            if finished() {
+                return true;
+            }
+            let sent = host.audio_counters(new).unwrap().submitted_blocks;
+            if sent > staged {
+                assert_eq!(sent, staged + 1);
+                await_staged(host, new, sent);
+                staged = sent;
+                let cut = host.audio_counters(old).unwrap().submitted_blocks;
+                self.staged_through.store(cut + staged, Ordering::Release);
+            }
+            false
+        });
+    }
+}
 
 pub(super) struct Restore<'a> {
     pub(super) dir: &'a Path,
@@ -28,17 +63,90 @@ impl<'a> Restore<'a> {
         }
     }
 
-    pub(super) fn after_callback(&self, calls: usize, published: Option<&AtomicBool>) {
+    pub(super) fn after_callback(
+        &self,
+        calls: usize,
+        probe: &LivenessProbe,
+        publication: Option<&Publication>,
+    ) {
         await_reply(self.dir, calls);
+        // Publication by itself is never audio evidence. While the old
+        // runner still serves us, its exact probe must be answered.
+        wait_for(|| match probe.poll() {
+            LivenessProbePoll::Answered => true,
+            LivenessProbePoll::Pending => publication
+                .is_some_and(|p| p.staged_through.load(Ordering::Acquire) == calls as u64),
+            other => panic!("lost host acknowledgement for call {calls}: {other:?}"),
+        });
         // A real reply can arrive faster than the non-RT service loop
         // collects the previous guards. Wait for actual collection, or
         // for publication to return the service role to the owner.
         let frames = (calls * PRESET_BLOCK) as u64;
         wait_for(|| {
             self.serviced.load(Ordering::Acquire) >= frames
-                || published.is_some_and(|done| done.load(Ordering::Acquire))
+                || publication.is_some_and(|p| p.returned.load(Ordering::Acquire))
         });
     }
+}
+
+/// Queue the real host's probes before it enters synchronous restore.
+/// The runner has answered each one, but its proxy withholds the replies
+/// until the corresponding old audio completions have passed through.
+pub(super) fn arm(
+    dir: &Path,
+    host: &mut PluginHost,
+    handle: PluginHandle,
+    count: usize,
+) -> Vec<LivenessProbe> {
+    settle_before_readback(host, handle);
+    let marker = dir.join("hold-scans");
+    fs::write(&marker, count.to_string()).unwrap();
+    let probes: Vec<_> = (0..count)
+        .map(|_| {
+            host.begin_liveness_probe(handle, LivenessProbeKind::CommandIpc)
+                .unwrap()
+        })
+        .collect();
+    wait_for(|| !marker.exists());
+    assert!(
+        probes
+            .iter()
+            .all(|probe| probe.poll() == LivenessProbePoll::Pending)
+    );
+    probes
+}
+
+/// Check the exact split before releasing any remaining diagnostic replies.
+/// Each physical call must have run on just one of the two children.
+pub(super) fn publication_cut(
+    host: &mut PluginHost,
+    before: PluginHandle,
+    after: PluginHandle,
+    initial: usize,
+    blocks: usize,
+    probes: &[LivenessProbe],
+) -> usize {
+    let submitted = |handle| {
+        settle_before_readback(host, handle);
+        usize::try_from(host.audio_counters(handle).unwrap().submitted_blocks).unwrap()
+    };
+    let cut = submitted(before);
+    assert_eq!(cut + submitted(after), blocks);
+    let (used, spare) = probes.split_at(cut - initial);
+    assert!(used.iter().all(|p| p.poll() == LivenessProbePoll::Answered));
+    assert!(spare.iter().all(|p| p.poll() == LivenessProbePoll::Pending));
+    await_staged(host, before, cut as u64);
+    assert!(
+        spare
+            .iter()
+            .all(|p| p.poll() == LivenessProbePoll::Answered)
+    );
+    eprintln!(
+        "publication cut {cut}/{blocks}, acknowledged {} old audio replies, recovered {} spare probes",
+        used.len(),
+        spare.len()
+    );
+    cut
 }
 
 pub(super) fn enable(dir: &Path) {
@@ -115,7 +223,7 @@ fn count(path: &Path) -> usize {
 
 // There is exactly one submit per physical callback across all Dedicated
 // instances. The apply/restore path may not run the candidate in parallel.
-// The next callback is released only after this one has a real reply.
+// Check the child's actual sequence independently of the SDK probe.
 fn await_reply(dir: &Path, expected: usize) {
     wait_for(|| {
         let completed: usize = fs::read_dir(dir.join(LOGS))

@@ -37,14 +37,15 @@ use ruviform_audio_core::AudioFormat;
 use ruviform_audio_core::device::DeviceError;
 use ruviform_audio_core::midi_input::MidiInput;
 use ruviform_audio_plugin_bridge::{
-    AttachConfig, AttachError, AttachOptions, InputConfig, InputTx, OfflineRenderAttestation,
-    PluginNodeControl, PumpStats, attach_with_offline_attestation_and_options, attach_with_options,
+    AttachConfig, AttachError, AttachOptions, FrameIndexedPcmSurface, InputConfig, InputTx,
+    OfflineRenderAttestation, PluginNodeControl, PumpStats,
+    attach_with_offline_attestation_and_options, attach_with_options,
 };
 use ruviform_graph::NodeId;
 use ruviform_media_core::{DeliveryPolicy, InBlockTransportSupport, ScheduleBudget, TimeBase};
 use ruviform_plugin_core::{
-    BusDescriptor, BusDirection, BusRole, ParamInfo, ParamNotice, ParameterEnumerationStatus,
-    PluginFactory, ProcessConfig,
+    BusDescriptor, BusDirection, BusRole, L1PcmDeliveryContract, ParamInfo, ParamNotice,
+    ParameterEnumerationStatus, PluginFactory, ProcessConfig,
 };
 use ruviform_plugin_host::{
     EndpointBounds, HostCommand, HostError, HostReply, OutOfProcessSpec, PluginHandle, PluginHost,
@@ -788,6 +789,38 @@ struct ReadbackConnection {
     handle: PluginHandle,
     graph_generation: u64,
     max_frames: u32,
+    horizon: Option<PcmHorizon>,
+}
+
+/// The actual attached endpoint selects the time domain. A short call
+/// advances the frame-indexed clock only by its physical frame count.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PcmHorizon {
+    FrameIndexed { latency_frames: u64 },
+    Legacy { lookahead_calls: u64 },
+}
+
+impl PcmHorizon {
+    fn attached(surface: &FrameIndexedPcmSurface, max_frames: u32) -> Option<Self> {
+        let latency = surface.endpoint_latency_frames();
+        match surface.pcm_delivery_contract() {
+            L1PcmDeliveryContract::FrameIndexedPcmV1 => {
+                let budget = surface.budget()?;
+                (budget.fixed_latency_frames() == latency && budget.max_frames() == max_frames)
+                    .then_some(Self::FrameIndexed {
+                        latency_frames: u64::from(latency),
+                    })
+            }
+            L1PcmDeliveryContract::LegacyBlockCount
+                if max_frames != 0 && latency.is_multiple_of(max_frames) =>
+            {
+                Some(Self::Legacy {
+                    lookahead_calls: u64::from(latency / max_frames),
+                })
+            }
+            _ => None,
+        }
+    }
 }
 
 type OfflineAttestationSource = dyn FnMut(
@@ -1083,12 +1116,9 @@ impl PluginParameterSnapshotEndpoint {
         handle == self.handle && drain.is_for_host(&self.host)
     }
 
-    /// The L1 horizon is measured in physical calls, including when the
-    /// callback is shorter than the negotiated maximum.
-    pub(crate) fn lookahead_calls(&self, generation: u64) -> Option<u64> {
-        let frames = self.fresh_report_bound(generation)?;
-        let latency = self.host.try_borrow().ok()?.latency_frames(self.handle)?;
-        (frames != 0 && latency.is_multiple_of(frames)).then(|| u64::from(latency / frames))
+    pub(crate) fn pcm_horizon(&self, generation: u64) -> Option<PcmHorizon> {
+        self.fresh_report_bound(generation)?;
+        self.fresh.as_ref()?.horizon
     }
 
     /// Reads the published registry state without invoking the plugin's scan hook.
@@ -1396,6 +1426,10 @@ impl PluginHostProcessors {
                     handle,
                     graph_generation: request.generation,
                     max_frames: process_config.max_frames(),
+                    horizon: PcmHorizon::attached(
+                        &attached.frame_indexed_pcm,
+                        process_config.max_frames(),
+                    ),
                 });
                 let host_rc = Rc::clone(&self.host);
                 let lease = ProcessorLease::new(move || {

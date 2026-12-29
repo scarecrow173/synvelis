@@ -2,6 +2,8 @@
 //! or substitution. Only the node's physical call reports identify what
 //! was returned at the output deadline.
 
+use crate::host::PcmHorizon;
+
 use super::{
     NodeStatusSnapshot, NodeSurface, ProcessOutcomeBatch, ProcessOutcomeProvenance,
     ProcessOutcomeReport, ProcessOutcomeSubstitution, ProcessStatus, ProcessorId,
@@ -42,7 +44,7 @@ pub(super) struct PresetOutcomeLedger {
     pub(super) latency_warmup: u64,
     pub(super) physical_end: u64,
     pub(super) physical_discontinuous: bool,
-    pub(super) lookahead: Option<u64>,
+    pub(super) horizon: Option<PcmHorizon>,
     pub(super) readiness: PresetAudioReadiness,
 }
 
@@ -66,30 +68,33 @@ impl PresetOutcomeLedger {
             if let Some(end) = end {
                 self.physical_end = end;
             }
-            let counter = match outcome.provenance {
-                ProcessOutcomeProvenance::Observed
-                    if outcome.result.status != ProcessStatus::Error
-                        && outcome.result.tail_frames == 0
-                        && self
-                            .lookahead
-                            .is_none_or(|calls| self.latency_warmup == calls) =>
-                {
+            let warmup = match self.horizon {
+                Some(PcmHorizon::FrameIndexed { latency_frames }) => outcome.start < latency_frames,
+                Some(PcmHorizon::Legacy { lookahead_calls }) => {
+                    self.latency_warmup < lookahead_calls
+                }
+                None => {
+                    self.fail(PresetOutputFailure::Unavailable);
+                    continue;
+                }
+            };
+            if outcome.result.status == ProcessStatus::Error || outcome.result.tail_frames != 0 {
+                self.fail(PresetOutputFailure::Outcome(*outcome));
+                continue;
+            }
+            let counter = match (warmup, outcome.provenance) {
+                (false, ProcessOutcomeProvenance::Observed) => {
                     if self.readiness == PresetAudioReadiness::Pending {
                         self.readiness = PresetAudioReadiness::Observed(*outcome);
                     }
                     &mut self.observed
                 }
-                ProcessOutcomeProvenance::Substituted(
-                    ProcessOutcomeSubstitution::LatencyWarmup,
-                ) if self.observed == 0
-                    && outcome.result.status != ProcessStatus::Error
-                    && outcome.result.tail_frames == 0
-                    && self
-                        .lookahead
-                        .is_none_or(|calls| self.latency_warmup < calls) =>
-                {
-                    &mut self.latency_warmup
-                }
+                (
+                    true,
+                    ProcessOutcomeProvenance::Substituted(
+                        ProcessOutcomeSubstitution::LatencyWarmup,
+                    ),
+                ) if self.observed == 0 => &mut self.latency_warmup,
                 _ => {
                     self.fail(PresetOutputFailure::Outcome(*outcome));
                     continue;
@@ -129,17 +134,17 @@ impl NodeSurface {
     }
 
     fn first_output(&mut self) -> PresetAudioReadiness {
-        let Some(lookahead) = self.preset_outcomes.lookahead else {
+        if self.preset_outcomes.horizon.is_none() {
             return PresetAudioReadiness::Failed(PresetOutputFailure::Unavailable);
-        };
+        }
         let status = self.dispatch.control().status().snapshot();
         if status.outcome_overflows != 0 {
             self.preset_outcomes.fail(PresetOutputFailure::Overflow);
         }
-        // No proof is possible inside the horizon. Leave that prefix in
-        // the bounded channel until due, unless ordinary reporting took it.
-        if status.physical_calls > lookahead
-            && self.preset_outcomes.readiness == PresetAudioReadiness::Pending
+        // While pending, the entire accepted prefix consists of warmup
+        // reports. The count only tells us there is a new report to drain.
+        if self.preset_outcomes.readiness == PresetAudioReadiness::Pending
+            && status.physical_calls > self.preset_outcomes.latency_warmup
         {
             self.held_outcomes = Some(self.take_outcomes());
         }

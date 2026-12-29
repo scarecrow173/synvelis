@@ -14,8 +14,7 @@ fn rt_live_midi_source_refuses_before_changing_the_project_or_graph() {
     )
     .unwrap();
     f.play();
-    f.app.transport_set(false);
-    f.apply(&f.select()).unwrap();
+    establish_predecessor(&mut f);
     let controller = f.app.workspace_mut().session_mut().controller_mut();
     apply_project(
         controller,

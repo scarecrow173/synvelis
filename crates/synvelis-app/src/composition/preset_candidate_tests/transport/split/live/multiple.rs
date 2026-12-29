@@ -22,9 +22,7 @@ pub(super) fn fixture(layout: PresetLayout) -> (ProjectFixture, SessionRoutingSp
     f.app.transport_set(true);
     let silence = render_preset_blocks(&f.app);
     assert!(silence.iter().flatten().all(|sample| sample.to_bits() == 0));
-    f.app.transport_set(false);
-    let preview = f.select();
-    f.apply(&preview).unwrap();
+    establish_predecessor(&mut f);
     for (channel, start) in STARTS.into_iter().enumerate() {
         add_channel_track(&mut f.app, f.root.path(), channel, start);
     }

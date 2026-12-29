@@ -11,6 +11,137 @@ fn assert_undo_pending(app: &mut SynvelisApp) {
 }
 
 #[test]
+#[ignore = "requires locked VST3 artifact and dedicated runner"]
+fn rt_live_split_calls_wait_for_the_frame_horizon() {
+    use synvelis_player::PresetAudioReadiness;
+    let mut r = Replacement::publish(PresetLayout::Single);
+    let SessionRoutingSplit { control, callback } = &mut r.split;
+    let device = control.device_input().unwrap();
+    let generation = r.next.graph_generation;
+    let split = 73;
+    let mut pcm = std::array::from_fn(|_| vec![f32::NAN; 3 * PRESET_BLOCK]);
+    let mut start = 0;
+    for (ordinal, frames) in [split, PRESET_BLOCK - split]
+        .into_iter()
+        .cycle()
+        .take(6)
+        .enumerate()
+    {
+        let _ = control.pump_prefetch();
+        measured_span(callback, device, &mut pcm, start, frames);
+        assert!(control.collect() > 0);
+        assert_eq!(control.rt_status().fault_flags, 0);
+        await_submit(&r.host.borrow(), r.handle, ordinal as u64 + 1);
+        r.f.app.drain_control_reports();
+        let drain = r.f.app.last_control_drain().process_outcomes;
+        let [outcome] = drain.outcomes.as_slice() else {
+            panic!("{drain:?}")
+        };
+        assert_eq!(outcome.generation, generation);
+        let call = outcome.report;
+        assert_eq!((call.start, call.frames as usize), (start as u64, frames));
+        let receipt = control.poll_activation().unwrap();
+        let audio = control.preset_audio_readiness(generation, r.f.processor);
+        eprintln!(
+            "split call {ordinal} {call:?}, audio {audio:?}, activation {:?}",
+            receipt.state
+        );
+        if ordinal < 4 {
+            assert_eq!(
+                call.provenance,
+                ProcessOutcomeProvenance::Substituted(ProcessOutcomeSubstitution::LatencyWarmup)
+            );
+            assert_eq!(audio, Some(PresetAudioReadiness::Pending));
+            assert_eq!(receipt.state, r.published.graph.state);
+            assert_eq!(receipt.last_good_generation, Some(r.old.graph_generation));
+            assert_undo_pending(&mut r.f.app);
+        } else {
+            assert_eq!(call.provenance, ProcessOutcomeProvenance::Observed);
+            let Some(PresetAudioReadiness::Observed(first)) = audio else {
+                panic!("{audio:?}")
+            };
+            assert_eq!((first.start, first.frames as usize), (512, split));
+            assert_eq!(receipt.frames_observed, 512 + split as u64);
+            assert_eq!(receipt.last_good_generation, Some(generation));
+            assert!(
+                matches!(receipt.state, RoutingActivationState::Active { generation: g, .. } if g == generation)
+            );
+        }
+        start += frames;
+    }
+    assert_preset_pcm(&pcm, start, PRESET_SPAN, PRESET_SPAN, 0.25);
+}
+
+#[test]
+#[ignore = "requires locked VST3 artifact and dedicated runner with reply gate"]
+fn rt_live_split_calls_cannot_use_a_reply_the_host_has_not_processed() {
+    use synvelis_player::{PresetAudioReadiness, PresetOutputFailure};
+    with_state_gate("split-late", "restore", |dir| {
+        replies::enable(dir);
+        fs::write(dir.join("process-armed"), b"").unwrap();
+        let mut r = Replacement::publish(PresetLayout::Distributed);
+        let SessionRoutingSplit { control, callback } = &mut r.split;
+        let device = control.device_input().unwrap();
+        let mut pcm = std::array::from_fn(|_| vec![f32::NAN; 512 + 73]);
+        let mut pump = |start, frames| {
+            let _ = control.pump_prefetch();
+            measured_span(callback, device, &mut pcm, start, frames);
+            assert!(control.collect() > 0);
+            assert_eq!(control.rt_status().fault_flags, 0);
+        };
+        pump(0, 73);
+        await_submit(&r.host.borrow(), r.handle, 1);
+        pump(73, 183);
+        await_staged(&mut r.host.borrow_mut(), r.handle, 2);
+        // The third actual BlockDone is already in the fixture log, but
+        // its completion and the following Scan reply cannot reach the SDK.
+        let probes = replies::arm(dir, &mut r.host.borrow_mut(), r.handle, 1);
+        let hold = dir.join("hold-audio");
+        fs::write(&hold, b"").unwrap();
+        pump(256, 73);
+        wait_for(|| dir.join("audio-held").exists());
+        pump(329, 183);
+        assert_eq!(
+            control.poll_activation().unwrap().state,
+            r.published.graph.state
+        );
+        pump(512, 73);
+        assert_silent(&pcm);
+        let audio = r.host.borrow().audio_counters(r.handle).unwrap();
+        assert_eq!(
+            (
+                audio.submitted_blocks,
+                audio.completed_blocks,
+                audio.dropped_submits
+            ),
+            (5, 2, 0)
+        );
+        assert_eq!(probes[0].poll(), LivenessProbePoll::Pending);
+        let failed = control.poll_activation().unwrap();
+        assert_eq!(failed.fault, Some(RoutingFault::PresetOutputUnavailable));
+        assert_eq!(failed.last_good_generation, Some(r.old.graph_generation));
+        let Some(PresetAudioReadiness::Failed(PresetOutputFailure::Outcome(missed))) =
+            control.preset_audio_readiness(r.next.graph_generation, r.f.processor)
+        else {
+            panic!("missing output evidence")
+        };
+        assert_eq!((missed.start, missed.frames), (512, 73));
+        assert_eq!(
+            missed.provenance,
+            ProcessOutcomeProvenance::Unobservable(
+                ruviform_plugin_host::ProcessOutcomeUnobservability::Missing
+            )
+        );
+        fs::remove_file(hold).unwrap();
+        wait_for(|| probes[0].poll() == LivenessProbePoll::Answered);
+        await_staged(&mut r.host.borrow_mut(), r.handle, 5);
+        assert_eq!(control.poll_activation(), Some(failed));
+        eprintln!("held split output {missed:?}, pending at 2/5, acknowledged at 5/5");
+        r.assert_committed();
+    });
+}
+
+#[test]
 #[ignore = "requires locked VST3 artifact and dedicated runner with process gate"]
 fn rt_live_first_render_is_required_even_after_the_master_switches() {
     with_state_gate("first-render", "restore", |dir| {

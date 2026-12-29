@@ -4424,10 +4424,10 @@ impl RoutingControlDispatch {
             held_outcomes: None,
         };
         Self::query_node_parameter_status(&mut node);
-        node.preset_outcomes.lookahead = node
+        node.preset_outcomes.horizon = node
             .parameter_snapshot
             .as_ref()
-            .and_then(|endpoint| endpoint.lookahead_calls(surface.generation));
+            .and_then(|endpoint| endpoint.pcm_horizon(surface.generation));
         let fresh = node
             .parameter_snapshot
             .as_ref()
@@ -4892,6 +4892,7 @@ pub fn instrument_node_for_clip(project: &Project, clip: ClipId) -> Option<Proce
 #[cfg(test)]
 mod preset_outcome_ledger_tests {
     use super::*;
+    use crate::host::PcmHorizon;
     use ruviform_plugin_core::ProcessResult;
     use ruviform_plugin_host::ProcessOutcomeUnobservability;
 
@@ -4915,16 +4916,101 @@ mod preset_outcome_ledger_tests {
         }
     }
 
-    fn at_horizon() -> (PresetOutcomeLedger, ProcessOutcomeReport) {
-        let mut ledger = PresetOutcomeLedger {
-            lookahead: Some(2),
+    fn legacy(lookahead_calls: u64) -> PresetOutcomeLedger {
+        PresetOutcomeLedger {
+            horizon: Some(PcmHorizon::Legacy { lookahead_calls }),
             ..Default::default()
-        };
+        }
+    }
+
+    fn indexed() -> PresetOutcomeLedger {
+        PresetOutcomeLedger {
+            horizon: Some(PcmHorizon::FrameIndexed {
+                latency_frames: 512,
+            }),
+            ..Default::default()
+        }
+    }
+
+    fn split_stream(split: u32) -> [ProcessOutcomeReport; 6] {
+        let mut start = 0;
+        std::array::from_fn(|i| {
+            let frames = if i % 2 == 0 { split } else { 256 - split };
+            let provenance = if i < 4 {
+                ProcessOutcomeProvenance::Substituted(ProcessOutcomeSubstitution::LatencyWarmup)
+            } else {
+                ProcessOutcomeProvenance::Observed
+            };
+            let call = ProcessOutcomeReport {
+                start,
+                frames,
+                ..outcome(provenance, ProcessStatus::Continue)
+            };
+            start += u64::from(frames);
+            call
+        })
+    }
+
+    #[test]
+    fn frame_indexed_split_waits_for_the_first_due_start() {
+        for split in 1..256 {
+            let stream = split_stream(split);
+            let mut ledger = indexed();
+            ledger.observe(&batch(stream[..4].to_vec()));
+            assert_eq!(ledger.readiness, PresetAudioReadiness::Pending);
+            assert_eq!((ledger.latency_warmup, ledger.physical_end), (4, 512));
+            ledger.observe(&batch(stream[4..].to_vec()));
+            assert_eq!(ledger.readiness, PresetAudioReadiness::Observed(stream[4]));
+            assert_eq!((ledger.observed, ledger.physical_end), (2, 768));
+        }
+    }
+
+    #[test]
+    fn frame_indexed_split_rejects_early_late_and_missing_output() {
+        use ProcessOutcomeProvenance::{Observed, Substituted, Unobservable};
+        for (i, provenance) in [
+            (2, Observed),
+            (3, Observed),
+            (4, Substituted(ProcessOutcomeSubstitution::LatencyWarmup)),
+            (4, Unobservable(ProcessOutcomeUnobservability::Missing)),
+        ] {
+            let mut stream = split_stream(73);
+            stream[i].provenance = provenance;
+            let mut ledger = indexed();
+            ledger.observe(&batch(stream.to_vec()));
+            assert_eq!(
+                ledger.readiness,
+                PresetAudioReadiness::Failed(PresetOutputFailure::Outcome(stream[i]))
+            );
+        }
+    }
+
+    #[test]
+    fn a_call_straddling_the_frame_horizon_is_still_warmup() {
+        let mut stream = split_stream(73);
+        stream[3].frames += 1;
+        stream[4].start += 1;
+        stream[5].start += 1;
+        let mut ledger = indexed();
+        ledger.observe(&batch(stream.to_vec()));
+        assert_eq!(stream[4].start, 513);
+        assert_eq!(ledger.readiness, PresetAudioReadiness::Observed(stream[4]));
+
+        let mut unknown = PresetOutcomeLedger::default();
+        unknown.observe(&batch(stream.to_vec()));
+        assert_eq!(
+            unknown.readiness,
+            PresetAudioReadiness::Failed(PresetOutputFailure::Unavailable)
+        );
+    }
+
+    fn at_horizon() -> (PresetOutcomeLedger, ProcessOutcomeReport) {
+        let mut ledger = legacy(2);
         let mut call = outcome(
             ProcessOutcomeProvenance::Substituted(ProcessOutcomeSubstitution::LatencyWarmup),
             ProcessStatus::Continue,
         );
-        // One short callback: the horizon counts calls, not max-sized frames.
+        // Only LegacyBlockCount reaches its horizon after two short calls.
         for frames in [128, 256] {
             call.frames = frames;
             ledger.observe(&batch(vec![call]));
@@ -4944,10 +5030,7 @@ mod preset_outcome_ledger_tests {
         ledger.observe(&batch(vec![first, later]));
         assert_eq!(ledger.readiness, PresetAudioReadiness::Observed(first));
 
-        let mut early = PresetOutcomeLedger {
-            lookahead: Some(2),
-            ..Default::default()
-        };
+        let mut early = legacy(2);
         let call = outcome(ProcessOutcomeProvenance::Observed, ProcessStatus::Continue);
         early.observe(&batch(vec![call]));
         assert_eq!(
@@ -5029,7 +5112,7 @@ mod preset_outcome_ledger_tests {
 
     #[test]
     fn ordinary_drain_counts_warmup_separately_and_requires_every_actual_call() {
-        let mut ledger = PresetOutcomeLedger::default();
+        let mut ledger = legacy(1);
         let warmup = outcome(
             ProcessOutcomeProvenance::Substituted(ProcessOutcomeSubstitution::LatencyWarmup),
             ProcessStatus::Continue,
@@ -5070,7 +5153,7 @@ mod preset_outcome_ledger_tests {
             let mut second = first;
             second.start = start;
             second.result.tail_frames = tail;
-            let mut ledger = PresetOutcomeLedger::default();
+            let mut ledger = legacy(0);
             ledger.observe(&batch(vec![first, second]));
             assert!(!ledger.fully_observed(&status), "start={start} tail={tail}");
         }
@@ -5095,11 +5178,11 @@ mod preset_outcome_ledger_tests {
             ),
             outcome(ProcessOutcomeProvenance::Observed, ProcessStatus::Error),
         ] {
-            let mut ledger = PresetOutcomeLedger::default();
+            let mut ledger = legacy(0);
             ledger.observe(&batch(vec![bad, actual]));
             assert!(!ledger.fully_observed(&status));
         }
-        let mut ledger = PresetOutcomeLedger::default();
+        let mut ledger = legacy(0);
         let mut lost = batch(vec![]);
         lost.outcome_overflows_after = 1;
         ledger.observe(&lost);

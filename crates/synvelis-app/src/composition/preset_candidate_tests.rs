@@ -699,6 +699,32 @@ fn await_submit(host: &PluginHost, handle: PluginHandle, expected: u64) {
     }
 }
 
+// The reader counts the completion before staging its output. If there
+// will be no following audio call, order a real command behind it and
+// wait for the SDK's correlated answer on that same Dedicated runner.
+fn await_staged(host: &mut PluginHost, handle: PluginHandle, expected: u64) {
+    use ruviform_plugin_host::{LivenessProbeKind, LivenessProbePoll};
+    await_submit(host, handle, expected);
+    let probe = host
+        .begin_liveness_probe(handle, LivenessProbeKind::CommandIpc)
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        match probe.poll() {
+            LivenessProbePoll::Pending => {
+                assert!(
+                    Instant::now() < deadline,
+                    "reader stalled after submit {expected}"
+                );
+                std::thread::yield_now();
+            }
+            LivenessProbePoll::Answered => break,
+            other => panic!("reader lost after submit {expected}: {other:?}"),
+        }
+    }
+    await_submit(host, handle, expected);
+}
+
 fn stop_at_origin(app: &SynvelisApp) {
     let engine = app.routing_engine.as_ref().unwrap();
     // Seeking these clips pumps one extra physical drain block. Pace it
@@ -720,7 +746,7 @@ fn stop_at_origin(app: &SynvelisApp) {
             synvelis_player::driver::DriverState::Stopped
         );
     });
-    await_submit(&host.borrow(), endpoint.handle, before + 1);
+    await_staged(&mut host.borrow_mut(), endpoint.handle, before + 1);
 }
 
 fn saved_ref_digest(app: &SynvelisApp, processor: ProcessorId) -> ContentDigest {
