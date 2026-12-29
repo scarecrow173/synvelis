@@ -514,6 +514,8 @@ pub struct RoutingEngine {
     /// with a split [`RoutingRt`] so control can observe activation
     /// without owning the callback.
     processed_frames: Arc<AtomicU64>,
+    #[cfg(feature = "binding-replay-test")]
+    preset_serviced_frames: Arc<AtomicU64>,
     cursor: u64,
     state: DriverState,
     producers: Vec<PrefetchProducer>,
@@ -731,6 +733,8 @@ impl RoutingEngine {
             strip_control_unqualified_frames: Arc::new(AtomicU64::new(0)),
             strip_control_epoch: Arc::new(AtomicU64::new(0)),
             processed_frames,
+            #[cfg(feature = "binding-replay-test")]
+            preset_serviced_frames: Arc::default(),
             cursor: 0,
             state: DriverState::Stopped,
             producers: Vec::new(),
@@ -1949,10 +1953,10 @@ impl RoutingEngine {
                 },
             );
         } else if self.ledger.preset_status() == PresetStatus::Failed {
-            // The build inputs still match. The execution context for
-            // this exact publication is gone.
-            self.record_preset_failure();
-            fault = Some(RoutingFault::PluginUnavailable);
+            fault = self.ledger.split_preset.as_ref().and_then(|p| p.fault());
+            if let Some(reason) = fault {
+                self.record_preset_failure(reason);
+            }
         }
         RoutingReconcileReport {
             plan_key: Some(source_map.build_key),
@@ -2512,23 +2516,16 @@ impl RoutingEngine {
 
     fn completed_master(&mut self) -> Option<PendingActivation> {
         let mut pending = self.ledger.pending.take()?;
-        if self
-            .ledger
-            .split_preset
-            .as_ref()
-            .is_some_and(|preset| preset.completed_generation() == Some(pending.generation))
-        {
-            // A later in-flight callback cannot revoke the first fence.
-            return Some(pending);
-        }
         pending.frames = match pending.progress {
             ActivationProgress::SincePublish(start) => self
                 .processed_frames
                 .load(Ordering::Relaxed)
                 .saturating_sub(start),
-            ActivationProgress::SplitMaster => {
-                self.completed_split_frames(pending.generation).unwrap_or(0)
-            }
+            // Keep the retirement fence through a concurrent callback,
+            // but advance it to cover the actual first due output.
+            ActivationProgress::SplitMaster => self
+                .completed_split_frames(pending.generation)
+                .unwrap_or(pending.frames),
         };
         if pending.frames == 0 || self.rt_status().active_generation != pending.generation {
             self.ledger.pending = Some(pending);
@@ -2538,10 +2535,10 @@ impl RoutingEngine {
     }
 
     // A completed master block fences retirement even on warmup or
-    // substituted silence. Only a real child reply can confirm the switch.
+    // substituted silence. The first due output must also be observed.
     fn observe_activation(&mut self) {
         let completed = self.completed_master();
-        let status = self
+        let mut status = self
             .ledger
             .split_preset
             .as_ref()
@@ -2550,6 +2547,15 @@ impl RoutingEngine {
             if status != PresetStatus::Unobserved {
                 self.observe_master_completion(&pending);
             }
+            if status == PresetStatus::Ready
+                && self
+                    .ledger
+                    .split_preset
+                    .as_ref()
+                    .is_some_and(|p| !p.covered_by(pending.frames))
+            {
+                status = PresetStatus::AwaitingOutput;
+            }
             match status {
                 PresetStatus::Ready => {
                     if let Some(preset) = &self.ledger.split_preset {
@@ -2557,25 +2563,25 @@ impl RoutingEngine {
                     }
                     self.record_active(pending);
                 }
-                PresetStatus::AwaitingReply | PresetStatus::Unobserved => {
+                PresetStatus::AwaitingOutput | PresetStatus::Unobserved => {
                     self.ledger.pending = Some(pending);
                 }
                 PresetStatus::Failed => {}
             }
         }
-        if status == PresetStatus::Failed {
-            self.record_preset_failure();
+        if status == PresetStatus::Failed
+            && let Some(fault) = self.ledger.split_preset.as_ref().and_then(|p| p.fault())
+        {
+            self.record_preset_failure(fault);
         }
     }
 
     fn observe_master_completion(&mut self, pending: &PendingActivation) {
-        if let Some(preset) = &self.ledger.split_preset {
-            if preset.completed_generation().is_some() {
-                return;
-            }
-            preset.progress.set(SplitProgress::MasterCompleted);
+        if self.ledger.split_preset.as_ref().is_none_or(|preset| {
+            preset.progress.replace(SplitProgress::MasterCompleted) == SplitProgress::Published
+        }) {
+            self.retire_predecessors(pending.generation);
         }
-        self.retire_predecessors(pending.generation);
         self.ledger.observed_frames = pending.frames;
         if let Some(receipt) = &mut self.ledger.receipt {
             receipt.observed_active_generation = Some(pending.generation);
@@ -2601,7 +2607,7 @@ impl RoutingEngine {
         }
     }
 
-    fn record_preset_failure(&mut self) {
+    fn record_preset_failure(&mut self, fault: RoutingFault) {
         let Some(receipt) = &mut self.ledger.receipt else {
             return;
         };
@@ -2616,7 +2622,8 @@ impl RoutingEngine {
                         ..
                     }
                     | RoutingActivationState::Failed {
-                        fault: RoutingFault::PluginUnavailable,
+                        fault: RoutingFault::PluginUnavailable
+                            | RoutingFault::PresetOutputUnavailable,
                         ..
                     }
             )
@@ -2624,10 +2631,10 @@ impl RoutingEngine {
             return;
         }
         receipt.state = RoutingActivationState::Failed {
-            fault: RoutingFault::PluginUnavailable,
+            fault,
             last_good_generation: self.ledger.last_good_generation,
         };
-        receipt.fault = Some(RoutingFault::PluginUnavailable);
+        receipt.fault = Some(fault);
         receipt.frames_observed = self
             .ledger
             .pending
@@ -2812,7 +2819,8 @@ impl RoutingEngine {
     }
 
     /// Polls RT activation/frame telemetry and updates the activation
-    /// receipt. A live preset also reads the host's child audio counters.
+    /// receipt. A live preset also requires the host's child audio counters
+    /// and the dispatch owner's first due physical outcome.
     /// Non-RT only; safe to call while the callback continues processing.
     pub fn poll_activation(&mut self) -> Option<&RoutingActivationReceipt> {
         self.observe_activation();

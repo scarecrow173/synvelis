@@ -1158,6 +1158,15 @@ fn preset_inputs<B>(
 }
 
 impl SessionRoutingEngine<ProbeTraceControlBridge> {
+    #[cfg(test)]
+    pub(crate) fn preset_serviced_frames(&self) -> std::sync::Arc<std::sync::atomic::AtomicU64> {
+        self.inner
+            .borrow()
+            .bridge
+            .control()
+            .preset_serviced_frames_for_test()
+    }
+
     pub(crate) fn check_split_preset_graph(
         &self,
         controller: &synvelis_project::ProjectController,
@@ -1962,6 +1971,10 @@ impl<B: SessionRoutingBackend + ProbeTracePort> SessionRoutingEngine<B> {
     #[must_use]
     pub fn poll_activation(&self) -> Option<RoutingActivationReceipt> {
         let mut inner = self.inner.borrow_mut();
+        let generation = inner.bridge.rt_status().active_generation;
+        if let Some(dispatch) = inner.dispatch.as_mut() {
+            dispatch.sample_preset_output(generation);
+        }
         let receipt = inner.bridge.poll_activation()?;
         if let Some(dispatch) = inner.dispatch.as_mut() {
             dispatch.observe_preset_activation(&receipt);
@@ -2199,6 +2212,25 @@ impl<B: SessionRoutingBackend + ProbeTracePort> SessionRoutingEngine<B> {
     #[must_use]
     pub fn control_generation(&self) -> Option<u64> {
         self.inner.borrow().dispatch.as_ref()?.generation()
+    }
+
+    /// Non-RT audio evidence for this processor and generation. An ordinary
+    /// graph (including reopen) can be Active before any L1 output is due.
+    /// Its activation describes routing, never plugin render success.
+    #[must_use]
+    pub fn preset_audio_readiness(
+        &self,
+        generation: u64,
+        processor: ProcessorId,
+    ) -> Option<synvelis_player::PresetAudioReadiness> {
+        let mut inner = self.inner.borrow_mut();
+        if inner.bridge.rt_status().active_generation != generation {
+            return None;
+        }
+        inner
+            .dispatch
+            .as_mut()?
+            .preset_audio_readiness(generation, processor)
     }
 
     /// Actual RT-reserved device timeline for the independent controller

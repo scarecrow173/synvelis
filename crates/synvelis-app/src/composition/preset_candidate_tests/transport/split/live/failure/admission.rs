@@ -40,7 +40,7 @@ fn rt_live_midi_source_refuses_before_changing_the_project_or_graph() {
     let (mut f, mut split) = reconnect(f, &policy);
     let device = split.control.device_input().unwrap();
     drop(split.callback.rt().output_reader(device).unwrap());
-    assert_preset_pcm(&measure(&mut split, BLOCKS), PRESET_SPAN, 0, 0, 0.5);
+    assert_preset_pcm(&measure(&f, &mut split, BLOCKS), PRESET_SPAN, 0, 0, 0.5);
     let control = &split.control;
     let active = control.poll_activation().unwrap();
     let binding = gain_binding(&f, control);
@@ -91,7 +91,7 @@ fn rt_live_midi_source_refuses_before_changing_the_project_or_graph() {
         handle
     );
     assert_preset_pcm(
-        &measure(&mut split, BLOCKS),
+        &measure(&f, &mut split, BLOCKS),
         PRESET_SPAN,
         0,
         PRESET_SPAN,
@@ -150,7 +150,7 @@ fn rt_live_pending_midi_install_and_clear_leave_the_prepared_plan_untouched() {
     };
     r.split.control.with_control_dispatch(check).unwrap();
     assert_preset_pcm(
-        &measure(&mut r.split, BLOCKS),
+        &measure(&r.f, &mut r.split, BLOCKS),
         PRESET_SPAN,
         PRESET_SPAN,
         PRESET_SPAN,
@@ -191,7 +191,7 @@ fn rt_live_pending_midi_install_and_clear_leave_the_prepared_plan_untouched() {
 #[ignore = "requires locked VST3 artifact and dedicated runner"]
 fn rt_live_clock_restart_cannot_cross_the_master_fence() {
     let mut r = Replacement::publish(PresetLayout::Single);
-    assert_silent(&measure(&mut r.split, 1));
+    assert_silent(&measure(&r.f, &mut r.split, 1));
     let generation = r.split.control.rt_status().active_generation;
     assert_eq!(generation, r.next.graph_generation);
     let check = |dispatch: &mut synvelis_player::RoutingControlDispatch| {
@@ -203,7 +203,17 @@ fn rt_live_clock_restart_cannot_cross_the_master_fence() {
         assert_eq!(dispatch.clock_epoch(r.f.processor), Some(prior));
     };
     r.split.control.with_control_dispatch(check).unwrap();
-    settle_before_readback(&r.host.borrow(), r.handle);
+    assert_eq!(
+        r.split.control.poll_activation().unwrap().state,
+        r.published.graph.state
+    );
+    assert_preset_pcm(
+        &measure(&r.f, &mut r.split, PRESET_LOOKAHEAD),
+        PRESET_LOOKAHEAD * PRESET_BLOCK,
+        PRESET_SPAN,
+        PRESET_SPAN + PRESET_BLOCK,
+        0.25,
+    );
     assert!(matches!(
         r.split.control.poll_activation().unwrap().state,
         RoutingActivationState::Active { .. }

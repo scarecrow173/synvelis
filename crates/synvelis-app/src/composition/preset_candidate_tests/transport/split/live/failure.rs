@@ -13,7 +13,38 @@ mod activation;
 #[path = "failure/admission.rs"]
 mod admission;
 
-fn measure(split: &mut SessionRoutingSplit, blocks: usize) -> [Vec<f32>; 2] {
+fn measure(f: &ProjectFixture, split: &mut SessionRoutingSplit, blocks: usize) -> [Vec<f32>; 2] {
+    let host = f.app.plugin_state_capture.as_ref().unwrap().preset_host();
+    let generation = split
+        .control
+        .receipt()
+        .unwrap()
+        .published_generation
+        .unwrap();
+    let [endpoint] = split.control.plugin_state_handles(generation)[..] else {
+        panic!("expected one published child")
+    };
+    let initial = host
+        .borrow()
+        .audio_counters(endpoint.handle)
+        .unwrap()
+        .submitted_blocks;
+    measure_with(split, blocks, |calls| {
+        await_submit(&host.borrow(), endpoint.handle, initial + calls as u64);
+    })
+}
+
+// The test explicitly holds or has killed this child. Do not wait for
+// replies that must be absent in the fault window.
+fn measure_unanswered(split: &mut SessionRoutingSplit, blocks: usize) -> [Vec<f32>; 2] {
+    measure_with(split, blocks, |_| {})
+}
+
+fn measure_with(
+    split: &mut SessionRoutingSplit,
+    blocks: usize,
+    completed: impl Fn(usize),
+) -> [Vec<f32>; 2] {
     let SessionRoutingSplit { control, callback } = split;
     let device = control.device_input().unwrap();
     let mut pcm = std::array::from_fn(|_| vec![f32::NAN; blocks * PRESET_BLOCK]);
@@ -22,6 +53,7 @@ fn measure(split: &mut SessionRoutingSplit, blocks: usize) -> [Vec<f32>; 2] {
         measured_block(callback, device, &mut pcm, block);
         assert!(control.collect() > 0);
         assert_eq!(control.rt_status().fault_flags, 0);
+        completed(block + 1);
     }
     pcm
 }
@@ -38,7 +70,7 @@ fn playing(layout: PresetLayout) -> (ProjectFixture, SessionRoutingSplit) {
     let (f, mut split) = live_fixture(layout, true);
     let device = split.control.device_input().unwrap();
     drop(split.callback.rt().output_reader(device).unwrap());
-    assert_preset_pcm(&measure(&mut split, BLOCKS), PRESET_SPAN, 0, 0, 0.5);
+    assert_preset_pcm(&measure(&f, &mut split, BLOCKS), PRESET_SPAN, 0, 0, 0.5);
     (f, split)
 }
 
@@ -92,6 +124,10 @@ struct Replacement {
 
 impl Replacement {
     fn publish(layout: PresetLayout) -> Self {
+        Self::publish_after(layout, || {})
+    }
+
+    fn publish_after(layout: PresetLayout, before_apply: impl FnOnce()) -> Self {
         let (mut f, split) = playing(layout);
         let control = &split.control;
         let old = gain_binding(&f, control);
@@ -103,6 +139,7 @@ impl Replacement {
         let host = f.app.plugin_state_capture.as_ref().unwrap().preset_host();
         settle_before_readback(&host.borrow(), old_handle);
         let preview = f.select();
+        before_apply();
         let published = f.apply(&preview).unwrap();
         let next = gain_binding(&f, control);
         let handle = control.plugin_state_handles(next.graph_generation)[0].handle;
@@ -158,16 +195,26 @@ impl Replacement {
     }
 
     fn assert_revoked(&self, tick: &synvelis_player::TickReport, writes: &[&FastControlWrite]) {
+        self.assert_revoked_for(
+            tick,
+            writes,
+            &synvelis_player::FastControlDiscardReason::PluginUnavailable,
+        );
+    }
+
+    fn assert_revoked_for(
+        &self,
+        tick: &synvelis_player::TickReport,
+        writes: &[&FastControlWrite],
+        reason: &synvelis_player::FastControlDiscardReason,
+    ) {
         assert_eq!(tick.queue_delivered, 0);
         assert_eq!(tick.queue_dropped, writes.len());
         assert_eq!(tick.queue_revoked.len(), writes.len());
         for (discard, write) in tick.queue_revoked.iter().zip(writes) {
             assert_eq!(discard.generation, self.next.graph_generation);
             assert_eq!(discard.accepted_generation, self.next.graph_generation);
-            assert_eq!(
-                discard.reason,
-                synvelis_player::FastControlDiscardReason::PluginUnavailable
-            );
+            assert_eq!(&discard.reason, reason);
             assert_eq!(&discard.write, *write);
         }
     }
@@ -194,14 +241,24 @@ impl Replacement {
     }
 
     fn assert_failed(&self, observed: u64, last_good: u64, frames: usize) {
+        self.assert_failed_with(observed, last_good, frames, RoutingFault::PluginUnavailable);
+    }
+
+    fn assert_failed_with(
+        &self,
+        observed: u64,
+        last_good: u64,
+        frames: usize,
+        fault: RoutingFault,
+    ) {
         let control = &self.split.control;
         let mut expected = self.published.graph.clone();
         expected.state = RoutingActivationState::Failed {
-            fault: RoutingFault::PluginUnavailable,
+            fault,
             last_good_generation: Some(last_good),
         };
         expected.last_good_generation = Some(last_good);
-        expected.fault = Some(RoutingFault::PluginUnavailable);
+        expected.fault = Some(fault);
         expected.frames_observed = frames as u64;
         expected.observed_active_generation = Some(observed);
         assert_eq!(control.receipt(), Some(expected.clone()));
@@ -264,7 +321,7 @@ fn rt_live_failed_replacement_cannot_activate_on_silence() {
             .submitted_blocks
     };
     let before = submits(r.old_handle);
-    assert_silent(&measure(&mut r.split, 1));
+    assert_silent(&measure_unanswered(&mut r.split, 1));
     assert_eq!(submits(r.old_handle), before);
     assert_eq!(submits(r.handle), 0);
     // The raw generation has switched before the activation poll.
@@ -287,7 +344,7 @@ fn rt_live_failed_replacement_cannot_activate_on_silence() {
         PRESET_BLOCK,
     );
     assert_eq!(r.host.borrow().lifecycle_state(r.old_handle), None);
-    assert_silent(&measure(&mut r.split, BLOCKS));
+    assert_silent(&measure_unanswered(&mut r.split, BLOCKS));
     r.assert_committed();
     r.assert_failed(
         r.next.graph_generation,
@@ -330,7 +387,7 @@ fn rt_live_failed_before_switch_revokes_queued_control_and_fences_retirement() {
             .with_control_dispatch(|d| d.preset_activation_pending()),
         Some(true)
     );
-    assert_silent(&measure(&mut r.split, BLOCKS));
+    assert_silent(&measure_unanswered(&mut r.split, BLOCKS));
     r.f.app.ui_pump();
     r.assert_revoked(&r.f.app.last_control_tick().unwrap(), &[]);
     r.assert_failed(r.next.graph_generation, old, PRESET_SPAN);
@@ -350,7 +407,7 @@ fn rt_live_failed_after_activation_revokes_the_active_binding() {
     let mut r = Replacement::publish(PresetLayout::Distributed);
     let next = r.next.graph_generation;
     assert_preset_pcm(
-        &measure(&mut r.split, BLOCKS),
+        &measure(&r.f, &mut r.split, BLOCKS),
         PRESET_SPAN,
         PRESET_SPAN,
         PRESET_SPAN,
@@ -370,7 +427,7 @@ fn rt_live_failed_after_activation_revokes_the_active_binding() {
     assert_exit(&r.host, r.handle);
     r.assert_failed(next, next, PRESET_SPAN);
     r.assert_committed();
-    assert_silent(&measure(&mut r.split, BLOCKS));
+    assert_silent(&measure_unanswered(&mut r.split, BLOCKS));
     let session = r.f.app.workspace().session();
     let report = r
         .split
@@ -405,7 +462,7 @@ fn rt_live_failed_after_activation_revokes_the_active_binding() {
     // silence and the separate two-block VST3 lookahead.
     let catch_up = 2 * PRESET_BLOCK;
     let first = 3 * PRESET_SPAN + catch_up;
-    let pcm = measure(&mut r.split, BLOCKS + 2);
+    let pcm = measure(&r.f, &mut r.split, BLOCKS + 2);
     assert_silent(&std::array::from_fn(|ch| pcm[ch][..catch_up].to_vec()));
     let aligned = std::array::from_fn(|ch| pcm[ch][catch_up..].to_vec());
     assert_preset_pcm(&aligned, PRESET_SPAN, first, first, 0.25);
@@ -450,7 +507,7 @@ fn rt_live_failed_undo_keeps_the_history_edge_and_blocks_further_steps() {
     let handle = split.control.plugin_state_handles(generation)[0].handle;
     let host = f.app.plugin_state_capture.as_ref().unwrap().preset_host();
     lose_child(&host, handle);
-    assert_silent(&measure(&mut split, BLOCKS));
+    assert_silent(&measure_unanswered(&mut split, BLOCKS));
     let failed = split.control.poll_activation().unwrap();
     assert_exit(&host, handle);
     assert_eq!(failed.last_good_generation, old);
@@ -477,7 +534,7 @@ fn rt_live_retiring_child_exit_does_not_poison_the_new_instance() {
     );
     assert_exit(&r.host, r.old_handle);
     assert_preset_pcm(
-        &measure(&mut r.split, BLOCKS),
+        &measure(&r.f, &mut r.split, BLOCKS),
         PRESET_SPAN,
         PRESET_SPAN,
         PRESET_SPAN,

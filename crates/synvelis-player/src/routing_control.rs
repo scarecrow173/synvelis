@@ -116,6 +116,9 @@ use crate::trace::{DispatchTraceAdapter, TraceAdapterConfig, TraceContext};
 
 mod controller;
 mod fast_queue;
+mod preset_output;
+use preset_output::PresetOutcomeLedger;
+pub use preset_output::{PresetAudioReadiness, PresetOutputFailure};
 mod reported_readback;
 use fast_queue::FastControlQueue;
 use reported_readback::ReadbackOwner;
@@ -203,6 +206,8 @@ pub struct FastControlWrite {
 pub enum FastControlDiscardReason {
     /// A published replacement lost its plugin.
     PluginUnavailable,
+    /// The published preset could not prove its first due output.
+    PresetOutputUnavailable,
     /// The processor's parameter authority changed before delivery.
     ParameterAuthorityChanged(ProcessorId),
     /// The current project or surface has no binding for this target.
@@ -1008,63 +1013,6 @@ pub struct QuiescentPresetControlEvidence {
     pub window_confirmed: bool,
 }
 
-/// Constant-space cumulative evidence across ordinary production drains.
-/// A lost or unsupported observation permanently disqualifies this attach
-/// for the finite capture path. No changes to the RT producer or drain API.
-#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
-struct PresetOutcomeLedger {
-    observed: u64,
-    latency_warmup: u64,
-    invalid: bool,
-    physical_end: u64,
-    physical_discontinuous: bool,
-}
-
-impl PresetOutcomeLedger {
-    fn observe(&mut self, batch: &ProcessOutcomeBatch) {
-        self.invalid |= batch.outcome_overflows_before != 0 || batch.outcome_overflows_after != 0;
-        for outcome in &batch.outcomes {
-            if outcome.start != self.physical_end || outcome.frames == 0 {
-                self.physical_discontinuous = true;
-            }
-            if let Some(end) = outcome.start.checked_add(u64::from(outcome.frames)) {
-                self.physical_end = end;
-            } else {
-                self.physical_discontinuous = true;
-            }
-            let counter = match outcome.provenance {
-                ProcessOutcomeProvenance::Observed
-                    if outcome.result.status != ProcessStatus::Error
-                        && outcome.result.tail_frames == 0
-                        && outcome.frames > 0 =>
-                {
-                    &mut self.observed
-                }
-                ProcessOutcomeProvenance::Substituted(
-                    ProcessOutcomeSubstitution::LatencyWarmup,
-                ) if self.observed == 0 && outcome.frames > 0 => &mut self.latency_warmup,
-                _ => {
-                    self.invalid = true;
-                    continue;
-                }
-            };
-            if let Some(next) = counter.checked_add(1) {
-                *counter = next;
-            } else {
-                self.invalid = true;
-            }
-        }
-    }
-
-    fn fully_observed(self, status: &NodeStatusSnapshot) -> bool {
-        !self.invalid
-            && !self.physical_discontinuous
-            && crate::routing_engine::targeted_preset::lossless_node(status)
-            && self.observed != 0
-            && self.observed.checked_add(self.latency_warmup) == Some(status.physical_calls)
-    }
-}
-
 /// One chain processor's verified control pair.
 struct NodeSurface {
     controller: controller::ControllerNode,
@@ -1138,7 +1086,7 @@ struct NodeSurface {
     preset_outcomes: PresetOutcomeLedger,
     targeted_offset: Option<u64>,
     targeted_first: bool,
-    targeted_first_outcome: Option<ProcessOutcomeBatch>,
+    held_outcomes: Option<ProcessOutcomeBatch>,
 }
 
 type BatchEntry = (
@@ -1514,7 +1462,13 @@ impl RoutingControlDispatch {
     /// queued since its publication. The predecessor is still fenced by
     /// the first completed master block, even on the failure path.
     fn revoke_preset_control(&mut self, generation: u64) {
-        self.queue.revoke_plugin(generation);
+        let reason = match self.split_preset.as_ref().and_then(|p| p.fault()) {
+            Some(synvelis_project::RoutingFault::PresetOutputUnavailable) => {
+                FastControlDiscardReason::PresetOutputUnavailable
+            }
+            _ => FastControlDiscardReason::PluginUnavailable,
+        };
+        self.queue.revoke_plugin(generation, &reason);
         self.surface = None;
         self.last_observed_loop_discontinuity = false;
     }
@@ -1914,7 +1868,7 @@ impl RoutingControlDispatch {
     ) -> Result<Option<Arc<TransportPlan<EventKind>>>, BindingError> {
         match self.check_split_preset() {
             PresetStatus::Ready => {}
-            PresetStatus::AwaitingReply => return Ok(None),
+            PresetStatus::AwaitingOutput => return Ok(None),
             PresetStatus::Unobserved | PresetStatus::Failed => {
                 return Err(BindingError::TargetNotBound);
             }
@@ -2154,7 +2108,7 @@ impl RoutingControlDispatch {
     /// the beat and media domains. When the surface is gated or stale
     /// the tick dispatches nothing and reports why; queued fast
     /// controls drain only on an active, current surface. For a live preset
-    /// that also requires the activation poll to confirm a child audio reply.
+    /// that also requires the activation poll to confirm on-time plugin output.
     /// Revocations are reported once, including on gated or detached ticks.
     pub fn tick(
         &mut self,
@@ -2245,7 +2199,7 @@ impl RoutingControlDispatch {
         self.last_block = None;
         let active_generation = match self.check_split_preset() {
             PresetStatus::Ready => active_generation,
-            PresetStatus::AwaitingReply => None,
+            PresetStatus::AwaitingOutput => None,
             PresetStatus::Unobserved => return self.block(FastControlBlock::StaleSurface),
             PresetStatus::Failed => return self.block(FastControlBlock::NoSurface),
         };
@@ -2359,17 +2313,8 @@ impl RoutingControlDispatch {
             for (processor, node) in &mut surface.nodes {
                 let instance_id = node.session.instance_id();
                 let graph_node = node.dispatch.node();
-                let control = node.dispatch.control();
-                let endpoint_detach_token = control.endpoint_detach_token();
-                let mut batch = control.drain_process_outcomes_with_loss();
-                if let Some(mut first) = node.targeted_first_outcome.take() {
-                    first.outcomes.append(&mut batch.outcomes);
-                    first.outcome_overflows_after = batch
-                        .outcome_overflows_after
-                        .max(first.outcome_overflows_after);
-                    batch = first;
-                }
-                node.preset_outcomes.observe(&batch);
+                let endpoint_detach_token = node.dispatch.control().endpoint_detach_token();
+                let batch = node.take_outcomes();
                 let previous_high_water = node.outcome_overflow_high_water;
                 let loss_since_previous_drain = previous_high_water
                     .map(|previous| batch.outcome_overflows_before.saturating_sub(previous));
@@ -2400,6 +2345,9 @@ impl RoutingControlDispatch {
             }
         }
         self.surface = Some(surface);
+        if !report.generation_gated && !report.inactive_gated {
+            self.sample_preset_output(generation);
+        }
         report
     }
 
@@ -4197,7 +4145,7 @@ impl RoutingControlDispatch {
         match self.check_split_preset() {
             PresetStatus::Ready => {}
             PresetStatus::Failed => return Err(MidiStageError::NoSurface),
-            PresetStatus::AwaitingReply | PresetStatus::Unobserved => {
+            PresetStatus::AwaitingOutput | PresetStatus::Unobserved => {
                 return Err(MidiStageError::PresetActivationPending);
             }
         }
@@ -4473,9 +4421,13 @@ impl RoutingControlDispatch {
             targeted_offset: None,
             initial_musical_plan: None,
             targeted_first: false,
-            targeted_first_outcome: None,
+            held_outcomes: None,
         };
         Self::query_node_parameter_status(&mut node);
+        node.preset_outcomes.lookahead = node
+            .parameter_snapshot
+            .as_ref()
+            .and_then(|endpoint| endpoint.lookahead_calls(surface.generation));
         let fresh = node
             .parameter_snapshot
             .as_ref()
@@ -4960,6 +4912,118 @@ mod preset_outcome_ledger_tests {
             outcomes,
             outcome_overflows_before: 0,
             outcome_overflows_after: 0,
+        }
+    }
+
+    fn at_horizon() -> (PresetOutcomeLedger, ProcessOutcomeReport) {
+        let mut ledger = PresetOutcomeLedger {
+            lookahead: Some(2),
+            ..Default::default()
+        };
+        let mut call = outcome(
+            ProcessOutcomeProvenance::Substituted(ProcessOutcomeSubstitution::LatencyWarmup),
+            ProcessStatus::Continue,
+        );
+        // One short callback: the horizon counts calls, not max-sized frames.
+        for frames in [128, 256] {
+            call.frames = frames;
+            ledger.observe(&batch(vec![call]));
+            assert_eq!(ledger.readiness, PresetAudioReadiness::Pending);
+            call.start += u64::from(frames);
+        }
+        call.provenance = ProcessOutcomeProvenance::Observed;
+        (ledger, call)
+    }
+
+    #[test]
+    fn only_the_exact_first_due_outcome_can_confirm_a_preset() {
+        let (mut ledger, first) = at_horizon();
+        assert_eq!(first.start, 384);
+        let mut later = first;
+        later.start += u64::from(first.frames);
+        ledger.observe(&batch(vec![first, later]));
+        assert_eq!(ledger.readiness, PresetAudioReadiness::Observed(first));
+
+        let mut early = PresetOutcomeLedger {
+            lookahead: Some(2),
+            ..Default::default()
+        };
+        let call = outcome(ProcessOutcomeProvenance::Observed, ProcessStatus::Continue);
+        early.observe(&batch(vec![call]));
+        assert_eq!(
+            early.readiness,
+            PresetAudioReadiness::Failed(PresetOutputFailure::Outcome(call))
+        );
+    }
+
+    #[test]
+    fn a_later_render_cannot_repair_a_substituted_or_lost_first_output() {
+        use ProcessOutcomeProvenance::{Substituted, Unobservable};
+        use ProcessOutcomeSubstitution::{
+            FailedConvergence, InvalidActivation, LatencyWarmup, StateOperationInProgress,
+            SubmitDropped,
+        };
+        use ProcessOutcomeUnobservability::{Mismatch, Missing, Rejected};
+        for provenance in [
+            Unobservable(Missing),
+            Unobservable(Mismatch),
+            Unobservable(Rejected),
+            Substituted(SubmitDropped),
+            Substituted(LatencyWarmup),
+            Substituted(FailedConvergence),
+            Substituted(InvalidActivation),
+            Substituted(StateOperationInProgress),
+        ] {
+            let (mut ledger, due) = at_horizon();
+            let bad = ProcessOutcomeReport { provenance, ..due };
+            ledger.observe(&batch(vec![bad]));
+            let mut later = due;
+            later.start += u64::from(due.frames);
+            ledger.observe(&batch(vec![later]));
+            assert_eq!(
+                ledger.readiness,
+                PresetAudioReadiness::Failed(PresetOutputFailure::Outcome(bad))
+            );
+        }
+    }
+
+    #[test]
+    fn discontinuity_overflow_and_error_cannot_certify_a_preset() {
+        let (prefix, due) = at_horizon();
+        for (before, after) in [(0, 1), (1, 1)] {
+            let mut ledger = prefix;
+            let mut lost = batch(vec![due]);
+            lost.outcome_overflows_before = before;
+            lost.outcome_overflows_after = after;
+            ledger.observe(&lost);
+            assert_eq!(
+                ledger.readiness,
+                PresetAudioReadiness::Failed(PresetOutputFailure::Overflow)
+            );
+        }
+        for (start, frames) in [(128, 256), (385, 256), (384, 0), (u64::MAX, 256)] {
+            let mut ledger = prefix;
+            ledger.observe(&batch(vec![ProcessOutcomeReport {
+                start,
+                frames,
+                ..due
+            }]));
+            assert_eq!(
+                ledger.readiness,
+                PresetAudioReadiness::Failed(PresetOutputFailure::Discontinuous)
+            );
+        }
+        for result in [
+            ProcessResult::new(ProcessStatus::Error, 0),
+            ProcessResult::new(ProcessStatus::Continue, 1),
+        ] {
+            let mut ledger = prefix;
+            let bad = ProcessOutcomeReport { result, ..due };
+            ledger.observe(&batch(vec![bad]));
+            assert_eq!(
+                ledger.readiness,
+                PresetAudioReadiness::Failed(PresetOutputFailure::Outcome(bad))
+            );
         }
     }
 

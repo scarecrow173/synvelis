@@ -60,11 +60,11 @@ impl FastControlQueue {
         Some(self.len())
     }
 
-    pub(super) fn revoke_plugin(&mut self, generation: u64) {
+    pub(super) fn revoke_plugin(&mut self, generation: u64, reason: &FastControlDiscardReason) {
         self.revoked.extend(
-            self.pending.drain(..).map(|queued| {
-                queued.discard(generation, FastControlDiscardReason::PluginUnavailable)
-            }),
+            self.pending
+                .drain(..)
+                .map(|queued| queued.discard(generation, reason.clone())),
         );
     }
 

@@ -568,12 +568,20 @@ fn active_preset_endpoint(app: &SynvelisApp, processor: ProcessorId) -> (u64, Pl
 fn render_preset_blocks(app: &SynvelisApp) -> [Vec<f32>; 2] {
     let engine = app.routing_engine.as_ref().unwrap();
     let prior = engine.receipt().unwrap();
+    let generation = prior.published_generation.unwrap();
+    let [endpoint] = engine.plugin_state_handles(generation)[..] else {
+        panic!("one real preset attachment required")
+    };
+    let host = app.plugin_state_capture.as_ref().unwrap().preset_host();
+    let initial = host
+        .borrow()
+        .audio_counters(endpoint.handle)
+        .unwrap()
+        .submitted_blocks;
     let mut pcm = [Vec::new(), Vec::new()];
     for block in 0..PRESET_LOOKAHEAD + 4 {
-        // The real child is asynchronous; pace the manual callback as
-        // the existing L1 tests do. A missing/late nonzero block fails
-        // the complete sample oracle below; no retry hides it.
-        std::thread::sleep(std::time::Duration::from_millis(20));
+        // Deliberately leave the last reply in flight for the save tests.
+        await_submit(&host.borrow(), endpoint.handle, initial + block as u64);
         let step = engine.run(1, PumpPolicy::Every(1)).unwrap();
         assert_eq!(step.frames, PRESET_BLOCK as u64);
         if block == 0
@@ -582,6 +590,10 @@ fn render_preset_blocks(app: &SynvelisApp) -> [Vec<f32>; 2] {
             let active = engine.receipt().unwrap();
             assert_eq!(active.observed_active_generation, Some(generation));
             assert_eq!(active.frames_observed, step.frames);
+            assert_eq!(
+                engine.preset_audio_readiness(generation, endpoint.processor),
+                Some(synvelis_player::PresetAudioReadiness::Pending)
+            );
             assert!(matches!(
                 active.state,
                 RoutingActivationState::Active { .. }
@@ -590,11 +602,26 @@ fn render_preset_blocks(app: &SynvelisApp) -> [Vec<f32>; 2] {
                 assert!(engine.plugin_state_handles(old).is_empty());
             }
         }
+        if block == PRESET_LOOKAHEAD && initial == 0 {
+            assert_first_output(engine.preset_audio_readiness(generation, endpoint.processor));
+        }
         for (out, channel) in pcm.iter_mut().zip(step.pcm) {
             out.extend(channel);
         }
     }
     pcm
+}
+
+fn assert_first_output(readiness: Option<synvelis_player::PresetAudioReadiness>) {
+    let Some(synvelis_player::PresetAudioReadiness::Observed(report)) = readiness else {
+        panic!("expected the first due block: {readiness:?}");
+    };
+    assert_eq!(report.start, (PRESET_LOOKAHEAD * PRESET_BLOCK) as u64);
+    assert_eq!(report.frames as usize, PRESET_BLOCK);
+    assert_eq!(
+        report.provenance,
+        ruviform_plugin_host::ProcessOutcomeProvenance::Observed
+    );
 }
 
 fn drive_new_generation_pcm(app: &SynvelisApp, processor: ProcessorId, gain: f32) -> PluginHandle {
@@ -633,10 +660,24 @@ fn assert_preset_pcm(pcm: &[Vec<f32>; 2], frames: usize, first: usize, cursor: u
 // The independent control readback must not race the last block, even
 // when a rejection happened before the product queried the host.
 fn settle_before_readback(host: &PluginHost, handle: PluginHandle) {
+    await_submit(
+        host,
+        handle,
+        host.audio_counters(handle).unwrap().submitted_blocks,
+    );
+}
+
+// One Dedicated child, one submit per callback and no rejects or loss.
+// The reader handles replies in order. Waiting through N+1 before
+// pumping N+2 also fences staging of N, whose counter is bumped before
+// its result is enqueued. Only the actual RT report can certify output.
+fn await_submit(host: &PluginHost, handle: PluginHandle, expected: u64) {
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
         let audio = host.audio_counters(handle).unwrap();
+        assert_eq!(audio.submitted_blocks, expected);
         assert_eq!(audio.dropped_submits, 0);
+        assert_eq!(audio.results_dropped, 0);
         assert_eq!(audio.child_rejected_completions, 0);
         if audio.completed_blocks == audio.submitted_blocks {
             break;
@@ -645,7 +686,7 @@ fn settle_before_readback(host: &PluginHost, handle: PluginHandle) {
             Instant::now() < deadline,
             "unsettled before save: {audio:?}"
         );
-        std::thread::sleep(Duration::from_millis(1));
+        std::thread::yield_now();
     }
 }
 

@@ -171,6 +171,27 @@ fn check_unpublished(f: &mut ProjectFixture, control: &SessionRoutingControl) {
     unchanged(f);
 }
 
+fn deliver_gain(
+    f: &ProjectFixture,
+    control: &SessionRoutingControl,
+    current: &PluginParameterBinding,
+    position: ruviform_media_core::MediaTime,
+) {
+    let session = f.app.workspace().session();
+    let write = FastControlWrite {
+        target: current.synvelis_target,
+        value: 0.375,
+        means: ParamWriteMeans::TimedEvent,
+        position,
+        project_revision: session.revision(),
+        transport_generation: None,
+    };
+    assert_eq!(
+        control.control_fast_control(session.project(), write),
+        Some(FastControlOutcome::Delivered)
+    );
+}
+
 #[test]
 #[ignore = "requires locked VST3 artifact and runner"]
 fn rt_live_two_tracks_reject_retired_gain_and_hear_only_the_new_write() {
@@ -183,9 +204,11 @@ fn rt_live_two_tracks_reject_retired_gain_and_hear_only_the_new_write() {
     ) = fixture(PresetLayout::Single);
     let device = control.device_input().unwrap();
     drop(callback.rt().output_reader(device).unwrap());
+    let host = f.app.plugin_state_capture.as_ref().unwrap().preset_host();
     let mut pump = |pcm: &mut [Vec<f32>; 2], block| {
         let _ = control.pump_prefetch();
         measured_block(&mut callback, device, pcm, block);
+        await_split_submit(&control, &host.borrow());
         assert!(control.collect() > 0);
         assert_eq!(control.rt_status().fault_flags, 0);
     };
@@ -235,41 +258,38 @@ fn rt_live_two_tracks_reject_retired_gain_and_hear_only_the_new_write() {
     assert_eq!(control.rt_status().active_generation, active);
     assert!(replay(&old).unwrap().is_none());
     assert!(replay(&current).unwrap().is_none());
-    let mut pcm = std::array::from_fn(|_| vec![0.0; PRESET_SPAN]);
-    pump(&mut pcm, 0);
-    let host = f.app.plugin_state_capture.as_ref().unwrap().preset_host();
-    let handle = control.plugin_state_handles(next)[0].handle;
-    settle_before_readback(&host.borrow(), handle);
+    let total = blocks + PRESET_LOOKAHEAD;
+    let mut pcm = std::array::from_fn(|_| vec![0.0; total * PRESET_BLOCK]);
+    for block in 0..PRESET_LOOKAHEAD {
+        pump(&mut pcm, block);
+        let warmup = control.poll_activation().unwrap();
+        assert!(matches!(
+            warmup.state,
+            RoutingActivationState::Published { .. }
+        ));
+        assert_eq!(warmup.last_good_generation, Some(active));
+        assert!(replay(&old).unwrap().is_none());
+        assert!(replay(&current).unwrap().is_none());
+    }
+    pump(&mut pcm, PRESET_LOOKAHEAD);
     let receipt = control.poll_activation().unwrap();
     assert_eq!(receipt.observed_active_generation, Some(next));
     assert!(
         matches!(receipt.state, RoutingActivationState::Active { generation, .. } if generation == next)
     );
-    let session = f.app.workspace().session();
-    let write = FastControlWrite {
-        target: current.synvelis_target,
-        value: 0.375,
-        means: ParamWriteMeans::TimedEvent,
-        position,
-        project_revision: session.revision(),
-        transport_generation: None,
-    };
-    assert_eq!(
-        control.control_fast_control(session.project(), write),
-        Some(FastControlOutcome::Delivered)
-    );
+    deliver_gain(&f, &control, &current, position);
     assert!(
         matches!(replay(&old), Err(BindingError::GraphGeneration { expected, actual })
         if expected == next && actual == active)
     );
     assert_eq!(control.with_control_dispatch(|d| d.queue_depth()), Some(0));
-    for block in 1..blocks {
+    for block in PRESET_LOOKAHEAD + 1..total {
         pump(&mut pcm, block);
     }
-    // The first submit used the preset. Only later submits can hear the
-    // accepted 0.375 normalized gain (0.75 plain), never the stale 1.25.
-    assert_pcm(&pcm, PRESET_SPAN, 2 * PRESET_SPAN, |block| {
-        if block == PRESET_LOOKAHEAD {
+    // Every submit up through the first due output used the preset. Only
+    // later submits can hear 0.375 normalized (0.75 plain), never the stale 1.25.
+    assert_pcm(&pcm, total * PRESET_BLOCK, 2 * PRESET_SPAN, |block| {
+        if block <= 2 * PRESET_LOOKAHEAD {
             0.25
         } else {
             0.75

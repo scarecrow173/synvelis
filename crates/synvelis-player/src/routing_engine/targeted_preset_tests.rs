@@ -281,14 +281,68 @@ fn missing_preset(generation: u64) -> Rc<SplitPreset> {
     // accounting without relying on a child, IPC or wall-clock scheduling.
     Rc::new(SplitPreset {
         generation,
+        processor: ProcessorId::new(1),
+        endpoint: EndpointDetachToken::from_parts(1, 0, 1, 1),
+        output: Cell::new(PresetAudioReadiness::Pending),
         host: Rc::new(RefCell::new(PluginHost::new())),
         handle: PluginHandle::new(0, 1),
         completed_at_publish: 0,
         progress: Cell::new(SplitProgress::Published),
-        failure_observed: Cell::new(false),
-        #[cfg(feature = "binding-replay-test")]
-        held_lifecycle: Cell::new(None),
+        failure: Cell::new(None),
     })
+}
+
+#[test]
+fn late_completions_never_clear_a_recorded_transport_loss() {
+    let mut clean = ruviform_plugin_host::AudioCounterSnapshot::default();
+    clean.submitted_blocks = 3;
+    clean.completed_blocks = 3;
+    // Warmup is counted as passthrough. A later Missing has that same
+    // counter, so this condition is necessary but cannot prove activation.
+    clean.passthrough_submits = 3;
+    assert!(lossless_preset_audio(&clean));
+    let mut failed = clean;
+    failed.dropped_submits = 1;
+    assert!(!lossless_preset_audio(&failed));
+    failed = clean;
+    failed.results_failed_observed = 1;
+    assert!(!lossless_preset_audio(&failed));
+    failed = clean;
+    failed.results_dropped = 1;
+    assert!(!lossless_preset_audio(&failed));
+    failed = clean;
+    failed.child_rejected_completions = 1;
+    assert!(!lossless_preset_audio(&failed));
+    failed = clean;
+    failed.terminal_inflight_abandoned = 1;
+    assert!(!lossless_preset_audio(&failed));
+}
+
+#[test]
+fn first_due_output_must_fit_the_completed_master_window() {
+    use ruviform_audio_plugin_bridge::ProcessOutcomeReport;
+    use ruviform_plugin_core::ProcessResult;
+    use ruviform_plugin_host::ProcessOutcomeProvenance;
+    let pending = missing_preset(2);
+    assert!(!pending.covered_by(768));
+    let first = ProcessOutcomeReport {
+        start: 512,
+        frames: 256,
+        provenance: ProcessOutcomeProvenance::Observed,
+        result: ProcessResult::CONTINUE,
+    };
+    pending.output.set(PresetAudioReadiness::Observed(first));
+    assert!(!pending.covered_by(512));
+    assert!(!pending.covered_by(767));
+    assert!(pending.covered_by(768));
+    assert!(pending.covered_by(1024));
+    pending
+        .output
+        .set(PresetAudioReadiness::Observed(ProcessOutcomeReport {
+            start: u64::MAX,
+            ..first
+        }));
+    assert!(!pending.covered_by(u64::MAX));
 }
 
 #[test]

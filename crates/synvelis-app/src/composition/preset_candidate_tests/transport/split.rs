@@ -15,12 +15,15 @@ fn split_fixture(label: &str, layout: PresetLayout) -> (ProjectFixture, SessionR
 
 #[path = "split/live.rs"]
 mod live;
+#[path = "split/replies.rs"]
+mod replies;
 
 fn attach_split(
     mut f: ProjectFixture,
     policy: &ProductRoutingReattachPolicy,
 ) -> (ProjectFixture, SessionRoutingSplit) {
-    let routes = policy.rebuild_plugins().unwrap();
+    let mut routes = policy.rebuild_plugins().unwrap();
+    replies::observe(&mut routes);
     let processors =
         processors_for_routes(routes.plugins, routes.out_of_process, routes.boundaries).unwrap();
     let config = product_engine_config(f.root.path().join("project/media"));
@@ -53,9 +56,11 @@ fn real_split_callback_remains_playable_while_stopped_adoption_is_refused() {
     let lease = session.controller().revision_lease();
     f.app.transport_set(true);
     let completed = AtomicUsize::new(0);
+    let host = f.app.plugin_state_capture.as_ref().unwrap().preset_host();
     let (generation, token) = std::thread::scope(|scope| {
         let progress = &completed;
         let planes = &mut pcm;
+        let (ready, next) = channel();
 
         let thread = scope.spawn(move || {
             // RF snapshot readers need one plan read on the callback
@@ -64,13 +69,16 @@ fn real_split_callback_remains_playable_while_stopped_adoption_is_refused() {
             for block in 0..2 * blocks {
                 measured_block(&mut callback, device, planes, block);
                 progress.store(block + 1, Ordering::Release);
+                next.recv_timeout(Duration::from_secs(10)).unwrap();
             }
             callback
         });
 
         for block in 0..blocks {
             wait_for(|| completed.load(Ordering::Acquire) > block);
+            await_split_submit(&control, &host.borrow());
             let _ = control.pump_prefetch();
+            ready.send(()).unwrap();
         }
         let graph = control.poll_activation().unwrap();
         let generation = graph.observed_active_generation.unwrap();
@@ -81,9 +89,10 @@ fn real_split_callback_remains_playable_while_stopped_adoption_is_refused() {
         let preview = f.select();
         // Neither a fresh playing instance with no verified predecessor
         // nor a stopped split session may issue a preparatory host command.
-        let host = f.app.plugin_state_capture.as_ref().unwrap().preset_host();
         let held = host.borrow_mut();
         wait_for(|| completed.load(Ordering::Acquire) > blocks);
+        await_submit(&held, endpoint.handle, (blocks + 1) as u64);
+        ready.send(()).unwrap();
         assert!(matches!(
             f.apply(&preview),
             Err(Vst3PresetApplyError::UnsupportedBoundary)
@@ -95,7 +104,12 @@ fn real_split_callback_remains_playable_while_stopped_adoption_is_refused() {
         ));
         // At most one block was already in progress at refusal.
         let before = completed.load(Ordering::Acquire);
-        wait_for(|| completed.load(Ordering::Acquire) >= before + 2);
+        for block in blocks + 1..2 * blocks {
+            wait_for(|| completed.load(Ordering::Acquire) > block);
+            await_submit(&held, endpoint.handle, (block + 1) as u64);
+            ready.send(()).unwrap();
+        }
+        assert!(completed.load(Ordering::Acquire) >= before + 2);
         let _callback = thread.join().unwrap();
         assert_eq!(
             held.lifecycle_state(endpoint.handle),
@@ -144,15 +158,20 @@ fn assert_split_output(
     assert_preset_pcm(pcm, frames, 0, 0, 1.0);
 }
 
+fn await_split_submit(control: &SessionRoutingControl, host: &PluginHost) {
+    let generation = control.rt_status().active_generation;
+    let [endpoint] = control.plugin_state_handles(generation)[..] else {
+        panic!("expected one active child")
+    };
+    settle_before_readback(host, endpoint.handle);
+}
+
 fn measured_block(
     callback: &mut crate::SessionRoutingCallback,
     device: synvelis_player::PortId,
     pcm: &mut [Vec<f32>; 2],
     block: usize,
 ) {
-    // Simulate the device interval outside each measured callback.
-    std::thread::sleep(Duration::from_millis(20));
-
     let info = allocation_counter::measure(|| {
         callback.process(PRESET_BLOCK).unwrap();
         let output = callback.rt().output_reader(device).unwrap();
@@ -263,7 +282,7 @@ fn split_pump<const RESTORE_BLOCKS: usize>(
     mut callback: crate::SessionRoutingCallback,
     device: synvelis_player::PortId,
     pcm: &mut [Vec<f32>; 2],
-    gate: Option<&std::path::Path>,
+    gate: Option<&replies::Restore<'_>>,
     cas_path: &std::path::Path,
     requests: &Receiver<Option<Attempt>>,
     completed: &Sender<()>,
@@ -273,19 +292,24 @@ fn split_pump<const RESTORE_BLOCKS: usize>(
     for attempt in requests {
         // Only the Distributed fixture exposes a barrier inside setState.
         let held = gate.filter(|_| attempt.is_some());
-        if let Some(dir) = held {
-            wait_for(|| std::fs::read(dir.join("armed")).is_ok_and(|data| data == b"restore"));
+        if let Some(gate) = held {
+            wait_for(|| std::fs::read(gate.dir.join("armed")).is_ok_and(|data| data == b"restore"));
         }
         let count = if held.is_some() { RESTORE_BLOCKS } else { 1 };
         for _ in 0..count {
             measured_block(&mut callback, device, pcm, block);
             block += 1;
+            if let Some(gate) = held
+                && count > 1
+            {
+                gate.after_callback(block, None);
+            }
         }
-        if let Some(dir) = held {
+        if let Some(gate) = held {
             if attempt == Some(Attempt::CorruptDuringRestore) {
                 std::fs::write(cas_path, b"corrupt").unwrap();
             }
-            std::fs::write(dir.join("go"), b"").unwrap();
+            std::fs::write(gate.dir.join("go"), b"").unwrap();
         }
         completed.send(()).unwrap();
     }
@@ -331,9 +355,16 @@ fn check_split_graph(layout: PresetLayout, gate: Option<&std::path::Path>) {
         let planes = &mut pcm;
         let (progress, completed) = channel();
         let (start, resume) = channel();
+        let restore = gate.map(|dir| replies::Restore::new(dir, &control));
         let thread = scope.spawn(move || {
             split_pump::<1>(
-                callback, device, planes, gate, &cas_path, &resume, &progress,
+                callback,
+                device,
+                planes,
+                restore.as_ref(),
+                &cas_path,
+                &resume,
+                &progress,
             )
         });
         let result = exercise_checks(&f, &control, gate, &cases, &good, &start, &completed);

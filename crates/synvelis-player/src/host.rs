@@ -1083,6 +1083,14 @@ impl PluginParameterSnapshotEndpoint {
         handle == self.handle && drain.is_for_host(&self.host)
     }
 
+    /// The L1 horizon is measured in physical calls, including when the
+    /// callback is shorter than the negotiated maximum.
+    pub(crate) fn lookahead_calls(&self, generation: u64) -> Option<u64> {
+        let frames = self.fresh_report_bound(generation)?;
+        let latency = self.host.try_borrow().ok()?.latency_frames(self.handle)?;
+        (frames != 0 && latency.is_multiple_of(frames)).then(|| u64::from(latency / frames))
+    }
+
     /// Reads the published registry state without invoking the plugin's scan hook.
     ///
     /// # Errors

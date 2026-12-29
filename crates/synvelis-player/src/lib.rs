@@ -127,10 +127,10 @@ pub use routing_control::{
     ControlDispatchError, DrainPassReport, FastControlBlock, FastControlBlockKind,
     FastControlDiscard, FastControlDiscardReason, FastControlOutcome, FastControlWrite,
     MidiStageError, MidiStageReport, MusicalTransportEvidence, MusicalTransportSyncReport,
-    ParamCatalog, ParamNoticeDrainReport, PresetActivation, ProcessOutcomeDrainReport,
-    ProcessOutcomeLossBracket, ProcessOutcomeObservation, ReportDrainReport,
-    RoutingControlDispatch, RoutingControlPlane, SurfaceReport, SyncOutcome, TickReport,
-    instrument_node_for_clip,
+    ParamCatalog, ParamNoticeDrainReport, PresetActivation, PresetAudioReadiness,
+    PresetOutputFailure, ProcessOutcomeDrainReport, ProcessOutcomeLossBracket,
+    ProcessOutcomeObservation, ReportDrainReport, RoutingControlDispatch, RoutingControlPlane,
+    SurfaceReport, SyncOutcome, TickReport, instrument_node_for_clip,
 };
 pub use ruviform_audio::{
     DEFAULT_NONFINITE_NOTIFICATION_CAPACITY, TerminalNonFiniteConfig, TerminalNonFiniteError,

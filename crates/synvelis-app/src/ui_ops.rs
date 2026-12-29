@@ -1115,6 +1115,7 @@ fn tick_report_json(report: &TickReport) -> Value {
             let write = &discard.write;
             let (reason, detail) = match &discard.reason {
                 FastControlDiscardReason::PluginUnavailable => ("PluginUnavailable", None),
+                FastControlDiscardReason::PresetOutputUnavailable => ("PresetOutputUnavailable", None),
                 FastControlDiscardReason::ParameterAuthorityChanged(processor) =>
                     ("ParameterAuthorityChanged", Some(processor.to_tagged())),
                 FastControlDiscardReason::UnboundTarget => ("UnboundTarget", None),

@@ -10,6 +10,7 @@ use super::{
     RoutingBuildRequestId, RoutingCompileRequest, RoutingEngine, RoutingFault, RoutingSourceMap,
     engine_format, lower_semantic_with_inputs, port_capability_generation, routing_fingerprint,
 };
+use crate::PresetAudioReadiness;
 use crate::host::PluginReportDrain;
 use crate::plugin_state::PluginStateEndpoint;
 use ruviform_audio::typed::PreparedPlan;
@@ -31,13 +32,14 @@ use std::{
 /// The latest build receipt may belong to a different, refused attempt.
 pub(crate) struct SplitPreset {
     pub(crate) generation: u64,
+    pub(crate) processor: ProcessorId,
+    pub(crate) endpoint: EndpointDetachToken,
+    pub(crate) output: Cell<PresetAudioReadiness>,
     host: Rc<RefCell<PluginHost>>,
     handle: PluginHandle,
     completed_at_publish: u64,
     pub(super) progress: Cell<SplitProgress>,
-    failure_observed: Cell<bool>,
-    #[cfg(feature = "binding-replay-test")]
-    held_lifecycle: Cell<Option<LifecycleState>>,
+    failure: Cell<Option<RoutingFault>>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -50,9 +52,19 @@ pub(super) enum SplitProgress {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum PresetStatus {
     Ready,
-    AwaitingReply,
+    AwaitingOutput,
     Unobserved,
     Failed,
+}
+
+// Independent vetoes only. Clean counters cannot show whether a child
+// outcome reached its specific RT output horizon.
+pub(crate) fn lossless_preset_audio(audio: &ruviform_plugin_host::AudioCounterSnapshot) -> bool {
+    audio.dropped_submits == 0
+        && audio.results_failed_observed == 0
+        && audio.results_dropped == 0
+        && audio.child_rejected_completions == 0
+        && audio.terminal_inflight_abandoned == 0
 }
 
 impl SplitPreset {
@@ -73,19 +85,24 @@ impl SplitPreset {
             .ok_or(RoutingFault::PluginUnavailable)?;
         // An older in-flight submission could otherwise supply the proof.
         if baseline.completed_blocks != baseline.submitted_blocks
-            || baseline.child_rejected_completions != 0
+            || !lossless_preset_audio(&baseline)
         {
             return Err(RoutingFault::PluginUnavailable);
         }
         Ok(Self {
             generation: prepared.generation,
+            processor: replacement.processor,
+            endpoint: replacement
+                .attachment
+                .as_ref()
+                .ok_or(RoutingFault::PluginUnavailable)?
+                .1,
+            output: Cell::new(PresetAudioReadiness::Pending),
             host: Rc::clone(host),
             handle,
             completed_at_publish: baseline.completed_blocks,
             progress: Cell::new(SplitProgress::Published),
-            failure_observed: Cell::new(false),
-            #[cfg(feature = "binding-replay-test")]
-            held_lifecycle: Cell::new(None),
+            failure: Cell::new(None),
         })
     }
 
@@ -98,10 +115,20 @@ impl SplitPreset {
     }
 
     pub(crate) fn failed(&self) -> bool {
-        self.failure_observed.get()
+        self.failure.get().is_some()
     }
 
-    /// Only the activation poll may pair a reply with the master fence.
+    pub(crate) fn fault(&self) -> Option<RoutingFault> {
+        self.failure.get()
+    }
+
+    /// The node can enqueue its outcome while the master is still running.
+    pub(super) fn covered_by(&self, completed_frames: u64) -> bool {
+        matches!(self.output.get(), PresetAudioReadiness::Observed(call)
+            if call.start.checked_add(u64::from(call.frames)).is_some_and(|end| end <= completed_frames))
+    }
+
+    /// Only the activation poll may pair the due output with the master fence.
     /// Other callers can revoke the surface immediately, but cannot
     /// release history, reuse the graph or deliver writes ahead of it.
     pub(crate) fn control_status(&self) -> PresetStatus {
@@ -109,7 +136,7 @@ impl SplitPreset {
             return PresetStatus::Failed;
         }
         match self.status() {
-            PresetStatus::Ready if !self.confirmed() => PresetStatus::AwaitingReply,
+            PresetStatus::Ready if !self.confirmed() => PresetStatus::AwaitingOutput,
             status => status,
         }
     }
@@ -123,11 +150,22 @@ impl SplitPreset {
         if self.failed() {
             return PresetStatus::Failed;
         }
-        let status = self.sample(&host);
-        if status == PresetStatus::Failed {
-            self.failure_observed.set(true);
+        let health = self.sample(&host);
+        if health == PresetStatus::Failed {
+            self.failure.set(Some(RoutingFault::PluginUnavailable));
+            return health;
         }
-        status
+        match self.output.get() {
+            PresetAudioReadiness::Failed(_) => {
+                self.failure
+                    .set(Some(RoutingFault::PresetOutputUnavailable));
+                PresetStatus::Failed
+            }
+            PresetAudioReadiness::Pending if health == PresetStatus::Ready => {
+                PresetStatus::AwaitingOutput
+            }
+            _ => health,
+        }
     }
 
     fn sample(&self, host: &PluginHost) -> PresetStatus {
@@ -136,6 +174,7 @@ impl SplitPreset {
         };
         if audio.completed_blocks < self.completed_at_publish
             || audio.child_rejected_completions != 0
+            || (!self.confirmed() && !lossless_preset_audio(&audio))
         {
             return PresetStatus::Failed;
         }
@@ -146,36 +185,17 @@ impl SplitPreset {
         if replied
             && !self.confirmed()
             && host.audio_counters(self.handle).is_none_or(|a| {
-                a.completed_blocks < audio.completed_blocks || a.child_rejected_completions != 0
+                a.completed_blocks < audio.completed_blocks || !lossless_preset_audio(&a)
             })
         {
             return PresetStatus::Failed;
         }
-        let lifecycle = host.lifecycle_state(self.handle);
-        #[cfg(feature = "binding-replay-test")]
-        let lifecycle = self.held_lifecycle.get().or(lifecycle);
-        match lifecycle {
+        match host.lifecycle_state(self.handle) {
             Some(LifecycleState::Processing) if replied => PresetStatus::Ready,
-            Some(LifecycleState::Processing) => PresetStatus::AwaitingReply,
+            Some(LifecycleState::Processing) => PresetStatus::AwaitingOutput,
             None | Some(LifecycleState::Failed | LifecycleState::Destroyed) => PresetStatus::Failed,
             _ => PresetStatus::Unobserved,
         }
-    }
-}
-
-#[cfg(feature = "binding-replay-test")]
-impl crate::RoutingControlDispatch {
-    /// Delay only observation of the current runner's lifecycle transition.
-    /// Audio counters, submissions and completion telemetry stay live.
-    #[doc(hidden)]
-    pub fn hold_preset_lifecycle_for_test(&self, hold: bool) {
-        let preset = self.split_preset.as_ref().unwrap();
-        let snapshot = hold.then(|| {
-            let state = preset.host.borrow().lifecycle_state(preset.handle).unwrap();
-            assert_eq!(state, LifecycleState::Processing);
-            state
-        });
-        preset.held_lifecycle.set(snapshot);
     }
 }
 
@@ -338,14 +358,20 @@ impl RoutingEngine {
         let graph = &mut self.graph;
         let bindings = &self.bindings;
         let producers = &mut self.producers;
+        #[cfg(feature = "binding-replay-test")]
+        let (processed, serviced) = (&self.processed_frames, &self.preset_serviced_frames);
         thread::scope(|scope| {
             let (stop, done) = mpsc::channel::<()>();
             thread::Builder::new()
                 .name("preset-playback".into())
                 .spawn_scoped(scope, move || {
                     loop {
+                        #[cfg(feature = "binding-replay-test")]
+                        let through = processed.load(Ordering::Relaxed);
                         graph.collect();
                         Self::pump_producers(bindings, producers);
+                        #[cfg(feature = "binding-replay-test")]
+                        serviced.store(through, Ordering::Release);
                         if !matches!(
                             done.recv_timeout(Duration::from_millis(1)),
                             Err(mpsc::RecvTimeoutError::Timeout)
@@ -363,6 +389,15 @@ impl RoutingEngine {
 }
 
 impl super::RoutingControl {
+    /// Last completed callback cursor sampled before the non-RT restore
+    /// worker collected retired guards and refilled the old playbacks.
+    #[cfg(feature = "binding-replay-test")]
+    #[doc(hidden)]
+    #[must_use]
+    pub fn preset_serviced_frames_for_test(&self) -> Arc<std::sync::atomic::AtomicU64> {
+        Arc::clone(&self.engine.preset_serviced_frames)
+    }
+
     /// Compile and verify an isolated single-processor preset while the
     /// callback keeps its published plan. The returned generation identifies
     /// a discarded build. It cannot be published or used as a receipt.
@@ -453,8 +488,8 @@ impl super::RoutingControl {
     /// Replace the only plugin of a playing, static graph. The callback
     /// keeps each clip consumer and its producer across the switch.
     /// The caller commits the prepared history edge inside the reservation.
-    /// Success is Published only. Poll for both a completed master block
-    /// and a child audio reply from this publication.
+    /// Success is Published only. Sample the new node's process outcomes
+    /// and poll for the completed master block covering its first due output.
     /// Live v1 accepts static playback only. Source-local notes, MIDI
     /// sources and SMPTE clips are refused before candidate preparation.
     ///
