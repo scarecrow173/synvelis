@@ -490,6 +490,8 @@ impl super::RoutingControl {
     /// The caller commits the prepared history edge inside the reservation.
     /// Success is Published only. Sample the new node's process outcomes
     /// and poll for the completed master block covering its first due output.
+    /// Continue sampling through playback and draining the ordinary process
+    /// reports. A later miss revokes control until the graph is rebuilt.
     /// Live v1 accepts static playback only. Source-local notes, MIDI
     /// sources and SMPTE clips are refused before candidate preparation.
     ///

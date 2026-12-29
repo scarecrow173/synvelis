@@ -644,6 +644,17 @@ struct Inner<B> {
     inputs: Vec<SemanticInput>,
 }
 
+impl<B> Inner<B> {
+    // Reconciliation and the equivalent-plan shortcut consult the engine's
+    // shared preset status. Let dispatch revoke a failed owner first, even
+    // when a project edit reaches us before the next UI pump.
+    fn refresh_preset_owner(&mut self) {
+        if let Some(dispatch) = &mut self.dispatch {
+            let _ = dispatch.preset_activation();
+        }
+    }
+}
+
 /// Control-plane operations the session adapter needs from either
 /// the legacy unified routing engine bridge or the split control
 /// bridge. The trait is visible for the generic session type bound;
@@ -2087,6 +2098,7 @@ impl<B: SessionRoutingBackend + ProbeTracePort> SessionRoutingEngine<B> {
         revision: ProjectRevision,
     ) -> RoutingReconcileReport {
         let mut inner = self.inner.borrow_mut();
+        inner.refresh_preset_owner();
         let engine_config_generation = inner.config.engine_config_generation;
         let source_format_generation = inner.source_format_generation;
         inner.bridge.reconcile(
@@ -3171,6 +3183,7 @@ fn rebuild<B: SessionRoutingBackend + ProbeTracePort>(
         source_format_generation: inner.source_format_generation,
     };
 
+    inner.refresh_preset_owner();
     match inner.bridge.prepare(&request, project, revision, deps) {
         Ok(RoutingPrepare::Built(prepared)) => {
             // Publish failures are already recorded on the engine's

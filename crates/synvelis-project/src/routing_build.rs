@@ -309,8 +309,8 @@ pub enum RoutingFault {
     MissingSource,
     /// A processor has no usable plugin/processor instance.
     PluginUnavailable,
-    /// A live preset missed its first due output or its physical outcome
-    /// history was lost. The committed state needs a fresh graph.
+    /// A live preset missed a due output or could no longer verify the
+    /// physical stream. The committed state needs a fresh graph.
     PresetOutputUnavailable,
     /// A semantic port reference cannot be resolved to a port entity.
     PortUnresolved,
@@ -393,6 +393,8 @@ pub enum RoutingActivationState {
     /// A plugin may still be warming up or substituting output. The player
     /// exposes the per-attachment audio evidence separately. A live preset
     /// replacement additionally requires the first due plugin output.
+    /// A later miss changes it to Failed. Last-good still identifies the
+    /// last confirmed generation, even when that generation has since failed.
     Active {
         /// Project revision active.
         project_revision: ProjectRevision,

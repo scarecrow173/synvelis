@@ -2820,7 +2820,8 @@ impl RoutingEngine {
 
     /// Polls RT activation/frame telemetry and updates the activation
     /// receipt. A live preset also requires the host's child audio counters
-    /// and the dispatch owner's first due physical outcome.
+    /// and the dispatch owner's physical outcomes. Keep sampling them
+    /// after Active so a missed output can fail the same generation.
     /// Non-RT only; safe to call while the callback continues processing.
     pub fn poll_activation(&mut self) -> Option<&RoutingActivationReceipt> {
         self.observe_activation();
