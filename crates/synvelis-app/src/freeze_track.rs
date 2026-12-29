@@ -161,12 +161,7 @@ struct Release {
 
 impl Operation for Release {
     fn validate(&self, project: &Project) -> Result<(), Error> {
-        if project.frozen_tracks.get(&self.binding.cut.track) != Some(&self.binding) {
-            return Err(Error::Validation(
-                "frozen binding changed before restoration".into(),
-            ));
-        }
-        self.binding.validate_for(project)
+        self.binding.validate_selected_for(project)
     }
 
     fn apply(&self, project: &mut Project, _ids: &mut dyn IdGenerator) -> Result<(), Error> {
