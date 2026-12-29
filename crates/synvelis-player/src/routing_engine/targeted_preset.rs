@@ -1,4 +1,4 @@
-//! Preset preparation and stopped replacement. Single-processor and retained
+//! Preset preparation and replacement. Single-processor and retained
 //! two-track builds verify the actual Dedicated endpoint before publication.
 
 use super::{
@@ -172,6 +172,44 @@ impl TargetedPrepared {
     }
 }
 
+impl RoutingEngine {
+    // The host is thread-affine and restoring a Dedicated child can span
+    // many callbacks. Lend only the Send, non-RT retirement and prefetch
+    // owners for that interval. Scope exit joins before graph compilation.
+    pub(super) fn connect_split_preset(
+        &mut self,
+        request: ProcessorConnectRequest,
+        state: Option<&synvelis_project::preset_state::PluginPresetStateRef>,
+    ) -> Result<super::ProcessorConnection, RoutingFault> {
+        use std::{sync::mpsc, thread, time::Duration};
+
+        let graph = &mut self.graph;
+        let bindings = &self.bindings;
+        let producers = &mut self.producers;
+        thread::scope(|scope| {
+            let (stop, done) = mpsc::channel::<()>();
+            thread::Builder::new()
+                .name("preset-playback".into())
+                .spawn_scoped(scope, move || {
+                    loop {
+                        graph.collect();
+                        Self::pump_producers(bindings, producers);
+                        if !matches!(
+                            done.recv_timeout(Duration::from_millis(1)),
+                            Err(mpsc::RecvTimeoutError::Timeout)
+                        ) {
+                            break;
+                        }
+                    }
+                })
+                .map_err(|_| RoutingFault::CompileResourceExceeded)?;
+            let result = self.host.connect_with_preset_state(request, state);
+            drop(stop);
+            result.map_err(crate::ProcessorConnectError::fault)
+        })
+    }
+}
+
 impl super::RoutingControl {
     /// Compile and verify an isolated single-processor preset while the
     /// callback keeps its published plan. The returned generation identifies
@@ -190,6 +228,27 @@ impl super::RoutingControl {
         previous: PluginStateEndpoint,
         host: &Rc<RefCell<PluginHost>>,
     ) -> Result<u64, RoutingFault> {
+        let mut prepared =
+            self.prepare_split_preset(dispatch, request, candidate, deps, previous)?;
+        let engine = &self.engine;
+        dispatch.check_split_preset_surface(engine, &mut prepared, candidate, previous, host)?;
+        if !engine.matches_published_generation(
+            prepared.base_generation,
+            prepared.host_capability_generation,
+        ) {
+            return Err(RoutingFault::SpeculativeMismatch);
+        }
+        Ok(prepared.generation)
+    }
+
+    fn prepare_split_preset(
+        &mut self,
+        dispatch: &crate::RoutingControlDispatch,
+        request: &RoutingCompileRequest,
+        candidate: &Project,
+        deps: super::RoutingDeps<'_>,
+        previous: PluginStateEndpoint,
+    ) -> Result<Box<PreparedRouting>, RoutingFault> {
         let engine = &mut self.engine;
         let generation = dispatch
             .generation()
@@ -211,22 +270,101 @@ impl super::RoutingControl {
             return Err(RoutingFault::SpeculativeMismatch);
         }
 
-        // prepare records Prepared/Failed in the normal build ledger. This
-        // check never publishes. Keep those diagnostics local while still
-        // consuming the unique generation, even when the build fails.
+        // Keep speculative diagnostics local. Failure consumes a generation,
+        // but must leave the previous Active receipt available for retry.
         let active = engine.ledger.receipt.take();
         let planned = engine.ledger.planned_generation;
-        let result = engine.prepare(request, candidate, request.expected_project_revision, deps);
+        let result = engine.prepare_inner(
+            request,
+            candidate,
+            request.expected_project_revision,
+            deps,
+            true,
+        );
         engine.ledger.receipt = active;
         engine.ledger.planned_generation = planned;
-        let super::RoutingPrepare::Built(mut prepared) = result? else {
+        let super::RoutingPrepare::Built(prepared) = result? else {
             return Err(RoutingFault::SpeculativeMismatch);
         };
-        dispatch.check_split_preset_surface(engine, &mut prepared, candidate, previous, host)?;
         if !engine.matches_published_generation(generation, capability) {
             return Err(RoutingFault::SpeculativeMismatch);
         }
-        Ok(prepared.generation)
+        Ok(prepared)
+    }
+
+    /// Replace the only plugin of a playing, static graph. The callback
+    /// keeps the exact clip consumer and its producer across the switch.
+    /// The caller commits the prepared history edge inside the reservation.
+    /// Success is Published only. Poll for a completed master block.
+    ///
+    /// # Errors
+    /// Refuses changed owners, incompatible candidates, command saturation
+    /// and a rejected history transaction before publishing any new input.
+    #[doc(hidden)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "One exclusive graph, dispatch and history transaction"
+    )]
+    pub fn publish_split_preset<E>(
+        &mut self,
+        dispatch: &mut crate::RoutingControlDispatch,
+        request: &RoutingCompileRequest,
+        candidate: &Project,
+        deps: super::RoutingDeps<'_>,
+        previous: PluginStateEndpoint,
+        host: &Rc<RefCell<PluginHost>>,
+        precommit: impl FnOnce() -> Result<(), E>,
+    ) -> Result<RoutingActivationReceipt, super::RoutingPrecommitError<E>> {
+        use super::RoutingPrecommitError;
+        if !candidate.baked_automation.is_empty()
+            || !candidate.frozen_tracks.is_empty()
+            || !candidate.notes.is_empty()
+            || !self.engine.graph.published_plan().delays.is_empty()
+            || !self
+                .engine
+                .graph
+                .published_plan()
+                .feedback
+                .reports
+                .is_empty()
+        {
+            return Err(RoutingPrecommitError::Routing(
+                RoutingFault::SpeculativeMismatch,
+            ));
+        }
+        dispatch
+            .check_live_preset_source(self.engine.rt_status().active_generation, previous, host)
+            .map_err(RoutingPrecommitError::Routing)?;
+        self.engine.collect();
+        let prepared = self
+            .prepare_split_preset(dispatch, request, candidate, deps, previous)
+            .map_err(RoutingPrecommitError::Routing)?;
+        let engine = &mut self.engine;
+        engine.collect();
+        if engine.rt_status().fault_flags != 0 {
+            return Err(RoutingPrecommitError::Routing(
+                RoutingFault::SpeculativeMismatch,
+            ));
+        }
+        let active = engine.ledger.receipt.take();
+        let planned = engine
+            .ledger
+            .planned_generation
+            .replace(prepared.generation);
+        let result = dispatch.publish_single_preset(
+            engine,
+            *prepared,
+            candidate,
+            request.expected_project_revision,
+            previous,
+            host,
+            precommit,
+        );
+        if result.is_err() {
+            engine.ledger.receipt = active;
+            engine.ledger.planned_generation = planned;
+        }
+        result
     }
 }
 
@@ -1137,7 +1275,7 @@ impl RoutingEngine {
             generation,
             project_revision: prepared.revision,
             frames: 0,
-            start_frames: now.processed,
+            progress: super::ActivationProgress::SincePublish(now.processed),
         });
         Ok(self.record_state(
             Some(prepared.request_id),

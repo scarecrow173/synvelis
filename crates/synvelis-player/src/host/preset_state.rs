@@ -50,6 +50,12 @@ impl From<PresetStateConnectError> for ProcessorConnectError {
     }
 }
 
+pub(crate) struct RestoredPreset {
+    pub(crate) reference: PluginPresetStateRef,
+    pub(crate) provenance: PluginProvenance,
+    pub(crate) parameters: ParameterSnapshot,
+}
+
 pub(super) struct PreparedStateAttach {
     reference: PluginPresetStateRef,
     bytes: Vec<u8>,
@@ -98,7 +104,7 @@ impl PreparedStateAttach {
         self,
         host: &mut PluginHost,
         handle: PluginHandle,
-    ) -> Result<(), PresetStateConnectError> {
+    ) -> Result<RestoredPreset, PresetStateConnectError> {
         let before = provenance(host, handle, &self.reference, LifecycleState::Activated)?;
         let parameters = current_parameters(host, handle)?;
         expect_ok(
@@ -108,7 +114,8 @@ impl PreparedStateAttach {
                 bytes: self.bytes.clone(),
             },
         )?;
-        if current_parameters(host, handle)?.params() != parameters.params() {
+        let restored = current_parameters(host, handle)?;
+        if restored.params() != parameters.params() {
             return Err(PresetStateConnectError::ParametersChanged);
         }
         let HostReply::State { bytes } = host
@@ -122,7 +129,11 @@ impl PreparedStateAttach {
         {
             return Err(PresetStateConnectError::ReadbackMismatch);
         }
-        Ok(())
+        Ok(RestoredPreset {
+            reference: self.reference,
+            provenance: before,
+            parameters: restored,
+        })
     }
 }
 

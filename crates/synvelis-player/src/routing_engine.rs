@@ -254,6 +254,7 @@ pub struct PreparedRouting {
     pub inputs: Vec<LiveInputBinding>,
     /// Generation assigned at compile time.
     pub generation: u64,
+    retain_playback: bool,
     /// Published registry/allocator generation this candidate compiled against.
     base_generation: u64,
     /// Staged prefetch producers (commit on publish).
@@ -398,8 +399,14 @@ struct PendingActivation {
     project_revision: ProjectRevision,
     /// Frames processed since publish — activation requires > 0.
     frames: u64,
-    /// Shared processed-frame counter value at publish.
-    start_frames: u64,
+    progress: ActivationProgress,
+}
+
+enum ActivationProgress {
+    SincePublish(u64),
+    // A split callback can straddle publication. Its global frame count
+    // cannot tell us which generation actually completed those frames.
+    SplitMaster,
 }
 
 /// Activation evidence ledger — the receipt is the honest answer to
@@ -784,6 +791,17 @@ impl RoutingEngine {
         revision: ProjectRevision,
         deps: RoutingDeps<'_>,
     ) -> Result<RoutingPrepare, RoutingFault> {
+        self.prepare_inner(request, project, revision, deps, false)
+    }
+
+    fn prepare_inner(
+        &mut self,
+        request: &RoutingCompileRequest,
+        project: &Project,
+        revision: ProjectRevision,
+        deps: RoutingDeps<'_>,
+        retain_playback: bool,
+    ) -> Result<RoutingPrepare, RoutingFault> {
         let key = self.checked_key(request, project, revision, &deps)?;
         // Host-side capability pin: captured before any connect so
         // the value describes the provisioning state this build
@@ -830,17 +848,17 @@ impl RoutingEngine {
             return Err(self.fail(request, &key, RoutingFault::InvalidRouting));
         }
 
-        let staged = self.stage_build(request, &key, &lowered, project, deps, generation)?;
+        let staged = self.stage_build(request, &key, &lowered, project, deps, retain_playback)?;
         if key.build_mode == BuildMode::Offline {
             self.check_offline_capability(request, &key, &lowered, &staged.pending)?;
         }
         self.compile_staged(
             request,
             &key,
-            generation,
             host_capability_generation,
             lowered,
             staged,
+            retain_playback,
         )
     }
 
@@ -855,11 +873,12 @@ impl RoutingEngine {
         &mut self,
         request: &RoutingCompileRequest,
         key: &RoutingBuildKey,
-        generation: u64,
         host_capability_generation: u64,
         lowered: SemanticLowered,
         staged: StagedBuild,
+        retain_playback: bool,
     ) -> Result<RoutingPrepare, RoutingFault> {
+        let generation = lowered.source_map.generation;
         let StagedBuild {
             mut pending,
             connections,
@@ -881,8 +900,18 @@ impl RoutingEngine {
         };
         let validated = published.graph();
         let mut factory = |node: &NodeSpec,
-                           _existing: Option<&InstalledInfo>|
+                           existing: Option<&InstalledInfo>|
          -> Result<PrepareOutcome, FactoryError> {
+            if retain_playback
+                && lowered
+                    .playbacks
+                    .iter()
+                    .any(|clip| clip.node_id == node.id())
+            {
+                return existing
+                    .map(|_| PrepareOutcome::Reuse)
+                    .ok_or_else(|| FactoryError("missing live clip player".into()));
+            }
             pending
                 .remove(&node.id())
                 .map_or(Ok(PrepareOutcome::Boundary), |proc| {
@@ -936,6 +965,7 @@ impl RoutingEngine {
             inputs,
             generation,
             base_generation: self.graph.generation(),
+            retain_playback,
             producers,
             handles,
             seek_nonces,
@@ -1162,8 +1192,9 @@ impl RoutingEngine {
         lowered: &SemanticLowered,
         project: &Project,
         deps: RoutingDeps<'_>,
-        generation: u64,
+        retain_playback: bool,
     ) -> Result<StagedBuild, RoutingFault> {
+        let generation = lowered.source_map.generation;
         let clip_gains = ClipGainGraph::prepare(
             project,
             self.engine,
@@ -1233,20 +1264,23 @@ impl RoutingEngine {
                         .instances
                         .get(processor)
                         .and_then(|owner| owner.authored_state.as_ref());
-                    match self.host.connect_with_preset_state(connect_request, state) {
-                        Ok(connection) => Self::retain_connection(
-                            &mut pending,
-                            &mut connections,
-                            semantic.id,
-                            *node,
-                            connection,
-                            Self::connect_plugin_identity(&semantic.binding),
-                            boundary,
-                        ),
-                        Err(error) => {
-                            return Err(self.fail(request, key, error.fault()));
-                        }
+                    let connection = if retain_playback {
+                        self.connect_split_preset(connect_request, state)
+                    } else {
+                        self.host
+                            .connect_with_preset_state(connect_request, state)
+                            .map_err(crate::ProcessorConnectError::fault)
                     }
+                    .map_err(|fault| self.fail(request, key, fault))?;
+                    Self::retain_connection(
+                        &mut pending,
+                        &mut connections,
+                        semantic.id,
+                        *node,
+                        connection,
+                        Self::connect_plugin_identity(&semantic.binding),
+                        boundary,
+                    );
                 }
             }
         }
@@ -1661,16 +1695,21 @@ impl RoutingEngine {
             )));
         }
 
+        if prepared.retain_playback && self.graph.writer_retire_overflows() != 0 {
+            return Err(RoutingPrecommitError::Routing(RoutingFault::RetireOverflow));
+        }
         let nonfinite_boundary = prepared.nonfinite_boundary;
         match publish(&mut self.graph, prepared.compiled) {
             Ok(()) => {
-                self.bindings = prepared.playbacks;
-                self.stats = prepared.stats;
-                self.playback_digests = prepared.playback_digests;
-                self.producers = prepared.producers;
-                self.handles = prepared.handles;
-                self.seek_nonces = prepared.seek_nonces;
-                self.drain_nonces = prepared.drain_nonces;
+                if !prepared.retain_playback {
+                    self.bindings = prepared.playbacks;
+                    self.stats = prepared.stats;
+                    self.playback_digests = prepared.playback_digests;
+                    self.producers = prepared.producers;
+                    self.handles = prepared.handles;
+                    self.seek_nonces = prepared.seek_nonces;
+                    self.drain_nonces = prepared.drain_nonces;
+                }
                 self.device_in = Some(prepared.device_in);
                 self.inputs = prepared.inputs;
                 // Semantic probes (Issue #107): semantic re-resolution
@@ -1697,7 +1736,13 @@ impl RoutingEngine {
                 // plugin instances tear down now. The still-active
                 // generation's leases stay until RT observes the
                 // swap (or a later publish displaces it too).
-                let active = self.graph.status().snapshot().active_generation;
+                let active = if prepared.retain_playback {
+                    // RT can have switched already, before completing a block.
+                    // Keep the predecessor lease until observe_activation.
+                    prepared.base_generation
+                } else {
+                    self.graph.status().snapshot().active_generation
+                };
                 self.connections
                     .retain(|g, _| *g == generation || *g == active);
                 for retired in self
@@ -1726,7 +1771,13 @@ impl RoutingEngine {
                     generation,
                     project_revision: revision,
                     frames: 0,
-                    start_frames: self.processed_frames.load(Ordering::Relaxed),
+                    progress: if prepared.retain_playback {
+                        ActivationProgress::SplitMaster
+                    } else {
+                        ActivationProgress::SincePublish(
+                            self.processed_frames.load(Ordering::Relaxed),
+                        )
+                    },
                 });
                 Ok(self.record_state(
                     Some(request_id),
@@ -2446,23 +2497,30 @@ impl RoutingEngine {
     /// publish and, on agreement after real frames, transitions the
     /// receipt to `Active` and records last-good.
     fn observe_activation(&mut self) {
-        let processed = self.processed_frames.load(Ordering::Relaxed);
-        let Some(pending) = self.ledger.pending.as_mut() else {
+        let Some(mut pending) = self.ledger.pending.take() else {
             return;
         };
-        pending.frames = processed.saturating_sub(pending.start_frames);
-        let observed = self.graph.status().snapshot().active_generation;
-        if observed != pending.generation || pending.frames == 0 {
+        pending.frames = match pending.progress {
+            ActivationProgress::SincePublish(start) => self
+                .processed_frames
+                .load(Ordering::Relaxed)
+                .saturating_sub(start),
+            ActivationProgress::SplitMaster => {
+                self.completed_split_frames(pending.generation).unwrap_or(0)
+            }
+        };
+        if pending.frames == 0 || self.rt_status().active_generation != pending.generation {
+            self.ledger.pending = Some(pending);
             return;
         }
-        let (key, request_id, generation, revision, frames) = (
-            pending.key.clone(),
-            pending.request_id,
-            pending.generation,
-            pending.project_revision,
-            pending.frames,
-        );
-        self.ledger.pending = None;
+        let PendingActivation {
+            key,
+            request_id,
+            generation,
+            project_revision: revision,
+            frames,
+            ..
+        } = pending;
         self.ledger.last_good_generation = Some(generation);
         self.ledger.observed_frames = frames;
         // RT observed this generation active — it is the latest
@@ -2627,8 +2685,12 @@ impl RoutingEngine {
     /// headless run loop uses. Returns the number of ring items pushed.
     /// Non-RT only: decode and source I/O belong to this control side.
     pub fn pump_prefetch(&mut self) -> usize {
+        Self::pump_producers(&self.bindings, &mut self.producers)
+    }
+
+    fn pump_producers(bindings: &[PlaybackBinding], producers: &mut [PrefetchProducer]) -> usize {
         let mut pushed = 0;
-        for (binding, producer) in self.bindings.iter().zip(&mut self.producers) {
+        for (binding, producer) in bindings.iter().zip(producers) {
             if binding.loop_window.is_some() {
                 continue;
             }

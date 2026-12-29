@@ -323,7 +323,16 @@ impl MasterCursor {
     }
 }
 
-impl RoutingControl {
+impl RoutingEngine {
+    pub(super) fn completed_split_frames(&self, generation: u64) -> Option<u64> {
+        self.observe_reservation(|block, _, _, _| {
+            (block.generation == generation).then_some(())?;
+            block
+                .call_start_frame
+                .checked_add(u64::from(block.call_frames))
+        })
+    }
+
     // A complete device reservation establishes its graph generation.
     // Only observed_callback below can additionally certify graph time,
     // continuity and the references actually consumed by the master.
@@ -331,23 +340,22 @@ impl RoutingControl {
         &self,
         inspect: impl FnOnce(ObservedBlock, EngineFrame, u64, &super::SharedStatusSnapshot) -> Option<T>,
     ) -> Option<T> {
-        let engine = &self.engine;
-        let clock = &engine.callback_clock;
+        let clock = &self.callback_clock;
         let sequence = clock.sequence.load(Ordering::Acquire);
         if sequence == 0 || !sequence.is_multiple_of(2) {
             return None;
         }
-        let terminal = engine.nonfinite_root.as_ref()?;
+        let terminal = self.nonfinite_root.as_ref()?;
         let end = terminal.output_frames();
         let geometry = terminal.geometry_stats();
-        let status = engine.rt_status();
+        let status = self.rt_status();
         let generation = clock.generation.load(Ordering::Relaxed);
         let call_start_frame = clock.node_start.load(Ordering::Relaxed);
         let call_frames = u32::try_from(clock.frames.load(Ordering::Relaxed)).ok()?;
         if generation == 0
             || generation != status.active_generation
-            || generation != engine.source_map.as_ref()?.generation
-            || generation != engine.graph.published_plan().generation
+            || generation != self.source_map.as_ref()?.generation
+            || generation != self.graph.published_plan().generation
             || call_frames == 0
             || geometry.fault_blocks != 0
             || geometry.valid_output_frames != end
@@ -362,19 +370,21 @@ impl RoutingControl {
                 call_start_frame,
                 call_frames,
             },
-            EngineFrame::new(ClockEpochId::new(engine.epoch.0), end),
+            EngineFrame::new(ClockEpochId::new(self.epoch.0), end),
             sequence,
             &status,
         )?;
         fence(Ordering::Acquire);
         (clock.sequence.load(Ordering::Relaxed) == sequence).then_some(observed)
     }
+}
 
+impl RoutingControl {
     /// Non-RT device coverage only, for rejecting unread input across an
     /// activation. No musical position, rolling or delivery authority.
     #[must_use]
     pub fn device_reservation_frames(&self, generation: u64, end: EngineFrame) -> Option<u32> {
-        self.observe_reservation(|block, actual_end, _, _| {
+        self.engine.observe_reservation(|block, actual_end, _, _| {
             (block.generation == generation && actual_end == end).then_some(block.call_frames)
         })
     }
@@ -384,8 +394,8 @@ impl RoutingControl {
     /// block if the master, device or active build cannot be verified.
     #[must_use]
     pub fn observed_callback(&self) -> Option<ObservedCallback> {
-        self.observe_reservation(|block, device_end, sequence, status| {
-            let engine = &self.engine;
+        let engine = &self.engine;
+        engine.observe_reservation(|block, device_end, sequence, status| {
             let clock = &engine.callback_clock;
             let nonfinite_blocks = engine.nonfinite_root.as_ref()?.stats().affected_blocks;
             // SharedStatus mirrors snapshot losses only when the owner collects.

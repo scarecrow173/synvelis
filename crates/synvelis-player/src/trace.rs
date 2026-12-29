@@ -552,6 +552,25 @@ impl DispatchTraceAdapter {
     /// Finite preset adoption cannot discard an event-bearing plan,
     /// unacknowledged replacement, or still-prepared scheduled composition.
     pub(crate) fn is_quiescent_for_preset(&self) -> bool {
+        self.has_no_preset_events()
+            && self.dispatch.last_plan_generation() == self.dispatch.scheduler_plan_generation()
+    }
+
+    pub(crate) fn unchanged_live_preset(
+        &self,
+        initial: Option<PlanGeneration>,
+        parameters: &ruviform_plugin_core::ParameterSnapshot,
+    ) -> bool {
+        self.has_no_preset_events()
+            && self.last_plan_generation() == initial
+            && matches!(self.dispatch.parameter_status(),
+                Some(ruviform_plugin_core::ParameterEnumerationStatus::Current(actual)) if actual == parameters)
+            && crate::routing_engine::targeted_preset::lossless_node(
+                &self.dispatch.node_status().snapshot(),
+            )
+    }
+
+    fn has_no_preset_events(&self) -> bool {
         self.pending_scheduled_plans.is_empty()
             && !self.dispatch.has_pending_composition()
             && self.dispatch.staged_midi().is_empty()
@@ -559,7 +578,6 @@ impl DispatchTraceAdapter {
                 .dispatch
                 .last_plan()
                 .is_none_or(|plan| plan.events.is_empty())
-            && self.dispatch.last_plan_generation() == self.dispatch.scheduler_plan_generation()
             && self
                 .dispatch
                 .scheduled_install_records()

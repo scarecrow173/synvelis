@@ -329,9 +329,29 @@ impl SynvelisApp {
             return Err(E::SelectionMismatch);
         }
         self.wait_for_manual_preset_audio(endpoint)?;
-        let provenance = composition
-            .preset_target_provenance(bound.generation, endpoint)
-            .map_err(E::Host)?;
+        let provenance =
+            if let (Some(crate::control_route::AppControlRoute::Split(control)), Some(reference)) =
+                (self.control_route(), &identity.authored_state)
+            {
+                control
+                    .with_control_dispatch(|dispatch| {
+                        dispatch
+                            .restored_preset_provenance(
+                                bound.generation,
+                                endpoint,
+                                &composition.preset_host(),
+                                reference,
+                            )
+                            .cloned()
+                            .map(Box::new)
+                    })
+                    .flatten()
+                    .ok_or(E::SelectionMismatch)?
+            } else {
+                composition
+                    .preset_target_provenance(bound.generation, endpoint)
+                    .map_err(E::Host)?
+            };
         let (digest, class, live_instance) = exact_target(registered, &provenance)?;
         Ok((
             VerifiedPresetTarget {

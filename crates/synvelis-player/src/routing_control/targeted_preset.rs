@@ -1,5 +1,4 @@
-//! Isolated preset control surfaces. Only a stopped manual owner can
-//! install one after graph and history have committed together.
+//! Isolated control surfaces installed only after reserved publication.
 use super::{
     BTreeMap, ControlOwner, GenerationSurface, NodeSurface, ParamCatalog,
     ParameterEnumerationStatus, PluginBindingSession, PluginReportDrain, PluginStateEndpoint,
@@ -17,6 +16,80 @@ use std::{cell::RefCell, path::Path, rc::Rc};
 use synvelis_project::{RoutingActivationReceipt, RoutingCompileRequest, RoutingFault};
 
 impl RoutingControlDispatch {
+    /// Exercise actual complete-batch refusal on the next prepared publication.
+    #[cfg(feature = "binding-replay-test")]
+    #[doc(hidden)]
+    pub fn oversize_next_preset_for_test(&mut self) {
+        self.oversize_next_preset = true;
+    }
+
+    /// Identity observed during exact pre-start restore. No read hook or
+    /// command is sent to the playing endpoint. This is evidence about
+    /// authored content only, never a snapshot of private processing state.
+    #[must_use]
+    #[doc(hidden)]
+    pub fn restored_preset_provenance(
+        &self,
+        generation: u64,
+        previous: PluginStateEndpoint,
+        host: &Rc<RefCell<PluginHost>>,
+        reference: &synvelis_project::preset_state::PluginPresetStateRef,
+    ) -> Option<&ruviform_plugin_core::PluginProvenance> {
+        let surface = self.surface.as_ref()?;
+        let endpoint = surface
+            .nodes
+            .get(&previous.processor)?
+            .parameter_snapshot
+            .as_ref()?;
+        if surface.generation != generation
+            || !endpoint.is_report_source(&PluginReportDrain::new(Rc::clone(host)), previous.handle)
+        {
+            return None;
+        }
+        let restored = endpoint.restored_preset(generation)?;
+        (restored.reference == *reference).then_some(&restored.provenance)
+    }
+
+    pub(crate) fn check_live_preset_source(
+        &self,
+        generation: u64,
+        previous: PluginStateEndpoint,
+        host: &Rc<RefCell<PluginHost>>,
+    ) -> Result<(), RoutingFault> {
+        let refuse = RoutingFault::SpeculativeMismatch;
+        let old = self
+            .static_preset_node(generation, previous.processor)
+            .ok_or(refuse)?;
+        let endpoint = old.parameter_snapshot.as_ref().ok_or(refuse)?;
+        let restored = endpoint.restored_preset(generation).ok_or(refuse)?;
+        let actual = host.try_borrow().map_err(|_| refuse)?;
+        // Work may still be in flight. A reported loss is a veto, never
+        // infer a completed or quiescent call from these counters.
+        let audio = actual.audio_counters(previous.handle).ok_or(refuse)?;
+        if audio.dropped_submits != 0
+            || audio.results_failed_observed != 0
+            || audio.results_dropped != 0
+            || audio.child_rejected_completions != 0
+            || audio.terminal_inflight_abandoned != 0
+        {
+            return Err(RoutingFault::PluginUnavailable);
+        }
+        if self.retiring_target.is_some()
+            || old.boundary.is_some()
+            || !endpoint.is_report_source(&PluginReportDrain::new(Rc::clone(host)), previous.handle)
+            || !old
+                .dispatch
+                .unchanged_live_preset(old.initial_musical_plan, &restored.parameters)
+            || actual.lifecycle_state(previous.handle)
+                != Some(ruviform_plugin_core::LifecycleState::Processing)
+            || actual.runner_sharing(previous.handle)
+                != Ok(ruviform_plugin_host::RunnerSharing::Dedicated)
+        {
+            return Err(refuse);
+        }
+        Ok(())
+    }
+
     fn prepare_preset_surface(
         map: &RoutingSourceMap,
         candidate: &Project,
@@ -143,7 +216,7 @@ impl RoutingControlDispatch {
     pub fn publish_stopped_preset<E>(
         &mut self,
         engine: &mut RoutingEngine,
-        mut prepared: PreparedRouting,
+        prepared: PreparedRouting,
         candidate: &Project,
         revision: ProjectRevision,
         previous: PluginStateEndpoint,
@@ -166,10 +239,48 @@ impl RoutingControlDispatch {
         {
             return Err(refuse());
         }
+        self.publish_single_preset(
+            engine, prepared, candidate, revision, previous, host, precommit,
+        )
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "The processor, host and Project pins cross one commit boundary"
+    )]
+    pub(crate) fn publish_single_preset<E>(
+        &mut self,
+        engine: &mut RoutingEngine,
+        mut prepared: PreparedRouting,
+        candidate: &Project,
+        revision: ProjectRevision,
+        previous: PluginStateEndpoint,
+        host: &Rc<RefCell<PluginHost>>,
+        precommit: impl FnOnce() -> Result<(), E>,
+    ) -> Result<RoutingActivationReceipt, RoutingPrecommitError<E>> {
+        let refuse = || RoutingPrecommitError::Routing(RoutingFault::SpeculativeMismatch);
+        let target = previous.processor;
+        let prior_generation = engine.rt_status().active_generation;
         let next = self
             .checked_preset_surface(engine, &mut prepared, candidate, previous, host)
             .map_err(RoutingPrecommitError::Routing)?;
+        if !engine.owns_stopped_rt() {
+            self.check_live_preset_source(prior_generation, previous, host)
+                .map_err(RoutingPrecommitError::Routing)?;
+        }
         let surface = self.surface.as_mut().ok_or_else(refuse)?;
+        #[cfg(feature = "binding-replay-test")]
+        if std::mem::take(&mut self.oversize_next_preset) {
+            // Exceed the SDK's 64-command reservation before committing.
+            let removal = prepared
+                .compiled
+                .plan
+                .schedule
+                .iter()
+                .find_map(|step| Some((step.node, step.pslot?)))
+                .unwrap();
+            prepared.compiled.removes.resize(65, removal);
+        }
         let receipt = engine.publish_with_precommit(
             prepared,
             candidate,

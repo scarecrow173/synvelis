@@ -163,7 +163,7 @@ pub(crate) struct StoppedPresetOwner {
     pub cursor: u64,
 }
 
-/// Failure of the finite, manual preset publication lane. The old
+/// Failure of the finite preset publication lane. The old
 /// engine and Project remain live for every returned rejection.
 #[derive(Debug)]
 pub(crate) enum PresetPublicationError {
@@ -1063,6 +1063,24 @@ pub struct SessionRoutingSplit {
     pub callback: SessionRoutingCallback,
 }
 
+fn note_preset_publication<B: SessionRoutingBackend>(
+    inner: &mut Inner<B>,
+    candidate: &Project,
+    next_revision: ProjectRevision,
+    owner: &ProjectBaselineIdentity,
+) {
+    // The generation-scoped controls were installed with publication.
+    inner.graph_builds += 1;
+    inner.last_built_revision = next_revision;
+    inner.published_baseline = Some((owner.clone(), next_revision));
+    inner.last_prepare_error = None;
+    inner.midi_evidence = compile_midi_clip_evidence(candidate, &inner.config.engine);
+    inner.smpte_evidence = crate::smpte_delivery::not_reconciled(candidate);
+    inner.pending_observe_cycles.clear();
+    inner.last_observed_window = None;
+    stage_midi_delivery(inner, candidate, Some(owner));
+}
+
 // Resolve media once against the active format pins. Both preparation
 // paths lower with exactly those formats and independent clip producers.
 fn preset_inputs<B>(
@@ -1148,9 +1166,80 @@ impl SessionRoutingEngine<ProbeTraceControlBridge> {
         candidate: &Project,
         host: &Rc<RefCell<ruviform_plugin_host::PluginHost>>,
     ) -> Result<u64, PresetPublicationError> {
-        let current = controller.live();
-        let revision = controller.live_revision();
-        let owner = controller.baseline_identity();
+        self.with_split_preset(
+            controller.live(),
+            controller.live_revision(),
+            &controller.baseline_identity(),
+            generation,
+            previous,
+            candidate,
+            |control, dispatch, request, deps| {
+                control
+                    .check_split_preset(dispatch, request, candidate, deps, previous, host)
+                    .map_err(RoutingPrecommitError::Routing)
+            },
+        )
+    }
+
+    pub(crate) fn publish_split_preset(
+        &self,
+        session: &mut synvelis_workspace::ProjectSession,
+        generation: u64,
+        previous: PluginStateEndpoint,
+        candidate: &Project,
+        host: &Rc<RefCell<ruviform_plugin_host::PluginHost>>,
+        commit: impl FnOnce(
+            &mut synvelis_workspace::ProjectSession,
+        ) -> Result<(), synvelis_project::Error>,
+    ) -> Result<RoutingActivationReceipt, PresetPublicationError> {
+        let owner = session.controller().baseline_identity();
+        let receipt = self.with_split_preset(
+            &session.project().clone(),
+            session.revision(),
+            &owner,
+            generation,
+            previous,
+            candidate,
+            |control, dispatch, request, deps| {
+                control.publish_split_preset(
+                    dispatch,
+                    request,
+                    candidate,
+                    deps,
+                    previous,
+                    host,
+                    || commit(session),
+                )
+            },
+        )?;
+        note_preset_publication(
+            &mut self.inner.borrow_mut(),
+            candidate,
+            session.revision(),
+            &owner,
+        );
+        Ok(receipt)
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "The side-effect-free check and publication use identical pins"
+    )]
+    fn with_split_preset<T>(
+        &self,
+        current: &Project,
+        revision: ProjectRevision,
+        owner: &ProjectBaselineIdentity,
+        generation: u64,
+        previous: PluginStateEndpoint,
+        candidate: &Project,
+        operation: impl FnOnce(
+            &mut synvelis_player::routing_engine::RoutingControl,
+            &mut RoutingControlDispatch,
+            &RoutingCompileRequest,
+            RoutingDeps<'_>,
+        ) -> Result<T, RoutingPrecommitError<synvelis_project::Error>>,
+    ) -> Result<T, PresetPublicationError> {
         let next = ProjectRevision(revision.0.checked_add(1).ok_or(
             PresetPublicationError::Boundary("preset revision exhausted"),
         )?);
@@ -1163,7 +1252,7 @@ impl SessionRoutingEngine<ProbeTraceControlBridge> {
             || !inner
                 .published_baseline
                 .as_ref()
-                .is_some_and(|(baseline, accepted)| *baseline == owner && *accepted == revision)
+                .is_some_and(|(baseline, accepted)| baseline == owner && *accepted == revision)
             || !inner.bridge.source_map().is_some_and(|map| {
                 map.generation == generation
                     && map.project_id == current.project_id
@@ -1197,15 +1286,11 @@ impl SessionRoutingEngine<ProbeTraceControlBridge> {
             .param_catalog
             .as_ref()
             .map(|cell| (Rc::clone(cell), cell.borrow().clone()));
-        let result = inner
-            .bridge
-            .control_mut()
-            .check_split_preset(dispatch, &request, candidate, deps, previous, host);
+        let result = operation(inner.bridge.control_mut(), dispatch, &request, deps);
         if let Some((cell, prior)) = catalog_before {
             *cell.borrow_mut() = prior;
         }
-        result
-            .map_err(|fault| PresetPublicationError::Routing(RoutingPrecommitError::Routing(fault)))
+        result.map_err(PresetPublicationError::Routing)
     }
 
     pub(crate) fn controller_device_clock(
@@ -1586,8 +1671,6 @@ impl SessionRoutingEngine<ProbeTraceBridge> {
                     ));
                 }
             };
-            #[cfg(test)]
-            let prepared = preset_publication_tests::inject_command_overflow(prepared);
             inner
                 .dispatch
                 .as_mut()
@@ -1639,16 +1722,7 @@ impl SessionRoutingEngine<ProbeTraceBridge> {
             }
         };
 
-        // The generation-scoped controls were installed with publication.
-        inner.graph_builds += 1;
-        inner.last_built_revision = next_revision;
-        inner.published_baseline = Some((owner.clone(), next_revision));
-        inner.last_prepare_error = None;
-        inner.midi_evidence = compile_midi_clip_evidence(candidate, &inner.config.engine);
-        inner.smpte_evidence = crate::smpte_delivery::not_reconciled(candidate);
-        inner.pending_observe_cycles.clear();
-        inner.last_observed_window = None;
-        stage_midi_delivery(inner, candidate, Some(owner));
+        note_preset_publication(inner, candidate, next_revision, owner);
         Ok(receipt)
     }
 
@@ -1857,7 +1931,14 @@ impl<B: SessionRoutingBackend + ProbeTracePort> SessionRoutingEngine<B> {
     /// owner. Returns the updated receipt when one exists.
     #[must_use]
     pub fn poll_activation(&self) -> Option<RoutingActivationReceipt> {
-        self.inner.borrow_mut().bridge.poll_activation()
+        let mut inner = self.inner.borrow_mut();
+        let receipt = inner.bridge.poll_activation()?;
+        if let synvelis_project::RoutingActivationState::Active { generation, .. } = receipt.state
+            && let Some(dispatch) = inner.dispatch.as_mut()
+        {
+            dispatch.retire_preset_control(generation);
+        }
+        Some(receipt)
     }
 
     /// Drains deferred retirement work on the non-RT control owner.
@@ -2848,7 +2929,7 @@ impl<B: SessionRoutingBackend + ProbeTracePort> EnginePort for SessionRoutingEng
     }
 }
 
-/// Finite stopped, sole-processor capture/transaction scope.
+/// Shared sole-processor scope for stopped capture and split replacement.
 fn validate_preset_project_scope(
     current: &Project,
     processor: ProcessorId,
@@ -3322,27 +3403,6 @@ pub(crate) mod preset_publication_tests {
         Command, ContentDigest, CounterIdGenerator, PluginRef, ProcessorBinding, ProjectController,
         ProjectId, ProjectOp,
     };
-
-    thread_local! {
-        pub(crate) static OVERSIZE_NEXT_PRESET: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-    }
-
-    pub(super) fn inject_command_overflow(
-        mut prepared: Box<synvelis_player::routing_engine::PreparedRouting>,
-    ) -> Box<synvelis_player::routing_engine::PreparedRouting> {
-        if OVERSIZE_NEXT_PRESET.replace(false) {
-            // Reach the actual 64-entry SDK reservation, as in sf03_l1.
-            let removal = prepared
-                .compiled
-                .plan
-                .schedule
-                .iter()
-                .find_map(|step| Some((step.node, step.pslot?)))
-                .unwrap();
-            prepared.compiled.removes.resize(65, removal);
-        }
-        prepared
-    }
 
     fn pair() -> (Project, Project, ProjectRevision, ProcessorId) {
         let mut controller = ProjectController::new(

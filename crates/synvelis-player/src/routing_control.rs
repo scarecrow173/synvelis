@@ -1020,6 +1020,9 @@ impl PresetOutcomeLedger {
 
 /// One chain processor's verified control pair.
 struct NodeSurface {
+    // The initial empty musical plan is not a parameter/MIDI write.
+    // Pin its identity so even a later clear cannot hide an old edit.
+    initial_musical_plan: Option<PlanGeneration>,
     session: PluginBindingSession,
     dispatch: DispatchTraceAdapter,
     parameter_snapshot: Option<PluginParameterSnapshotEndpoint>,
@@ -1357,6 +1360,8 @@ pub struct RoutingControlDispatch {
     // Old target control is kept through the new RT-observed activation;
     // it is never a source of commands for the newly attached surface.
     retiring_target: Option<(u64, NodeSurface)>,
+    #[cfg(feature = "binding-replay-test")]
+    oversize_next_preset: bool,
 }
 
 impl RoutingControlDispatch {
@@ -1388,6 +1393,8 @@ impl RoutingControlDispatch {
             last_block: None,
             last_observed_loop_discontinuity: false,
             retiring_target: None,
+            #[cfg(feature = "binding-replay-test")]
+            oversize_next_preset: false,
         };
         dispatcher.sync(engine, generation, project, catalogs)?;
         Ok(dispatcher)
@@ -1408,6 +1415,19 @@ impl RoutingControlDispatch {
         self.surface.as_ref().map(|s| s.generation)
     }
 
+    /// Release the old control after a completed block of its successor.
+    /// A split owner polls activation without driving manual observation.
+    #[doc(hidden)]
+    pub fn retire_preset_control(&mut self, generation: u64) {
+        if self
+            .retiring_target
+            .as_ref()
+            .is_some_and(|(expected, _)| *expected == generation)
+        {
+            self.retiring_target = None;
+        }
+    }
+
     /// Current fast-control queue depth.
     #[must_use]
     pub fn queue_depth(&self) -> usize {
@@ -1421,24 +1441,26 @@ impl RoutingControlDispatch {
     /// to replace a running graph or an out-of-band scheduler.
     #[must_use]
     pub fn is_quiescent_for_preset(&self, generation: u64, processor: ProcessorId) -> bool {
+        self.static_preset_node(generation, processor)
+            .is_some_and(|node| node.dispatch.is_quiescent_for_preset())
+    }
+
+    fn static_preset_node(&self, generation: u64, processor: ProcessorId) -> Option<&NodeSurface> {
         if !self.queue.is_empty() {
-            return false;
+            return None;
         }
-        let Some(surface) = self.surface.as_ref() else {
-            return false;
-        };
+        let surface = self.surface.as_ref()?;
         if surface.generation != generation
             || surface.clock_epoch_diverged
             || surface.nodes.len() != 1
             || !surface.report.musical_refresh_errors.is_empty()
         {
-            return false;
+            return None;
         }
-        surface.nodes.get(&processor).is_some_and(|node| {
+        surface.nodes.get(&processor).filter(|node| {
             node.staged_transport.is_empty()
                 && node.scheduled_transport.is_empty()
                 && node.transport.is_quiescent_preset_origin()
-                && node.dispatch.is_quiescent_for_preset()
         })
     }
 
@@ -2818,20 +2840,15 @@ impl RoutingControlDispatch {
         call_frames: u32,
     ) -> Option<BTreeMap<ProcessorId, DispatchCycle>> {
         self.last_observed_loop_discontinuity = false;
-        let surface = self.surface.as_mut()?;
+        let surface = self.surface.as_ref()?;
         if surface.generation != generation
             || surface.clock_epoch_diverged
             || surface.targeted_window_invalid
         {
             return None;
         }
-        if self
-            .retiring_target
-            .as_ref()
-            .is_some_and(|(expected, _)| *expected == generation)
-        {
-            self.retiring_target = None;
-        }
+        self.retire_preset_control(generation);
+        let surface = self.surface.as_mut()?;
         if !Self::verify_targeted_first_window(surface, call_start_frame, call_frames) {
             return None;
         }
@@ -4251,6 +4268,7 @@ impl RoutingControlDispatch {
             outcome_overflow_high_water: Some(0),
             preset_outcomes: PresetOutcomeLedger::default(),
             targeted_offset: None,
+            initial_musical_plan: None,
             targeted_first: false,
             targeted_first_outcome: None,
         };
@@ -4387,7 +4405,10 @@ impl RoutingControlDispatch {
                 // because no prior plan exists it does not erase payload or
                 // manufacture a discontinuity in existing delivery.
                 if install_initial && source.is_some() {
-                    node.dispatch.clear_midi_plan().map(Some)
+                    node.dispatch.clear_midi_plan().map(|plan| {
+                        node.initial_musical_plan = Some(plan.generation);
+                        Some(plan)
+                    })
                 } else {
                     Ok(None)
                 }

@@ -3028,6 +3028,10 @@ impl SynvelisApp {
     /// frames. Called by every UI op at its tail — the outbox always
     /// carries the full consequence of the op.
     pub fn ui_pump(&mut self) {
+        if let Some(AppControlRoute::Split(control)) = self.control_route() {
+            let _ = control.poll_activation();
+            let _ = control.collect();
+        }
         self.poll_frozen_save_jobs();
         self.poll_directory_save_as_job();
         self.drain_plugin_catalog_work();
