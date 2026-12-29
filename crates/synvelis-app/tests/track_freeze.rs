@@ -320,8 +320,10 @@ fn freeze_adopts_verified_media_and_rejects_missing_original_restoration_without
     let mut wrong_geometry = binding.clone();
     wrong_geometry.output.channels = 1;
     for invalid in [wrong_cut, wrong_recipe, wrong_geometry] {
+        let mut forged = project.clone();
+        forged.frozen_tracks.insert(track, invalid.clone());
         assert!(matches!(
-            prepare_frozen_playback(project, &invalid, &media, &job.cancel),
+            prepare_frozen_playback(&forged, &invalid, &media, &job.cancel),
             Err(synvelis_player::error::ResolveError::Corrupt { .. })
         ));
     }
@@ -707,7 +709,8 @@ fn two_tracks_freeze_independently_share_verified_bytes_and_keep_the_other_mix()
     let second = app.freeze_track(b, ENGINE, &job).unwrap();
     assert_ne!(first.source, second.source);
     let session = app.workspace().session();
-    let artifact = session.project().frozen_tracks[&a].artifact_digest;
+    let released = session.project().frozen_tracks[&a].clone();
+    let artifact = released.artifact_digest;
     assert_eq!(
         session.project().frozen_tracks[&b].artifact_digest,
         artifact
@@ -732,6 +735,12 @@ fn two_tracks_freeze_independently_share_verified_bytes_and_keep_the_other_mix()
     assert_eq!(session.project().frozen_tracks.len(), 2);
     assert!(session.redo().unwrap());
     assert_eq!(session.project().frozen_tracks.len(), 1);
+    // Both sources and the shared WAV still exist. Only B owns a live cut.
+    assert!(session.project().sources.contains_key(&first.source));
+    assert!(matches!(
+        prepare_frozen_playback(session.project(), &released, &media, &job.cancel),
+        Err(synvelis_player::error::ResolveError::Corrupt { .. })
+    ));
     let store = ImportStore::new(bundle.join("staging"), media.clone());
     let snapshots = DirectoryBundleStore::create(&bundle).unwrap();
     let gc = gc_orphans_scoped(&store, &bundle, &snapshots, session.controller_mut()).unwrap();
@@ -931,6 +940,9 @@ mod baked_controls;
 
 #[path = "track_freeze/multi_clip.rs"]
 mod multi_clip;
+
+#[path = "track_freeze/selection.rs"]
+mod selection;
 
 #[cfg(feature = "gpui-test")]
 #[path = "track_freeze/freeze_gpui.rs"]
