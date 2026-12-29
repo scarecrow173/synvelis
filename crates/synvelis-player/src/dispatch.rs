@@ -602,43 +602,13 @@ impl ParamDispatch {
     fn record_plan(&mut self, plan: &TransportPlan<EventKind>) {
         self.ledger.mark_plan_replaced();
         let tokens = &self.last_plan_tokens;
-        if self.revoked_capability.is_none() || tokens.is_empty() {
-            self.ledger.record_plan(plan, &self.table, self.node);
-            return;
-        }
-        if self.validate_minted_capability(plan, tokens).is_err() {
-            return;
-        }
-        if tokens
-            .iter()
-            .all(|token| self.table.target_for(self.node, token.param()) == Some(token.target()))
-        {
-            self.ledger.record_plan(plan, &self.table, self.node);
-            return;
-        }
-        // `ruviform#2099`: the pinned SDK's reverse lookup can select a
-        // historical token retained for typed rejection. Give the ledger
-        // only this plan's validated owners. This temporary table is never
-        // used for write admission or installed on the node.
-        let Some(status @ ParameterEnumerationStatus::Current(_)) = self.parameter_status() else {
-            return;
-        };
-        let mut owners = ParamTargetTable::new();
-        if owners
-            .sync_parameter_status(self.node, status.clone(), &self.control)
-            .is_err()
+        if self.revoked_capability.is_some()
+            && !tokens.is_empty()
+            && self.validate_minted_capability(plan, tokens).is_err()
         {
             return;
         }
-        for token in tokens {
-            if owners
-                .bind_with_capability(token.target(), self.node, token.param())
-                .is_err()
-            {
-                return;
-            }
-        }
-        self.ledger.record_plan(plan, &owners, self.node);
+        self.ledger.record_plan(plan, &self.table, self.node);
     }
 
     fn next_plan_builder(&mut self) -> TransportPlanBuilder<EventKind> {
