@@ -276,7 +276,7 @@ fn different_gain_receiver(
 fn run_file_exchange(name: &str, layout: PresetLayout) {
     let donor = fixture_run(name);
     let class = PresetClassId::from_native_descriptor_id(donor.entry.descriptor.id).unwrap();
-    let directory = donor.root.join("file-exchange");
+    let directory = donor.root.path().join("file-exchange");
     let (path, receipt, original, donor_preview) = export_donor(&donor, layout, class, &directory);
     let donor_revision = donor.app.workspace().session().revision();
     let donor_history = donor
@@ -286,7 +286,7 @@ fn run_file_exchange(name: &str, layout: PresetLayout) {
         .history_content_provenance()
         .count();
     let (mut receiver, processor, selected, entry) =
-        different_gain_receiver(&donor.root.join("receiver"), name, layout, class);
+        different_gain_receiver(&donor.root.path().join("receiver"), name, layout, class);
     assert_eq!(entry.artifact_identity, donor.entry.artifact_identity);
     assert_eq!(entry.descriptor.id, donor.entry.descriptor.id);
     let (generation, previous) = active_preset_endpoint(&receiver, processor);

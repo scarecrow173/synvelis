@@ -22,13 +22,7 @@ struct FixtureRun {
     selected: PluginInstanceId,
     endpoint: PluginStateEndpoint,
     generation: u64,
-    root: PathBuf,
-}
-
-impl Drop for FixtureRun {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.root);
-    }
+    root: tempfile::TempDir,
 }
 
 fn artifact_receipt(key: &str) -> (PathBuf, ArtifactSha256) {
@@ -95,14 +89,13 @@ fn fixture_run(name: &str) -> FixtureRun {
     let spec = L1ArtifactLauncher::new(entry.descriptor, runner.into_os_string(), launch)
         .out_of_process_spec();
 
-    let root =
-        synvelis_test_support::test_tmp_dir().join(format!("sv1439-{name}-{}", std::process::id()));
-    std::fs::create_dir_all(root.join("media")).unwrap();
+    let root = preset_scratch(name);
+    std::fs::create_dir(root.path().join("media")).unwrap();
     let mut app = SynvelisApp::new(BackendReport::available("test", "sv1439".to_owned()));
     let (processor, selected) = insert_selected(&mut app, &entry);
     let composition = compose_routing_engine_with_state_capture(
         &mut app,
-        product_engine_config(root.join("media")),
+        product_engine_config(root.path().join("media")),
         vec![ProductOutOfProcessPlugin {
             spec,
             params: Vec::new(),
@@ -181,6 +174,7 @@ fn preset_blob(layout: PresetLayout, plain: f64) -> Vec<u8> {
 }
 
 fn assert_original(run: &FixtureRun, before: &[u8], revision: ProjectRevision, history: usize) {
+    assert!(run.root.path().join("media").is_dir());
     assert_eq!(capture_actual(run), before);
     assert_eq!(run.app.workspace().session().revision(), revision);
     assert_eq!(
@@ -571,15 +565,32 @@ fn active_preset_endpoint(app: &SynvelisApp, processor: ProcessorId) -> (u64, Pl
     (generation, endpoints[0])
 }
 
+fn preset_render_window(
+    app: &SynvelisApp,
+    generation: u64,
+) -> (PluginStateEndpoint, Rc<RefCell<PluginHost>>, u64) {
+    let engine = app.routing_engine.as_ref().unwrap();
+    let [endpoint] = engine.plugin_state_handles(generation)[..] else {
+        panic!("one real preset attachment required")
+    };
+    let host = app.plugin_state_capture.as_ref().unwrap().preset_host();
+    let initial = host
+        .borrow()
+        .audio_counters(endpoint.handle)
+        .unwrap()
+        .submitted_blocks;
+    (endpoint, host, initial)
+}
+
 fn render_preset_blocks(app: &SynvelisApp) -> [Vec<f32>; 2] {
     let engine = app.routing_engine.as_ref().unwrap();
     let prior = engine.receipt().unwrap();
+    let generation = prior.published_generation.unwrap();
+    let (endpoint, host, initial) = preset_render_window(app, generation);
     let mut pcm = [Vec::new(), Vec::new()];
     for block in 0..PRESET_LOOKAHEAD + 4 {
-        // The real child is asynchronous; pace the manual callback as
-        // the existing L1 tests do. A missing/late nonzero block fails
-        // the complete sample oracle below; no retry hides it.
-        std::thread::sleep(std::time::Duration::from_millis(20));
+        // Deliberately leave the last reply in flight for the save tests.
+        await_submit(&host.borrow(), endpoint.handle, initial + block as u64);
         let step = engine.run(1, PumpPolicy::Every(1)).unwrap();
         assert_eq!(step.frames, PRESET_BLOCK as u64);
         if block == 0
@@ -588,6 +599,10 @@ fn render_preset_blocks(app: &SynvelisApp) -> [Vec<f32>; 2] {
             let active = engine.receipt().unwrap();
             assert_eq!(active.observed_active_generation, Some(generation));
             assert_eq!(active.frames_observed, step.frames);
+            assert_eq!(
+                engine.preset_audio_readiness(generation, endpoint.processor),
+                Some(synvelis_player::PresetAudioReadiness::Pending)
+            );
             assert!(matches!(
                 active.state,
                 RoutingActivationState::Active { .. }
@@ -596,11 +611,26 @@ fn render_preset_blocks(app: &SynvelisApp) -> [Vec<f32>; 2] {
                 assert!(engine.plugin_state_handles(old).is_empty());
             }
         }
+        if block == PRESET_LOOKAHEAD && initial == 0 {
+            assert_first_output(engine.preset_audio_readiness(generation, endpoint.processor));
+        }
         for (out, channel) in pcm.iter_mut().zip(step.pcm) {
             out.extend(channel);
         }
     }
     pcm
+}
+
+fn assert_first_output(readiness: Option<synvelis_player::PresetAudioReadiness>) {
+    let Some(synvelis_player::PresetAudioReadiness::Observed(report)) = readiness else {
+        panic!("expected the first due block: {readiness:?}");
+    };
+    assert_eq!(report.start, (PRESET_LOOKAHEAD * PRESET_BLOCK) as u64);
+    assert_eq!(report.frames as usize, PRESET_BLOCK);
+    assert_eq!(
+        report.provenance,
+        ruviform_plugin_host::ProcessOutcomeProvenance::Observed
+    );
 }
 
 fn drive_new_generation_pcm(app: &SynvelisApp, processor: ProcessorId, gain: f32) -> PluginHandle {
@@ -639,24 +669,70 @@ fn assert_preset_pcm(pcm: &[Vec<f32>; 2], frames: usize, first: usize, cursor: u
 // The independent control readback must not race the last block, even
 // when a rejection happened before the product queried the host.
 fn settle_before_readback(host: &PluginHost, handle: PluginHandle) {
+    await_submit(
+        host,
+        handle,
+        host.audio_counters(handle).unwrap().submitted_blocks,
+    );
+}
+
+// One Dedicated child, one submit per callback and no rejects or loss.
+// The reader handles replies in order. Waiting through N+1 before
+// pumping N+2 also fences staging of N, whose counter is bumped before
+// its result is enqueued. Only the actual RT report can certify output.
+fn await_submit(host: &PluginHost, handle: PluginHandle, expected: u64) {
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
         let audio = host.audio_counters(handle).unwrap();
+        assert_eq!(audio.submitted_blocks, expected);
         assert_eq!(audio.dropped_submits, 0);
+        assert_eq!(audio.results_dropped, 0);
         assert_eq!(audio.child_rejected_completions, 0);
         if audio.completed_blocks == audio.submitted_blocks {
             break;
         }
         assert!(
             Instant::now() < deadline,
-            "unsettled before save: {audio:?}"
+            "expected {expected} dedicated replies: {audio:?}"
         );
-        std::thread::sleep(Duration::from_millis(1));
+        std::thread::yield_now();
     }
+}
+
+// The reader counts the completion before staging its output. If there
+// will be no following audio call, order a real command behind it and
+// wait for the SDK's correlated answer on that same Dedicated runner.
+fn await_staged(host: &mut PluginHost, handle: PluginHandle, expected: u64) {
+    use ruviform_plugin_host::{LivenessProbeKind, LivenessProbePoll};
+    await_submit(host, handle, expected);
+    let probe = host
+        .begin_liveness_probe(handle, LivenessProbeKind::CommandIpc)
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        match probe.poll() {
+            LivenessProbePoll::Pending => {
+                assert!(
+                    Instant::now() < deadline,
+                    "reader stalled after submit {expected}"
+                );
+                std::thread::yield_now();
+            }
+            LivenessProbePoll::Answered => break,
+            other => panic!("reader lost after submit {expected}: {other:?}"),
+        }
+    }
+    await_submit(host, handle, expected);
 }
 
 fn stop_at_origin(app: &SynvelisApp) {
     let engine = app.routing_engine.as_ref().unwrap();
+    // Seeking these clips pumps one extra physical drain block. Pace it
+    // like any other callback, including when render_preset_blocks left
+    // the last submit outstanding. Do not consume the App's reports.
+    let generation = engine.receipt().unwrap().published_generation.unwrap();
+    let (endpoint, host, before) = preset_render_window(app, generation);
+    await_submit(&host.borrow(), endpoint.handle, before);
     // This is explicit test-owner manipulation of the manually pumped
     // transport, performed before any attempt/qualification, not inside
     // the transaction or an RT callback.
@@ -670,6 +746,7 @@ fn stop_at_origin(app: &SynvelisApp) {
             synvelis_player::driver::DriverState::Stopped
         );
     });
+    await_staged(&mut host.borrow_mut(), endpoint.handle, before + 1);
 }
 
 fn saved_ref_digest(app: &SynvelisApp, processor: ProcessorId) -> ContentDigest {
@@ -684,12 +761,28 @@ fn saved_ref_digest(app: &SynvelisApp, processor: ProcessorId) -> ContentDigest 
         .digest()
 }
 
-struct PresetScratch(PathBuf);
+// Libtest shares a process across tests with identical labels and layouts.
+// Create the directory exclusively before its cleanup guard can run.
+fn preset_scratch(label: &str) -> tempfile::TempDir {
+    tempfile::Builder::new()
+        .prefix(&format!("sv-preset-{label}-"))
+        .tempdir_in(synvelis_test_support::test_tmp_dir())
+        .unwrap()
+}
 
-impl Drop for PresetScratch {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
+#[test]
+fn same_label_preset_directories_have_independent_lifetimes() {
+    let first = preset_scratch("live-Single");
+    let sibling = std::thread::spawn(|| preset_scratch("live-Single"))
+        .join()
+        .unwrap();
+    assert_ne!(first.path(), sibling.path());
+    let marker = first.path().join("project");
+    std::fs::write(&marker, b"live").unwrap();
+    let removed = sibling.path().to_owned();
+    drop(sibling);
+    assert!(!removed.exists());
+    assert_eq!(std::fs::read(marker).unwrap(), b"live");
 }
 
 fn add_gain_target(app: &mut SynvelisApp, processor: ProcessorId, param_id: u32) {
@@ -873,17 +966,13 @@ fn run_preset_transaction(
     initial_processing: bool,
 ) {
     let (entry, policy) = registered_policy(name);
-    let scratch = synvelis_test_support::test_tmp_dir().join(format!(
-        "sv1473-{name}-{initial_processing}-{}",
-        std::process::id()
-    ));
-    let _remove = PresetScratch(scratch.clone());
-    std::fs::create_dir_all(&scratch).unwrap();
+    let root = preset_scratch(name);
+    let scratch = root.path();
     let bundle = scratch.join("project");
     let path = bundle.to_str().unwrap();
     let mut app = SynvelisApp::new(BackendReport::available("test", "sv1440".to_owned()));
     app.project_new(path, Some("preset transaction")).unwrap();
-    let (processor, selected) = add_pcm_track(&mut app, &scratch, &entry);
+    let (processor, selected) = add_pcm_track(&mut app, scratch, &entry);
     if initial_processing {
         add_gain_target(&mut app, processor, 0);
     }

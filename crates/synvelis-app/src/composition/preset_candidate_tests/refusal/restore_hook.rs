@@ -168,15 +168,13 @@ fn run_refusal(gate: &RestoreGate, fault: RestoreFault) {
     let (entry, mut spec) = registered_route("test_stateful");
     spec.command_timeout = fault.command_timeout();
     let policy = routing_policy(spec);
-    let scratch = synvelis_test_support::test_tmp_dir()
-        .join(format!("sv1477-restore-{}", std::process::id()));
-    std::fs::create_dir(&scratch).unwrap();
-    let _remove = PresetScratch(scratch.clone());
+    let root = preset_scratch("restore");
+    let scratch = root.path();
     let bundle = scratch.join("project");
     let mut app = SynvelisApp::new(BackendReport::available("test", "sv1477".to_owned()));
     app.project_new(bundle.to_str().unwrap(), Some("restore fault"))
         .unwrap();
-    let (processor, selected) = add_pcm_track(&mut app, &scratch, &entry);
+    let (processor, selected) = add_pcm_track(&mut app, scratch, &entry);
     add_gain_target(&mut app, processor, 0);
     compose_product_routing_with_policy(&mut app, Some(bundle), policy).unwrap();
     let old = save_stopped_owner(&mut app, processor);
@@ -257,18 +255,13 @@ fn prestart_restore_timeout_rejects_apply_and_preserves_live_owner() {
 
 fn check_dynamic_undo(payload: [u8; 7]) {
     let (entry, policy) = registered_policy("test_dynamic_params");
-    let scratch = synvelis_test_support::test_tmp_dir().join(format!(
-        "sv1477-dynamic-{}-{:?}",
-        std::process::id(),
-        std::thread::current().id()
-    ));
-    std::fs::create_dir(&scratch).unwrap();
-    let _remove = PresetScratch(scratch.clone());
+    let root = preset_scratch("dynamic");
+    let scratch = root.path();
     let bundle = scratch.join("project");
     let mut app = SynvelisApp::new(BackendReport::available("test", "sv1477".to_owned()));
     app.project_new(bundle.to_str().unwrap(), Some("dynamic preset"))
         .unwrap();
-    let (processor, _) = add_pcm_track(&mut app, &scratch, &entry);
+    let (processor, _) = add_pcm_track(&mut app, scratch, &entry);
     let before = single_blob(SAME);
     let prior = single_blob(payload);
     let previous = seed_preset_undo(

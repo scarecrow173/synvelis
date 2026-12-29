@@ -2,7 +2,7 @@
 use super::*;
 use crate::composition::preset_candidate_tests::targeted::{add_channel_track, assert_channel};
 use ruviform_plugin_core::{ParamEvent, ParamValue, ParamWriteMeans, TimedParamEvent};
-use synvelis_player::{BindingError, FastControlOutcome, FastControlWrite, PluginParameterBinding};
+use synvelis_player::{BindingError, FastControlOutcome, FastControlWrite};
 
 // A non-block-aligned source start distinguishes a reset or crossover.
 const STARTS: [usize; 2] = [0, 137];
@@ -13,16 +13,18 @@ pub(super) fn fixture(layout: PresetLayout) -> (ProjectFixture, SessionRoutingSp
     });
     add_gain_target(&mut f.app, f.processor, 0);
     // Establish an authored predecessor on the master before adding tracks.
-    compose_product_routing_with_policy(&mut f.app, Some(f.root.0.join("project")), policy.clone())
-        .unwrap();
+    compose_product_routing_with_policy(
+        &mut f.app,
+        Some(f.root.path().join("project")),
+        policy.clone(),
+    )
+    .unwrap();
     f.app.transport_set(true);
     let silence = render_preset_blocks(&f.app);
     assert!(silence.iter().flatten().all(|sample| sample.to_bits() == 0));
-    f.app.transport_set(false);
-    let preview = f.select();
-    f.apply(&preview).unwrap();
+    establish_predecessor(&mut f);
     for (channel, start) in STARTS.into_iter().enumerate() {
-        add_channel_track(&mut f.app, &f.root.0, channel, start);
+        add_channel_track(&mut f.app, f.root.path(), channel, start);
     }
     reconnect(f, &policy)
 }
@@ -80,32 +82,15 @@ fn rt_live_distributed_switches_both_tracks_while_playing() {
     });
 }
 
-fn gain_binding(f: &ProjectFixture, control: &SessionRoutingControl) -> PluginParameterBinding {
-    let target = f
-        .app
-        .workspace()
-        .session()
-        .project()
-        .control
-        .targets
-        .values()
-        .find(|target| target.owner == synvelis_project::ControlOwner::Processor(f.processor))
-        .unwrap();
-    control
-        .with_control_dispatch(|d| d.binding(target.id))
-        .unwrap()
-        .unwrap()
-}
-
 fn reject_missing_playback(f: &mut ProjectFixture, preview: &Vst3PresetPreview) {
     let project = f.app.workspace().session().project();
     let clip = project.clips.values().next_back().unwrap();
     let digest = &project.sources[&clip.source_id].content_digest;
-    let media = synvelis_player::open_blob_verified(&f.root.0.join("project/media"), digest)
+    let media = synvelis_player::open_blob_verified(&f.root.path().join("project/media"), digest)
         .unwrap()
         .path;
     // Keep both running readers alive. Only a fresh preparation loses a source.
-    let detached = f.root.0.join("detached.wav");
+    let detached = f.root.path().join("detached.wav");
     std::fs::rename(&media, &detached).unwrap();
     let result = f.apply(preview);
     std::fs::rename(&detached, &media).unwrap();
@@ -184,6 +169,27 @@ fn check_unpublished(f: &mut ProjectFixture, control: &SessionRoutingControl) {
     unchanged(f);
 }
 
+fn deliver_gain(
+    f: &ProjectFixture,
+    control: &SessionRoutingControl,
+    current: &PluginParameterBinding,
+    position: ruviform_media_core::MediaTime,
+) {
+    let session = f.app.workspace().session();
+    let write = FastControlWrite {
+        target: current.synvelis_target,
+        value: 0.375,
+        means: ParamWriteMeans::TimedEvent,
+        position,
+        project_revision: session.revision(),
+        transport_generation: None,
+    };
+    assert_eq!(
+        control.control_fast_control(session.project(), write),
+        Some(FastControlOutcome::Delivered)
+    );
+}
+
 #[test]
 #[ignore = "requires locked VST3 artifact and runner"]
 fn rt_live_two_tracks_reject_retired_gain_and_hear_only_the_new_write() {
@@ -196,9 +202,11 @@ fn rt_live_two_tracks_reject_retired_gain_and_hear_only_the_new_write() {
     ) = fixture(PresetLayout::Single);
     let device = control.device_input().unwrap();
     drop(callback.rt().output_reader(device).unwrap());
+    let host = f.app.plugin_state_capture.as_ref().unwrap().preset_host();
     let mut pump = |pcm: &mut [Vec<f32>; 2], block| {
         let _ = control.pump_prefetch();
         measured_block(&mut callback, device, pcm, block);
+        await_split_submit(&control, &host.borrow());
         assert!(control.collect() > 0);
         assert_eq!(control.rt_status().fault_flags, 0);
     };
@@ -248,40 +256,38 @@ fn rt_live_two_tracks_reject_retired_gain_and_hear_only_the_new_write() {
     assert_eq!(control.rt_status().active_generation, active);
     assert!(replay(&old).unwrap().is_none());
     assert!(replay(&current).unwrap().is_none());
-    let mut pcm = std::array::from_fn(|_| vec![0.0; PRESET_SPAN]);
-    pump(&mut pcm, 0);
-    assert_eq!(
-        control
-            .poll_activation()
-            .unwrap()
-            .observed_active_generation,
-        Some(next)
+    let total = blocks + PRESET_LOOKAHEAD;
+    let mut pcm = std::array::from_fn(|_| vec![0.0; total * PRESET_BLOCK]);
+    for block in 0..PRESET_LOOKAHEAD {
+        pump(&mut pcm, block);
+        let warmup = control.poll_activation().unwrap();
+        assert!(matches!(
+            warmup.state,
+            RoutingActivationState::Published { .. }
+        ));
+        assert_eq!(warmup.last_good_generation, Some(active));
+        assert!(replay(&old).unwrap().is_none());
+        assert!(replay(&current).unwrap().is_none());
+    }
+    pump(&mut pcm, PRESET_LOOKAHEAD);
+    let receipt = control.poll_activation().unwrap();
+    assert_eq!(receipt.observed_active_generation, Some(next));
+    assert!(
+        matches!(receipt.state, RoutingActivationState::Active { generation, .. } if generation == next)
     );
-    let session = f.app.workspace().session();
-    let write = FastControlWrite {
-        target: current.synvelis_target,
-        value: 0.375,
-        means: ParamWriteMeans::TimedEvent,
-        position,
-        project_revision: session.revision(),
-        transport_generation: None,
-    };
-    assert_eq!(
-        control.control_fast_control(session.project(), write),
-        Some(FastControlOutcome::Delivered)
-    );
+    deliver_gain(&f, &control, &current, position);
     assert!(
         matches!(replay(&old), Err(BindingError::GraphGeneration { expected, actual })
         if expected == next && actual == active)
     );
     assert_eq!(control.with_control_dispatch(|d| d.queue_depth()), Some(0));
-    for block in 1..blocks {
+    for block in PRESET_LOOKAHEAD + 1..total {
         pump(&mut pcm, block);
     }
-    // The first submit used the preset. Only later submits can hear the
-    // accepted 0.375 normalized gain (0.75 plain), never the stale 1.25.
-    assert_pcm(&pcm, PRESET_SPAN, 2 * PRESET_SPAN, |block| {
-        if block == PRESET_LOOKAHEAD {
+    // Every submit up through the first due output used the preset. Only
+    // later submits can hear 0.375 normalized (0.75 plain), never the stale 1.25.
+    assert_pcm(&pcm, total * PRESET_BLOCK, 2 * PRESET_SPAN, |block| {
+        if block <= 2 * PRESET_LOOKAHEAD {
             0.25
         } else {
             0.75

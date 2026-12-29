@@ -1,11 +1,14 @@
 //! Real Dedicated VST3 replacements on a single callback owner.
 use super::*;
 use std::{path::Path, sync::atomic::AtomicBool};
+use synvelis_player::PluginParameterBinding;
 
 // A held restore spans more guard retirements than the SDK queue
 // can buffer without servicing the active graph.
 const RESTORE_BLOCKS: usize = 6;
 
+#[path = "live/failure.rs"]
+mod failure;
 #[path = "live/multiple.rs"]
 mod multiple;
 
@@ -24,13 +27,51 @@ fn live_fixture(layout: PresetLayout, bind_gain: bool) -> (ProjectFixture, Sessi
     };
     // Start from a real, verified history edge, then reconnect its authored
     // state through the split composition before the first callback.
-    compose_product_routing_with_policy(&mut f.app, Some(f.root.0.join("project")), policy.clone())
-        .unwrap();
+    compose_product_routing_with_policy(
+        &mut f.app,
+        Some(f.root.path().join("project")),
+        policy.clone(),
+    )
+    .unwrap();
     f.play();
+    establish_predecessor(&mut f);
+    reconnect(f, &policy)
+}
+
+fn establish_predecessor(f: &mut ProjectFixture) {
+    let (_, endpoint) = active_preset_endpoint(&f.app, f.processor);
+    let host = f.app.plugin_state_capture.as_ref().unwrap().preset_host();
+    await_staged(
+        &mut host.borrow_mut(),
+        endpoint.handle,
+        (PRESET_SPAN / PRESET_BLOCK) as u64,
+    );
     f.app.transport_set(false);
     let preview = f.select();
-    f.apply(&preview).unwrap();
-    reconnect(f, &policy)
+    f.apply(&preview).unwrap_or_else(|error| {
+        panic!(
+            "initial Apply failed: {error:?}, old audio {:?}, outcomes {:?}",
+            host.borrow().audio_counters(endpoint.handle),
+            f.app.last_control_drain().process_outcomes
+        )
+    });
+}
+
+fn gain_binding(f: &ProjectFixture, control: &SessionRoutingControl) -> PluginParameterBinding {
+    let target = f
+        .app
+        .workspace()
+        .session()
+        .project()
+        .control
+        .targets
+        .values()
+        .find(|target| target.owner == synvelis_project::ControlOwner::Processor(f.processor))
+        .unwrap();
+    control
+        .with_control_dispatch(|d| d.binding(target.id))
+        .unwrap()
+        .unwrap()
 }
 
 fn reconnect(
@@ -120,7 +161,9 @@ fn publish_step(
     match index {
         1 => {
             let preview = f.select();
-            let receipt = f.apply(&preview).unwrap();
+            let receipt = f
+                .apply(&preview)
+                .unwrap_or_else(|e| panic!("{e:?}, RT {:?}", control.rt_status()));
             assert_eq!(
                 receipt.previous_digest,
                 ContentDigest::sha256(&preset_blob(f.layout, 0.5))
@@ -138,12 +181,39 @@ fn publish_step(
             );
         }
         2 => {
-            f.app.op_project_undo().unwrap();
+            f.app
+                .op_project_undo()
+                .unwrap_or_else(|e| panic!("{e:?}, RT {:?}", control.rt_status()));
         }
         _ => {
-            f.app.op_project_redo().unwrap();
+            f.app
+                .op_project_redo()
+                .unwrap_or_else(|e| panic!("{e:?}, RT {:?}", control.rt_status()));
         }
     }
+}
+
+fn assert_pending_history(f: &mut ProjectFixture, control: &SessionRoutingControl) {
+    let tick = control
+        .control_tick(
+            f.app.workspace().session().project(),
+            synvelis_project::BeatPoint::new(0, 1).unwrap(),
+            ruviform_media_core::MediaTime::new(0, control.control_frame_base().unwrap()),
+        )
+        .unwrap();
+    assert!(tick.gated && tick.nodes_dispatched == 0 && tick.events == 0);
+    let controller = f.app.workspace().session().controller();
+    let lease = controller.revision_lease();
+    let redo = controller.redo_candidate().is_some();
+    let error = f.app.op_project_undo().unwrap_err();
+    assert!(error.message.contains("ActivationPending"));
+    if redo {
+        let error = f.app.op_project_redo().unwrap_err();
+        assert!(error.message.contains("ActivationPending"));
+    } else {
+        assert_eq!(f.app.op_project_redo().unwrap()["redone"], false);
+    }
+    assert!(lease.is_live());
 }
 
 fn activate(
@@ -153,7 +223,7 @@ fn activate(
     revision: ProjectRevision,
     state: &[u8],
     bind_gain: bool,
-    pump: impl FnOnce(),
+    pump: impl Fn(),
 ) -> (u64, PluginHandle) {
     let host = f.app.plugin_state_capture.as_ref().unwrap().preset_host();
     let pending = control.poll_activation().unwrap();
@@ -181,26 +251,7 @@ fn activate(
             host.borrow().lifecycle_state(old),
             Some(LifecycleState::Processing)
         );
-        let tick = control
-            .control_tick(
-                f.app.workspace().session().project(),
-                synvelis_project::BeatPoint::new(0, 1).unwrap(),
-                ruviform_media_core::MediaTime::new(0, control.control_frame_base().unwrap()),
-            )
-            .unwrap();
-        assert!(tick.gated && tick.nodes_dispatched == 0 && tick.events == 0);
-        let controller = f.app.workspace().session().controller();
-        let lease = controller.revision_lease();
-        let redo = controller.redo_candidate().is_some();
-        let error = f.app.op_project_undo().unwrap_err();
-        assert!(error.message.contains("ActivationPending"));
-        if redo {
-            let error = f.app.op_project_redo().unwrap_err();
-            assert!(error.message.contains("ActivationPending"));
-        } else {
-            assert_eq!(f.app.op_project_redo().unwrap()["redone"], false);
-        }
-        assert!(lease.is_live());
+        assert_pending_history(f, control);
         assert_eq!(control.receipt(), Some(pending));
     }
     assert!(matches!(
@@ -218,6 +269,25 @@ fn activate(
     pump();
     assert_eq!(submitted(next.handle), 1);
     assert_eq!(prior.map(|(_, old)| submitted(old)), before);
+    let mut calls = 1;
+    if let Some((old_gen, old)) = prior {
+        for _ in 0..PRESET_LOOKAHEAD {
+            let warmup = control.poll_activation().unwrap();
+            assert!(
+                matches!(warmup.state, RoutingActivationState::Published { generation: g, .. } if g == generation)
+            );
+            assert_eq!(warmup.last_good_generation, Some(old_gen));
+            assert_eq!(warmup.observed_active_generation, Some(generation));
+            assert_eq!(host.borrow().lifecycle_state(old), None);
+            assert_eq!(
+                control.preset_audio_readiness(generation, f.processor),
+                Some(synvelis_player::PresetAudioReadiness::Pending)
+            );
+            pump();
+            calls += 1;
+        }
+        assert_first_output(control.preset_audio_readiness(generation, f.processor));
+    }
     // An active UI tick on a bound target dispatches its base value.
     // The live preset lane requires no intervening parameter writes.
     if bind_gain {
@@ -230,7 +300,7 @@ fn activate(
     assert!(
         matches!(receipt.state, RoutingActivationState::Active {generation:g, project_revision:r,..} if g==generation && r==revision)
     );
-    assert_eq!(receipt.frames_observed, PRESET_BLOCK as u64);
+    assert_eq!(receipt.frames_observed, (calls * PRESET_BLOCK) as u64);
     assert_eq!(receipt.observed_active_generation, Some(generation));
     assert_eq!(control.control_generation(), Some(generation));
     assert_control_bindings(&f.app, usize::from(bind_gain));
@@ -239,10 +309,17 @@ fn activate(
         assert_eq!(host.borrow().lifecycle_state(old), None);
         assert_eq!(control.collect(), 0);
     }
+    for _ in calls..PRESET_SPAN / PRESET_BLOCK {
+        pump();
+    }
+    assert_first_output(control.preset_audio_readiness(generation, f.processor));
     (generation, next.handle)
 }
 
 fn transaction(layout: PresetLayout, gate: Option<&Path>, playback: Playback) {
+    if let Some(dir) = gate {
+        replies::enable(dir);
+    }
     let bind_gain = playback != Playback::UnboundClip;
     let (mut f, SessionRoutingSplit { control, callback }) = match playback {
         Playback::TwoTracks => multiple::fixture(layout),
@@ -261,21 +338,22 @@ fn transaction(layout: PresetLayout, gate: Option<&Path>, playback: Playback) {
         .history_states()
         .count();
     let host = f.app.plugin_state_capture.as_ref().unwrap().preset_host();
-    let assert_span = |handle| {
-        assert_eq!(
-            host.borrow()
-                .audio_counters(handle)
-                .unwrap()
-                .submitted_blocks,
-            (span / PRESET_BLOCK) as u64
-        );
-    };
+    let assert_span = |handle| await_submit(&host.borrow(), handle, (span / PRESET_BLOCK) as u64);
     let callback = std::thread::scope(|scope| {
         let (request, rx) = channel();
         let (tx, progress) = channel();
         let planes = &mut pcm;
+        let restore = gate.map(|dir| replies::Restore::new(dir, &control));
         let thread = scope.spawn(move || {
-            split_pump::<RESTORE_BLOCKS>(callback, device, planes, gate, Path::new(""), &rx, &tx)
+            split_pump::<RESTORE_BLOCKS>(
+                callback,
+                device,
+                planes,
+                restore.as_ref(),
+                Path::new(""),
+                &rx,
+                &tx,
+            )
         });
         let wait = || progress.recv_timeout(Duration::from_secs(15)).unwrap();
         let pump = || {
@@ -284,6 +362,7 @@ fn transaction(layout: PresetLayout, gate: Option<&Path>, playback: Playback) {
             wait();
             assert!(control.collect() > 0);
             assert_eq!(control.rt_status().fault_flags, 0);
+            await_split_submit(&control, &host.borrow());
         };
         let mut prior: Option<(u64, PluginHandle)> = None;
         for (index, gain) in [0.5, 0.25, 0.5, 0.25].into_iter().enumerate() {
@@ -297,7 +376,15 @@ fn transaction(layout: PresetLayout, gate: Option<&Path>, playback: Playback) {
                     // retry exactly the same Undo or Redo edge.
                     reject_history_step(&mut f, &control, index);
                 }
-                request.send(Some(Attempt::Valid)).unwrap();
+                let probes = gate.map_or_else(Vec::new, |dir| {
+                    replies::arm(
+                        dir,
+                        &mut host.borrow_mut(),
+                        prior.unwrap().1,
+                        RESTORE_BLOCKS,
+                    )
+                });
+                request.send(Some((Attempt::Valid, probes))).unwrap();
                 if gate.is_none() {
                     wait();
                 }
@@ -307,12 +394,9 @@ fn transaction(layout: PresetLayout, gate: Option<&Path>, playback: Playback) {
                 }
                 assert_span(prior.unwrap().1);
             }
-            let activated = activate(&mut f, &control, prior, revision, &state, bind_gain, pump);
-            prior = Some(activated);
-            for _ in 1..PRESET_SPAN / PRESET_BLOCK {
-                pump();
-            }
-            settle_before_readback(&host.borrow(), activated.1);
+            prior = Some(activate(
+                &mut f, &control, prior, revision, &state, bind_gain, pump,
+            ));
         }
         for _ in 0..extra {
             pump();
@@ -320,19 +404,10 @@ fn transaction(layout: PresetLayout, gate: Option<&Path>, playback: Playback) {
         drop(request);
         let callback = thread.join().unwrap();
         assert_span(prior.unwrap().1);
-        settle_before_readback(&host.borrow(), prior.unwrap().1);
         callback
     });
     assert_eq!(control.non_finite_output_frames(), (span * 4) as u64);
-    for (index, gain) in [0.5, 0.25, 0.5, 0.25].into_iter().enumerate() {
-        let first = index * span;
-        let segment = std::array::from_fn(|ch| pcm[ch][first..first + span].to_vec());
-        if playback == Playback::TwoTracks {
-            multiple::assert_pcm(&segment, span, first, |_| gain);
-        } else {
-            assert_preset_pcm(&segment, span, first, first, gain);
-        }
-    }
+    assert_transaction_pcm(&pcm, span, playback);
     f.app.transport_set(false);
     f.app.project_save().unwrap();
     assert_saved_preset_blob(&f.app, ContentDigest::sha256(&preset_blob(layout, 0.25)));
@@ -342,9 +417,21 @@ fn transaction(layout: PresetLayout, gate: Option<&Path>, playback: Playback) {
     reopen(f, playback);
 }
 
+fn assert_transaction_pcm(pcm: &[Vec<f32>; 2], span: usize, playback: Playback) {
+    for (index, gain) in [0.5, 0.25, 0.5, 0.25].into_iter().enumerate() {
+        let first = index * span;
+        let segment = std::array::from_fn(|ch| pcm[ch][first..first + span].to_vec());
+        if playback == Playback::TwoTracks {
+            multiple::assert_pcm(&segment, span, first, |_| gain);
+        } else {
+            assert_preset_pcm(&segment, span, first, first, gain);
+        }
+    }
+}
+
 fn reopen(mut f: ProjectFixture, playback: Playback) {
     f.app
-        .project_open(f.root.0.join("project").to_str().unwrap())
+        .project_open(f.root.path().join("project").to_str().unwrap())
         .unwrap();
     let after = preset_blob(f.layout, 0.25);
     assert_eq!(
@@ -370,21 +457,26 @@ fn pump_through_publication(
     callback: &mut crate::SessionRoutingCallback,
     device: synvelis_player::PortId,
     pcm: &mut [Vec<f32>; 2],
-    dir: &Path,
-    published: &AtomicBool,
+    restore: &replies::Restore<'_>,
+    probes: &[LivenessProbe],
+    publication: &replies::Publication,
     initial: usize,
 ) -> usize {
     // The snapshot reader registers on each callback thread.
     // Warm only the guard, without processing any audio.
     drop(callback.rt().output_reader(device).unwrap());
+    let dir = restore.dir;
     wait_for(|| std::fs::read(dir.join("armed")).is_ok_and(|data| data == b"restore"));
     let mut block = initial;
     loop {
         // Continue through release, readback and actual publication.
         // One callback starts strictly after the caller returns.
-        let last = published.load(Ordering::Acquire);
+        let last = publication.returned.load(Ordering::Acquire);
+        let probe = &probes[block - initial];
+        assert_eq!(probe.poll(), LivenessProbePoll::Pending);
         measured_block(callback, device, pcm, block);
         block += 1;
+        restore.after_callback(block, probe, Some(publication));
         if block == initial + RESTORE_BLOCKS {
             std::fs::write(dir.join("go"), b"").unwrap();
         }
@@ -394,51 +486,142 @@ fn pump_through_publication(
     }
 }
 
+fn watch_teardown(dir: &Path) -> [PathBuf; 2] {
+    let markers = [dir.join("stop-called"), dir.join("deactivate-called")];
+    for marker in &markers {
+        if marker.exists() {
+            std::fs::remove_file(marker).unwrap();
+        }
+    }
+    markers
+}
+
+fn assert_retired_after_switch(
+    control: &SessionRoutingControl,
+    host: &RefCell<PluginHost>,
+    generation: u64,
+    before: PluginHandle,
+    after: PluginHandle,
+    teardown: &[PathBuf],
+    replacement_blocks: usize,
+) {
+    assert!(teardown.iter().all(|marker| !marker.exists()));
+    let switched = control.poll_activation().unwrap();
+    assert_eq!(switched.observed_active_generation, Some(generation));
+    assert_eq!(
+        switched.frames_observed,
+        (replacement_blocks * PRESET_BLOCK) as u64
+    );
+    assert_eq!(host.borrow().lifecycle_state(before), None);
+    assert!(
+        teardown
+            .iter()
+            .all(|marker| std::fs::read(marker).is_ok_and(|data| data == b"called"))
+    );
+    assert_eq!(
+        host.borrow().lifecycle_state(after),
+        Some(LifecycleState::Processing)
+    );
+    if replacement_blocks <= PRESET_LOOKAHEAD {
+        assert!(matches!(
+            switched.state,
+            RoutingActivationState::Published { .. }
+        ));
+    } else {
+        assert!(matches!(
+            switched.state,
+            RoutingActivationState::Active { .. }
+        ));
+    }
+}
+
+fn prime_before_publication(
+    split: &mut SessionRoutingSplit,
+    host: &RefCell<PluginHost>,
+    pcm: &mut [Vec<f32>; 2],
+    initial: usize,
+) -> PluginHandle {
+    let SessionRoutingSplit { control, callback } = split;
+    let device = control.device_input().unwrap();
+    drop(callback.rt().output_reader(device).unwrap());
+    for block in 0..initial {
+        measured_block(callback, device, pcm, block);
+        await_split_submit(control, &host.borrow());
+        assert!(control.collect() > 0);
+    }
+    let old = control
+        .poll_activation()
+        .unwrap()
+        .observed_active_generation
+        .unwrap();
+    let [before] = control.plugin_state_handles(old)[..] else {
+        panic!("missing predecessor")
+    };
+    before.handle
+}
+
 #[test]
 #[ignore = "requires locked VST3 artifact and runner with distributed restore gate"]
 fn rt_live_callbacks_cross_publication() {
     super::super::gates::with_state_gate("live-continuous", "restore", |dir| {
+        replies::enable(dir);
         std::fs::write(dir.join("process-armed"), b"").unwrap();
-        let (
-            mut f,
-            SessionRoutingSplit {
-                control,
-                mut callback,
-            },
-        ) = live_fixture(PresetLayout::Distributed, true);
-        let device = control.device_input().unwrap();
+        let (mut f, mut split) = live_fixture(PresetLayout::Distributed, true);
         let mut pcm = std::array::from_fn(|_| vec![0.0; PRESET_SOURCE_FRAMES]);
-        drop(callback.rt().output_reader(device).unwrap());
-        let initial = PRESET_SPAN / PRESET_BLOCK;
-        for block in 0..initial {
-            measured_block(&mut callback, device, &mut pcm, block);
-            assert!(control.collect() > 0);
-        }
-        let old = control
-            .poll_activation()
-            .unwrap()
-            .observed_active_generation
-            .unwrap();
-        let [before] = control.plugin_state_handles(old)[..] else {
-            panic!("missing predecessor")
-        };
         let host = f.app.plugin_state_capture.as_ref().unwrap().preset_host();
+        let initial = PRESET_SPAN / PRESET_BLOCK;
+        let before = prime_before_publication(&mut split, &host, &mut pcm, initial);
+        let SessionRoutingSplit {
+            control,
+            mut callback,
+        } = split;
+        let device = control.device_input().unwrap();
         let preview = f.select();
-        let teardown = [dir.join("stop-called"), dir.join("deactivate-called")];
-        for marker in &teardown {
-            if marker.exists() {
-                std::fs::remove_file(marker).unwrap();
-            }
-        }
+        let teardown = watch_teardown(dir);
         arm_restore(dir);
-        let published = AtomicBool::new(false);
+        let publication = replies::Publication::default();
+        let restore = replies::Restore::new(dir, &control);
+        // The actual switch point is deliberately unconstrained. Reserve
+        // enough probes for any cut that fits the fixture's PCM buffer.
+        let probes = replies::arm(
+            dir,
+            &mut host.borrow_mut(),
+            before,
+            pcm[0].len() / PRESET_BLOCK - 2 * initial,
+        );
         let (receipt, blocks) = std::thread::scope(|scope| {
             let stream = scope.spawn(|| {
-                pump_through_publication(&mut callback, device, &mut pcm, dir, &published, initial)
+                pump_through_publication(
+                    &mut callback,
+                    device,
+                    &mut pcm,
+                    &restore,
+                    &probes,
+                    &publication,
+                    initial,
+                )
             });
             let result = f.apply(&preview);
-            published.store(true, Ordering::Release);
-            (result.unwrap(), stream.join().unwrap())
+            publication.returned.store(true, Ordering::Release);
+            if let Ok(receipt) = &result {
+                let generation = receipt.graph.published_generation.unwrap();
+                let [next] = control.plugin_state_handles(generation)[..] else {
+                    panic!("missing replacement")
+                };
+                publication.service(&mut host.borrow_mut(), before, next.handle, || {
+                    stream.is_finished()
+                });
+            }
+            let blocks = stream.join().unwrap();
+            (
+                result.unwrap_or_else(|e| {
+                    panic!(
+                        "{e:?}, RT {:?} after {blocks} callbacks",
+                        control.rt_status()
+                    )
+                }),
+                blocks,
+            )
         });
         let generation = receipt.graph.published_generation.unwrap();
         let [after] = control.plugin_state_handles(generation)[..] else {
@@ -446,44 +629,44 @@ fn rt_live_callbacks_cross_publication() {
         };
         let _ = control.collect();
         assert_eq!(control.rt_status().fault_flags, 0);
-        // Independently count actual submits to both Dedicated children,
-        // before observing activation releases the old one.
-        let submitted = |handle| {
-            let host = host.borrow();
-            settle_before_readback(&host, handle);
-            usize::try_from(host.audio_counters(handle).unwrap().submitted_blocks).unwrap()
-        };
-        let cut = submitted(before.handle);
+        let cut = replies::publication_cut(
+            &mut host.borrow_mut(),
+            before,
+            after.handle,
+            initial,
+            blocks,
+            &probes,
+        );
         assert!(cut >= initial + RESTORE_BLOCKS);
-        assert_eq!(cut + submitted(after.handle), blocks);
-        assert!(teardown.iter().all(|marker| !marker.exists()));
-        let active = control.poll_activation().unwrap();
-        assert_eq!(active.observed_active_generation, Some(generation));
-        assert_eq!(
-            active.frames_observed,
-            ((blocks - cut) * PRESET_BLOCK) as u64
-        );
-        assert_eq!(host.borrow().lifecycle_state(before.handle), None);
-        assert!(
-            teardown
-                .iter()
-                .all(|marker| std::fs::read(marker).is_ok_and(|data| data == b"called"))
-        );
-        assert_eq!(
-            host.borrow().lifecycle_state(after.handle),
-            Some(LifecycleState::Processing)
+        assert_retired_after_switch(
+            &control,
+            &host,
+            generation,
+            before,
+            after.handle,
+            &teardown,
+            blocks - cut,
         );
         for block in blocks..blocks + initial {
             measured_block(&mut callback, device, &mut pcm, block);
+            await_submit(&host.borrow(), after.handle, (block + 1 - cut) as u64);
             assert!(control.collect() > 0);
         }
-        for (start, end, gain) in [(0, cut, 0.5), (cut, blocks + initial, 0.25)] {
-            let first = start * PRESET_BLOCK;
-            let frames = (end - start) * PRESET_BLOCK;
-            let segment = std::array::from_fn(|ch| pcm[ch][first..first + frames].to_vec());
-            assert_preset_pcm(&segment, frames, first, first, gain);
-        }
+        assert!(
+            matches!(control.poll_activation().unwrap().state, RoutingActivationState::Active { generation: g, .. } if g == generation)
+        );
+        assert_first_output(control.preset_audio_readiness(generation, f.processor));
+        assert_cut_pcm(&pcm, cut, blocks + initial);
     });
+}
+
+fn assert_cut_pcm(pcm: &[Vec<f32>; 2], cut: usize, end: usize) {
+    for (start, stop, gain) in [(0, cut, 0.5), (cut, end, 0.25)] {
+        let first = start * PRESET_BLOCK;
+        let frames = (stop - start) * PRESET_BLOCK;
+        let segment = std::array::from_fn(|ch| pcm[ch][first..first + frames].to_vec());
+        assert_preset_pcm(&segment, frames, first, first, gain);
+    }
 }
 
 #[test]
@@ -528,7 +711,7 @@ fn inject_refusal(
     }
     let candidate = f
         .root
-        .0
+        .path()
         .join("project/plugin-state/blobs")
         .join(&selected.decoded_state_digest);
     let cancel = AtomicBool::new(false);
@@ -621,8 +804,10 @@ fn refusal_matrix(dir: &Path) {
     let frames = (blocks + cases.len() * 3) * PRESET_BLOCK;
     let mut pcm = std::array::from_fn(|_| vec![0.0; frames]);
     drop(split.callback.rt().output_reader(device).unwrap());
+    let host = f.app.plugin_state_capture.as_ref().unwrap().preset_host();
     for block in 0..blocks {
         measured_block(&mut split.callback, device, &mut pcm, block);
+        await_split_submit(&control, &host.borrow());
         assert!(control.collect() > 0);
     }
     let original = control.poll_activation().unwrap();
@@ -631,7 +816,6 @@ fn refusal_matrix(dir: &Path) {
         panic!("old")
     };
     let token = control.control_endpoint_detach_token(f.processor).unwrap();
-    let host = f.app.plugin_state_capture.as_ref().unwrap().preset_host();
     let session = f.app.workspace().session();
     let revision = session.revision();
     let project = session.project().clone();
@@ -644,8 +828,11 @@ fn refusal_matrix(dir: &Path) {
         let _ = control.pump_prefetch();
         inject_refusal(&mut f, &mut split, &mut pcm, start, dir, case);
         let _ = control.collect();
-        measured_block(&mut split.callback, device, &mut pcm, start + 1);
-        measured_block(&mut split.callback, device, &mut pcm, start + 2);
+        await_submit(&host.borrow(), old.handle, (start + 1) as u64);
+        for block in start + 1..=start + 2 {
+            measured_block(&mut split.callback, device, &mut pcm, block);
+            await_submit(&host.borrow(), old.handle, (block + 1) as u64);
+        }
         assert!(control.collect() > 0);
         assert_eq!(control.rt_status().fault_flags, 0);
         assert_eq!(control.poll_activation(), Some(original.clone()));
@@ -681,8 +868,10 @@ fn rt_live_rejects_intervening_control_delivery() {
     let mut pcm = std::array::from_fn(|_| vec![0.0; PRESET_SPAN]);
     let device = control.device_input().unwrap();
     drop(callback.rt().output_reader(device).unwrap());
+    let host = f.app.plugin_state_capture.as_ref().unwrap().preset_host();
     for block in 0..PRESET_SPAN / PRESET_BLOCK {
         measured_block(&mut callback, device, &mut pcm, block);
+        await_split_submit(&control, &host.borrow());
         assert!(control.collect() > 0);
     }
     assert_preset_pcm(&pcm, PRESET_SPAN, 0, 0, 0.5);

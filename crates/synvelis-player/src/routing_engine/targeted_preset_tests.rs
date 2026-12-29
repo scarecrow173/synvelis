@@ -7,7 +7,7 @@ use crate::import::{ImportRequest, import_local};
 use crate::lowering::EngineConfig;
 use crate::lowering::plan_playbacks;
 use crate::resolver;
-use crate::routing_engine::{RoutingDeps, RoutingPrepare};
+use crate::routing_engine::{RoutingControl, RoutingDeps, RoutingPrepare, RoutingRt};
 use ruviform_plugin_core::ProcessStatus;
 use ruviform_plugin_core::{AdapterIdentity, ArtifactSha256, L1ArtifactLaunch, PluginDescriptor};
 use ruviform_plugin_host::{
@@ -199,8 +199,7 @@ fn request(id: u64, revision: ProjectRevision) -> RoutingCompileRequest {
     }
 }
 
-#[test]
-fn rt_split_replacement_counts_only_completed_new_master_blocks() {
+fn staged_replacement() -> (Project, RoutingControl, RoutingRt, PreparedRouting) {
     let project = Project::new(ProjectId::new(1440), "live replacement");
     let revision = ProjectRevision(0);
     let config = EngineConfig {
@@ -239,6 +238,14 @@ fn rt_split_replacement_counts_only_completed_new_master_blocks() {
         Some(base)
     );
     let replacement = stage(&mut owner.engine, 2, true);
+    (project, owner, rt, replacement)
+}
+
+#[test]
+fn rt_split_replacement_counts_only_completed_new_master_blocks() {
+    let (project, mut owner, mut rt, replacement) = staged_replacement();
+    let base = replacement.base_generation;
+    let revision = replacement.key.project_revision;
     let generation = replacement.generation;
 
     // Stop at the actual callback edges: the old master has run when the
@@ -267,6 +274,293 @@ fn rt_split_replacement_counts_only_completed_new_master_blocks() {
     assert!(
         matches!(receipt.state, RoutingActivationState::Active { generation: g, .. } if g == generation)
     );
+}
+
+fn missing_preset(generation: u64) -> Rc<SplitPreset> {
+    // The empty host has no such handle. This exercises missing-instance
+    // accounting without relying on a child, IPC or wall-clock scheduling.
+    Rc::new(SplitPreset {
+        generation,
+        processor: ProcessorId::new(1),
+        endpoint: EndpointDetachToken::from_parts(1, 0, 1, 1),
+        output: Cell::new(PresetAudioReadiness::Pending),
+        host: Rc::new(RefCell::new(PluginHost::new())),
+        handle: PluginHandle::new(0, 1),
+        completed_at_publish: 0,
+        progress: Cell::new(SplitProgress::Published),
+        failure: Cell::new(None),
+    })
+}
+
+#[test]
+fn late_completions_never_clear_a_recorded_transport_loss() {
+    let mut clean = ruviform_plugin_host::AudioCounterSnapshot::default();
+    clean.submitted_blocks = 3;
+    clean.completed_blocks = 3;
+    // Warmup is counted as passthrough. A later Missing has that same
+    // counter, so this condition is necessary but cannot prove activation.
+    clean.passthrough_submits = 3;
+    assert!(lossless_preset_audio(&clean));
+    let mut failed = clean;
+    failed.dropped_submits = 1;
+    assert!(!lossless_preset_audio(&failed));
+    failed = clean;
+    failed.results_failed_observed = 1;
+    assert!(!lossless_preset_audio(&failed));
+    failed = clean;
+    failed.results_dropped = 1;
+    assert!(!lossless_preset_audio(&failed));
+    failed = clean;
+    failed.child_rejected_completions = 1;
+    assert!(!lossless_preset_audio(&failed));
+    failed = clean;
+    failed.terminal_inflight_abandoned = 1;
+    assert!(!lossless_preset_audio(&failed));
+}
+
+#[test]
+fn first_due_output_must_fit_the_completed_master_window() {
+    use ruviform_audio_plugin_bridge::ProcessOutcomeReport;
+    use ruviform_plugin_core::ProcessResult;
+    use ruviform_plugin_host::ProcessOutcomeProvenance;
+    let pending = missing_preset(2);
+    assert!(!pending.covered_by(768));
+    let first = ProcessOutcomeReport {
+        start: 512,
+        frames: 256,
+        provenance: ProcessOutcomeProvenance::Observed,
+        result: ProcessResult::CONTINUE,
+    };
+    pending.output.set(PresetAudioReadiness::Observed(first));
+    assert!(!pending.covered_by(512));
+    assert!(!pending.covered_by(767));
+    assert!(pending.covered_by(768));
+    assert!(pending.covered_by(1024));
+    pending
+        .output
+        .set(PresetAudioReadiness::Observed(ProcessOutcomeReport {
+            start: u64::MAX,
+            ..first
+        }));
+    assert!(!pending.covered_by(u64::MAX));
+}
+
+#[test]
+fn rt_split_revoke_survives_a_rebuild_and_releases_capacity_once() {
+    use crate::{
+        FastControlBlockKind, FastControlDiscard, FastControlOutcome, FastControlWrite,
+        ParamCatalog, PresetActivation, RoutingControlDispatch,
+    };
+    use ruviform_media_core::{MediaTime, TimeBase};
+    use ruviform_plugin_core::ParamWriteMeans;
+    use synvelis_project::{BeatPoint, ParameterTargetId};
+
+    let (project, mut owner, _rt, replacement) = staged_replacement();
+    let base = replacement.base_generation;
+    let revision = replacement.key.project_revision;
+    let generation = replacement.generation;
+    let catalogs = ParamCatalog::default();
+    let mut dispatch = RoutingControlDispatch::attach(&mut owner, base, &project, &catalogs)
+        .unwrap()
+        .with_queue_capacity(1);
+    let write = FastControlWrite {
+        target: ParameterTargetId::new(1),
+        value: 0.375,
+        means: ParamWriteMeans::TimedEvent,
+        position: MediaTime::new(0, TimeBase::new(1, RATE).unwrap()),
+        project_revision: revision,
+        transport_generation: None,
+    };
+    let enqueue = |d: &mut RoutingControlDispatch| d.fast_control(&project, write.clone(), None);
+    assert_eq!(
+        enqueue(&mut dispatch),
+        FastControlOutcome::Queued { depth: 1 }
+    );
+    let lost = missing_preset(base);
+    dispatch.split_preset = Some(Rc::clone(&lost));
+    {
+        let _busy = lost.host.borrow_mut();
+        assert_eq!(dispatch.preset_activation(), PresetActivation::Pending);
+        assert!(matches!(
+            dispatch.clear_midi_plan(&project, ProcessorId::new(1)),
+            Err(crate::MidiStageError::PresetActivationPending)
+        ));
+        assert!(matches!(
+            dispatch.restart_clock(256, Some(base)),
+            Err(crate::ClockRestartError::RetainedCursorRequiresRebuild)
+        ));
+        assert_eq!(dispatch.queue_depth(), 1);
+    }
+    assert_eq!(dispatch.preset_activation(), PresetActivation::Failed);
+    assert!(matches!(
+        dispatch.clear_midi_plan(&project, ProcessorId::new(1)),
+        Err(crate::MidiStageError::NoSurface)
+    ));
+    assert!(lost.failed());
+    owner
+        .engine
+        .publish_with_precommit(replacement, &project, revision, base, || Ok::<_, ()>(()))
+        .unwrap();
+    dispatch
+        .sync(&mut owner, generation, &project, &catalogs)
+        .unwrap();
+    assert_eq!(dispatch.preset_activation(), PresetActivation::Ready);
+    assert_eq!(
+        enqueue(&mut dispatch),
+        FastControlOutcome::Blocked(FastControlBlockKind::QueueFull)
+    );
+
+    let tick = |d: &mut RoutingControlDispatch| {
+        d.tick(
+            &project,
+            BeatPoint::new(0, 1).unwrap(),
+            write.position,
+            None,
+        )
+    };
+    let first = tick(&mut dispatch);
+    assert!(first.gated);
+    assert_eq!(first.generation, generation);
+    assert_eq!((first.queue_delivered, first.queue_dropped), (0, 1));
+    assert_eq!(
+        first.queue_revoked,
+        [FastControlDiscard {
+            generation: base,
+            accepted_generation: base,
+            reason: crate::FastControlDiscardReason::PluginUnavailable,
+            write: write.clone(),
+        }]
+    );
+    assert_eq!(
+        enqueue(&mut dispatch),
+        FastControlOutcome::Queued { depth: 1 }
+    );
+    let again = tick(&mut dispatch);
+    assert_eq!((again.queue_delivered, again.queue_dropped), (0, 0));
+    assert_eq!(again.queue_revoked, []);
+    assert_eq!(dispatch.queue_depth(), 1);
+}
+
+#[test]
+fn rt_split_drop_identifies_both_the_admitting_and_draining_generations() {
+    use crate::{
+        FastControlDiscard, FastControlDiscardReason, FastControlOutcome, FastControlWrite,
+        ParamCatalog, RoutingControlDispatch,
+    };
+    use ruviform_media_core::{MediaTime, TimeBase, TransportGeneration};
+    use ruviform_plugin_core::ParamWriteMeans;
+    use synvelis_project::{BeatPoint, ParameterTargetId};
+
+    let (project, mut owner, mut rt, replacement) = staged_replacement();
+    let base = replacement.base_generation;
+    let generation = replacement.generation;
+    let revision = replacement.key.project_revision;
+    let catalogs = ParamCatalog::default();
+    let mut dispatch =
+        RoutingControlDispatch::attach(&mut owner, base, &project, &catalogs).unwrap();
+    let write = FastControlWrite {
+        target: ParameterTargetId::new(17),
+        value: 0.625,
+        means: ParamWriteMeans::TimedEvent,
+        position: MediaTime::new(257, TimeBase::new(1, RATE).unwrap()),
+        project_revision: revision,
+        transport_generation: Some(TransportGeneration::new(11)),
+    };
+    assert_eq!(
+        dispatch.fast_control(&project, write.clone(), None),
+        FastControlOutcome::Queued { depth: 1 }
+    );
+    owner
+        .engine
+        .publish_with_precommit(replacement, &project, revision, base, || Ok::<_, ()>(()))
+        .unwrap();
+    dispatch
+        .sync(&mut owner, generation, &project, &catalogs)
+        .unwrap();
+    let position = write.position;
+    let tick = |dispatch: &mut RoutingControlDispatch, active| {
+        dispatch.tick(
+            &project,
+            BeatPoint::new(0, 1).unwrap(),
+            position,
+            Some(active),
+        )
+    };
+    let pending = tick(&mut dispatch, owner.rt_status().active_generation);
+    assert!(pending.gated);
+    assert_eq!(pending.queue_revoked, []);
+    assert_eq!(dispatch.queue_depth(), 1);
+    rt.process(17).unwrap();
+    assert_eq!(
+        owner.poll_activation().unwrap().observed_active_generation,
+        Some(generation)
+    );
+    let active = owner.rt_status().active_generation;
+    assert_ne!(base, active);
+    let result = tick(&mut dispatch, active);
+    assert_eq!(
+        (
+            result.queue_delivered,
+            result.queue_dropped,
+            result.queue_retained
+        ),
+        (0, 1, 0)
+    );
+    assert_eq!(
+        result.queue_revoked,
+        [FastControlDiscard {
+            accepted_generation: base,
+            generation,
+            reason: FastControlDiscardReason::UnboundTarget,
+            write,
+        }]
+    );
+    assert_eq!(tick(&mut dispatch, active).queue_revoked, []);
+}
+
+#[test]
+fn rt_missing_split_preset_retires_without_overwriting_a_later_refusal() {
+    let (project, mut owner, mut rt, replacement) = staged_replacement();
+    let base = replacement.base_generation;
+    let revision = replacement.key.project_revision;
+    let generation = replacement.generation;
+    owner
+        .engine
+        .publish_with_precommit(replacement, &project, revision, base, || Ok::<_, ()>(()))
+        .unwrap();
+    let lost = missing_preset(generation);
+    owner.engine.ledger.split_preset = Some(Rc::clone(&lost));
+    let ticket = rt.callback_clock.begin();
+    rt.rt.process(17, &rt.ctx).unwrap();
+    let failure = owner.poll_activation().unwrap();
+    assert_eq!(failure.fault, Some(RoutingFault::PluginUnavailable));
+    assert_eq!(failure.last_good_generation, Some(base));
+    assert_eq!(failure.frames_observed, 0);
+    assert!(lost.failed());
+    assert_eq!(lost.completed_generation(), None);
+
+    let stale = request(3, ProjectRevision(1));
+    let result = owner.prepare(
+        &stale,
+        &project,
+        revision,
+        RoutingDeps {
+            canonical_of: &|_| None,
+            clips: Vec::new(),
+            inputs: Vec::new(),
+            engine_config_generation: 1,
+            source_format_generation: 1,
+        },
+    );
+    assert!(matches!(result, Err(RoutingFault::StaleProjectSnapshot)));
+    let refusal = owner.receipt().unwrap().clone();
+    assert_eq!(refusal.request_id, Some(stale.request_id));
+    rt.processed_frames.fetch_add(17, Ordering::Relaxed);
+    rt.callback_clock.finish(ticket, true, 17);
+    assert_eq!(owner.poll_activation(), Some(&refusal));
+    assert_eq!(lost.completed_generation(), Some(generation));
+    assert_eq!(owner.engine.ledger.last_good_generation, Some(base));
+    assert!(owner.engine.ledger.pending.is_none());
 }
 
 #[expect(clippy::too_many_arguments)] // Exact current owner and independently resolved runner/module receipts.

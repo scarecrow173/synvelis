@@ -1,7 +1,9 @@
 //! The session's stopped flag cannot fence a continuously pumped RT owner.
 use super::*;
 use ruviform_audio_plugin_bridge::EndpointDetachToken;
-use ruviform_plugin_host::{ProcessOutcomeProvenance, ProcessOutcomeSubstitution};
+use ruviform_plugin_host::{
+    LivenessProbe, LivenessProbePoll, ProcessOutcomeProvenance, ProcessOutcomeSubstitution,
+};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use synvelis_project::preset_state::{
@@ -15,15 +17,18 @@ fn split_fixture(label: &str, layout: PresetLayout) -> (ProjectFixture, SessionR
 
 #[path = "split/live.rs"]
 mod live;
+#[path = "split/replies.rs"]
+mod replies;
 
 fn attach_split(
     mut f: ProjectFixture,
     policy: &ProductRoutingReattachPolicy,
 ) -> (ProjectFixture, SessionRoutingSplit) {
-    let routes = policy.rebuild_plugins().unwrap();
+    let mut routes = policy.rebuild_plugins().unwrap();
+    replies::observe(&mut routes);
     let processors =
         processors_for_routes(routes.plugins, routes.out_of_process, routes.boundaries).unwrap();
-    let config = product_engine_config(f.root.0.join("project/media"));
+    let config = product_engine_config(f.root.path().join("project/media"));
     let mut split = finish_split_composition(&mut f.app, config, processors);
     let session = f.app.workspace().session();
     split.control.on_project_revision_for_owner(
@@ -53,9 +58,11 @@ fn real_split_callback_remains_playable_while_stopped_adoption_is_refused() {
     let lease = session.controller().revision_lease();
     f.app.transport_set(true);
     let completed = AtomicUsize::new(0);
+    let host = f.app.plugin_state_capture.as_ref().unwrap().preset_host();
     let (generation, token) = std::thread::scope(|scope| {
         let progress = &completed;
         let planes = &mut pcm;
+        let (ready, next) = channel();
 
         let thread = scope.spawn(move || {
             // RF snapshot readers need one plan read on the callback
@@ -64,13 +71,16 @@ fn real_split_callback_remains_playable_while_stopped_adoption_is_refused() {
             for block in 0..2 * blocks {
                 measured_block(&mut callback, device, planes, block);
                 progress.store(block + 1, Ordering::Release);
+                next.recv_timeout(Duration::from_secs(10)).unwrap();
             }
             callback
         });
 
         for block in 0..blocks {
             wait_for(|| completed.load(Ordering::Acquire) > block);
+            await_split_submit(&control, &host.borrow());
             let _ = control.pump_prefetch();
+            ready.send(()).unwrap();
         }
         let graph = control.poll_activation().unwrap();
         let generation = graph.observed_active_generation.unwrap();
@@ -81,9 +91,10 @@ fn real_split_callback_remains_playable_while_stopped_adoption_is_refused() {
         let preview = f.select();
         // Neither a fresh playing instance with no verified predecessor
         // nor a stopped split session may issue a preparatory host command.
-        let host = f.app.plugin_state_capture.as_ref().unwrap().preset_host();
         let held = host.borrow_mut();
         wait_for(|| completed.load(Ordering::Acquire) > blocks);
+        await_submit(&held, endpoint.handle, (blocks + 1) as u64);
+        ready.send(()).unwrap();
         assert!(matches!(
             f.apply(&preview),
             Err(Vst3PresetApplyError::UnsupportedBoundary)
@@ -95,7 +106,12 @@ fn real_split_callback_remains_playable_while_stopped_adoption_is_refused() {
         ));
         // At most one block was already in progress at refusal.
         let before = completed.load(Ordering::Acquire);
-        wait_for(|| completed.load(Ordering::Acquire) >= before + 2);
+        for block in blocks + 1..2 * blocks {
+            wait_for(|| completed.load(Ordering::Acquire) > block);
+            await_submit(&held, endpoint.handle, (block + 1) as u64);
+            ready.send(()).unwrap();
+        }
+        assert!(completed.load(Ordering::Acquire) >= before + 2);
         let _callback = thread.join().unwrap();
         assert_eq!(
             held.lifecycle_state(endpoint.handle),
@@ -144,28 +160,42 @@ fn assert_split_output(
     assert_preset_pcm(pcm, frames, 0, 0, 1.0);
 }
 
+fn await_split_submit(control: &SessionRoutingControl, host: &PluginHost) {
+    let generation = control.rt_status().active_generation;
+    let [endpoint] = control.plugin_state_handles(generation)[..] else {
+        panic!("expected one active child")
+    };
+    settle_before_readback(host, endpoint.handle);
+}
+
 fn measured_block(
     callback: &mut crate::SessionRoutingCallback,
     device: synvelis_player::PortId,
     pcm: &mut [Vec<f32>; 2],
     block: usize,
 ) {
-    // Simulate the device interval outside each measured callback.
-    std::thread::sleep(Duration::from_millis(20));
+    measured_span(callback, device, pcm, block * PRESET_BLOCK, PRESET_BLOCK);
+}
 
+fn measured_span(
+    callback: &mut crate::SessionRoutingCallback,
+    device: synvelis_player::PortId,
+    pcm: &mut [Vec<f32>; 2],
+    start: usize,
+    frames: usize,
+) {
     let info = allocation_counter::measure(|| {
-        callback.process(PRESET_BLOCK).unwrap();
+        callback.process(frames).unwrap();
         let output = callback.rt().output_reader(device).unwrap();
-        let start = block * PRESET_BLOCK;
         for (channel, plane) in pcm.iter_mut().enumerate() {
-            plane[start..start + PRESET_BLOCK]
-                .copy_from_slice(&output.data.channel(channel).unwrap()[..PRESET_BLOCK]);
+            plane[start..start + frames]
+                .copy_from_slice(&output.data.channel(channel).unwrap()[..frames]);
         }
     });
     assert_eq!(
         (info.count_total, info.count_current),
         (0, 0),
-        "block {block}"
+        "frame {start}"
     );
 }
 
@@ -191,7 +221,9 @@ enum Attempt {
     CorruptDuringRestore,
 }
 
-fn staged_states(f: &ProjectFixture) -> (PluginPresetStateRef, PluginPresetStateRef) {
+type PumpAttempt = Option<(Attempt, Vec<LivenessProbe>)>;
+
+fn staged_states(f: &ProjectFixture, gain: f64) -> (PluginPresetStateRef, PluginPresetStateRef) {
     let project = f.app.workspace().session().project();
     let mut store = f.app.store.as_ref().unwrap().plugin_state_store().unwrap();
     let (_, artifact) = artifact_receipt("SYNVELIS_PRESET_VST3_ARTIFACT");
@@ -212,7 +244,7 @@ fn staged_states(f: &ProjectFixture) -> (PluginPresetStateRef, PluginPresetState
             _ => unreachable!(),
         },
     };
-    let mut blob = preset_blob(f.layout, 0.5);
+    let mut blob = preset_blob(f.layout, gain);
     let good = PluginPresetStateRef::stage(&mut store, target.clone(), &blob).unwrap();
     *blob.last_mut().unwrap() ^= 1;
     let bad = PluginPresetStateRef::stage(&mut store, target, &blob).unwrap();
@@ -263,9 +295,9 @@ fn split_pump<const RESTORE_BLOCKS: usize>(
     mut callback: crate::SessionRoutingCallback,
     device: synvelis_player::PortId,
     pcm: &mut [Vec<f32>; 2],
-    gate: Option<&std::path::Path>,
+    gate: Option<&replies::Restore<'_>>,
     cas_path: &std::path::Path,
-    requests: &Receiver<Option<Attempt>>,
+    requests: &Receiver<PumpAttempt>,
     completed: &Sender<()>,
 ) -> crate::SessionRoutingCallback {
     drop(callback.rt().output_reader(device).unwrap());
@@ -273,19 +305,27 @@ fn split_pump<const RESTORE_BLOCKS: usize>(
     for attempt in requests {
         // Only the Distributed fixture exposes a barrier inside setState.
         let held = gate.filter(|_| attempt.is_some());
-        if let Some(dir) = held {
-            wait_for(|| std::fs::read(dir.join("armed")).is_ok_and(|data| data == b"restore"));
+        if let Some(gate) = held {
+            wait_for(|| std::fs::read(gate.dir.join("armed")).is_ok_and(|data| data == b"restore"));
         }
         let count = if held.is_some() { RESTORE_BLOCKS } else { 1 };
-        for _ in 0..count {
+        for i in 0..count {
+            let fence = held.filter(|_| count > 1).map(|gate| {
+                let probe = &attempt.as_ref().unwrap().1[i];
+                assert_eq!(probe.poll(), LivenessProbePoll::Pending);
+                (gate, probe)
+            });
             measured_block(&mut callback, device, pcm, block);
             block += 1;
+            if let Some((gate, probe)) = fence {
+                gate.after_callback(block, probe, None);
+            }
         }
-        if let Some(dir) = held {
-            if attempt == Some(Attempt::CorruptDuringRestore) {
+        if let Some(gate) = held {
+            if matches!(attempt, Some((Attempt::CorruptDuringRestore, _))) {
                 std::fs::write(cas_path, b"corrupt").unwrap();
             }
-            std::fs::write(dir.join("go"), b"").unwrap();
+            std::fs::write(gate.dir.join("go"), b"").unwrap();
         }
         completed.send(()).unwrap();
     }
@@ -294,7 +334,7 @@ fn split_pump<const RESTORE_BLOCKS: usize>(
 
 fn check_split_graph(layout: PresetLayout, gate: Option<&std::path::Path>) {
     let (mut f, SessionRoutingSplit { control, callback }) = split_fixture("split-graph", layout);
-    let (good, bad) = staged_states(&f);
+    let (good, bad) = staged_states(&f, 0.5);
     let device = control.device_input().unwrap();
     assert!(control.pump_prefetch() > 0);
     f.app.transport_set(true);
@@ -323,7 +363,7 @@ fn check_split_graph(layout: PresetLayout, gate: Option<&std::path::Path>) {
     let frames = (cases.len() + 2) * 3 * PRESET_BLOCK;
     let cas_path = f
         .root
-        .0
+        .path()
         .join("project/plugin-state/blobs")
         .join(good.digest().to_string().strip_prefix("sha256:").unwrap());
     let mut pcm = std::array::from_fn(|_| vec![0.0_f32; frames]);
@@ -331,9 +371,16 @@ fn check_split_graph(layout: PresetLayout, gate: Option<&std::path::Path>) {
         let planes = &mut pcm;
         let (progress, completed) = channel();
         let (start, resume) = channel();
+        let restore = gate.map(|dir| replies::Restore::new(dir, &control));
         let thread = scope.spawn(move || {
             split_pump::<1>(
-                callback, device, planes, gate, &cas_path, &resume, &progress,
+                callback,
+                device,
+                planes,
+                restore.as_ref(),
+                &cas_path,
+                &resume,
+                &progress,
             )
         });
         let result = exercise_checks(&f, &control, gate, &cases, &good, &start, &completed);
@@ -372,7 +419,7 @@ fn exercise_checks(
     gate: Option<&std::path::Path>,
     cases: &[(Attempt, &PluginPresetStateRef)],
     good: &PluginPresetStateRef,
-    start: &Sender<Option<Attempt>>,
+    start: &Sender<PumpAttempt>,
     completed: &Receiver<()>,
 ) -> (u64, EndpointDetachToken) {
     let session = f.app.workspace().session();
@@ -428,7 +475,7 @@ fn exercise_checks(
             }
             std::fs::remove_file(dir.join("go")).unwrap();
         }
-        start.send(Some(case)).unwrap();
+        start.send(Some((case, Vec::new()))).unwrap();
         verify_check(
             f.app
                 .check_live_vst3_preset_graph(revision, generation, token, state),

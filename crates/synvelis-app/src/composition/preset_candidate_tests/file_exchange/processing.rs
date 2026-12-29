@@ -2,16 +2,7 @@
 //! Capture+held publication must not stop or replace it to fabricate stability.
 
 use super::*;
-use std::time::Duration;
 use synvelis_player::driver::DriverState;
-
-struct Scratch(PathBuf);
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
 
 struct Donor {
     app: SynvelisApp,
@@ -265,17 +256,8 @@ fn stopped_export(
     (path, receipt, preview)
 }
 
-fn resume(donor: &Donor) -> Vec<Vec<f32>> {
-    let engine = donor.app.routing_engine.as_ref().unwrap();
-    let mut pcm = vec![Vec::new(), Vec::new()];
-    for _ in 0..PRESET_LOOKAHEAD + 4 {
-        std::thread::sleep(Duration::from_millis(20));
-        let step = engine.run(1, PumpPolicy::Every(1)).unwrap();
-        assert_eq!(step.frames, PRESET_BLOCK as u64);
-        for (out, channel) in pcm.iter_mut().zip(step.pcm) {
-            out.extend(channel);
-        }
-    }
+fn resume(donor: &Donor) -> [Vec<f32>; 2] {
+    let pcm = render_preset_blocks(&donor.app);
     // Existing queued physical lookahead may contain pre-seek samples.
     // Compare that prefix to an actual no-export twin. The new origin
     // after lookahead is an independent known audio-source oracle.
@@ -336,7 +318,12 @@ fn apply_file_receiver(
     );
     let applied = receiver
         .apply_selected_vst3_preset(selected, &entry, &preview, File::open(path).unwrap())
-        .unwrap();
+        .unwrap_or_else(|error| {
+            panic!(
+                "receiver apply failed: {error:?}, outcomes: {:?}",
+                receiver.last_control_drain().process_outcomes
+            )
+        });
     assert_eq!(
         applied.previous_digest,
         ContentDigest::sha256(&preset_blob(layout, 0.5))
@@ -366,16 +353,13 @@ fn apply_file_receiver(
 }
 
 fn check_stopped_file_exchange(name: &str, layout: PresetLayout) {
-    let scratch = Scratch(
-        synvelis_test_support::test_tmp_dir().join(format!("sv1868-{name}-{}", std::process::id())),
-    );
-    std::fs::create_dir(&scratch.0).unwrap();
-    let mut donor = Donor::new(&scratch.0.join("donor"), name);
+    let scratch = preset_scratch(name);
+    let mut donor = Donor::new(&scratch.path().join("donor"), name);
     let class = PresetClassId::from_native_descriptor_id(donor.entry.descriptor.id).unwrap();
-    let directory = scratch.0.join("exchange");
+    let directory = scratch.path().join("exchange");
     let (path, receipt, preview) = stopped_export(&mut donor, layout, class, &directory);
 
-    let mut twin = Donor::new(&scratch.0.join("twin"), name);
+    let mut twin = Donor::new(&scratch.path().join("twin"), name);
     stop_at_origin(&twin.app);
     twin.drain_at_stop();
     let actual = resume(&donor);
@@ -389,7 +373,7 @@ fn check_stopped_file_exchange(name: &str, layout: PresetLayout) {
     }
     donor.owner_unchanged(&preset_blob(layout, 1.0), false);
     apply_file_receiver(
-        &scratch.0.join("receiver"),
+        &scratch.path().join("receiver"),
         name,
         layout,
         class,

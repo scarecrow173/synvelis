@@ -70,8 +70,9 @@
 //! Instance snapshots take precedence over legacy caller catalogs.
 //! An explicit rescan runs only on the non-RT control plane.
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use ruviform_audio_plugin_bridge::{NodeStatusSnapshot, ProcessOutcomeBatch, ProcessOutcomeReport};
@@ -107,11 +108,19 @@ use crate::process_boundary::{
     BoundaryKind, BoundaryPoint, BoundarySessionError, PrecisionProvenance, ProcessBoundaryPlan,
     ProcessBoundarySession, ScheduledBoundaryCommand, ScheduledBoundaryItem, WrapSim,
 };
-use crate::routing_engine::{RoutingControl, RoutingEngine};
+use crate::routing_engine::{
+    RoutingControl, RoutingEngine,
+    targeted_preset::{PresetStatus, SplitPreset},
+};
 use crate::trace::{DispatchTraceAdapter, TraceAdapterConfig, TraceContext};
 
 mod controller;
+mod fast_queue;
+mod preset_output;
+use preset_output::PresetOutcomeLedger;
+pub use preset_output::{PresetAudioReadiness, PresetOutputFailure};
 mod reported_readback;
+use fast_queue::FastControlQueue;
 use reported_readback::ReadbackOwner;
 pub use reported_readback::{CurrentPluginReadback, PluginReadbackBlock};
 
@@ -173,7 +182,7 @@ impl RoutingControlPlane for RoutingControl {
 /// `position`/`means` are the delivery stamp; `project_revision` is
 /// correlation evidence for trace keys — replay identity is decided
 /// by binding re-resolution, never by the revision stamp.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct FastControlWrite {
     /// Semantic target the write addresses.
     pub target: ParameterTargetId,
@@ -190,6 +199,48 @@ pub struct FastControlWrite {
     /// binds the lowered event to the caller-named transport position
     /// epoch through the upstream plan-builder contract.
     pub transport_generation: Option<TransportGeneration>,
+}
+
+/// Why an accepted, queued write could not be delivered.
+#[derive(Clone, Debug, PartialEq)]
+pub enum FastControlDiscardReason {
+    /// A published replacement lost its plugin.
+    PluginUnavailable,
+    /// The published preset could not prove its first due output.
+    PresetOutputUnavailable,
+    /// The processor's parameter authority changed before delivery.
+    ParameterAuthorityChanged(ProcessorId),
+    /// The current project or surface has no binding for this target.
+    UnboundTarget,
+    /// The current target's capability or value check failed.
+    Lowering(synvelis_project::Error),
+    /// The node rejected the whole atomic batch. Every member shares
+    /// the original error. A full channel is retried, never discarded.
+    Dispatch(Arc<BindingError>),
+}
+
+/// One accepted write revoked before delivery.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FastControlDiscard {
+    /// Surface generation that accepted the semantic write.
+    pub accepted_generation: u64,
+    /// Surface generation on which delivery became impossible.
+    pub generation: u64,
+    /// Reason the accepted write could no longer be delivered.
+    pub reason: FastControlDiscardReason,
+    /// Original semantic target, value and timing pins.
+    pub write: FastControlWrite,
+}
+
+/// Whether the next history edge can use the current preset.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PresetActivation {
+    /// No outstanding switch and the current instance is available.
+    Ready,
+    /// Awaiting evidence or unable to inspect the current instance.
+    Pending,
+    /// The published instance is no longer usable.
+    Failed,
 }
 
 /// Why a fast-control write was refused instead of delivered or
@@ -407,7 +458,7 @@ pub enum ClockRestartError {
     },
     /// The surface has no vended plugin control nodes to restart.
     NoControlNodes,
-    /// A retained local node cursor has not qualified device-clock restart.
+    /// A retained node or split playback cursor needs a new graph to restart.
     RetainedCursorRequiresRebuild,
     /// A node's bounded control queue refused `DeviceRestart`. `diverged`
     /// reports whether earlier nodes in this surface had already accepted
@@ -562,11 +613,12 @@ pub struct TickReport {
     /// means the tick dispatched nothing until a uniform
     /// [`RoutingControlDispatch::restart_clock`] recovery succeeds.
     pub clock_epochs: ClockEpochSurfaceState,
-    /// Queue writes accepted into this tick's dispatch batches.
+    /// Queued writes in atomic batches the control nodes accepted this tick.
     pub queue_delivered: usize,
-    /// Queue writes dropped during drain (defunct binding, lowering
-    /// rejection, owner/capability drift).
+    /// Queue writes dropped during drain or revoked since the prior tick.
     pub queue_dropped: usize,
+    /// Each drop in `queue_dropped` exactly once, in FIFO order per drain.
+    pub queue_revoked: Vec<FastControlDiscard>,
     /// Queue writes retained because the node's bounded channel was
     /// full — retried on the next active tick.
     pub queue_retained: usize,
@@ -803,6 +855,8 @@ pub enum ControlDispatchError {
 #[derive(Debug)]
 #[non_exhaustive]
 pub enum MidiStageError {
+    /// A live preset has no confirmed, observable replacement yet.
+    PresetActivationPending,
     /// No generation surface is attached yet.
     NoSurface,
     /// The attached surface's capability/graph pins no longer match
@@ -829,6 +883,7 @@ pub enum MidiStageError {
 impl fmt::Display for MidiStageError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::PresetActivationPending => write!(f, "live preset activation pending"),
             Self::NoSurface => write!(f, "no control surface attached"),
             Self::StaleSurface => write!(f, "control surface pins are stale"),
             Self::NoNode(processor) => {
@@ -958,63 +1013,6 @@ pub struct QuiescentPresetControlEvidence {
     pub window_confirmed: bool,
 }
 
-/// Constant-space cumulative evidence across ordinary production drains.
-/// A lost or unsupported observation permanently disqualifies this attach
-/// for the finite capture path. No changes to the RT producer or drain API.
-#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
-struct PresetOutcomeLedger {
-    observed: u64,
-    latency_warmup: u64,
-    invalid: bool,
-    physical_end: u64,
-    physical_discontinuous: bool,
-}
-
-impl PresetOutcomeLedger {
-    fn observe(&mut self, batch: &ProcessOutcomeBatch) {
-        self.invalid |= batch.outcome_overflows_before != 0 || batch.outcome_overflows_after != 0;
-        for outcome in &batch.outcomes {
-            if outcome.start != self.physical_end || outcome.frames == 0 {
-                self.physical_discontinuous = true;
-            }
-            if let Some(end) = outcome.start.checked_add(u64::from(outcome.frames)) {
-                self.physical_end = end;
-            } else {
-                self.physical_discontinuous = true;
-            }
-            let counter = match outcome.provenance {
-                ProcessOutcomeProvenance::Observed
-                    if outcome.result.status != ProcessStatus::Error
-                        && outcome.result.tail_frames == 0
-                        && outcome.frames > 0 =>
-                {
-                    &mut self.observed
-                }
-                ProcessOutcomeProvenance::Substituted(
-                    ProcessOutcomeSubstitution::LatencyWarmup,
-                ) if self.observed == 0 && outcome.frames > 0 => &mut self.latency_warmup,
-                _ => {
-                    self.invalid = true;
-                    continue;
-                }
-            };
-            if let Some(next) = counter.checked_add(1) {
-                *counter = next;
-            } else {
-                self.invalid = true;
-            }
-        }
-    }
-
-    fn fully_observed(self, status: &NodeStatusSnapshot) -> bool {
-        !self.invalid
-            && !self.physical_discontinuous
-            && crate::routing_engine::targeted_preset::lossless_node(status)
-            && self.observed != 0
-            && self.observed.checked_add(self.latency_warmup) == Some(status.physical_calls)
-    }
-}
-
 /// One chain processor's verified control pair.
 struct NodeSurface {
     controller: controller::ControllerNode,
@@ -1088,18 +1086,27 @@ struct NodeSurface {
     preset_outcomes: PresetOutcomeLedger,
     targeted_offset: Option<u64>,
     targeted_first: bool,
-    targeted_first_outcome: Option<ProcessOutcomeBatch>,
+    held_outcomes: Option<ProcessOutcomeBatch>,
 }
 
-/// A batch entry staged for one node — automation evaluations and
-/// drained fast controls merged atomically; `requeue` carries the
-/// original write so a node-side `QueueFull` can retain it instead of
-/// losing the user's intent.
-struct BatchEntry {
-    binding: PluginParameterBinding,
-    event: TimedParamEvent,
-    transport_generation: Option<TransportGeneration>,
-    requeue: Option<FastControlWrite>,
+type BatchEntry = (
+    PluginParameterBinding,
+    TimedParamEvent,
+    Option<TransportGeneration>,
+);
+
+/// A node accepts or rejects the entire merged batch. Its result is
+/// available to every queued write, independent of processor order.
+#[derive(Default)]
+struct NodeBatch {
+    writes: Vec<BatchEntry>,
+    outcome: Option<BatchOutcome>,
+}
+
+enum BatchOutcome {
+    Delivered,
+    QueueFull,
+    Rejected(Arc<BindingError>),
 }
 
 /// One transport command plus its public window-relative apply
@@ -1357,7 +1364,7 @@ enum LowerFail {
 pub struct RoutingControlDispatch {
     queue_capacity: usize,
     surface: Option<GenerationSurface>,
-    queue: VecDeque<FastControlWrite>,
+    queue: FastControlQueue,
     last_block: Option<FastControlBlock>,
     /// Whether the most recent [`Self::observe_block`] call observed
     /// a probe-relevant transport discontinuity — a loop wrap the
@@ -1373,6 +1380,7 @@ pub struct RoutingControlDispatch {
     // Old target control is kept through the new RT-observed activation;
     // it is never a source of commands for the newly attached surface.
     retiring_target: Option<(u64, NodeSurface)>,
+    pub(crate) split_preset: Option<Rc<SplitPreset>>,
     #[cfg(feature = "binding-replay-test")]
     oversize_next_preset: bool,
 }
@@ -1402,10 +1410,11 @@ impl RoutingControlDispatch {
         let mut dispatcher = Self {
             queue_capacity: 64,
             surface: None,
-            queue: VecDeque::new(),
+            queue: FastControlQueue::default(),
             last_block: None,
             last_observed_loop_discontinuity: false,
             retiring_target: None,
+            split_preset: None,
             #[cfg(feature = "binding-replay-test")]
             oversize_next_preset: false,
         };
@@ -1414,8 +1423,8 @@ impl RoutingControlDispatch {
     }
 
     /// Overrides the fast-control queue capacity (default 64).
-    /// Queued writes beyond capacity are rejected `QueueFull` — older
-    /// entries are never evicted.
+    /// Unreported revocations count toward capacity until the next tick.
+    /// Excess writes are rejected with `QueueFull` and never evict older entries.
     #[must_use]
     pub fn with_queue_capacity(mut self, capacity: usize) -> Self {
         self.queue_capacity = capacity;
@@ -1428,17 +1437,85 @@ impl RoutingControlDispatch {
         self.surface.as_ref().map(|s| s.generation)
     }
 
-    /// Whether a published preset is waiting for the control owner to
-    /// observe its first completed block.
+    /// Whether the retirement fence or child confirmation is still pending.
     #[must_use]
-    pub const fn preset_activation_pending(&self) -> bool {
+    pub fn preset_activation_pending(&self) -> bool {
         self.retiring_target.is_some()
+            || self
+                .split_preset
+                .as_ref()
+                .is_some_and(|p| !p.failed() && !p.confirmed())
+    }
+
+    /// Check the current owner for history operations, including ordinary
+    /// edits exposed by a preset Undo.
+    #[must_use]
+    pub fn preset_activation(&mut self) -> PresetActivation {
+        match self.check_split_preset() {
+            PresetStatus::Failed => PresetActivation::Failed,
+            PresetStatus::Ready if self.retiring_target.is_none() => PresetActivation::Ready,
+            _ => PresetActivation::Pending,
+        }
+    }
+
+    /// Revoke the failed replacement's bindings and discard all writes
+    /// queued since its publication. The predecessor is still fenced by
+    /// the first completed master block, even on the failure path.
+    fn revoke_preset_control(&mut self, generation: u64) {
+        let reason = match self.split_preset.as_ref().and_then(|p| p.fault()) {
+            Some(synvelis_project::RoutingFault::PresetOutputUnavailable) => {
+                FastControlDiscardReason::PresetOutputUnavailable
+            }
+            _ => FastControlDiscardReason::PluginUnavailable,
+        };
+        self.queue.revoke_plugin(generation, &reason);
+        self.surface = None;
+        self.last_observed_loop_discontinuity = false;
+    }
+
+    fn check_split_preset(&mut self) -> PresetStatus {
+        let Some(preset) = &self.split_preset else {
+            return PresetStatus::Ready;
+        };
+        let status = preset.control_status();
+        if status == PresetStatus::Failed {
+            self.revoke_preset_control(preset.generation);
+        }
+        status
+    }
+
+    /// Apply the control-side effects of a non-RT activation poll.
+    #[doc(hidden)]
+    pub fn observe_preset_activation(
+        &mut self,
+        receipt: &synvelis_project::RoutingActivationReceipt,
+    ) {
+        if let Some(preset) = &self.split_preset {
+            // Use the ledger's sample for this poll. A second read could
+            // revoke a surface while returning a just-issued Active receipt.
+            let generation = preset.generation;
+            if preset.failed() {
+                self.revoke_preset_control(generation);
+            }
+            self.retire_preset_control(generation);
+        } else if let synvelis_project::RoutingActivationState::Active { generation, .. } =
+            receipt.state
+        {
+            self.retire_preset_control(generation);
+        }
     }
 
     /// Release the old control after a completed block of its successor.
     /// A split owner polls activation without driving manual observation.
     #[doc(hidden)]
     pub fn retire_preset_control(&mut self, generation: u64) {
+        if self
+            .split_preset
+            .as_ref()
+            .is_some_and(|preset| preset.completed_generation() != Some(generation))
+        {
+            return;
+        }
         if self
             .retiring_target
             .as_ref()
@@ -1596,6 +1673,8 @@ impl RoutingControlDispatch {
     /// surface usable, with the refusal typed as [`ClockRestartError`].
     ///
     /// # Errors
+    /// [`ClockRestartError::RetainedCursorRequiresRebuild`] for a targeted
+    /// cursor or live split replacement, including after activation.
     /// [`ClockRestartError::NoSurface`] before attach,
     /// [`ClockRestartError::InactiveGeneration`] unless the surface is
     /// RT-active, [`ClockRestartError::NoControlNodes`] when nothing can
@@ -1607,10 +1686,11 @@ impl RoutingControlDispatch {
         active_generation: Option<u64>,
     ) -> Result<ClockRestartReport, ClockRestartError> {
         let surface = self.surface.as_mut().ok_or(ClockRestartError::NoSurface)?;
-        if surface
-            .nodes
-            .values()
-            .any(|node| node.targeted_offset.is_some())
+        if self.split_preset.is_some()
+            || surface
+                .nodes
+                .values()
+                .any(|node| node.targeted_offset.is_some())
         {
             return Err(ClockRestartError::RetainedCursorRequiresRebuild);
         }
@@ -1691,10 +1771,11 @@ impl RoutingControlDispatch {
     /// plan's payload exactly; unavailable project state is compiled into
     /// an honest empty musical half rather than a fallback.
     pub fn sync_musical_transport(&mut self, project: &Project) -> MusicalTransportSyncReport {
+        let ready = self.check_split_preset() == PresetStatus::Ready;
         let Some(mut surface) = self.surface.take() else {
             return MusicalTransportSyncReport::default();
         };
-        if Self::targeted_window_unverified(&surface) {
+        if !ready || Self::targeted_window_unverified(&surface) {
             let report = MusicalTransportSyncReport {
                 attached: true,
                 source: surface.report.musical_transport.clone(),
@@ -1772,7 +1853,7 @@ impl RoutingControlDispatch {
     /// a stale generation, foreign instance/node, clock mismatch, or
     /// binding-scope drift rejects atomically and reaches neither the
     /// dispatch ledger nor the plugin. `Ok(None)` means the surface is
-    /// not the RT-active generation, so nothing was staged.
+    /// awaiting RT activation or child confirmation, so nothing was staged.
     ///
     /// # Errors
     /// [`BindingError::TargetNotBound`] when the surface or processor
@@ -1785,6 +1866,13 @@ impl RoutingControlDispatch {
         event: &TimedParamEvent,
         active_generation: Option<u64>,
     ) -> Result<Option<Arc<TransportPlan<EventKind>>>, BindingError> {
+        match self.check_split_preset() {
+            PresetStatus::Ready => {}
+            PresetStatus::AwaitingOutput => return Ok(None),
+            PresetStatus::Unobserved | PresetStatus::Failed => {
+                return Err(BindingError::TargetNotBound);
+            }
+        }
         let Some(surface) = self.surface.as_mut() else {
             return Err(BindingError::TargetNotBound);
         };
@@ -1895,6 +1983,19 @@ impl RoutingControlDispatch {
         catalogs: &ParamCatalog,
     ) -> Result<SyncOutcome, ControlDispatchError> {
         let trace_context = Self::trace_context(engine, generation)?;
+        if self.check_split_preset() != PresetStatus::Ready
+            && self
+                .split_preset
+                .as_ref()
+                .is_some_and(|preset| preset.generation == generation)
+        {
+            return Err(ControlDispatchError::Dispatch(
+                DispatchError::WriteRejected {
+                    means: "bind".into(),
+                    rejection: "preset_unavailable".into(),
+                },
+            ));
+        }
         if let Some(surface) = self.surface.as_mut()
             && surface.generation == generation
         {
@@ -1905,7 +2006,8 @@ impl RoutingControlDispatch {
             for (processor, node) in &mut surface.nodes {
                 node.dispatch.update_context(trace_context);
                 if Self::query_node_parameter_status(node) {
-                    Self::discard_queued_writes(&mut self.queue, project, *processor);
+                    self.queue
+                        .revoke_processor(surface.generation, project, *processor);
                 }
             }
             Self::refresh_surface(surface, project, catalogs);
@@ -1917,6 +2019,7 @@ impl RoutingControlDispatch {
         Self::sync_surface_musical_transport(&mut surface, project, false);
         let report = surface.report.clone();
         self.retiring_target = None;
+        self.split_preset = None;
         self.surface = Some(surface);
         Ok(SyncOutcome::Swapped(report))
     }
@@ -1972,7 +2075,8 @@ impl RoutingControlDispatch {
         node.controller.retire();
         // A failed scan must not leave the preceding capability writable.
         if Self::query_node_parameter_status(node) {
-            Self::discard_queued_writes(&mut self.queue, project, processor);
+            self.queue
+                .revoke_processor(surface.generation, project, processor);
             let catalogs = surface.catalogs.clone();
             Self::refresh_surface(surface, project, &catalogs);
         }
@@ -1985,7 +2089,8 @@ impl RoutingControlDispatch {
         let authority_changed = Self::parameter_authority_changed(dispatch, &status);
         let result = dispatch.sync_parameter_status(status.clone());
         if authority_changed || result.is_err() {
-            Self::discard_queued_writes(&mut self.queue, project, processor);
+            self.queue
+                .revoke_processor(surface.generation, project, processor);
         }
         let catalogs = surface.catalogs.clone();
         Self::refresh_surface(surface, project, &catalogs);
@@ -2002,7 +2107,9 @@ impl RoutingControlDispatch {
     /// `pos` and `position` must denote the same transport instant in
     /// the beat and media domains. When the surface is gated or stale
     /// the tick dispatches nothing and reports why; queued fast
-    /// controls drain only on an active, current surface.
+    /// controls drain only on an active, current surface. For a live preset
+    /// that also requires the activation poll to confirm on-time plugin output.
+    /// Revocations are reported once, including on gated or detached ticks.
     pub fn tick(
         &mut self,
         project: &Project,
@@ -2010,19 +2117,29 @@ impl RoutingControlDispatch {
         position: MediaTime,
         active_generation: Option<u64>,
     ) -> TickReport {
-        let mut report = TickReport::default();
-        let Some(mut surface) = self.surface.take() else {
-            return report;
+        let status = self.check_split_preset();
+        let mut report = TickReport {
+            queue_revoked: self.queue.take_revoked(),
+            ..TickReport::default()
         };
-        self.tick_inner(
-            &mut surface,
-            project,
-            pos,
-            position,
-            active_generation,
-            &mut report,
-        );
-        self.surface = Some(surface);
+        if status != PresetStatus::Ready {
+            if let Some(surface) = &self.surface {
+                report.attached = true;
+                report.generation = surface.generation;
+                report.gated = true;
+            }
+        } else if let Some(mut surface) = self.surface.take() {
+            self.tick_inner(
+                &mut surface,
+                project,
+                pos,
+                position,
+                active_generation,
+                &mut report,
+            );
+            self.surface = Some(surface);
+        }
+        report.queue_dropped = report.queue_revoked.len();
         report
     }
 
@@ -2053,10 +2170,11 @@ impl RoutingControlDispatch {
             report.gated = true;
             return;
         }
-        let mut batches: BTreeMap<ProcessorId, Vec<BatchEntry>> = BTreeMap::new();
-        self.drain_queue(surface, project, &mut batches, report);
+        let mut batches: BTreeMap<ProcessorId, NodeBatch> = BTreeMap::new();
+        let queued = self.queue.drain(surface, project, &mut batches);
         Self::collect_automation(surface, project, pos, position, &mut batches, report);
-        self.flush_batches(surface, &mut batches, report);
+        Self::flush_batches(surface, &mut batches, report);
+        self.queue.settle(queued, &batches, report);
     }
 
     /// Submits a point-in-time fast-control write.
@@ -2079,6 +2197,12 @@ impl RoutingControlDispatch {
         active_generation: Option<u64>,
     ) -> FastControlOutcome {
         self.last_block = None;
+        let active_generation = match self.check_split_preset() {
+            PresetStatus::Ready => active_generation,
+            PresetStatus::AwaitingOutput => None,
+            PresetStatus::Unobserved => return self.block(FastControlBlock::StaleSurface),
+            PresetStatus::Failed => return self.block(FastControlBlock::NoSurface),
+        };
         let Some(mut surface) = self.surface.take() else {
             return self.block(FastControlBlock::NoSurface);
         };
@@ -2108,7 +2232,7 @@ impl RoutingControlDispatch {
             Self::refresh_surface(surface, project, &catalogs);
         }
         if active_generation != Some(surface.generation) {
-            return self.enqueue(write);
+            return self.enqueue(surface.generation, write);
         }
         let (processor, entry) = match Self::lower_for_node(surface, project, &write) {
             Ok(pair) => pair,
@@ -2120,8 +2244,7 @@ impl RoutingControlDispatch {
         let Some(node) = surface.nodes.get_mut(&processor) else {
             return self.block(FastControlBlock::UnboundTarget);
         };
-        let writes = [(entry.binding, entry.event, entry.transport_generation)];
-        match Self::dispatch_batch(node, &writes) {
+        match Self::dispatch_batch(node, &[entry]) {
             Ok(_) => {
                 // `ParamDispatch::dispatch` stages `Play` (due 0)
                 // before the plan install — a successful dispatch
@@ -2131,16 +2254,7 @@ impl RoutingControlDispatch {
                 FastControlOutcome::Delivered
             }
             Err(BindingError::Dispatch(DispatchError::QueueFull)) => {
-                // Node channel full — retain the write for the next
-                // active drain only while the consumer queue has space.
-                // Older accepted writes keep their place when it is full.
-                if self.queue.len() >= self.queue_capacity {
-                    return self.block(FastControlBlock::QueueFull);
-                }
-                self.queue.push_front(write);
-                FastControlOutcome::Queued {
-                    depth: self.queue.len(),
-                }
+                self.enqueue(surface.generation, write)
             }
             Err(e) => self.block(FastControlBlock::Dispatch(e)),
         }
@@ -2199,17 +2313,8 @@ impl RoutingControlDispatch {
             for (processor, node) in &mut surface.nodes {
                 let instance_id = node.session.instance_id();
                 let graph_node = node.dispatch.node();
-                let control = node.dispatch.control();
-                let endpoint_detach_token = control.endpoint_detach_token();
-                let mut batch = control.drain_process_outcomes_with_loss();
-                if let Some(mut first) = node.targeted_first_outcome.take() {
-                    first.outcomes.append(&mut batch.outcomes);
-                    first.outcome_overflows_after = batch
-                        .outcome_overflows_after
-                        .max(first.outcome_overflows_after);
-                    batch = first;
-                }
-                node.preset_outcomes.observe(&batch);
+                let endpoint_detach_token = node.dispatch.control().endpoint_detach_token();
+                let batch = node.take_outcomes();
                 let previous_high_water = node.outcome_overflow_high_water;
                 let loss_since_previous_drain = previous_high_water
                     .map(|previous| batch.outcome_overflows_before.saturating_sub(previous));
@@ -2240,6 +2345,9 @@ impl RoutingControlDispatch {
             }
         }
         self.surface = Some(surface);
+        if !report.generation_gated && !report.inactive_gated {
+            self.sample_preset_output(generation);
+        }
         report
     }
 
@@ -2548,8 +2656,8 @@ impl RoutingControlDispatch {
                         report.rescans += 1;
                         if Self::query_node_parameter_status(node) {
                             report.authority_changed.push(endpoint.processor);
-                            Self::discard_queued_writes(
-                                &mut self.queue,
+                            self.queue.revoke_processor(
+                                surface.generation,
                                 project,
                                 endpoint.processor,
                             );
@@ -3955,13 +4063,11 @@ impl RoutingControlDispatch {
     /// and [`Self::surface_is_current`] already validated the
     /// capability/graph pins against the live project.
     ///
-    /// Unlike [`Self::fast_control`]/[`Self::boundary_stage_window`]
-    /// this is **not** gated on `active_generation`: a clip plan is
-    /// generation-tagged persistent content — pre-staging before
-    /// activation is the intended use, and the installed plan
-    /// delivers only under its own generation's transport context.
+    /// Ordinary builds may pre-stage generation-tagged clip content. A
+    /// live preset replacement requires confirmed activation first.
     ///
     /// # Errors
+    /// [`MidiStageError::PresetActivationPending`] during a live switch;
     /// [`MidiStageError::NoSurface`] / [`StaleSurface`] /
     /// [`NoNode`] on surface/node gating;
     /// [`MidiStageError::Boundary`] on the boundary session's
@@ -3974,13 +4080,7 @@ impl RoutingControlDispatch {
         processor: ProcessorId,
         events: &[(i64, MidiEvent)],
     ) -> Result<Arc<TransportPlan<EventKind>>, MidiStageError> {
-        let surface = self.surface.as_mut().ok_or(MidiStageError::NoSurface)?;
-        if !Self::surface_is_current(surface, project) {
-            return Err(MidiStageError::StaleSurface);
-        }
-        if surface.clock_epoch_diverged {
-            return Err(MidiStageError::ClockEpochDiverged);
-        }
+        let surface = self.midi_surface(project)?;
         let generation = surface.generation;
         let capability = port_capability_generation(project);
         let node = surface
@@ -4028,13 +4128,7 @@ impl RoutingControlDispatch {
         project: &Project,
         processor: ProcessorId,
     ) -> Result<Arc<TransportPlan<EventKind>>, MidiStageError> {
-        let surface = self.surface.as_mut().ok_or(MidiStageError::NoSurface)?;
-        if !Self::surface_is_current(surface, project) {
-            return Err(MidiStageError::StaleSurface);
-        }
-        if surface.clock_epoch_diverged {
-            return Err(MidiStageError::ClockEpochDiverged);
-        }
+        let surface = self.midi_surface(project)?;
         let node = surface
             .nodes
             .get_mut(&processor)
@@ -4042,6 +4136,27 @@ impl RoutingControlDispatch {
         node.dispatch
             .clear_midi_plan()
             .map_err(MidiStageError::Dispatch)
+    }
+
+    fn midi_surface(
+        &mut self,
+        project: &Project,
+    ) -> Result<&mut GenerationSurface, MidiStageError> {
+        match self.check_split_preset() {
+            PresetStatus::Ready => {}
+            PresetStatus::Failed => return Err(MidiStageError::NoSurface),
+            PresetStatus::AwaitingOutput | PresetStatus::Unobserved => {
+                return Err(MidiStageError::PresetActivationPending);
+            }
+        }
+        let surface = self.surface.as_mut().ok_or(MidiStageError::NoSurface)?;
+        if !Self::surface_is_current(surface, project) {
+            return Err(MidiStageError::StaleSurface);
+        }
+        if surface.clock_epoch_diverged {
+            return Err(MidiStageError::ClockEpochDiverged);
+        }
+        Ok(surface)
     }
 
     /// Reconciles every surface node's staged clip MIDI content
@@ -4065,8 +4180,12 @@ impl RoutingControlDispatch {
         if self.surface.is_none() {
             return report;
         }
+        // Even a no-op reconciliation reports delivery. Only reuse an
+        // existing plan when this surface can actually accept one.
+        let can_reuse = self.check_split_preset() == PresetStatus::Ready;
         for (processor, events) in plans {
-            if events.is_empty()
+            if can_reuse
+                && events.is_empty()
                 && self
                     .staged_midi(*processor)
                     .is_some_and(<[(i64, MidiEvent)]>::is_empty)
@@ -4074,7 +4193,8 @@ impl RoutingControlDispatch {
                 report.cleared.push(*processor);
                 continue;
             }
-            if !events.is_empty()
+            if can_reuse
+                && !events.is_empty()
                 && self
                     .staged_midi(*processor)
                     .is_some_and(|staged| staged == events.as_slice())
@@ -4171,13 +4291,10 @@ impl RoutingControlDispatch {
         FastControlOutcome::Blocked(kind)
     }
 
-    fn enqueue(&mut self, write: FastControlWrite) -> FastControlOutcome {
-        if self.queue.len() >= self.queue_capacity {
-            return self.block(FastControlBlock::QueueFull);
-        }
-        self.queue.push_back(write);
-        FastControlOutcome::Queued {
-            depth: self.queue.len(),
+    fn enqueue(&mut self, generation: u64, write: FastControlWrite) -> FastControlOutcome {
+        match self.queue.enqueue(self.queue_capacity, generation, write) {
+            Some(depth) => FastControlOutcome::Queued { depth },
+            None => self.block(FastControlBlock::QueueFull),
         }
     }
 
@@ -4304,9 +4421,13 @@ impl RoutingControlDispatch {
             targeted_offset: None,
             initial_musical_plan: None,
             targeted_first: false,
-            targeted_first_outcome: None,
+            held_outcomes: None,
         };
         Self::query_node_parameter_status(&mut node);
+        node.preset_outcomes.horizon = node
+            .parameter_snapshot
+            .as_ref()
+            .and_then(|endpoint| endpoint.pcm_horizon(surface.generation));
         let fresh = node
             .parameter_snapshot
             .as_ref()
@@ -4352,20 +4473,6 @@ impl RoutingControlDispatch {
             ) => previous.generation() != next.generation(),
             (previous, next) => previous != Some(next),
         }
-    }
-
-    fn discard_queued_writes(
-        queue: &mut VecDeque<FastControlWrite>,
-        project: &Project,
-        processor: ProcessorId,
-    ) {
-        queue.retain(|write| {
-            project
-                .control
-                .targets
-                .get(&write.target)
-                .is_some_and(|target| target.owner != ControlOwner::Processor(processor))
-        });
     }
 
     /// Rebinds every eligible target on `node` against the stored
@@ -4529,29 +4636,6 @@ impl RoutingControlDispatch {
                 .all(|node| node.session.is_current(capability, surface.generation))
     }
 
-    /// Drains the bounded fast-control queue into per-node batches —
-    /// each write re-resolved through the *current* surface's verified
-    /// binding (never a stale `(node, param)` pair). Writes that can
-    /// never deliver on this surface drop typed.
-    fn drain_queue(
-        &mut self,
-        surface: &GenerationSurface,
-        project: &Project,
-        batches: &mut BTreeMap<ProcessorId, Vec<BatchEntry>>,
-        report: &mut TickReport,
-    ) {
-        let drained: Vec<FastControlWrite> = self.queue.drain(..).collect();
-        for write in drained {
-            match Self::lower_for_node(surface, project, &write) {
-                Ok((processor, entry)) => {
-                    report.queue_delivered += 1;
-                    batches.entry(processor).or_default().push(entry);
-                }
-                Err(_) => report.queue_dropped += 1,
-            }
-        }
-    }
-
     // A dynamic host keeps retired tokens for typed rejection. Neither a
     // scheduled plan nor an ordinary tick may evaluate those bindings.
     fn automation_targets(
@@ -4580,7 +4664,7 @@ impl RoutingControlDispatch {
         project: &Project,
         pos: BeatPoint,
         position: MediaTime,
-        batches: &mut BTreeMap<ProcessorId, Vec<BatchEntry>>,
+        batches: &mut BTreeMap<ProcessorId, NodeBatch>,
         report: &mut TickReport,
     ) {
         for (processor, node) in &mut surface.nodes {
@@ -4599,12 +4683,11 @@ impl RoutingControlDispatch {
                 ) {
                     Ok(event) => {
                         if let Some(binding) = node.session.binding(target).cloned() {
-                            batches.entry(*processor).or_default().push(BatchEntry {
-                                binding,
-                                event,
-                                transport_generation: None,
-                                requeue: None,
-                            });
+                            batches
+                                .entry(*processor)
+                                .or_default()
+                                .writes
+                                .push((binding, event, None));
                         } else {
                             report.eval_skipped += 1;
                         }
@@ -4620,11 +4703,7 @@ impl RoutingControlDispatch {
     /// staged on the first mismatch.
     fn validate_batch(
         node: &NodeSurface,
-        writes: &[(
-            PluginParameterBinding,
-            TimedParamEvent,
-            Option<TransportGeneration>,
-        )],
+        writes: &[BatchEntry],
     ) -> Result<
         Vec<(
             ParameterTargetId,
@@ -4695,11 +4774,7 @@ impl RoutingControlDispatch {
     /// atomic and nothing is staged on the first mismatch.
     fn dispatch_batch(
         node: &mut NodeSurface,
-        writes: &[(
-            PluginParameterBinding,
-            TimedParamEvent,
-            Option<TransportGeneration>,
-        )],
+        writes: &[BatchEntry],
     ) -> Result<Arc<TransportPlan<EventKind>>, BindingError> {
         if writes.iter().all(|(_, _, generation)| generation.is_none()) {
             let unbound: Vec<(PluginParameterBinding, TimedParamEvent)> = writes
@@ -4717,49 +4792,36 @@ impl RoutingControlDispatch {
     /// Stages every node's merged batch through its pinned session —
     /// one atomic [`PluginBindingSession::dispatch`] per node so queued
     /// fast controls and automation events land in the same plan.
-    /// `QueueFull` re-queues the batch's fast-control writes; other
-    /// failures drop them typed (automation re-evaluates next tick).
     fn flush_batches(
-        &mut self,
         surface: &mut GenerationSurface,
-        batches: &mut BTreeMap<ProcessorId, Vec<BatchEntry>>,
+        batches: &mut BTreeMap<ProcessorId, NodeBatch>,
         report: &mut TickReport,
     ) {
-        for (processor, entries) in std::mem::take(batches) {
-            if entries.is_empty() {
-                continue;
-            }
-            let Some(node) = surface.nodes.get_mut(&processor) else {
-                continue;
-            };
-            let writes: Vec<(
-                PluginParameterBinding,
-                TimedParamEvent,
-                Option<TransportGeneration>,
-            )> = entries
-                .iter()
-                .map(|e| (e.binding.clone(), e.event, e.transport_generation))
-                .collect();
-            match Self::dispatch_batch(node, &writes) {
-                Ok(_) => {
-                    // Same internal `Play` as `fast_control` — see
-                    // `fast_control_inner`.
+        for (processor, batch) in batches {
+            let result = surface
+                .nodes
+                .get_mut(processor)
+                .ok_or(BindingError::TargetNotBound)
+                .and_then(|node| {
+                    Self::dispatch_batch(node, &batch.writes)?;
+                    // The dispatch also enqueued Play at due 0.
                     node.staged_transport.push((TransportCommand::Play, 0));
+                    Ok(())
+                });
+            batch.outcome = Some(match result {
+                Ok(()) => {
                     report.nodes_dispatched += 1;
-                    report.events += entries.len();
+                    report.events += batch.writes.len();
+                    BatchOutcome::Delivered
                 }
-                Err(e) => {
+                Err(error) => {
                     report.dispatch_errors += 1;
-                    if matches!(e, BindingError::Dispatch(DispatchError::QueueFull)) {
-                        for entry in entries.iter().rev() {
-                            if let Some(write) = &entry.requeue {
-                                self.queue.push_front(write.clone());
-                                report.queue_retained += 1;
-                            }
-                        }
+                    match error {
+                        BindingError::Dispatch(DispatchError::QueueFull) => BatchOutcome::QueueFull,
+                        other => BatchOutcome::Rejected(Arc::new(other)),
                     }
                 }
-            }
+            });
         }
     }
 
@@ -4797,15 +4859,7 @@ impl RoutingControlDispatch {
         };
         let event = lower_event(project_target, write.value, write.position, write.means)
             .map_err(LowerFail::Lowering)?;
-        Ok((
-            processor,
-            BatchEntry {
-                binding,
-                event,
-                transport_generation: write.transport_generation,
-                requeue: Some(write.clone()),
-            },
-        ))
+        Ok((processor, (binding, event, write.transport_generation)))
     }
 }
 
@@ -4838,6 +4892,7 @@ pub fn instrument_node_for_clip(project: &Project, clip: ClipId) -> Option<Proce
 #[cfg(test)]
 mod preset_outcome_ledger_tests {
     use super::*;
+    use crate::host::PcmHorizon;
     use ruviform_plugin_core::ProcessResult;
     use ruviform_plugin_host::ProcessOutcomeUnobservability;
 
@@ -4861,9 +4916,203 @@ mod preset_outcome_ledger_tests {
         }
     }
 
+    fn legacy(lookahead_calls: u64) -> PresetOutcomeLedger {
+        PresetOutcomeLedger {
+            horizon: Some(PcmHorizon::Legacy { lookahead_calls }),
+            ..Default::default()
+        }
+    }
+
+    fn indexed() -> PresetOutcomeLedger {
+        PresetOutcomeLedger {
+            horizon: Some(PcmHorizon::FrameIndexed {
+                latency_frames: 512,
+            }),
+            ..Default::default()
+        }
+    }
+
+    fn split_stream(split: u32) -> [ProcessOutcomeReport; 6] {
+        let mut start = 0;
+        std::array::from_fn(|i| {
+            let frames = if i % 2 == 0 { split } else { 256 - split };
+            let provenance = if i < 4 {
+                ProcessOutcomeProvenance::Substituted(ProcessOutcomeSubstitution::LatencyWarmup)
+            } else {
+                ProcessOutcomeProvenance::Observed
+            };
+            let call = ProcessOutcomeReport {
+                start,
+                frames,
+                ..outcome(provenance, ProcessStatus::Continue)
+            };
+            start += u64::from(frames);
+            call
+        })
+    }
+
+    #[test]
+    fn frame_indexed_split_waits_for_the_first_due_start() {
+        for split in 1..256 {
+            let stream = split_stream(split);
+            let mut ledger = indexed();
+            ledger.observe(&batch(stream[..4].to_vec()));
+            assert_eq!(ledger.readiness, PresetAudioReadiness::Pending);
+            assert_eq!((ledger.latency_warmup, ledger.physical_end), (4, 512));
+            ledger.observe(&batch(stream[4..].to_vec()));
+            assert_eq!(ledger.readiness, PresetAudioReadiness::Observed(stream[4]));
+            assert_eq!((ledger.observed, ledger.physical_end), (2, 768));
+        }
+    }
+
+    #[test]
+    fn frame_indexed_split_rejects_early_late_and_missing_output() {
+        use ProcessOutcomeProvenance::{Observed, Substituted, Unobservable};
+        for (i, provenance) in [
+            (2, Observed),
+            (3, Observed),
+            (4, Substituted(ProcessOutcomeSubstitution::LatencyWarmup)),
+            (4, Unobservable(ProcessOutcomeUnobservability::Missing)),
+        ] {
+            let mut stream = split_stream(73);
+            stream[i].provenance = provenance;
+            let mut ledger = indexed();
+            ledger.observe(&batch(stream.to_vec()));
+            assert_eq!(
+                ledger.readiness,
+                PresetAudioReadiness::Failed(PresetOutputFailure::Outcome(stream[i]))
+            );
+        }
+    }
+
+    #[test]
+    fn a_call_straddling_the_frame_horizon_is_still_warmup() {
+        let mut stream = split_stream(73);
+        stream[3].frames += 1;
+        stream[4].start += 1;
+        stream[5].start += 1;
+        let mut ledger = indexed();
+        ledger.observe(&batch(stream.to_vec()));
+        assert_eq!(stream[4].start, 513);
+        assert_eq!(ledger.readiness, PresetAudioReadiness::Observed(stream[4]));
+
+        let mut unknown = PresetOutcomeLedger::default();
+        unknown.observe(&batch(stream.to_vec()));
+        assert_eq!(
+            unknown.readiness,
+            PresetAudioReadiness::Failed(PresetOutputFailure::Unavailable)
+        );
+    }
+
+    fn at_horizon() -> (PresetOutcomeLedger, ProcessOutcomeReport) {
+        let mut ledger = legacy(2);
+        let mut call = outcome(
+            ProcessOutcomeProvenance::Substituted(ProcessOutcomeSubstitution::LatencyWarmup),
+            ProcessStatus::Continue,
+        );
+        // Only LegacyBlockCount reaches its horizon after two short calls.
+        for frames in [128, 256] {
+            call.frames = frames;
+            ledger.observe(&batch(vec![call]));
+            assert_eq!(ledger.readiness, PresetAudioReadiness::Pending);
+            call.start += u64::from(frames);
+        }
+        call.provenance = ProcessOutcomeProvenance::Observed;
+        (ledger, call)
+    }
+
+    #[test]
+    fn only_the_exact_first_due_outcome_can_confirm_a_preset() {
+        let (mut ledger, first) = at_horizon();
+        assert_eq!(first.start, 384);
+        let mut later = first;
+        later.start += u64::from(first.frames);
+        ledger.observe(&batch(vec![first, later]));
+        assert_eq!(ledger.readiness, PresetAudioReadiness::Observed(first));
+
+        let mut early = legacy(2);
+        let call = outcome(ProcessOutcomeProvenance::Observed, ProcessStatus::Continue);
+        early.observe(&batch(vec![call]));
+        assert_eq!(
+            early.readiness,
+            PresetAudioReadiness::Failed(PresetOutputFailure::Outcome(call))
+        );
+    }
+
+    #[test]
+    fn a_later_render_cannot_repair_a_substituted_or_lost_first_output() {
+        use ProcessOutcomeProvenance::{Substituted, Unobservable};
+        use ProcessOutcomeSubstitution::{
+            FailedConvergence, InvalidActivation, LatencyWarmup, StateOperationInProgress,
+            SubmitDropped,
+        };
+        use ProcessOutcomeUnobservability::{Mismatch, Missing, Rejected};
+        for provenance in [
+            Unobservable(Missing),
+            Unobservable(Mismatch),
+            Unobservable(Rejected),
+            Substituted(SubmitDropped),
+            Substituted(LatencyWarmup),
+            Substituted(FailedConvergence),
+            Substituted(InvalidActivation),
+            Substituted(StateOperationInProgress),
+        ] {
+            let (mut ledger, due) = at_horizon();
+            let bad = ProcessOutcomeReport { provenance, ..due };
+            ledger.observe(&batch(vec![bad]));
+            let mut later = due;
+            later.start += u64::from(due.frames);
+            ledger.observe(&batch(vec![later]));
+            assert_eq!(
+                ledger.readiness,
+                PresetAudioReadiness::Failed(PresetOutputFailure::Outcome(bad))
+            );
+        }
+    }
+
+    #[test]
+    fn discontinuity_overflow_and_error_cannot_certify_a_preset() {
+        let (prefix, due) = at_horizon();
+        for (before, after) in [(0, 1), (1, 1)] {
+            let mut ledger = prefix;
+            let mut lost = batch(vec![due]);
+            lost.outcome_overflows_before = before;
+            lost.outcome_overflows_after = after;
+            ledger.observe(&lost);
+            assert_eq!(
+                ledger.readiness,
+                PresetAudioReadiness::Failed(PresetOutputFailure::Overflow)
+            );
+        }
+        for (start, frames) in [(128, 256), (385, 256), (384, 0), (u64::MAX, 256)] {
+            let mut ledger = prefix;
+            ledger.observe(&batch(vec![ProcessOutcomeReport {
+                start,
+                frames,
+                ..due
+            }]));
+            assert_eq!(
+                ledger.readiness,
+                PresetAudioReadiness::Failed(PresetOutputFailure::Discontinuous)
+            );
+        }
+        for result in [
+            ProcessResult::new(ProcessStatus::Error, 0),
+            ProcessResult::new(ProcessStatus::Continue, 1),
+        ] {
+            let mut ledger = prefix;
+            let bad = ProcessOutcomeReport { result, ..due };
+            ledger.observe(&batch(vec![bad]));
+            assert_eq!(
+                ledger.readiness,
+                PresetAudioReadiness::Failed(PresetOutputFailure::Outcome(bad))
+            );
+        }
+    }
+
     #[test]
     fn ordinary_drain_counts_warmup_separately_and_requires_every_actual_call() {
-        let mut ledger = PresetOutcomeLedger::default();
+        let mut ledger = legacy(1);
         let warmup = outcome(
             ProcessOutcomeProvenance::Substituted(ProcessOutcomeSubstitution::LatencyWarmup),
             ProcessStatus::Continue,
@@ -4904,7 +5153,7 @@ mod preset_outcome_ledger_tests {
             let mut second = first;
             second.start = start;
             second.result.tail_frames = tail;
-            let mut ledger = PresetOutcomeLedger::default();
+            let mut ledger = legacy(0);
             ledger.observe(&batch(vec![first, second]));
             assert!(!ledger.fully_observed(&status), "start={start} tail={tail}");
         }
@@ -4929,11 +5178,11 @@ mod preset_outcome_ledger_tests {
             ),
             outcome(ProcessOutcomeProvenance::Observed, ProcessStatus::Error),
         ] {
-            let mut ledger = PresetOutcomeLedger::default();
+            let mut ledger = legacy(0);
             ledger.observe(&batch(vec![bad, actual]));
             assert!(!ledger.fully_observed(&status));
         }
-        let mut ledger = PresetOutcomeLedger::default();
+        let mut ledger = legacy(0);
         let mut lost = batch(vec![]);
         lost.outcome_overflows_after = 1;
         ledger.observe(&lost);

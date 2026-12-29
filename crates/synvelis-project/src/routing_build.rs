@@ -309,6 +309,9 @@ pub enum RoutingFault {
     MissingSource,
     /// A processor has no usable plugin/processor instance.
     PluginUnavailable,
+    /// A live preset missed its first due output or its physical outcome
+    /// history was lost. The committed state needs a fresh graph.
+    PresetOutputUnavailable,
     /// A semantic port reference cannot be resolved to a port entity.
     PortUnresolved,
     /// A signal format, channel layout, or time mapping the lowering
@@ -385,7 +388,11 @@ pub enum RoutingActivationState {
         /// Published generation awaiting RT observation.
         generation: u64,
     },
-    /// RT callback observed the published generation.
+    /// RT callback observed the published generation. For ordinary builds
+    /// (including initial load and reopen) this is graph routing evidence.
+    /// A plugin may still be warming up or substituting output. The player
+    /// exposes the per-attachment audio evidence separately. A live preset
+    /// replacement additionally requires the first due plugin output.
     Active {
         /// Project revision active.
         project_revision: ProjectRevision,
@@ -431,7 +438,9 @@ pub struct RoutingActivationReceipt {
     pub published_generation: Option<u64>,
     /// Generation the RT side was observed running.
     pub observed_active_generation: Option<u64>,
-    /// Last generation confirmed active before any failure.
+    /// Last generation confirmed under the same rules as
+    /// [`RoutingActivationState::Active`]. For ordinary graphs this tracks
+    /// routing, including during plugin warmup.
     pub last_good_generation: Option<u64>,
     /// Frames processed while this receipt's plan was active.
     pub frames_observed: u64,

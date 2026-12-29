@@ -642,6 +642,48 @@ fn ui_pump_drives_control_tick() {
     assert!(tick.evaluated >= 1, "automation lane evaluated: {tick:?}");
 }
 
+#[test]
+fn control_status_reports_discarded_writes_once_with_their_original_stamp() {
+    let root = scratch("queue-receipt");
+    let mut fx = fixture(&root);
+    let revision = fx.app.workspace().session().revision();
+    let invalid = fast_write(fx.target, 931, f64::INFINITY, revision);
+    let mut rejected = fast_write(fx.target, 932, 0.375, revision);
+    rejected.position = MediaTime::new(i64::MAX, TimeBase::new(1, 1).unwrap());
+    for (index, write) in [invalid, rejected].into_iter().enumerate() {
+        assert_eq!(
+            fx.app.control_fast_control(write),
+            Some(FastControlOutcome::Queued { depth: index + 1 })
+        );
+    }
+    let generation = activate(&fx.engine);
+    fx.app.ui_pump();
+    let status = fx.app.op_control_status();
+    let tick = &status["tick"];
+    assert_eq!(tick["queue_delivered"], 0);
+    assert_eq!(tick["queue_dropped"], 2);
+    let records = tick["queue_revoked"].as_array().unwrap();
+    assert_eq!(records.len(), 2);
+    for record in records {
+        assert_eq!(record["accepted_generation"], generation);
+        assert_eq!(record["generation"], generation);
+        assert_eq!(record["target"], fx.target.to_tagged());
+        assert_eq!(record["project_revision"], revision.0);
+        assert_eq!(record["means"], "TimedEvent");
+    }
+    assert_eq!(records[0]["reason"], "Lowering");
+    assert_eq!(records[0]["position"]["ticks"], 931);
+    assert_eq!(records[0]["value_bits"], "7ff0000000000000");
+    assert_eq!(records[1]["reason"], "Dispatch");
+    assert_eq!(records[1]["detail"], "Dispatch(PositionUnrepresentable)");
+    assert_eq!(records[1]["position"]["ticks"], i64::MAX);
+    assert_eq!(records[1]["value"], 0.375);
+    fx.app.ui_pump();
+    let next = fx.app.op_control_status();
+    assert_eq!(next["tick"]["queue_dropped"], 0);
+    assert_eq!(next["tick"]["queue_revoked"], serde_json::json!([]));
+}
+
 /// Fast-control write → Delivered while active → plugin echoes a
 /// report → drain → `Reported` observation → `feed_control_cycle`
 /// crosses only that stage into `ControlSession::feed_plugin_report`.

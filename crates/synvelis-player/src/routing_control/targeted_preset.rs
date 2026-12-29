@@ -51,12 +51,20 @@ impl RoutingControlDispatch {
     }
 
     pub(crate) fn check_live_preset_source(
-        &self,
+        &mut self,
         generation: u64,
         previous: PluginStateEndpoint,
         host: &Rc<RefCell<PluginHost>>,
     ) -> Result<(), RoutingFault> {
         let refuse = RoutingFault::SpeculativeMismatch;
+        // An initial/reopened graph can already route during warmup. It
+        // cannot serve as the verified source of a live preset yet.
+        if !matches!(
+            self.preset_audio_readiness(generation, previous.processor),
+            Some(super::PresetAudioReadiness::Observed(_))
+        ) {
+            return Err(RoutingFault::PresetOutputUnavailable);
+        }
         let old = self
             .static_preset_node(generation, previous.processor)
             .ok_or(refuse)?;
@@ -66,12 +74,7 @@ impl RoutingControlDispatch {
         // Work may still be in flight. A reported loss is a veto, never
         // infer a completed or quiescent call from these counters.
         let audio = actual.audio_counters(previous.handle).ok_or(refuse)?;
-        if audio.dropped_submits != 0
-            || audio.results_failed_observed != 0
-            || audio.results_dropped != 0
-            || audio.child_rejected_completions != 0
-            || audio.terminal_inflight_abandoned != 0
-        {
+        if !crate::routing_engine::targeted_preset::lossless_preset_audio(&audio) {
             return Err(RoutingFault::PluginUnavailable);
         }
         if self.preset_activation_pending()
@@ -340,7 +343,7 @@ impl RoutingControlDispatch {
                     && node.scheduled_transport.is_empty()
                     && node.transport.is_quiescent_preset_origin()
                     && node.dispatch.is_quiescent_for_preset()
-                    && node.targeted_first_outcome.is_none()
+                    && node.held_outcomes.is_none()
                     && !node.preset_outcomes.physical_discontinuous
                     && node.observed_end == Some(node.preset_outcomes.physical_end)
             })
@@ -602,7 +605,7 @@ impl RoutingControlDispatch {
             if !node.targeted_first {
                 continue;
             }
-            let batch = node.dispatch.control().drain_process_outcomes_with_loss();
+            let batch = node.take_outcomes();
             let exact = start == 0
                 && batch.outcome_overflows_before == 0
                 && batch.outcome_overflows_after == 0
@@ -613,7 +616,7 @@ impl RoutingControlDispatch {
             node.targeted_first = false;
             // The public ordinary outcome drain must receive this exact
             // upstream record, never a reconstituted/synthetic report.
-            node.targeted_first_outcome = Some(batch);
+            node.held_outcomes = Some(batch);
         }
         surface.targeted_window_invalid = !valid;
         valid

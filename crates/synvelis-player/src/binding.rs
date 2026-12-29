@@ -203,7 +203,7 @@ impl PartialEq for PluginParameterBinding {
 /// Typed failures of the binding/session surface. Upstream rejection
 /// tokens are preserved verbatim; nothing is converted to success.
 #[non_exhaustive]
-#[derive(Debug)]
+#[derive(Debug, PartialEq)]
 pub enum BindingError {
     /// A supplied frame base differs from the verified attach-time
     /// base (upstream [`FrameBaseMismatch`] values preserved).

@@ -146,21 +146,17 @@ pub(super) fn with_state_gate(label: &str, phase: &str, run: impl FnOnce(&Path))
         fs::write(dir.join("verified"), b"").unwrap();
         return;
     }
-    let dir = PresetScratch(
-        synvelis_test_support::test_tmp_dir()
-            .join(format!("sv1461-gate-{label}-{}", std::process::id())),
-    );
-    fs::create_dir(&dir.0).unwrap();
-    fs::write(dir.0.join("go"), b"").unwrap();
+    let dir = preset_scratch(&format!("gate-{label}"));
+    fs::write(dir.path().join("go"), b"").unwrap();
     let status = std::process::Command::new(std::env::current_exe().unwrap())
         .arg("--exact")
         .arg(std::thread::current().name().unwrap())
         .args(["--ignored", "--nocapture", "--test-threads=1"])
-        .env(CHILD, &dir.0)
-        .env("RUVIFORM_FIXTURE_PROCESS_GATE_DIR", &dir.0)
-        .env("RUVIFORM_FIXTURE_STATE_GATE_DIR", &dir.0)
+        .env(CHILD, dir.path())
+        .env("RUVIFORM_FIXTURE_PROCESS_GATE_DIR", dir.path())
+        .env("RUVIFORM_FIXTURE_STATE_GATE_DIR", dir.path())
         .env("RUVIFORM_FIXTURE_STATE_GATE_PHASE", phase)
         .status()
         .unwrap();
-    assert!(status.success() && dir.0.join("verified").is_file());
+    assert!(status.success() && dir.path().join("verified").is_file());
 }

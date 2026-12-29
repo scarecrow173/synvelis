@@ -91,6 +91,7 @@ use crate::routing_lower::{
     ClipGainGraph, GainProcessor, LiveInputBinding, SemanticInput, SemanticLowered,
     SemanticNodeRole, StripControlGraph, StripProcessor, engine_format, lower_semantic_with_inputs,
 };
+use targeted_preset::{PresetStatus, SplitPreset, SplitProgress};
 
 /// Failure from the prospective publication path. External commit refusal
 /// is not stale Project input or a queue failure.
@@ -415,6 +416,7 @@ enum ActivationProgress {
 struct Ledger {
     receipt: Option<RoutingActivationReceipt>,
     pending: Option<PendingActivation>,
+    split_preset: Option<Rc<SplitPreset>>,
     last_good_generation: Option<u64>,
     planned_generation: Option<u64>,
     published_generation: Option<u64>,
@@ -437,6 +439,14 @@ struct Ledger {
     /// `PluginCapabilityChanged` instead of hiding behind the
     /// project fingerprint.
     published_host_capability_generation: Option<u64>,
+}
+
+impl Ledger {
+    fn preset_status(&self) -> PresetStatus {
+        self.split_preset
+            .as_ref()
+            .map_or(PresetStatus::Ready, |preset| preset.control_status())
+    }
 }
 
 /// One-use proof of the actual Active receipt before a prospective
@@ -504,6 +514,8 @@ pub struct RoutingEngine {
     /// with a split [`RoutingRt`] so control can observe activation
     /// without owning the callback.
     processed_frames: Arc<AtomicU64>,
+    #[cfg(feature = "binding-replay-test")]
+    preset_serviced_frames: Arc<AtomicU64>,
     cursor: u64,
     state: DriverState,
     producers: Vec<PrefetchProducer>,
@@ -721,6 +733,8 @@ impl RoutingEngine {
             strip_control_unqualified_frames: Arc::new(AtomicU64::new(0)),
             strip_control_epoch: Arc::new(AtomicU64::new(0)),
             processed_frames,
+            #[cfg(feature = "binding-replay-test")]
+            preset_serviced_frames: Arc::default(),
             cursor: 0,
             state: DriverState::Stopped,
             producers: Vec::new(),
@@ -1005,7 +1019,7 @@ impl RoutingEngine {
                 .iter()
                 .zip(&self.inputs)
                 .all(|(spec, binding)| spec.strip == binding.strip);
-        if !inputs_match {
+        if !inputs_match || self.ledger.preset_status() != PresetStatus::Ready {
             return None;
         }
         let live = &source_map.build_key;
@@ -1560,6 +1574,7 @@ impl RoutingEngine {
             && self.ledger.pending.is_none()
             && self.ledger.published_generation == Some(generation)
             && self.ledger.last_good_generation == Some(generation)
+            && self.ledger.preset_status() == PresetStatus::Ready
             && self.ledger.published_host_capability_generation == Some(host_generation)
             && self.host.capability_generation() == host_generation
             && self
@@ -1760,6 +1775,7 @@ impl RoutingEngine {
                 }
                 self.ledger.published_generation = Some(generation);
                 self.ledger.published_request_id = Some(request_id);
+                self.ledger.split_preset = None;
                 // The publish gate already proved this equals the
                 // live host generation — pin it so `reconcile` and
                 // the `NoRebuild` probe detect later host drift.
@@ -1923,7 +1939,7 @@ impl RoutingEngine {
 
         // Mismatches are pushed in precedence order — the first one
         // determines the receipt fault.
-        let fault = mismatches
+        let mut fault = mismatches
             .iter()
             .map(|mismatch| Self::fault_for(*mismatch, retire_advanced))
             .next();
@@ -1936,6 +1952,11 @@ impl RoutingEngine {
                     last_good_generation: self.ledger.last_good_generation,
                 },
             );
+        } else if self.ledger.preset_status() == PresetStatus::Failed {
+            fault = self.ledger.split_preset.as_ref().and_then(|p| p.fault());
+            if let Some(reason) = fault {
+                self.record_preset_failure(reason);
+            }
         }
         RoutingReconcileReport {
             plan_key: Some(source_map.build_key),
@@ -2493,40 +2514,87 @@ impl RoutingEngine {
         })
     }
 
-    /// Compares the RT-observed active generation against the pending
-    /// publish and, on agreement after real frames, transitions the
-    /// receipt to `Active` and records last-good.
-    fn observe_activation(&mut self) {
-        let Some(mut pending) = self.ledger.pending.take() else {
-            return;
-        };
+    fn completed_master(&mut self) -> Option<PendingActivation> {
+        let mut pending = self.ledger.pending.take()?;
         pending.frames = match pending.progress {
             ActivationProgress::SincePublish(start) => self
                 .processed_frames
                 .load(Ordering::Relaxed)
                 .saturating_sub(start),
-            ActivationProgress::SplitMaster => {
-                self.completed_split_frames(pending.generation).unwrap_or(0)
-            }
+            // Keep the retirement fence through a concurrent callback,
+            // but advance it to cover the actual first due output.
+            ActivationProgress::SplitMaster => self
+                .completed_split_frames(pending.generation)
+                .unwrap_or(pending.frames),
         };
         if pending.frames == 0 || self.rt_status().active_generation != pending.generation {
             self.ledger.pending = Some(pending);
-            return;
+            return None;
         }
-        let PendingActivation {
-            key,
-            request_id,
-            generation,
-            project_revision: revision,
-            frames,
-            ..
-        } = pending;
-        self.ledger.last_good_generation = Some(generation);
-        self.ledger.observed_frames = frames;
-        // RT observed this generation active — it is the latest
-        // published plan (activation only records against `pending`),
-        // so every other generation's plan is retired and its host
-        // instances tear down.
+        Some(pending)
+    }
+
+    // A completed master block fences retirement even on warmup or
+    // substituted silence. The first due output must also be observed.
+    fn observe_activation(&mut self) {
+        let completed = self.completed_master();
+        let mut status = self
+            .ledger
+            .split_preset
+            .as_ref()
+            .map_or(PresetStatus::Ready, |preset| preset.status());
+        if let Some(pending) = completed {
+            if status != PresetStatus::Unobserved {
+                self.observe_master_completion(&pending);
+            }
+            if status == PresetStatus::Ready
+                && self
+                    .ledger
+                    .split_preset
+                    .as_ref()
+                    .is_some_and(|p| !p.covered_by(pending.frames))
+            {
+                status = PresetStatus::AwaitingOutput;
+            }
+            match status {
+                PresetStatus::Ready => {
+                    if let Some(preset) = &self.ledger.split_preset {
+                        preset.progress.set(SplitProgress::Active);
+                    }
+                    self.record_active(pending);
+                }
+                PresetStatus::AwaitingOutput | PresetStatus::Unobserved => {
+                    self.ledger.pending = Some(pending);
+                }
+                PresetStatus::Failed => {}
+            }
+        }
+        if status == PresetStatus::Failed
+            && let Some(fault) = self.ledger.split_preset.as_ref().and_then(|p| p.fault())
+        {
+            self.record_preset_failure(fault);
+        }
+    }
+
+    fn observe_master_completion(&mut self, pending: &PendingActivation) {
+        if self.ledger.split_preset.as_ref().is_none_or(|preset| {
+            preset.progress.replace(SplitProgress::MasterCompleted) == SplitProgress::Published
+        }) {
+            self.retire_predecessors(pending.generation);
+        }
+        self.ledger.observed_frames = pending.frames;
+        if let Some(receipt) = &mut self.ledger.receipt {
+            receipt.observed_active_generation = Some(pending.generation);
+            if receipt.request_id == Some(pending.request_id)
+                && receipt.build_key.as_ref() == Some(&pending.key)
+                && matches!(receipt.state, RoutingActivationState::Published { .. })
+            {
+                receipt.frames_observed = pending.frames;
+            }
+        }
+    }
+
+    fn retire_predecessors(&mut self, generation: u64) {
         self.connections.retain(|g, _| *g == generation);
         for retired in self
             .nonfinite_events
@@ -2537,6 +2605,52 @@ impl RoutingEngine {
         {
             self.nonfinite_retired.insert(retired);
         }
+    }
+
+    fn record_preset_failure(&mut self, fault: RoutingFault) {
+        let Some(receipt) = &mut self.ledger.receipt else {
+            return;
+        };
+        if receipt.request_id != self.ledger.published_request_id
+            || receipt.build_key.as_ref() != self.source_map.as_ref().map(|map| &map.build_key)
+            || !matches!(
+                receipt.state,
+                RoutingActivationState::Published { .. }
+                    | RoutingActivationState::Active { .. }
+                    | RoutingActivationState::Blocked {
+                        fault: RoutingFault::ActivationNotObserved,
+                        ..
+                    }
+                    | RoutingActivationState::Failed {
+                        fault: RoutingFault::PluginUnavailable
+                            | RoutingFault::PresetOutputUnavailable,
+                        ..
+                    }
+            )
+        {
+            return;
+        }
+        receipt.state = RoutingActivationState::Failed {
+            fault,
+            last_good_generation: self.ledger.last_good_generation,
+        };
+        receipt.fault = Some(fault);
+        receipt.frames_observed = self
+            .ledger
+            .pending
+            .as_ref()
+            .map_or(self.ledger.observed_frames, |pending| pending.frames);
+    }
+
+    fn record_active(&mut self, pending: PendingActivation) {
+        let PendingActivation {
+            key,
+            request_id,
+            generation,
+            project_revision: revision,
+            ..
+        } = pending;
+        self.ledger.last_good_generation = Some(generation);
         // RT ran the published plan, not necessarily the latest attempt.
         // A prepare or refusal can already have replaced its receipt. Keep
         // that attempt's identity, milestone, fault and frame count; update
@@ -2557,7 +2671,6 @@ impl RoutingEngine {
                 || receipt.request_id != Some(request_id)
                 || receipt.build_key.as_ref() != Some(&key)
             {
-                receipt.observed_active_generation = Some(generation);
                 receipt.last_good_generation = Some(generation);
                 if let RoutingActivationState::Blocked {
                     last_good_generation,
@@ -2705,9 +2818,10 @@ impl RoutingEngine {
         pushed
     }
 
-    /// Polls lock-free RT activation/frame telemetry and updates the
-    /// activation receipt. Non-RT only; safe to call while a split
-    /// callback owner continues processing.
+    /// Polls RT activation/frame telemetry and updates the activation
+    /// receipt. A live preset also requires the host's child audio counters
+    /// and the dispatch owner's first due physical outcome.
+    /// Non-RT only; safe to call while the callback continues processing.
     pub fn poll_activation(&mut self) -> Option<&RoutingActivationReceipt> {
         self.observe_activation();
         self.receipt()

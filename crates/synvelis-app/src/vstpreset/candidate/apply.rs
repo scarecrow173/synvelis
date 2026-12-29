@@ -18,6 +18,7 @@ use ruviform_plugin_host::{
     QuiescedStateCapture,
 };
 use ruviform_plugin_vst3::preset::{PresetClassId, PresetLayout};
+use synvelis_player::PresetActivation;
 use synvelis_project::{
     ContentDigest, Error as ProjectError, PluginInstanceId, PluginRef, ProcessorId,
     ProjectRevision, RoutingActivationReceipt,
@@ -49,6 +50,9 @@ pub enum Vst3PresetApplyError {
     UnsupportedBoundary,
     /// History cannot advance until the published preset is active.
     ActivationPending,
+    /// The published preset lost its runner. A fresh graph is required
+    /// before another history step can use this Project.
+    ActivationFailed,
     /// No bundle-local state store belongs to this Project.
     StoreUnavailable,
     /// The old plugin editor must be closed before instance replacement.
@@ -897,11 +901,13 @@ impl SynvelisApp {
             return Ok(None);
         }
         // Undo can expose an ordinary edit on top of the stack. Its
-        // rebuild must not supersede a still-pending preset activation.
-        if self.control_route().is_some_and(|route| {
-            route.with_dispatch(|dispatch| dispatch.preset_activation_pending()) == Some(true)
+        // rebuild must not supersede a pending or failed preset activation.
+        match self.control_route().and_then(|route| {
+            route.with_dispatch(synvelis_player::RoutingControlDispatch::preset_activation)
         }) {
-            return Err(ApplyError::ActivationPending);
+            Some(PresetActivation::Failed) => return Err(ApplyError::ActivationFailed),
+            Some(PresetActivation::Pending) => return Err(ApplyError::ActivationPending),
+            Some(PresetActivation::Ready) | None => {}
         }
         if !controller.preset_history_pending(direction) {
             return Ok(None);
