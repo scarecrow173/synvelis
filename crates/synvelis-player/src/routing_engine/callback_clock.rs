@@ -101,6 +101,16 @@ impl RoutingRt {
     /// An earlier observed span alone cannot authorize this call.
     #[must_use]
     pub fn current_master_head(&self, prior: &ObservedCallback) -> Option<MediaTime> {
+        if prior.latent_node.is_some() {
+            return None;
+        }
+        self.current_input_head(prior)
+    }
+
+    /// Live graph input cursor. A delayed output cannot use this as its
+    /// own project time. Plugin callers also need the node's actual span.
+    #[must_use]
+    pub fn current_input_head(&self, prior: &ObservedCallback) -> Option<MediaTime> {
         let head = MediaTime::new(i64::try_from(self.cursor).ok()?, prior.graph.end.base());
         (Arc::ptr_eq(&self.callback_clock, &prior.owner)
             && prior.is_latest()
@@ -158,9 +168,9 @@ impl Drop for MasterAdmission<'_> {
 }
 
 /// End of a measured device reservation and the block that produced it.
-/// The graph position is the live strip clock, not a plugin scheduler
-/// position. This observation alone neither establishes a device start
-/// nor grants permission to write.
+/// The graph input clock is shared by clips and the strip graph. A
+/// delayed output or a plugin scheduler needs its own position evidence.
+/// This observation alone supplies neither a device start nor write authority.
 #[derive(Clone, Debug)]
 pub struct ObservedCallback {
     /// Attach-relative master node window.
@@ -175,12 +185,13 @@ pub struct ObservedCallback {
     pub tempo_revision: u64,
     /// Build verified against the RT-active generation.
     pub key: RoutingBuildKey,
-    /// The actual live strip has an evaluable fader.
+    /// The master fader can accept references on this input clock.
     pub master_fader: bool,
-    /// The actual live strip has an evaluable stereo pan.
+    /// The master pan can accept references on this input clock.
     pub master_pan: bool,
     /// References consumed by the actual master strip for this block.
     pub master_references: MasterReferences,
+    pub(crate) latent_node: Option<ruviform_graph::NodeId>,
     sequence: u64,
     nonfinite_blocks: u64,
     owner: Arc<CallbackClock>,
@@ -394,6 +405,15 @@ impl RoutingControl {
     /// block if the master, device or active build cannot be verified.
     #[must_use]
     pub fn observed_callback(&self) -> Option<ObservedCallback> {
+        self.observed_input_callback()
+            .filter(|c| c.latent_node.is_none())
+    }
+
+    /// The graph input span can also be verified for a single latency
+    /// source with no upstream delay. Its downstream master has a
+    /// different media position and cannot authorize manual references.
+    #[must_use]
+    pub fn observed_input_callback(&self) -> Option<ObservedCallback> {
         let engine = &self.engine;
         engine.observe_reservation(|block, device_end, sequence, status| {
             let clock = &engine.callback_clock;
@@ -413,7 +433,6 @@ impl RoutingControl {
             let map = engine.source_map.as_ref()?;
             let plan = engine.graph.published_plan();
             if map.build_key.build_mode != BuildMode::Realtime
-                || plan.total_latency != 0
                 || !plan.delays.is_empty()
                 || !plan.feedback.reports.is_empty()
                 || faults != 0
@@ -422,6 +441,20 @@ impl RoutingControl {
             {
                 return None;
             }
+            let latent_node = if plan.total_latency == 0 {
+                None
+            } else {
+                let mut sources = plan.schedule.iter().filter(|n| n.own_latency != 0);
+                let source = sources.next()?;
+                if sources.next().is_some()
+                    || source.own_latency != source.latency_accum
+                    || source.own_latency != plan.total_latency
+                    || source.pslot.is_none()
+                {
+                    return None;
+                }
+                Some(source.node)
+            };
             let graph_end = start.checked_add(i64::from(block.call_frames))?;
             let base = TimeBase::sample_rate(engine.engine.sample_rate).ok()?;
             Some(ObservedCallback {
@@ -432,8 +465,9 @@ impl RoutingControl {
                 tempo_revision,
                 key: map.build_key.clone(),
                 sequence,
-                master_fader,
-                master_pan,
+                latent_node,
+                master_fader: latent_node.is_none() && master_fader,
+                master_pan: latent_node.is_none() && master_pan,
                 master_references,
                 nonfinite_blocks,
                 owner: Arc::clone(clock),

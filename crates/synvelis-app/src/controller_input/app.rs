@@ -5,12 +5,17 @@
 
 use std::collections::BTreeMap;
 
+#[cfg(test)]
+mod rolling_plugin;
+
 use ruviform_audio_core::{
     midi_input::{MidiInputEnumerator, MidiInputInfo},
     midi_output::{MidiOutputEnumerator, MidiOutputInfo},
 };
 use ruviform_media_core::{ClockAnchor, EngineFrame, TimeBase};
-use synvelis_player::routing_control::{CurrentPluginReadback, PluginReadbackBlock};
+use synvelis_player::routing_control::{
+    CurrentControlError, CurrentPluginReadback, PluginReadbackBlock,
+};
 use synvelis_project::{
     Command, ControllerCcAddress, ControllerMapping, ControllerMappingId, ControllerMappingSpec,
     ControllerSourceId, Error as ProjectError, ParameterTargetId, ProjectOp, ProjectRevision,
@@ -32,6 +37,18 @@ use super::{
 use crate::{
     SessionRoutingControl, SessionRoutingEngine, SynvelisApp, midi_input::ControllerPortConflict,
 };
+
+fn plugin_stage_block(error: &CurrentControlError) -> PlaybackBlock {
+    use ruviform_audio_plugin_bridge::ScheduledControlError;
+    use synvelis_player::{BoundarySessionError, BoundaryStageError};
+    match error {
+        CurrentControlError::Stage(BoundaryStageError::Session(
+            BoundarySessionError::ScheduledControl(ScheduledControlError::Full),
+        )) => PlaybackBlock::PluginQueueFull,
+        CurrentControlError::Busy => PlaybackBlock::Busy,
+        _ => PlaybackBlock::PluginStageRefused,
+    }
+}
 
 /// An unavailable or rejected controller operation. Neither a port label
 /// nor a previously observed MIDI event supplies authority.
@@ -543,7 +560,7 @@ impl ControllerInputApp {
         };
         let continuous = prior
             .zip(current.as_ref())
-            .is_some_and(|(start, end)| start.callback.is_latest() || end.after(start).is_some());
+            .is_some_and(|(start, end)| end.same_head(start) || end.after(start).is_some());
         let outcomes = self.playback.poll(session, &access, now_ms, continuous);
         if outcomes.iter().any(|outcome| {
             matches!(
@@ -966,12 +983,59 @@ impl SynvelisApp {
     /// Pump inputs at the verified transport boundary first. Within that
     /// same service cadence, call `process` once inside `run`. Only the
     /// enclosed `callback.process` is RT work. A detached callback without
-    /// this handoff still runs ordinary authored automation.
+    /// this handoff still runs ordinary authored automation. A skippable
+    /// closure cannot stage plugin writes. Use [`Self::process_controller_block`]
+    /// for the direct, full-block plugin cadence.
     pub fn with_controller_callback<R>(
         &mut self,
         callback: &mut crate::SessionRoutingCallback,
         run: impl FnOnce(&mut crate::SessionRoutingCallback) -> R,
     ) -> R {
+        self.controller_handoff(callback, None, run)
+    }
+
+    /// Run the UI pump and one split callback with exclusive ownership.
+    /// The caller first synchronizes the session and plugin transports.
+    /// Current plugin admission requires the configured block size, one
+    /// latency-bearing node at the graph input, its physical call diagnostics
+    /// and a fresh host publication. Only `callback.process` is RT.
+    ///
+    /// The caller cannot skip or resize a callback after enqueue. The
+    /// returned status describes processing only. A staged plugin event
+    /// requires separate host evidence and has no cancellation contract.
+    ///
+    /// # Errors
+    /// Propagates the actual callback's process error.
+    pub fn process_controller_block(
+        &mut self,
+        callback: &mut crate::SessionRoutingCallback,
+        frames: usize,
+    ) -> Result<(), ruviform_audio::typed::ProcessError> {
+        self.ui_pump_with_control(|app| {
+            app.controller_handoff(callback, Some(frames), |callback| callback.process(frames))
+        })
+    }
+
+    fn controller_handoff<R>(
+        &mut self,
+        callback: &mut crate::SessionRoutingCallback,
+        direct_frames: Option<usize>,
+        run: impl FnOnce(&mut crate::SessionRoutingCallback) -> R,
+    ) -> R {
+        if direct_frames.is_some() {
+            if self
+                .controller_input
+                .rolling
+                .active()
+                .is_some_and(|b| b.plugin.is_some())
+            {
+                // The scheduled group replaces this tick's sole automation
+                // batch, including on pickup and release.
+                self.ui.last_control_tick = None;
+            } else {
+                self.pump_control();
+            }
+        }
         let session = self.workspace.session_mut();
         let input = &mut self.controller_input;
         let baseline = session.controller().baseline_identity();
@@ -988,33 +1052,57 @@ impl SynvelisApp {
         };
         let prior = input.rolling.active().filter(|prior| {
             engine.is_some_and(|engine| {
-                RollingBoundary::capture(session, engine, &access, Some(prior)).is_some()
+                (prior.plugin.is_none() || direct_frames == Some(engine.controller_block_frames()))
+                    && RollingBoundary::capture(session, engine, &access, Some(prior))
+                        .is_some_and(|live| live.same_head(prior))
             })
         });
         let head = prior.and_then(|prior| prior.current_head(callback.rt()));
+        let plugin = prior.and_then(|p| p.plugin.as_ref());
         let revision = session.revision();
-        let batch = input
-            .playback
-            .prepare_current(session, &access, head, self.ui.clock.get());
+        let batch =
+            input
+                .playback
+                .prepare_current(session, &access, head, self.ui.clock.get(), plugin);
+        let stage = prior
+            .and_then(|boundary| {
+                boundary.stage_plugin(session, engine?, head?, direct_frames?, &batch.plugin)
+            })
+            .map(|result| match result {
+                Ok((tick, install)) => {
+                    self.ui.last_control_tick = Some(tick);
+                    Ok(install)
+                }
+                Err(reason) => Err(plugin_stage_block(&reason)),
+            });
         let admission = prior.and_then(|prior| {
             callback
                 .rt()
                 .stage_master_references(&prior.callback, batch.references)
         });
         let result = run(callback);
-        let observed = admission
-            .and(engine)
+        let actual = engine
             .and_then(|engine| engine.controller_callback(&baseline, revision))
-            .filter(|actual| {
-                prior.is_some_and(|prior| actual.follows(&prior.callback))
-                    && actual.master_references == batch.references
-            });
-        for (slot, status) in input
-            .playback
-            .complete_current(session, batch, observed.as_ref())
+            .filter(|actual| callback.rt().current_input_head(actual).is_some());
+        if let (Some(frames), Some(engine), Some(actual)) = (direct_frames, engine, actual.as_ref())
+            && u32::try_from(frames) == Ok(actual.block.call_frames)
         {
-            if matches!(status, SampleOutcome::Delivered { .. })
-                && let Some(read) = input.last_reads.get_mut(&slot)
+            engine.observe_controller_block(actual);
+        }
+        let observed = actual.filter(|actual| {
+            prior.is_some_and(|prior| actual.follows(&prior.callback))
+                && (stage.is_some()
+                    || (admission.is_some() && actual.master_references == batch.references))
+        });
+        for (slot, status) in
+            input
+                .playback
+                .complete_current(session, batch, observed.as_ref(), stage.as_ref())
+        {
+            if matches!(
+                status,
+                SampleOutcome::Delivered { .. } | SampleOutcome::PluginStaged(_)
+            ) && let Some(read) = input.last_reads.get_mut(&slot)
             {
                 read.not_routed = read.not_routed.saturating_sub(1);
             }

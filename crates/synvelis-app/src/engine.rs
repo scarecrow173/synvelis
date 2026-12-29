@@ -1336,8 +1336,31 @@ impl SessionRoutingEngine<ProbeTraceControlBridge> {
         revision: ProjectRevision,
     ) -> Option<synvelis_player::routing_engine::ObservedCallback> {
         let inner = self.controller_publication(owner, revision)?;
-        let observed = inner.bridge.control().observed_callback()?;
+        let observed = inner.bridge.control().observed_input_callback()?;
         (observed.key.project_revision == revision).then_some(observed)
+    }
+
+    pub(crate) fn controller_block_frames(&self) -> usize {
+        self.inner.borrow().config.engine.block_frames
+    }
+
+    /// Called only by the single-process handoff after verifying the RT
+    /// cursor. The legacy run loop owns its own observation cadence.
+    pub(crate) fn observe_controller_block(
+        &self,
+        callback: &synvelis_player::routing_engine::ObservedCallback,
+    ) {
+        let mut inner = self.inner.borrow_mut();
+        inner.last_observed_window = Some(callback.block);
+        if let Some(cycles) = inner
+            .dispatch
+            .as_mut()
+            .and_then(|dispatch| dispatch.observe_controller_block(callback))
+        {
+            inner
+                .pending_observe_cycles
+                .push(merge_observed_cycles(cycles));
+        }
     }
 
     /// Creates a split session routing adapter. Construction first

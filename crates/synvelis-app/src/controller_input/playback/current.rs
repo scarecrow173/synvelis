@@ -1,10 +1,14 @@
 //! The queued item is raw input, never a host write. Only the owner
 //! of the live callback can turn it into a gesture at the actual head.
+use super::super::rolling::PluginBoundary;
 use super::{
     BindingOwner, BindingState, ControllerCcSample, ControllerPlayback, LiveAccess, PlaybackBlock,
     ReadOwner, SampleOutcome, check_writer,
 };
-use synvelis_player::routing_engine::{MasterReferences, ObservedCallback};
+use synvelis_player::{
+    routing_control::{CurrentControlReference, ScheduledPlanInstallEvidence},
+    routing_engine::{MasterReferences, ObservedCallback},
+};
 use synvelis_project::{
     BeatPoint, ControllerMappingId, ControllerSourceId, ParameterRole, ParameterTargetId,
 };
@@ -12,6 +16,7 @@ use synvelis_workspace::{AutomationMode, PlaybackStatus, ProjectSession};
 
 pub(in crate::controller_input) struct CurrentBatch {
     pub references: MasterReferences,
+    pub plugin: Vec<CurrentControlReference>,
     attempts: Vec<(ControllerMappingId, Attempt)>,
 }
 
@@ -29,7 +34,8 @@ impl BindingState {
         access: &LiveAccess<'_>,
         head: Option<BeatPoint>,
         now_ms: u64,
-        references: &mut MasterReferences,
+        batch: &mut CurrentBatch,
+        plugin: Option<&PluginBoundary>,
     ) -> Attempt {
         let mapping = self.basis.mapping.id;
         let target = self.basis.target.id;
@@ -56,9 +62,24 @@ impl BindingState {
         if self.lease.is_some() {
             let reference = session.control().manual_reference(target);
             match self.basis.target.role {
-                ParameterRole::Fader => references.fader = reference,
-                ParameterRole::Pan => references.pan = reference,
-                _ => unreachable!("only master strip controls are queued"),
+                ParameterRole::Fader => batch.references.fader = reference,
+                ParameterRole::Pan => batch.references.pan = reference,
+                ParameterRole::ProcessorParam => {
+                    let Some(binding) = plugin.and_then(|p| p.bindings.get(&target)) else {
+                        return Attempt::Retire(SampleOutcome::Discarded { mapping });
+                    };
+                    if reference.is_some() {
+                        let value = match self.reference(session) {
+                            Ok(value) => value,
+                            Err(reason) => return Attempt::Retire(SampleOutcome::Blocked(reason)),
+                        };
+                        batch.plugin.push(CurrentControlReference {
+                            binding: binding.clone(),
+                            reference: value,
+                        });
+                    }
+                }
+                _ => return Attempt::Retire(SampleOutcome::Unsupported { mapping }),
             }
         }
         attempt
@@ -119,9 +140,7 @@ impl ControllerPlayback {
         if let Some(position) = window.resolve(read, access, id, sample) {
             return SampleOutcome::Blocked(PlaybackBlock::RollingLate(Box::new(position)));
         }
-        if sample.frame == read.clock.now
-            && (!window.supports(target.role) || target.capability.is_some())
-        {
+        if sample.frame == read.clock.now && !window.supports(target) {
             return SampleOutcome::Unsupported { mapping: id };
         }
         if basis.transport.mode == AutomationMode::Off || !window.at_edge(read, access, id, sample)
@@ -147,9 +166,11 @@ impl ControllerPlayback {
         access: &LiveAccess<'_>,
         head: Option<BeatPoint>,
         now_ms: u64,
+        plugin: Option<&PluginBoundary>,
     ) -> CurrentBatch {
         let mut batch = CurrentBatch {
             references: MasterReferences::default(),
+            plugin: Vec::new(),
             attempts: Vec::new(),
         };
         let head = head.filter(|_| {
@@ -157,7 +178,7 @@ impl ControllerPlayback {
         });
         for (&id, state) in &mut self.bindings {
             if state.basis.transport.status == PlaybackStatus::Playing {
-                let attempt = state.prepare(session, access, head, now_ms, &mut batch.references);
+                let attempt = state.prepare(session, access, head, now_ms, &mut batch, plugin);
                 batch.attempts.push((id, attempt));
             }
         }
@@ -169,6 +190,7 @@ impl ControllerPlayback {
         session: &mut ProjectSession,
         batch: CurrentBatch,
         observed: Option<&ObservedCallback>,
+        plugin_install: Option<&Result<ScheduledPlanInstallEvidence, PlaybackBlock>>,
     ) -> Vec<(ControllerSourceId, SampleOutcome)> {
         let mut reports = Vec::new();
         for (mapping, attempt) in batch.attempts {
@@ -176,6 +198,49 @@ impl ControllerPlayback {
                 continue;
             };
             let source = state.basis.mapping.source;
+            if state.basis.target.role == ParameterRole::ProcessorParam {
+                let status = match (plugin_install, &attempt) {
+                    (_, Attempt::Retire(reason)) => Some(reason.clone()),
+                    (Some(Err(reason)), _) => Some(SampleOutcome::Blocked(reason.clone())),
+                    (Some(Ok(install)), Attempt::Manual(cc, _)) => {
+                        let Some(reference) = batch
+                            .plugin
+                            .iter()
+                            .find(|r| r.binding.synvelis_target == state.basis.target.id)
+                        else {
+                            reports.push((source, SampleOutcome::Discarded { mapping }));
+                            self.retire_mapping(session, mapping);
+                            continue;
+                        };
+                        Some(SampleOutcome::PluginStaged(Box::new(
+                            super::ControllerPluginStage {
+                                mapping,
+                                stamp: cc.stamp,
+                                frame: cc.frame,
+                                beat: state.basis.transport.position,
+                                value: reference.reference,
+                                binding: reference.binding.clone(),
+                                install: install.clone(),
+                            },
+                        )))
+                    }
+                    (Some(Ok(_)), Attempt::Pickup(status)) => Some(status.clone()),
+                    (Some(Ok(_)), Attempt::Continue) => None,
+                    (None, _) => Some(SampleOutcome::Discarded { mapping }),
+                };
+                if let Some(status) = status {
+                    reports.push((source, status));
+                }
+                if let Some(actual) = observed
+                    && matches!(plugin_install, Some(Ok(_)))
+                    && !matches!(attempt, Attempt::Retire(_))
+                {
+                    state.basis.clock.now = actual.device_end;
+                } else {
+                    self.retire_mapping(session, mapping);
+                }
+                continue;
+            }
             let (actual, attempt) = match (observed, attempt) {
                 (_, Attempt::Retire(reason)) => {
                     reports.push((source, reason));
