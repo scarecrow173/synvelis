@@ -455,31 +455,144 @@ fn directory_backup_frozen_current_and_historic_pcm_reopen_exact() {
     assert_eq!(files(&dest), copied);
 }
 
+fn refusal(f: &mut Fixture, name: &str, reason: &str) {
+    let before = files(&f.source);
+    let live = f.service.borrow().app().project_info();
+    let dest = f.root.0.join(name);
+    let params = f.params(&dest);
+    let error = f.backup(params).unwrap_err();
+    assert_eq!(error.message, reason);
+    let details = error.details.unwrap();
+    assert_eq!(details["state"], "incomplete");
+    assert_eq!(details["destination_created"], false);
+    assert!(!dest.exists());
+    assert_eq!(files(&f.source), before);
+    assert_eq!(f.service.borrow().app().project_info(), live);
+}
+
 #[test]
-fn directory_backup_frozen_requires_original_and_historical_derived_file() {
+fn directory_backup_frozen_requires_all_original_and_derived_bytes() {
     let FrozenSaves {
         mut fixture,
         raw,
         historical,
+        current,
         ..
     } = frozen_saves();
-    for (name, digest) in [
-        ("missing-original", raw),
-        ("missing-history-derived", historical.artifact_digest),
+    for (name, digest, reason) in [
+        ("original", raw, "invalid-frozen-original"),
+        (
+            "history-derived",
+            historical.artifact_digest,
+            "invalid-frozen-output",
+        ),
+        (
+            "current-derived",
+            current.artifact_digest,
+            "invalid-frozen-output",
+        ),
     ] {
         let blob = cas(&fixture.source, digest);
         let bytes = fs::read(&blob).unwrap();
         fs::remove_file(&blob).unwrap();
-        let before = files(&fixture.source);
-        let dest = fixture.root.0.join(name);
-        let params = fixture.params(&dest);
-        let error = fixture.backup(params).unwrap_err();
-        assert_eq!(error.message, "missing-or-nonregular-file");
-        assert_eq!(error.details.unwrap()["destination_created"], false);
-        assert!(!dest.exists());
-        assert_eq!(files(&fixture.source), before);
+        refusal(
+            &mut fixture,
+            &format!("missing-{name}"),
+            "missing-or-nonregular-file",
+        );
+        let mut corrupt = bytes.clone();
+        *corrupt.last_mut().unwrap() ^= 1;
+        fs::write(&blob, corrupt).unwrap();
+        refusal(&mut fixture, &format!("corrupt-{name}"), reason);
         fs::write(blob, bytes).unwrap();
     }
+}
+
+#[test]
+fn directory_backup_refuses_foreign_freeze_owner_even_with_identical_pcm() {
+    let FrozenSaves {
+        mut fixture,
+        track,
+        current,
+        ..
+    } = frozen_saves();
+    let (_root, _, foreign) = fork_frozen(frozen_saves());
+    let other = &foreign.workspace().session().project().frozen_tracks[&track];
+    assert_ne!(other.cut.project, current.cut.project);
+    assert_eq!(other.output, current.output);
+    let head = DirectoryBundleStore::open_existing(&fixture.source)
+        .unwrap()
+        .head()
+        .unwrap()
+        .unwrap();
+    let file = fixture.source.join("snapshots").join(head);
+    let mut snapshot: synvelis_project::SnapshotEnvelope =
+        serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    snapshot.project.frozen_tracks.insert(track, other.clone());
+    fs::write(file, serde_json::to_vec(&snapshot).unwrap()).unwrap();
+    refusal(&mut fixture, "foreign-cut", "invalid-snapshot");
+}
+
+#[test]
+fn directory_backup_unfreezes_with_original_clips_and_saved_fader_automation() {
+    use synvelis_project::{
+        AutomationPoint, AutomationRegion, BeatPoint, BeatRange, ConflictPolicy, ControlOwner,
+        Interpolation, ParameterRole,
+    };
+    let FrozenSaves {
+        fixture,
+        track,
+        current,
+        ..
+    } = frozen_saves();
+    let mut expected = {
+        let mut service = fixture.service.borrow_mut();
+        let app = service.app_mut();
+        let project = app.workspace().session().project();
+        let strip = project.routing.strip_of_track(track).unwrap().id;
+        let target = project
+            .control
+            .targets
+            .values()
+            .find(|t| t.owner == ControlOwner::Strip(strip) && t.role == ParameterRole::Fader)
+            .unwrap()
+            .id;
+        op(app, ProjectOp::AddAutomationLane { target });
+        let lane = *app
+            .workspace()
+            .session()
+            .project()
+            .control
+            .lanes
+            .keys()
+            .next_back()
+            .unwrap();
+        let start = BeatPoint::new(0, 1).unwrap();
+        op(
+            app,
+            ProjectOp::WriteAutomationRegion {
+                lane,
+                region: AutomationRegion {
+                    range: BeatRange::try_new(start, BeatPoint::new(1, 1).unwrap()).unwrap(),
+                    interpolation: Interpolation::Linear,
+                    points: vec![AutomationPoint {
+                        pos: start,
+                        value: 0.5,
+                    }],
+                },
+                policy: ConflictPolicy::Replace,
+            },
+        );
+        app.project_save().unwrap();
+        app.workspace().session().project().clone()
+    };
+    let (_root, dest, mut reopened) = mixed::verified_copy_as(fixture, "freeze-saved-directory/1");
+    assert_eq!(reopened.workspace().session().project(), &expected);
+    assert_eq!(expected.frozen_tracks.remove(&track), Some(current));
+    let before = files(&dest);
+    reopened.unfreeze_track(track, &ExportJob::new()).unwrap();
+    assert_eq!(reopened.workspace().session().project(), &expected);
+    assert_eq!(files(&dest), before);
 }
 
 #[path = "freeze_backup/mixed.rs"]

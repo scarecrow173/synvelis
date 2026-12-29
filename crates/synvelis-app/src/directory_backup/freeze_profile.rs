@@ -11,6 +11,10 @@ use synvelis_project::{
 
 use super::{Failure, Result, RootedDir, interrupted, read_small};
 
+#[cfg(test)]
+#[path = "freeze_profile_tests.rs"]
+mod tests;
+
 /// Historic saves may refer to the same immutable source and output.
 /// Each exact WAV receipt is decoded using the existing playback verifier;
 /// each original byte count still contributes to its binding's input cap.
@@ -38,7 +42,7 @@ impl FreezeProof {
         for binding in project.frozen_tracks.values() {
             interrupted(cancelled)?;
             binding
-                .validate_for(project)
+                .validate_selected_for(project)
                 .map_err(|_| Failure::new("invalid-frozen-binding"))?;
             let mut remaining = FREEZE_SOURCE_TOTAL_MAX_BYTES;
             for (id, pin) in &binding.inputs {
