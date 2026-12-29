@@ -70,7 +70,7 @@
 //! Instance snapshots take precedence over legacy caller catalogs.
 //! An explicit rescan runs only on the non-RT control plane.
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -92,8 +92,8 @@ use ruviform_plugin_host::{
 use synvelis_project::trace::ProbeObservation;
 use synvelis_project::{
     BeatPoint, ClipId, ControlGraph, ControlOwner, ControlTrace, EvalPlan, EvalScratch,
-    ParameterTargetId, ProcessorId, Project, ProjectRevision, RoutingFault, RoutingSourceMap,
-    lower_event, port_capability_generation,
+    ParameterTargetId, ProcessorId, Project, ProjectRevision, RoutingSourceMap, lower_event,
+    port_capability_generation,
 };
 
 use crate::binding::{
@@ -115,7 +115,9 @@ use crate::routing_engine::{
 use crate::trace::{DispatchTraceAdapter, TraceAdapterConfig, TraceContext};
 
 mod controller;
+mod fast_queue;
 mod reported_readback;
+use fast_queue::FastControlQueue;
 use reported_readback::ReadbackOwner;
 pub use reported_readback::{CurrentPluginReadback, PluginReadbackBlock};
 
@@ -196,13 +198,31 @@ pub struct FastControlWrite {
     pub transport_generation: Option<TransportGeneration>,
 }
 
-/// One accepted write revoked before delivery by a failed publication.
+/// Why an accepted, queued write could not be delivered.
+#[derive(Clone, Debug, PartialEq)]
+pub enum FastControlDiscardReason {
+    /// A published replacement lost its plugin.
+    PluginUnavailable,
+    /// The processor's parameter authority changed before delivery.
+    ParameterAuthorityChanged(ProcessorId),
+    /// The current project or surface has no binding for this target.
+    UnboundTarget,
+    /// The current target's capability or value check failed.
+    Lowering(synvelis_project::Error),
+    /// The node rejected the whole atomic batch. Every member shares
+    /// the original error. A full channel is retried, never discarded.
+    Dispatch(Arc<BindingError>),
+}
+
+/// One accepted write revoked before delivery.
 #[derive(Clone, Debug, PartialEq)]
 pub struct FastControlDiscard {
-    /// The generation that lost the binding, even after another rebuild.
+    /// Surface generation that accepted the semantic write.
+    pub accepted_generation: u64,
+    /// Surface generation on which delivery became impossible.
     pub generation: u64,
     /// Reason the accepted write could no longer be delivered.
-    pub reason: RoutingFault,
+    pub reason: FastControlDiscardReason,
     /// Original semantic target, value and timing pins.
     pub write: FastControlWrite,
 }
@@ -433,7 +453,7 @@ pub enum ClockRestartError {
     },
     /// The surface has no vended plugin control nodes to restart.
     NoControlNodes,
-    /// A retained local node cursor has not qualified device-clock restart.
+    /// A retained node or split playback cursor needs a new graph to restart.
     RetainedCursorRequiresRebuild,
     /// A node's bounded control queue refused `DeviceRestart`. `diverged`
     /// reports whether earlier nodes in this surface had already accepted
@@ -588,11 +608,11 @@ pub struct TickReport {
     /// means the tick dispatched nothing until a uniform
     /// [`RoutingControlDispatch::restart_clock`] recovery succeeds.
     pub clock_epochs: ClockEpochSurfaceState,
-    /// Queue writes accepted into this tick's dispatch batches.
+    /// Queued writes in atomic batches the control nodes accepted this tick.
     pub queue_delivered: usize,
     /// Queue writes dropped during drain or revoked since the prior tick.
     pub queue_dropped: usize,
-    /// Failed preset revocations included in `queue_dropped`, in FIFO order.
+    /// Each drop in `queue_dropped` exactly once, in FIFO order per drain.
     pub queue_revoked: Vec<FastControlDiscard>,
     /// Queue writes retained because the node's bounded channel was
     /// full — retried on the next active tick.
@@ -830,6 +850,8 @@ pub enum ControlDispatchError {
 #[derive(Debug)]
 #[non_exhaustive]
 pub enum MidiStageError {
+    /// A live preset has no confirmed, observable replacement yet.
+    PresetActivationPending,
     /// No generation surface is attached yet.
     NoSurface,
     /// The attached surface's capability/graph pins no longer match
@@ -856,6 +878,7 @@ pub enum MidiStageError {
 impl fmt::Display for MidiStageError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::PresetActivationPending => write!(f, "live preset activation pending"),
             Self::NoSurface => write!(f, "no control surface attached"),
             Self::StaleSurface => write!(f, "control surface pins are stale"),
             Self::NoNode(processor) => {
@@ -1118,15 +1141,24 @@ struct NodeSurface {
     targeted_first_outcome: Option<ProcessOutcomeBatch>,
 }
 
-/// A batch entry staged for one node — automation evaluations and
-/// drained fast controls merged atomically; `requeue` carries the
-/// original write so a node-side `QueueFull` can retain it instead of
-/// losing the user's intent.
-struct BatchEntry {
-    binding: PluginParameterBinding,
-    event: TimedParamEvent,
-    transport_generation: Option<TransportGeneration>,
-    requeue: Option<FastControlWrite>,
+type BatchEntry = (
+    PluginParameterBinding,
+    TimedParamEvent,
+    Option<TransportGeneration>,
+);
+
+/// A node accepts or rejects the entire merged batch. Its result is
+/// available to every queued write, independent of processor order.
+#[derive(Default)]
+struct NodeBatch {
+    writes: Vec<BatchEntry>,
+    outcome: Option<BatchOutcome>,
+}
+
+enum BatchOutcome {
+    Delivered,
+    QueueFull,
+    Rejected(Arc<BindingError>),
 }
 
 /// One transport command plus its public window-relative apply
@@ -1384,10 +1416,7 @@ enum LowerFail {
 pub struct RoutingControlDispatch {
     queue_capacity: usize,
     surface: Option<GenerationSurface>,
-    queue: VecDeque<FastControlWrite>,
-    // Revocation may run in a poll or a direct write before the next tick.
-    // Keep these receipts across surface swaps and within the FIFO budget.
-    revoked: Vec<FastControlDiscard>,
+    queue: FastControlQueue,
     last_block: Option<FastControlBlock>,
     /// Whether the most recent [`Self::observe_block`] call observed
     /// a probe-relevant transport discontinuity — a loop wrap the
@@ -1433,8 +1462,7 @@ impl RoutingControlDispatch {
         let mut dispatcher = Self {
             queue_capacity: 64,
             surface: None,
-            queue: VecDeque::new(),
-            revoked: Vec::new(),
+            queue: FastControlQueue::default(),
             last_block: None,
             last_observed_loop_discontinuity: false,
             retiring_target: None,
@@ -1486,12 +1514,7 @@ impl RoutingControlDispatch {
     /// queued since its publication. The predecessor is still fenced by
     /// the first completed master block, even on the failure path.
     fn revoke_preset_control(&mut self, generation: u64) {
-        self.revoked
-            .extend(self.queue.drain(..).map(|write| FastControlDiscard {
-                generation,
-                reason: RoutingFault::PluginUnavailable,
-                write,
-            }));
+        self.queue.revoke_plugin(generation);
         self.surface = None;
         self.last_observed_loop_discontinuity = false;
     }
@@ -1696,6 +1719,8 @@ impl RoutingControlDispatch {
     /// surface usable, with the refusal typed as [`ClockRestartError`].
     ///
     /// # Errors
+    /// [`ClockRestartError::RetainedCursorRequiresRebuild`] for a targeted
+    /// cursor or live split replacement, including after activation.
     /// [`ClockRestartError::NoSurface`] before attach,
     /// [`ClockRestartError::InactiveGeneration`] unless the surface is
     /// RT-active, [`ClockRestartError::NoControlNodes`] when nothing can
@@ -1707,10 +1732,11 @@ impl RoutingControlDispatch {
         active_generation: Option<u64>,
     ) -> Result<ClockRestartReport, ClockRestartError> {
         let surface = self.surface.as_mut().ok_or(ClockRestartError::NoSurface)?;
-        if surface
-            .nodes
-            .values()
-            .any(|node| node.targeted_offset.is_some())
+        if self.split_preset.is_some()
+            || surface
+                .nodes
+                .values()
+                .any(|node| node.targeted_offset.is_some())
         {
             return Err(ClockRestartError::RetainedCursorRequiresRebuild);
         }
@@ -1791,10 +1817,11 @@ impl RoutingControlDispatch {
     /// plan's payload exactly; unavailable project state is compiled into
     /// an honest empty musical half rather than a fallback.
     pub fn sync_musical_transport(&mut self, project: &Project) -> MusicalTransportSyncReport {
+        let ready = self.check_split_preset() == PresetStatus::Ready;
         let Some(mut surface) = self.surface.take() else {
             return MusicalTransportSyncReport::default();
         };
-        if Self::targeted_window_unverified(&surface) {
+        if !ready || Self::targeted_window_unverified(&surface) {
             let report = MusicalTransportSyncReport {
                 attached: true,
                 source: surface.report.musical_transport.clone(),
@@ -2025,7 +2052,8 @@ impl RoutingControlDispatch {
             for (processor, node) in &mut surface.nodes {
                 node.dispatch.update_context(trace_context);
                 if Self::query_node_parameter_status(node) {
-                    Self::discard_queued_writes(&mut self.queue, project, *processor);
+                    self.queue
+                        .revoke_processor(surface.generation, project, *processor);
                 }
             }
             Self::refresh_surface(surface, project, catalogs);
@@ -2093,7 +2121,8 @@ impl RoutingControlDispatch {
         node.controller.retire();
         // A failed scan must not leave the preceding capability writable.
         if Self::query_node_parameter_status(node) {
-            Self::discard_queued_writes(&mut self.queue, project, processor);
+            self.queue
+                .revoke_processor(surface.generation, project, processor);
             let catalogs = surface.catalogs.clone();
             Self::refresh_surface(surface, project, &catalogs);
         }
@@ -2106,7 +2135,8 @@ impl RoutingControlDispatch {
         let authority_changed = Self::parameter_authority_changed(dispatch, &status);
         let result = dispatch.sync_parameter_status(status.clone());
         if authority_changed || result.is_err() {
-            Self::discard_queued_writes(&mut self.queue, project, processor);
+            self.queue
+                .revoke_processor(surface.generation, project, processor);
         }
         let catalogs = surface.catalogs.clone();
         Self::refresh_surface(surface, project, &catalogs);
@@ -2135,8 +2165,7 @@ impl RoutingControlDispatch {
     ) -> TickReport {
         let status = self.check_split_preset();
         let mut report = TickReport {
-            queue_dropped: self.revoked.len(),
-            queue_revoked: std::mem::take(&mut self.revoked),
+            queue_revoked: self.queue.take_revoked(),
             ..TickReport::default()
         };
         if status != PresetStatus::Ready {
@@ -2145,20 +2174,18 @@ impl RoutingControlDispatch {
                 report.generation = surface.generation;
                 report.gated = true;
             }
-            return report;
+        } else if let Some(mut surface) = self.surface.take() {
+            self.tick_inner(
+                &mut surface,
+                project,
+                pos,
+                position,
+                active_generation,
+                &mut report,
+            );
+            self.surface = Some(surface);
         }
-        let Some(mut surface) = self.surface.take() else {
-            return report;
-        };
-        self.tick_inner(
-            &mut surface,
-            project,
-            pos,
-            position,
-            active_generation,
-            &mut report,
-        );
-        self.surface = Some(surface);
+        report.queue_dropped = report.queue_revoked.len();
         report
     }
 
@@ -2189,10 +2216,11 @@ impl RoutingControlDispatch {
             report.gated = true;
             return;
         }
-        let mut batches: BTreeMap<ProcessorId, Vec<BatchEntry>> = BTreeMap::new();
-        self.drain_queue(surface, project, &mut batches, report);
+        let mut batches: BTreeMap<ProcessorId, NodeBatch> = BTreeMap::new();
+        let queued = self.queue.drain(surface, project, &mut batches);
         Self::collect_automation(surface, project, pos, position, &mut batches, report);
-        self.flush_batches(surface, &mut batches, report);
+        Self::flush_batches(surface, &mut batches, report);
+        self.queue.settle(queued, &batches, report);
     }
 
     /// Submits a point-in-time fast-control write.
@@ -2250,7 +2278,7 @@ impl RoutingControlDispatch {
             Self::refresh_surface(surface, project, &catalogs);
         }
         if active_generation != Some(surface.generation) {
-            return self.enqueue(write);
+            return self.enqueue(surface.generation, write);
         }
         let (processor, entry) = match Self::lower_for_node(surface, project, &write) {
             Ok(pair) => pair,
@@ -2262,8 +2290,7 @@ impl RoutingControlDispatch {
         let Some(node) = surface.nodes.get_mut(&processor) else {
             return self.block(FastControlBlock::UnboundTarget);
         };
-        let writes = [(entry.binding, entry.event, entry.transport_generation)];
-        match Self::dispatch_batch(node, &writes) {
+        match Self::dispatch_batch(node, &[entry]) {
             Ok(_) => {
                 // `ParamDispatch::dispatch` stages `Play` (due 0)
                 // before the plan install — a successful dispatch
@@ -2273,16 +2300,7 @@ impl RoutingControlDispatch {
                 FastControlOutcome::Delivered
             }
             Err(BindingError::Dispatch(DispatchError::QueueFull)) => {
-                // Node channel full — retain the write for the next
-                // active drain only while the consumer queue has space.
-                // Older accepted writes keep their place when it is full.
-                if self.queue_full() {
-                    return self.block(FastControlBlock::QueueFull);
-                }
-                self.queue.push_front(write);
-                FastControlOutcome::Queued {
-                    depth: self.queue.len(),
-                }
+                self.enqueue(surface.generation, write)
             }
             Err(e) => self.block(FastControlBlock::Dispatch(e)),
         }
@@ -2690,8 +2708,8 @@ impl RoutingControlDispatch {
                         report.rescans += 1;
                         if Self::query_node_parameter_status(node) {
                             report.authority_changed.push(endpoint.processor);
-                            Self::discard_queued_writes(
-                                &mut self.queue,
+                            self.queue.revoke_processor(
+                                surface.generation,
                                 project,
                                 endpoint.processor,
                             );
@@ -4097,13 +4115,11 @@ impl RoutingControlDispatch {
     /// and [`Self::surface_is_current`] already validated the
     /// capability/graph pins against the live project.
     ///
-    /// Unlike [`Self::fast_control`]/[`Self::boundary_stage_window`]
-    /// this is **not** gated on `active_generation`: a clip plan is
-    /// generation-tagged persistent content — pre-staging before
-    /// activation is the intended use, and the installed plan
-    /// delivers only under its own generation's transport context.
+    /// Ordinary builds may pre-stage generation-tagged clip content. A
+    /// live preset replacement requires confirmed activation first.
     ///
     /// # Errors
+    /// [`MidiStageError::PresetActivationPending`] during a live switch;
     /// [`MidiStageError::NoSurface`] / [`StaleSurface`] /
     /// [`NoNode`] on surface/node gating;
     /// [`MidiStageError::Boundary`] on the boundary session's
@@ -4116,13 +4132,7 @@ impl RoutingControlDispatch {
         processor: ProcessorId,
         events: &[(i64, MidiEvent)],
     ) -> Result<Arc<TransportPlan<EventKind>>, MidiStageError> {
-        let surface = self.surface.as_mut().ok_or(MidiStageError::NoSurface)?;
-        if !Self::surface_is_current(surface, project) {
-            return Err(MidiStageError::StaleSurface);
-        }
-        if surface.clock_epoch_diverged {
-            return Err(MidiStageError::ClockEpochDiverged);
-        }
+        let surface = self.midi_surface(project)?;
         let generation = surface.generation;
         let capability = port_capability_generation(project);
         let node = surface
@@ -4170,13 +4180,7 @@ impl RoutingControlDispatch {
         project: &Project,
         processor: ProcessorId,
     ) -> Result<Arc<TransportPlan<EventKind>>, MidiStageError> {
-        let surface = self.surface.as_mut().ok_or(MidiStageError::NoSurface)?;
-        if !Self::surface_is_current(surface, project) {
-            return Err(MidiStageError::StaleSurface);
-        }
-        if surface.clock_epoch_diverged {
-            return Err(MidiStageError::ClockEpochDiverged);
-        }
+        let surface = self.midi_surface(project)?;
         let node = surface
             .nodes
             .get_mut(&processor)
@@ -4184,6 +4188,27 @@ impl RoutingControlDispatch {
         node.dispatch
             .clear_midi_plan()
             .map_err(MidiStageError::Dispatch)
+    }
+
+    fn midi_surface(
+        &mut self,
+        project: &Project,
+    ) -> Result<&mut GenerationSurface, MidiStageError> {
+        match self.check_split_preset() {
+            PresetStatus::Ready => {}
+            PresetStatus::Failed => return Err(MidiStageError::NoSurface),
+            PresetStatus::AwaitingReply | PresetStatus::Unobserved => {
+                return Err(MidiStageError::PresetActivationPending);
+            }
+        }
+        let surface = self.surface.as_mut().ok_or(MidiStageError::NoSurface)?;
+        if !Self::surface_is_current(surface, project) {
+            return Err(MidiStageError::StaleSurface);
+        }
+        if surface.clock_epoch_diverged {
+            return Err(MidiStageError::ClockEpochDiverged);
+        }
+        Ok(surface)
     }
 
     /// Reconciles every surface node's staged clip MIDI content
@@ -4207,8 +4232,12 @@ impl RoutingControlDispatch {
         if self.surface.is_none() {
             return report;
         }
+        // Even a no-op reconciliation reports delivery. Only reuse an
+        // existing plan when this surface can actually accept one.
+        let can_reuse = self.check_split_preset() == PresetStatus::Ready;
         for (processor, events) in plans {
-            if events.is_empty()
+            if can_reuse
+                && events.is_empty()
                 && self
                     .staged_midi(*processor)
                     .is_some_and(<[(i64, MidiEvent)]>::is_empty)
@@ -4216,7 +4245,8 @@ impl RoutingControlDispatch {
                 report.cleared.push(*processor);
                 continue;
             }
-            if !events.is_empty()
+            if can_reuse
+                && !events.is_empty()
                 && self
                     .staged_midi(*processor)
                     .is_some_and(|staged| staged == events.as_slice())
@@ -4313,17 +4343,10 @@ impl RoutingControlDispatch {
         FastControlOutcome::Blocked(kind)
     }
 
-    fn queue_full(&self) -> bool {
-        self.queue.len() + self.revoked.len() >= self.queue_capacity
-    }
-
-    fn enqueue(&mut self, write: FastControlWrite) -> FastControlOutcome {
-        if self.queue_full() {
-            return self.block(FastControlBlock::QueueFull);
-        }
-        self.queue.push_back(write);
-        FastControlOutcome::Queued {
-            depth: self.queue.len(),
+    fn enqueue(&mut self, generation: u64, write: FastControlWrite) -> FastControlOutcome {
+        match self.queue.enqueue(self.queue_capacity, generation, write) {
+            Some(depth) => FastControlOutcome::Queued { depth },
+            None => self.block(FastControlBlock::QueueFull),
         }
     }
 
@@ -4500,20 +4523,6 @@ impl RoutingControlDispatch {
         }
     }
 
-    fn discard_queued_writes(
-        queue: &mut VecDeque<FastControlWrite>,
-        project: &Project,
-        processor: ProcessorId,
-    ) {
-        queue.retain(|write| {
-            project
-                .control
-                .targets
-                .get(&write.target)
-                .is_some_and(|target| target.owner != ControlOwner::Processor(processor))
-        });
-    }
-
     /// Rebinds every eligible target on `node` against the stored
     /// catalogs — used at attach, plan-stale refresh and catalog
     /// refresh. Failures replace the `unbound` evidence.
@@ -4675,29 +4684,6 @@ impl RoutingControlDispatch {
                 .all(|node| node.session.is_current(capability, surface.generation))
     }
 
-    /// Drains the bounded fast-control queue into per-node batches —
-    /// each write re-resolved through the *current* surface's verified
-    /// binding (never a stale `(node, param)` pair). Writes that can
-    /// never deliver on this surface drop typed.
-    fn drain_queue(
-        &mut self,
-        surface: &GenerationSurface,
-        project: &Project,
-        batches: &mut BTreeMap<ProcessorId, Vec<BatchEntry>>,
-        report: &mut TickReport,
-    ) {
-        let drained: Vec<FastControlWrite> = self.queue.drain(..).collect();
-        for write in drained {
-            match Self::lower_for_node(surface, project, &write) {
-                Ok((processor, entry)) => {
-                    report.queue_delivered += 1;
-                    batches.entry(processor).or_default().push(entry);
-                }
-                Err(_) => report.queue_dropped += 1,
-            }
-        }
-    }
-
     // A dynamic host keeps retired tokens for typed rejection. Neither a
     // scheduled plan nor an ordinary tick may evaluate those bindings.
     fn automation_targets(
@@ -4726,7 +4712,7 @@ impl RoutingControlDispatch {
         project: &Project,
         pos: BeatPoint,
         position: MediaTime,
-        batches: &mut BTreeMap<ProcessorId, Vec<BatchEntry>>,
+        batches: &mut BTreeMap<ProcessorId, NodeBatch>,
         report: &mut TickReport,
     ) {
         for (processor, node) in &mut surface.nodes {
@@ -4745,12 +4731,11 @@ impl RoutingControlDispatch {
                 ) {
                     Ok(event) => {
                         if let Some(binding) = node.session.binding(target).cloned() {
-                            batches.entry(*processor).or_default().push(BatchEntry {
-                                binding,
-                                event,
-                                transport_generation: None,
-                                requeue: None,
-                            });
+                            batches
+                                .entry(*processor)
+                                .or_default()
+                                .writes
+                                .push((binding, event, None));
                         } else {
                             report.eval_skipped += 1;
                         }
@@ -4766,11 +4751,7 @@ impl RoutingControlDispatch {
     /// staged on the first mismatch.
     fn validate_batch(
         node: &NodeSurface,
-        writes: &[(
-            PluginParameterBinding,
-            TimedParamEvent,
-            Option<TransportGeneration>,
-        )],
+        writes: &[BatchEntry],
     ) -> Result<
         Vec<(
             ParameterTargetId,
@@ -4841,11 +4822,7 @@ impl RoutingControlDispatch {
     /// atomic and nothing is staged on the first mismatch.
     fn dispatch_batch(
         node: &mut NodeSurface,
-        writes: &[(
-            PluginParameterBinding,
-            TimedParamEvent,
-            Option<TransportGeneration>,
-        )],
+        writes: &[BatchEntry],
     ) -> Result<Arc<TransportPlan<EventKind>>, BindingError> {
         if writes.iter().all(|(_, _, generation)| generation.is_none()) {
             let unbound: Vec<(PluginParameterBinding, TimedParamEvent)> = writes
@@ -4863,49 +4840,36 @@ impl RoutingControlDispatch {
     /// Stages every node's merged batch through its pinned session —
     /// one atomic [`PluginBindingSession::dispatch`] per node so queued
     /// fast controls and automation events land in the same plan.
-    /// `QueueFull` re-queues the batch's fast-control writes; other
-    /// failures drop them typed (automation re-evaluates next tick).
     fn flush_batches(
-        &mut self,
         surface: &mut GenerationSurface,
-        batches: &mut BTreeMap<ProcessorId, Vec<BatchEntry>>,
+        batches: &mut BTreeMap<ProcessorId, NodeBatch>,
         report: &mut TickReport,
     ) {
-        for (processor, entries) in std::mem::take(batches) {
-            if entries.is_empty() {
-                continue;
-            }
-            let Some(node) = surface.nodes.get_mut(&processor) else {
-                continue;
-            };
-            let writes: Vec<(
-                PluginParameterBinding,
-                TimedParamEvent,
-                Option<TransportGeneration>,
-            )> = entries
-                .iter()
-                .map(|e| (e.binding.clone(), e.event, e.transport_generation))
-                .collect();
-            match Self::dispatch_batch(node, &writes) {
-                Ok(_) => {
-                    // Same internal `Play` as `fast_control` — see
-                    // `fast_control_inner`.
+        for (processor, batch) in batches {
+            let result = surface
+                .nodes
+                .get_mut(processor)
+                .ok_or(BindingError::TargetNotBound)
+                .and_then(|node| {
+                    Self::dispatch_batch(node, &batch.writes)?;
+                    // The dispatch also enqueued Play at due 0.
                     node.staged_transport.push((TransportCommand::Play, 0));
+                    Ok(())
+                });
+            batch.outcome = Some(match result {
+                Ok(()) => {
                     report.nodes_dispatched += 1;
-                    report.events += entries.len();
+                    report.events += batch.writes.len();
+                    BatchOutcome::Delivered
                 }
-                Err(e) => {
+                Err(error) => {
                     report.dispatch_errors += 1;
-                    if matches!(e, BindingError::Dispatch(DispatchError::QueueFull)) {
-                        for entry in entries.iter().rev() {
-                            if let Some(write) = &entry.requeue {
-                                self.queue.push_front(write.clone());
-                                report.queue_retained += 1;
-                            }
-                        }
+                    match error {
+                        BindingError::Dispatch(DispatchError::QueueFull) => BatchOutcome::QueueFull,
+                        other => BatchOutcome::Rejected(Arc::new(other)),
                     }
                 }
-            }
+            });
         }
     }
 
@@ -4943,15 +4907,7 @@ impl RoutingControlDispatch {
         };
         let event = lower_event(project_target, write.value, write.position, write.means)
             .map_err(LowerFail::Lowering)?;
-        Ok((
-            processor,
-            BatchEntry {
-                binding,
-                event,
-                transport_generation: write.transport_generation,
-                requeue: Some(write.clone()),
-            },
-        ))
+        Ok((processor, (binding, event, write.transport_generation)))
     }
 }
 

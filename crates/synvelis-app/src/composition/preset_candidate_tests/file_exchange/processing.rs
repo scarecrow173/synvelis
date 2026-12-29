@@ -5,14 +5,6 @@ use super::*;
 use std::time::Duration;
 use synvelis_player::driver::DriverState;
 
-struct Scratch(PathBuf);
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
-
 struct Donor {
     app: SynvelisApp,
     processor: ProcessorId,
@@ -366,16 +358,13 @@ fn apply_file_receiver(
 }
 
 fn check_stopped_file_exchange(name: &str, layout: PresetLayout) {
-    let scratch = Scratch(
-        synvelis_test_support::test_tmp_dir().join(format!("sv1868-{name}-{}", std::process::id())),
-    );
-    std::fs::create_dir(&scratch.0).unwrap();
-    let mut donor = Donor::new(&scratch.0.join("donor"), name);
+    let scratch = preset_scratch(name);
+    let mut donor = Donor::new(&scratch.path().join("donor"), name);
     let class = PresetClassId::from_native_descriptor_id(donor.entry.descriptor.id).unwrap();
-    let directory = scratch.0.join("exchange");
+    let directory = scratch.path().join("exchange");
     let (path, receipt, preview) = stopped_export(&mut donor, layout, class, &directory);
 
-    let mut twin = Donor::new(&scratch.0.join("twin"), name);
+    let mut twin = Donor::new(&scratch.path().join("twin"), name);
     stop_at_origin(&twin.app);
     twin.drain_at_stop();
     let actual = resume(&donor);
@@ -389,7 +378,7 @@ fn check_stopped_file_exchange(name: &str, layout: PresetLayout) {
     }
     donor.owner_unchanged(&preset_blob(layout, 1.0), false);
     apply_file_receiver(
-        &scratch.0.join("receiver"),
+        &scratch.path().join("receiver"),
         name,
         layout,
         class,

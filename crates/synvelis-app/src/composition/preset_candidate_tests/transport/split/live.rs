@@ -27,8 +27,12 @@ fn live_fixture(layout: PresetLayout, bind_gain: bool) -> (ProjectFixture, Sessi
     };
     // Start from a real, verified history edge, then reconnect its authored
     // state through the split composition before the first callback.
-    compose_product_routing_with_policy(&mut f.app, Some(f.root.0.join("project")), policy.clone())
-        .unwrap();
+    compose_product_routing_with_policy(
+        &mut f.app,
+        Some(f.root.path().join("project")),
+        policy.clone(),
+    )
+    .unwrap();
     f.play();
     f.app.transport_set(false);
     let preview = f.select();
@@ -365,7 +369,7 @@ fn transaction(layout: PresetLayout, gate: Option<&Path>, playback: Playback) {
 
 fn reopen(mut f: ProjectFixture, playback: Playback) {
     f.app
-        .project_open(f.root.0.join("project").to_str().unwrap())
+        .project_open(f.root.path().join("project").to_str().unwrap())
         .unwrap();
     let after = preset_blob(f.layout, 0.25);
     assert_eq!(
@@ -549,7 +553,7 @@ fn inject_refusal(
     }
     let candidate = f
         .root
-        .0
+        .path()
         .join("project/plugin-state/blobs")
         .join(&selected.decoded_state_digest);
     let cancel = AtomicBool::new(false);

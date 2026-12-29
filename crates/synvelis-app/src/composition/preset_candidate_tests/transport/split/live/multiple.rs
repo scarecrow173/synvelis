@@ -13,8 +13,12 @@ pub(super) fn fixture(layout: PresetLayout) -> (ProjectFixture, SessionRoutingSp
     });
     add_gain_target(&mut f.app, f.processor, 0);
     // Establish an authored predecessor on the master before adding tracks.
-    compose_product_routing_with_policy(&mut f.app, Some(f.root.0.join("project")), policy.clone())
-        .unwrap();
+    compose_product_routing_with_policy(
+        &mut f.app,
+        Some(f.root.path().join("project")),
+        policy.clone(),
+    )
+    .unwrap();
     f.app.transport_set(true);
     let silence = render_preset_blocks(&f.app);
     assert!(silence.iter().flatten().all(|sample| sample.to_bits() == 0));
@@ -22,7 +26,7 @@ pub(super) fn fixture(layout: PresetLayout) -> (ProjectFixture, SessionRoutingSp
     let preview = f.select();
     f.apply(&preview).unwrap();
     for (channel, start) in STARTS.into_iter().enumerate() {
-        add_channel_track(&mut f.app, &f.root.0, channel, start);
+        add_channel_track(&mut f.app, f.root.path(), channel, start);
     }
     reconnect(f, &policy)
 }
@@ -84,11 +88,11 @@ fn reject_missing_playback(f: &mut ProjectFixture, preview: &Vst3PresetPreview) 
     let project = f.app.workspace().session().project();
     let clip = project.clips.values().next_back().unwrap();
     let digest = &project.sources[&clip.source_id].content_digest;
-    let media = synvelis_player::open_blob_verified(&f.root.0.join("project/media"), digest)
+    let media = synvelis_player::open_blob_verified(&f.root.path().join("project/media"), digest)
         .unwrap()
         .path;
     // Keep both running readers alive. Only a fresh preparation loses a source.
-    let detached = f.root.0.join("detached.wav");
+    let detached = f.root.path().join("detached.wav");
     std::fs::rename(&media, &detached).unwrap();
     let result = f.apply(preview);
     std::fs::rename(&detached, &media).unwrap();

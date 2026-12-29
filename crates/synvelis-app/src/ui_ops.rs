@@ -43,10 +43,10 @@ use ruviform_ui::window::WindowId;
 use serde_json::{Value, json};
 
 use synvelis_player::{
-    DispatchCycle, FastControlBlockKind, FastControlOutcome, FastControlWrite, HostParamDelivery,
-    LatencyBasis, LatencyComponent, LatencyQuality, LatencyReport, LowLatencyReadiness,
-    ParamNoticeDrainReport, ReportDrainReport, StablePluginInstanceId, SurfaceReport, TickReport,
-    binding_evidence,
+    DispatchCycle, FastControlBlockKind, FastControlDiscardReason, FastControlOutcome,
+    FastControlWrite, HostParamDelivery, LatencyBasis, LatencyComponent, LatencyQuality,
+    LatencyReport, LowLatencyReadiness, ParamNoticeDrainReport, ReportDrainReport,
+    StablePluginInstanceId, SurfaceReport, TickReport, binding_evidence,
 };
 use synvelis_project::probe::{
     AcousticObservation, ClockContextRef, ProbeAlignCondition, ProbeComparisonBasis,
@@ -1113,12 +1113,24 @@ fn tick_report_json(report: &TickReport) -> Value {
         "queue_dropped": report.queue_dropped,
         "queue_revoked": report.queue_revoked.iter().map(|discard| {
             let write = &discard.write;
+            let (reason, detail) = match &discard.reason {
+                FastControlDiscardReason::PluginUnavailable => ("PluginUnavailable", None),
+                FastControlDiscardReason::ParameterAuthorityChanged(processor) =>
+                    ("ParameterAuthorityChanged", Some(processor.to_tagged())),
+                FastControlDiscardReason::UnboundTarget => ("UnboundTarget", None),
+                FastControlDiscardReason::Lowering(error) => ("Lowering", Some(format!("{error:?}"))),
+                FastControlDiscardReason::Dispatch(error) => ("Dispatch", Some(format!("{error:?}"))),
+            };
             json!({
+                "accepted_generation": discard.accepted_generation,
                 "generation": discard.generation,
-                "reason": format!("{:?}", discard.reason),
+                "reason": reason,
+                "detail": detail,
                 "target": write.target.to_tagged(),
                 "position": media_time_json(write.position),
                 "value": write.value,
+                // JSON numbers cannot represent a rejected non-finite value.
+                "value_bits": format!("{:016x}", write.value.to_bits()),
                 "means": format!("{:?}", write.means),
                 "project_revision": write.project_revision.0,
                 "transport_generation": write.transport_generation.map(ruviform_media_core::TransportGeneration::get),

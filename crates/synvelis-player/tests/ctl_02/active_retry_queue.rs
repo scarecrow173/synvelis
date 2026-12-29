@@ -83,6 +83,25 @@ impl ActiveSurface {
         panic!("actual node command queue never filled");
     }
 
+    fn drain(&mut self) -> synvelis_player::TickReport {
+        self.dispatch.tick(
+            self.controller.live(),
+            BeatPoint::ZERO,
+            MediaTime::new(300, frame_base()),
+            active_generation(&self.engine),
+        )
+    }
+
+    fn queue(&mut self, writes: &[FastControlWrite]) {
+        for (index, write) in writes.iter().enumerate() {
+            assert_eq!(
+                self.dispatch
+                    .fast_control(self.controller.live(), write.clone(), None),
+                FastControlOutcome::Queued { depth: index + 1 }
+            );
+        }
+    }
+
     fn run(&mut self, blocks: usize) {
         self.engine.run(blocks, PumpPolicy::Every(1)).unwrap();
     }
@@ -123,6 +142,22 @@ fn active_node_queue_full_preserves_accepted_retries_and_rejects_new_write() {
         &prior
     ));
 
+    let full = fixture.drain();
+    assert_eq!(
+        (
+            full.queue_delivered,
+            full.queue_dropped,
+            full.queue_retained
+        ),
+        (0, 0, 2)
+    );
+    assert_eq!(full.queue_revoked, []);
+    assert_eq!(fixture.dispatch.queue_depth(), 2);
+    assert!(Arc::ptr_eq(
+        fixture.dispatch.last_plan(fixture.processor).unwrap(),
+        &prior
+    ));
+
     // Advance real callbacks before retrying; both admitted intents
     // survive saturation and the rejected value never gets staged.
     fixture.run(2);
@@ -153,4 +188,150 @@ fn active_node_queue_full_preserves_accepted_retries_and_rejects_new_write() {
             .iter()
             .all(|event| event.value.to_bits() != 0.875_f64.to_bits())
     );
+}
+
+#[test]
+fn successful_scan_with_unchanged_capabilities_delivers_the_accepted_write() {
+    let mut fixture = ActiveSurface::new(1);
+    let processor = fixture.processor;
+    let write = fast_write(
+        fixture.target,
+        FIRST_FRAME,
+        0.625,
+        fixture.controller.live_revision(),
+    );
+    fixture.queue(std::slice::from_ref(&write));
+    let Some(ParameterEnumerationStatus::Current(previous)) =
+        fixture.dispatch.parameter_status(processor)
+    else {
+        panic!("fixture has no parameter authority");
+    };
+    let before = previous.generation();
+    let current = fixture
+        .dispatch
+        .reenumerate_parameters(fixture.controller.live(), processor)
+        .unwrap();
+    assert!(
+        matches!(current, ParameterEnumerationStatus::Current(snapshot) if snapshot.generation() == before)
+    );
+    let tick = fixture.drain();
+    assert_eq!(
+        (
+            tick.queue_delivered,
+            tick.queue_dropped,
+            tick.queue_retained
+        ),
+        (1, 0, 0)
+    );
+    assert_eq!(tick.queue_revoked, []);
+    fixture.run(24);
+    let instances = fixture.instances.lock().unwrap();
+    let events = instances[0].lock().unwrap();
+    assert_eq!(
+        events.as_slice(),
+        [
+            Delivered {
+                abs_frame: 300,
+                param_id: 7,
+                value: 0.0
+            }, // automation in the same batch
+            Delivered {
+                abs_frame: FIRST_FRAME.cast_unsigned(),
+                param_id: 7,
+                value: write.value,
+            }
+        ]
+    );
+}
+
+#[test]
+fn queued_lowering_failures_are_reported_with_the_original_write() {
+    let mut fixture = ActiveSurface::new(3);
+    let rev = fixture.controller.live_revision();
+    let unbound = fast_write(ParameterTargetId::new(0xdead), FIRST_FRAME, 0.125, rev);
+    let invalid = fast_write(fixture.target, SECOND_FRAME, f64::INFINITY, rev);
+    let valid = fast_write(fixture.target, REJECT_FRAME, 0.375, rev);
+    fixture.queue(&[unbound.clone(), invalid.clone(), valid]);
+    let tick = fixture.drain();
+    assert_eq!(
+        (
+            tick.queue_delivered,
+            tick.queue_dropped,
+            tick.queue_retained
+        ),
+        (1, 2, 0)
+    );
+    assert_eq!(tick.nodes_dispatched, 1);
+    let [a, b] = tick.queue_revoked.as_slice() else {
+        panic!("{tick:?}")
+    };
+    assert_eq!((a.generation, b.generation), (1, 1));
+    assert_eq!((a.accepted_generation, b.accepted_generation), (1, 1));
+    assert_eq!(a.reason, FastControlDiscardReason::UnboundTarget);
+    assert!(matches!(
+        b.reason,
+        FastControlDiscardReason::Lowering(synvelis_project::Error::Validation(_))
+    ));
+    assert_eq!(a.write, unbound);
+    assert_eq!(b.write, invalid);
+    assert_eq!(fixture.dispatch.queue_depth(), 0);
+    assert_eq!(fixture.drain().queue_revoked, []);
+}
+
+#[test]
+fn atomic_dispatch_failure_rejects_every_queued_write_in_fifo_order() {
+    let mut fixture = ActiveSurface::new(3);
+    let rev = fixture.controller.live_revision();
+    let valid = fast_write(fixture.target, FIRST_FRAME, 0.125, rev);
+    let unbound = fast_write(ParameterTargetId::new(0xdead), SECOND_FRAME, 0.25, rev);
+    let mut oversized = fast_write(fixture.target, REJECT_FRAME, 0.375, rev);
+    oversized.position = MediaTime::new(i64::MAX, TimeBase::new(1, 1).unwrap());
+    let writes = [valid, unbound, oversized];
+    fixture.queue(&writes);
+    let tick = fixture.drain();
+    assert_eq!(tick.dispatch_errors, 1, "{tick:?}");
+    assert_eq!((tick.nodes_dispatched, tick.events), (0, 0));
+    assert_eq!(
+        (
+            tick.queue_delivered,
+            tick.queue_dropped,
+            tick.queue_retained
+        ),
+        (0, 3, 0)
+    );
+    assert_eq!(tick.queue_revoked.len(), writes.len());
+    for (discard, write) in tick.queue_revoked.iter().zip(&writes) {
+        assert_eq!(discard.accepted_generation, 1);
+        assert_eq!(discard.generation, 1);
+        assert_eq!(&discard.write, write);
+    }
+    assert_eq!(
+        tick.queue_revoked[1].reason,
+        FastControlDiscardReason::UnboundTarget
+    );
+    for index in [0, 2] {
+        assert!(
+            matches!(&tick.queue_revoked[index].reason, FastControlDiscardReason::Dispatch(error)
+            if matches!(error.as_ref(), synvelis_player::BindingError::Dispatch(synvelis_player::DispatchError::PositionUnrepresentable)))
+        );
+    }
+    assert_eq!(fixture.dispatch.queue_depth(), 0);
+    let next = fixture.drain();
+    assert_eq!(
+        (
+            next.queue_delivered,
+            next.queue_dropped,
+            next.queue_retained
+        ),
+        (0, 0, 0)
+    );
+    assert_eq!(next.queue_revoked, []);
+    fixture.run(24);
+    let instances = fixture.instances.lock().unwrap();
+    let heard = instances[0].lock().unwrap();
+    assert!(heard.iter().all(|event| {
+        writes
+            .iter()
+            .all(|write| event.value.to_bits() != write.value.to_bits())
+    }));
 }

@@ -410,6 +410,12 @@ impl super::RoutingControl {
             || !matches!(engine.receipt().map(|r| &r.state),
                 Some(RoutingActivationState::Active { generation: active, .. }) if *active == generation)
             || candidate.routing.processors.len() != 1
+            // Live v1 retains a static playback cursor. MIDI clip plans
+            // (including source-local notes and SMPTE imports) would need
+            // reconciliation across the switch before they could sound.
+            || !candidate.notes.is_empty()
+            || !candidate.midi_sources.is_empty()
+            || !candidate.smpte_smf_clips.is_empty()
             || candidate
                 .plugin_instances
                 .instances
@@ -449,6 +455,8 @@ impl super::RoutingControl {
     /// The caller commits the prepared history edge inside the reservation.
     /// Success is Published only. Poll for both a completed master block
     /// and a child audio reply from this publication.
+    /// Live v1 accepts static playback only. Source-local notes, MIDI
+    /// sources and SMPTE clips are refused before candidate preparation.
     ///
     /// # Errors
     /// Refuses changed owners, incompatible candidates, command saturation
@@ -471,7 +479,6 @@ impl super::RoutingControl {
         use super::RoutingPrecommitError;
         if !candidate.baked_automation.is_empty()
             || !candidate.frozen_tracks.is_empty()
-            || !candidate.notes.is_empty()
             || !self.engine.graph.published_plan().delays.is_empty()
             || !self
                 .engine

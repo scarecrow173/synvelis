@@ -50,7 +50,7 @@ struct ProjectFixture {
     selected: PluginInstanceId,
     layout: PresetLayout,
     file: Vec<u8>,
-    root: PresetScratch,
+    root: tempfile::TempDir,
 }
 
 fn gain_file(entry: &PluginRegistryEntry, layout: PresetLayout, gain: f64) -> Vec<u8> {
@@ -79,15 +79,14 @@ impl ProjectFixture {
             PresetLayout::Distributed => "test_stateful",
             _ => unreachable!(),
         });
-        let root = PresetScratch(
-            synvelis_test_support::test_tmp_dir()
-                .join(format!("sv1461-{label}-{layout:?}-{}", std::process::id())),
-        );
-        std::fs::create_dir(&root.0).unwrap();
+        let root = preset_scratch(&format!("{label}-{layout:?}"));
         let mut app = SynvelisApp::new(BackendReport::available("test", "sv1461".to_owned()));
-        app.project_new(root.0.join("project").to_str().unwrap(), Some("transport"))
-            .unwrap();
-        let (processor, selected) = insert(&mut app, &root.0, &entry);
+        app.project_new(
+            root.path().join("project").to_str().unwrap(),
+            Some("transport"),
+        )
+        .unwrap();
+        let (processor, selected) = insert(&mut app, root.path(), &entry);
         let file = gain_file(&entry, layout, 0.5);
         (
             Self {
@@ -107,7 +106,7 @@ impl ProjectFixture {
         let (mut fixture, policy) = Self::new(label, layout);
         compose_product_routing_with_policy(
             &mut fixture.app,
-            Some(fixture.root.0.join("project")),
+            Some(fixture.root.path().join("project")),
             policy,
         )
         .unwrap();
@@ -402,7 +401,7 @@ fn product_stop_transaction(layout: PresetLayout) {
     f.app.project_save().unwrap();
     drop(host);
     f.app
-        .project_open(f.root.0.join("project").to_str().unwrap())
+        .project_open(f.root.path().join("project").to_str().unwrap())
         .unwrap();
     assert_eq!(saved_ref_digest(&f.app, processor), receipt.adopted_digest);
     check_adoption(&f.app, processor, None, 1, &after, 0.5, 0);

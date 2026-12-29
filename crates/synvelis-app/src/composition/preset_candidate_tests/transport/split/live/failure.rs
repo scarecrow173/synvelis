@@ -10,6 +10,8 @@ const BLOCKS: usize = PRESET_SPAN / PRESET_BLOCK;
 
 #[path = "failure/activation.rs"]
 mod activation;
+#[path = "failure/admission.rs"]
+mod admission;
 
 fn measure(split: &mut SessionRoutingSplit, blocks: usize) -> [Vec<f32>; 2] {
     let SessionRoutingSplit { control, callback } = split;
@@ -161,7 +163,11 @@ impl Replacement {
         assert_eq!(tick.queue_revoked.len(), writes.len());
         for (discard, write) in tick.queue_revoked.iter().zip(writes) {
             assert_eq!(discard.generation, self.next.graph_generation);
-            assert_eq!(discard.reason, RoutingFault::PluginUnavailable);
+            assert_eq!(discard.accepted_generation, self.next.graph_generation);
+            assert_eq!(
+                discard.reason,
+                synvelis_player::FastControlDiscardReason::PluginUnavailable
+            );
             assert_eq!(&discard.write, *write);
         }
     }
@@ -236,7 +242,7 @@ impl Replacement {
             let path = self
                 .f
                 .root
-                .0
+                .path()
                 .join("project/plugin-state/blobs")
                 .join(sha256_hex(&blob));
             assert_eq!(std::fs::read(path).unwrap(), blob);

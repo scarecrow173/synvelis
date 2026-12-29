@@ -33,8 +33,8 @@ use synvelis_player::resolver::{PreparedClip, prepare};
 use synvelis_player::routing_control::{FastControlOutcome, ParamCatalog};
 use synvelis_player::routing_engine::{RoutingDeps, RoutingEngine};
 use synvelis_player::{
-    FastControlBlockKind, FastControlWrite, HostParamDelivery, ProcessOutcomeDrainReport,
-    ReportDrainReport, RoutingControlDispatch,
+    FastControlBlockKind, FastControlDiscardReason, FastControlWrite, HostParamDelivery,
+    ProcessOutcomeDrainReport, ReportDrainReport, RoutingControlDispatch,
 };
 use synvelis_project::host_param::strip_channel_target_id;
 use synvelis_project::{
@@ -547,6 +547,15 @@ fn rec_host_with_report_fixture(
 
 #[test]
 fn failed_rescan_revokes_old_authority_and_discards_queued_writes() {
+    check_invalidated_queue(false);
+}
+
+#[test]
+fn sync_revokes_queued_writes_when_the_host_invalidates_authority() {
+    check_invalidated_queue(true);
+}
+
+fn check_invalidated_queue(sync: bool) {
     let root = scratch("failed-scan");
     let (mut controller, media, processor, _) = plugin_project(&root);
     let target = add_plugin_param(&mut controller, processor, "gain", 7);
@@ -593,22 +602,83 @@ fn failed_rescan_revokes_old_authority_and_discards_queued_writes() {
         Some(ParameterEnumerationStatus::Current(_))
     ));
 
-    assert_eq!(
-        dispatch.reenumerate_parameters(project, processor),
-        Err(HostError::PluginFailed)
-    );
+    if sync {
+        dispatch
+            .sync(&mut engine, 1, project, &catalog(processor))
+            .unwrap();
+    } else {
+        assert_eq!(
+            dispatch.reenumerate_parameters(project, processor),
+            Err(HostError::PluginFailed)
+        );
+    }
     assert!(matches!(
         dispatch.parameter_status(processor),
         Some(ParameterEnumerationStatus::Invalidated { .. })
     ));
     assert_eq!(dispatch.queue_depth(), 0);
     assert!(dispatch.binding(target).is_none());
+    let tick = |d: &mut RoutingControlDispatch| {
+        d.tick(
+            project,
+            BeatPoint::ZERO,
+            MediaTime::new(300, frame_base()),
+            None,
+        )
+    };
+    assert_authority_drop(
+        &tick(&mut dispatch),
+        &fast_write(target, 300, 0.9, revision),
+        processor,
+    );
+    let next = tick(&mut dispatch);
+    assert_eq!(next.queue_dropped, 0);
+    assert_eq!(next.queue_revoked, []);
     assert_eq!(
         dispatch.fast_control(project, fast_write(target, 300, 0.8, revision), Some(1)),
         FastControlOutcome::Blocked(FastControlBlockKind::Lowering)
     );
+    // Admission while inactive does not validate the target yet. A
+    // successful scan that restores authority cannot replay this write.
+    let pending = fast_write(target, 500, 0.625, revision);
+    assert_eq!(
+        dispatch.fast_control(project, pending.clone(), None),
+        FastControlOutcome::Queued { depth: 1 }
+    );
+    fail_scan.store(false, Ordering::Relaxed);
+    assert!(matches!(
+        dispatch.reenumerate_parameters(project, processor),
+        Ok(ParameterEnumerationStatus::Current(_))
+    ));
+    assert_authority_drop(&tick(&mut dispatch), &pending, processor);
+    assert_eq!(tick(&mut dispatch).queue_revoked, []);
     engine.run(4, PumpPolicy::Every(1)).unwrap();
     assert!(instances.lock().unwrap()[0].lock().unwrap().is_empty());
+}
+
+fn assert_authority_drop(
+    tick: &synvelis_player::TickReport,
+    write: &FastControlWrite,
+    processor: ProcessorId,
+) {
+    assert_eq!(
+        (
+            tick.queue_delivered,
+            tick.queue_dropped,
+            tick.queue_retained
+        ),
+        (0, 1, 0)
+    );
+    let [discard] = tick.queue_revoked.as_slice() else {
+        panic!("{tick:?}")
+    };
+    assert_eq!(discard.accepted_generation, 1);
+    assert_eq!(discard.generation, 1);
+    assert_eq!(
+        discard.reason,
+        FastControlDiscardReason::ParameterAuthorityChanged(processor)
+    );
+    assert_eq!(&discard.write, write);
 }
 
 /// CTL-02 notice auto-sync: a plugin-originated structural rescan
@@ -685,7 +755,7 @@ fn param_notice_drain_invalidates_authority_without_rescan() {
         MediaTime::new(300, frame_base()),
         active,
     );
-    assert_eq!(tick.queue_delivered, 0);
+    assert_authority_drop(&tick, &fast_write(target, 300, 0.9, revision), processor);
     assert_eq!(tick.events, 0);
     assert_eq!(tick.nodes_dispatched, 0);
     assert_eq!(
@@ -702,6 +772,14 @@ fn param_notice_drain_invalidates_authority_without_rescan() {
     assert_eq!(notices.notices, 1);
     assert_eq!(notices.rescans, 1);
     assert_eq!(notices.authority_changed, [] as [ProcessorId; 0]);
+    let again = dispatch.tick(
+        project,
+        BeatPoint::ZERO,
+        MediaTime::new(300, frame_base()),
+        active,
+    );
+    assert_eq!(again.queue_dropped, 0);
+    assert_eq!(again.queue_revoked, []);
     assert!(matches!(
         dispatch.parameter_status(processor),
         Some(ParameterEnumerationStatus::Invalidated { .. })

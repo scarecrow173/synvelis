@@ -163,15 +163,13 @@ fn assert_stopped_owner_survives(
 #[ignore = "requires actual same-lock VST3 generic L1 runner and stateful_single"]
 fn real_unbound_preset_target_refuses_before_history_and_preserves_processing_pcm() {
     let (entry, policy) = registered_policy("test_stateful_single");
-    let scratch = synvelis_test_support::test_tmp_dir()
-        .join(format!("sv1440-unbound-{}", std::process::id()));
-    std::fs::create_dir(&scratch).unwrap();
-    let _remove = PresetScratch(scratch.clone());
+    let root = preset_scratch("unbound");
+    let scratch = root.path();
     let bundle = scratch.join("project");
     let mut app = SynvelisApp::new(BackendReport::available("test", "sv1440".to_owned()));
     app.project_new(bundle.to_str().unwrap(), Some("unbound preset"))
         .unwrap();
-    let (processor, selected) = add_pcm_track(&mut app, &scratch, &entry);
+    let (processor, selected) = add_pcm_track(&mut app, scratch, &entry);
     // A valid Project contract whose parameter no longer exists in this binary.
     add_gain_target(&mut app, processor, 999);
     compose_product_routing_with_policy(&mut app, Some(bundle), policy).unwrap();
@@ -254,15 +252,13 @@ fn seed_preset_undo(
 #[ignore = "requires actual same-lock VST3 generic L1 runner and distributed stateful"]
 fn real_undo_rejects_damaged_cas_and_invalid_controller_state_without_replacing_live_audio() {
     let (entry, policy) = registered_policy("test_stateful");
-    let scratch =
-        synvelis_test_support::test_tmp_dir().join(format!("sv1440-undo-{}", std::process::id()));
-    std::fs::create_dir(&scratch).unwrap();
-    let _remove = PresetScratch(scratch.clone());
+    let root = preset_scratch("undo");
+    let scratch = root.path();
     let bundle = scratch.join("project");
     let mut app = SynvelisApp::new(BackendReport::available("test", "sv1440".to_owned()));
     app.project_new(bundle.to_str().unwrap(), Some("undo refusal"))
         .unwrap();
-    let (processor, instance) = add_pcm_track(&mut app, &scratch, &entry);
+    let (processor, instance) = add_pcm_track(&mut app, scratch, &entry);
     add_gain_target(&mut app, processor, 0);
     let layout = PresetLayout::Distributed;
     let class = PresetClassId::from_native_descriptor_id(entry.descriptor.id).unwrap();

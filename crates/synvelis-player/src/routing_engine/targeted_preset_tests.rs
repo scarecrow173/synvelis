@@ -327,9 +327,21 @@ fn rt_split_revoke_survives_a_rebuild_and_releases_capacity_once() {
     {
         let _busy = lost.host.borrow_mut();
         assert_eq!(dispatch.preset_activation(), PresetActivation::Pending);
+        assert!(matches!(
+            dispatch.clear_midi_plan(&project, ProcessorId::new(1)),
+            Err(crate::MidiStageError::PresetActivationPending)
+        ));
+        assert!(matches!(
+            dispatch.restart_clock(256, Some(base)),
+            Err(crate::ClockRestartError::RetainedCursorRequiresRebuild)
+        ));
         assert_eq!(dispatch.queue_depth(), 1);
     }
     assert_eq!(dispatch.preset_activation(), PresetActivation::Failed);
+    assert!(matches!(
+        dispatch.clear_midi_plan(&project, ProcessorId::new(1)),
+        Err(crate::MidiStageError::NoSurface)
+    ));
     assert!(lost.failed());
     owner
         .engine
@@ -360,7 +372,8 @@ fn rt_split_revoke_survives_a_rebuild_and_releases_capacity_once() {
         first.queue_revoked,
         [FastControlDiscard {
             generation: base,
-            reason: RoutingFault::PluginUnavailable,
+            accepted_generation: base,
+            reason: crate::FastControlDiscardReason::PluginUnavailable,
             write: write.clone(),
         }]
     );
@@ -372,6 +385,83 @@ fn rt_split_revoke_survives_a_rebuild_and_releases_capacity_once() {
     assert_eq!((again.queue_delivered, again.queue_dropped), (0, 0));
     assert_eq!(again.queue_revoked, []);
     assert_eq!(dispatch.queue_depth(), 1);
+}
+
+#[test]
+fn rt_split_drop_identifies_both_the_admitting_and_draining_generations() {
+    use crate::{
+        FastControlDiscard, FastControlDiscardReason, FastControlOutcome, FastControlWrite,
+        ParamCatalog, RoutingControlDispatch,
+    };
+    use ruviform_media_core::{MediaTime, TimeBase, TransportGeneration};
+    use ruviform_plugin_core::ParamWriteMeans;
+    use synvelis_project::{BeatPoint, ParameterTargetId};
+
+    let (project, mut owner, mut rt, replacement) = staged_replacement();
+    let base = replacement.base_generation;
+    let generation = replacement.generation;
+    let revision = replacement.key.project_revision;
+    let catalogs = ParamCatalog::default();
+    let mut dispatch =
+        RoutingControlDispatch::attach(&mut owner, base, &project, &catalogs).unwrap();
+    let write = FastControlWrite {
+        target: ParameterTargetId::new(17),
+        value: 0.625,
+        means: ParamWriteMeans::TimedEvent,
+        position: MediaTime::new(257, TimeBase::new(1, RATE).unwrap()),
+        project_revision: revision,
+        transport_generation: Some(TransportGeneration::new(11)),
+    };
+    assert_eq!(
+        dispatch.fast_control(&project, write.clone(), None),
+        FastControlOutcome::Queued { depth: 1 }
+    );
+    owner
+        .engine
+        .publish_with_precommit(replacement, &project, revision, base, || Ok::<_, ()>(()))
+        .unwrap();
+    dispatch
+        .sync(&mut owner, generation, &project, &catalogs)
+        .unwrap();
+    let position = write.position;
+    let tick = |dispatch: &mut RoutingControlDispatch, active| {
+        dispatch.tick(
+            &project,
+            BeatPoint::new(0, 1).unwrap(),
+            position,
+            Some(active),
+        )
+    };
+    let pending = tick(&mut dispatch, owner.rt_status().active_generation);
+    assert!(pending.gated);
+    assert_eq!(pending.queue_revoked, []);
+    assert_eq!(dispatch.queue_depth(), 1);
+    rt.process(17).unwrap();
+    assert_eq!(
+        owner.poll_activation().unwrap().observed_active_generation,
+        Some(generation)
+    );
+    let active = owner.rt_status().active_generation;
+    assert_ne!(base, active);
+    let result = tick(&mut dispatch, active);
+    assert_eq!(
+        (
+            result.queue_delivered,
+            result.queue_dropped,
+            result.queue_retained
+        ),
+        (0, 1, 0)
+    );
+    assert_eq!(
+        result.queue_revoked,
+        [FastControlDiscard {
+            accepted_generation: base,
+            generation,
+            reason: FastControlDiscardReason::UnboundTarget,
+            write,
+        }]
+    );
+    assert_eq!(tick(&mut dispatch, active).queue_revoked, []);
 }
 
 #[test]

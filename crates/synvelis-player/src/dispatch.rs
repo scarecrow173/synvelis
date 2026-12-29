@@ -39,7 +39,7 @@ use synvelis_project::ParameterTargetId;
 use crate::musical_transport::PlanMusicalTransport;
 
 /// Typed failures of the dispatch surface.
-#[derive(Debug)]
+#[derive(Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum DispatchError {
     /// The write was rejected. `rejection` keeps the upstream

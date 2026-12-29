@@ -323,16 +323,8 @@ fn drive_replacement(
 #[ignore = "requires actual same-lock generic VST3 Single runner/artifact"]
 #[expect(clippy::too_many_lines)] // one product App history and continuous independent retained source
 fn real_stopped_two_track_targeted_preset_apply_undo_redo_preserves_nontarget() {
-    struct Remove(PathBuf);
-    impl Drop for Remove {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
-    let scratch =
-        synvelis_test_support::test_tmp_dir().join(format!("syn1826-two-{}", std::process::id()));
-    std::fs::create_dir(&scratch).unwrap();
-    let _remove = Remove(scratch.clone());
+    let root = preset_scratch("two-track");
+    let scratch = root.path();
     let (entry, policy) = registered_policy("test_stateful_single");
     let (mut app, pair) = pair_app(&scratch.join("actual"), &entry, policy.clone());
     let (reference, _) = pair_app(&scratch.join("reference"), &entry, policy.clone());

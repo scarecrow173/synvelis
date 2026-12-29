@@ -22,13 +22,7 @@ struct FixtureRun {
     selected: PluginInstanceId,
     endpoint: PluginStateEndpoint,
     generation: u64,
-    root: PathBuf,
-}
-
-impl Drop for FixtureRun {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.root);
-    }
+    root: tempfile::TempDir,
 }
 
 fn artifact_receipt(key: &str) -> (PathBuf, ArtifactSha256) {
@@ -95,14 +89,13 @@ fn fixture_run(name: &str) -> FixtureRun {
     let spec = L1ArtifactLauncher::new(entry.descriptor, runner.into_os_string(), launch)
         .out_of_process_spec();
 
-    let root =
-        synvelis_test_support::test_tmp_dir().join(format!("sv1439-{name}-{}", std::process::id()));
-    std::fs::create_dir_all(root.join("media")).unwrap();
+    let root = preset_scratch(name);
+    std::fs::create_dir(root.path().join("media")).unwrap();
     let mut app = SynvelisApp::new(BackendReport::available("test", "sv1439".to_owned()));
     let (processor, selected) = insert_selected(&mut app, &entry);
     let composition = compose_routing_engine_with_state_capture(
         &mut app,
-        product_engine_config(root.join("media")),
+        product_engine_config(root.path().join("media")),
         vec![ProductOutOfProcessPlugin {
             spec,
             params: Vec::new(),
@@ -181,6 +174,7 @@ fn preset_blob(layout: PresetLayout, plain: f64) -> Vec<u8> {
 }
 
 fn assert_original(run: &FixtureRun, before: &[u8], revision: ProjectRevision, history: usize) {
+    assert!(run.root.path().join("media").is_dir());
     assert_eq!(capture_actual(run), before);
     assert_eq!(run.app.workspace().session().revision(), revision);
     assert_eq!(
@@ -684,12 +678,28 @@ fn saved_ref_digest(app: &SynvelisApp, processor: ProcessorId) -> ContentDigest 
         .digest()
 }
 
-struct PresetScratch(PathBuf);
+// Libtest shares a process across tests with identical labels and layouts.
+// Create the directory exclusively before its cleanup guard can run.
+fn preset_scratch(label: &str) -> tempfile::TempDir {
+    tempfile::Builder::new()
+        .prefix(&format!("sv-preset-{label}-"))
+        .tempdir_in(synvelis_test_support::test_tmp_dir())
+        .unwrap()
+}
 
-impl Drop for PresetScratch {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
+#[test]
+fn same_label_preset_directories_have_independent_lifetimes() {
+    let first = preset_scratch("live-Single");
+    let sibling = std::thread::spawn(|| preset_scratch("live-Single"))
+        .join()
+        .unwrap();
+    assert_ne!(first.path(), sibling.path());
+    let marker = first.path().join("project");
+    std::fs::write(&marker, b"live").unwrap();
+    let removed = sibling.path().to_owned();
+    drop(sibling);
+    assert!(!removed.exists());
+    assert_eq!(std::fs::read(marker).unwrap(), b"live");
 }
 
 fn add_gain_target(app: &mut SynvelisApp, processor: ProcessorId, param_id: u32) {
@@ -873,17 +883,13 @@ fn run_preset_transaction(
     initial_processing: bool,
 ) {
     let (entry, policy) = registered_policy(name);
-    let scratch = synvelis_test_support::test_tmp_dir().join(format!(
-        "sv1473-{name}-{initial_processing}-{}",
-        std::process::id()
-    ));
-    let _remove = PresetScratch(scratch.clone());
-    std::fs::create_dir_all(&scratch).unwrap();
+    let root = preset_scratch(name);
+    let scratch = root.path();
     let bundle = scratch.join("project");
     let path = bundle.to_str().unwrap();
     let mut app = SynvelisApp::new(BackendReport::available("test", "sv1440".to_owned()));
     app.project_new(path, Some("preset transaction")).unwrap();
-    let (processor, selected) = add_pcm_track(&mut app, &scratch, &entry);
+    let (processor, selected) = add_pcm_track(&mut app, scratch, &entry);
     if initial_processing {
         add_gain_target(&mut app, processor, 0);
     }

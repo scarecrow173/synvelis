@@ -23,7 +23,7 @@ fn attach_split(
     let routes = policy.rebuild_plugins().unwrap();
     let processors =
         processors_for_routes(routes.plugins, routes.out_of_process, routes.boundaries).unwrap();
-    let config = product_engine_config(f.root.0.join("project/media"));
+    let config = product_engine_config(f.root.path().join("project/media"));
     let mut split = finish_split_composition(&mut f.app, config, processors);
     let session = f.app.workspace().session();
     split.control.on_project_revision_for_owner(
@@ -191,7 +191,7 @@ enum Attempt {
     CorruptDuringRestore,
 }
 
-fn staged_states(f: &ProjectFixture) -> (PluginPresetStateRef, PluginPresetStateRef) {
+fn staged_states(f: &ProjectFixture, gain: f64) -> (PluginPresetStateRef, PluginPresetStateRef) {
     let project = f.app.workspace().session().project();
     let mut store = f.app.store.as_ref().unwrap().plugin_state_store().unwrap();
     let (_, artifact) = artifact_receipt("SYNVELIS_PRESET_VST3_ARTIFACT");
@@ -212,7 +212,7 @@ fn staged_states(f: &ProjectFixture) -> (PluginPresetStateRef, PluginPresetState
             _ => unreachable!(),
         },
     };
-    let mut blob = preset_blob(f.layout, 0.5);
+    let mut blob = preset_blob(f.layout, gain);
     let good = PluginPresetStateRef::stage(&mut store, target.clone(), &blob).unwrap();
     *blob.last_mut().unwrap() ^= 1;
     let bad = PluginPresetStateRef::stage(&mut store, target, &blob).unwrap();
@@ -294,7 +294,7 @@ fn split_pump<const RESTORE_BLOCKS: usize>(
 
 fn check_split_graph(layout: PresetLayout, gate: Option<&std::path::Path>) {
     let (mut f, SessionRoutingSplit { control, callback }) = split_fixture("split-graph", layout);
-    let (good, bad) = staged_states(&f);
+    let (good, bad) = staged_states(&f, 0.5);
     let device = control.device_input().unwrap();
     assert!(control.pump_prefetch() > 0);
     f.app.transport_set(true);
@@ -323,7 +323,7 @@ fn check_split_graph(layout: PresetLayout, gate: Option<&std::path::Path>) {
     let frames = (cases.len() + 2) * 3 * PRESET_BLOCK;
     let cas_path = f
         .root
-        .0
+        .path()
         .join("project/plugin-state/blobs")
         .join(good.digest().to_string().strip_prefix("sha256:").unwrap());
     let mut pcm = std::array::from_fn(|_| vec![0.0_f32; frames]);
