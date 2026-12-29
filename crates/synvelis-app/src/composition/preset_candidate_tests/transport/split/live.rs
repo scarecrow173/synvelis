@@ -6,11 +6,21 @@ use std::{path::Path, sync::atomic::AtomicBool};
 // can buffer without servicing the active graph.
 const RESTORE_BLOCKS: usize = 6;
 
+#[path = "live/multiple.rs"]
+mod multiple;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Playback {
+    BoundClip,
+    UnboundClip,
+    TwoTracks,
+}
+
 fn live_fixture(layout: PresetLayout, bind_gain: bool) -> (ProjectFixture, SessionRoutingSplit) {
     let (mut f, policy) = if bind_gain {
         ProjectFixture::new("live", layout)
     } else {
-        ProjectFixture::without_gain_target("live-ui", layout)
+        ProjectFixture::with_processor("live-ui", layout, add_pcm_track)
     };
     // Start from a real, verified history edge, then reconnect its authored
     // state through the split composition before the first callback.
@@ -20,13 +30,15 @@ fn live_fixture(layout: PresetLayout, bind_gain: bool) -> (ProjectFixture, Sessi
     f.app.transport_set(false);
     let preview = f.select();
     f.apply(&preview).unwrap();
-    f.file = encode_v1(
-        &preset_blob(layout, 0.25),
-        preview.component_class_id,
-        layout,
-    )
-    .unwrap();
-    let (mut f, split) = attach_split(f, &policy);
+    reconnect(f, &policy)
+}
+
+fn reconnect(
+    mut f: ProjectFixture,
+    policy: &ProductRoutingReattachPolicy,
+) -> (ProjectFixture, SessionRoutingSplit) {
+    f.file = gain_file(&f.entry, f.layout, 0.25);
+    let (mut f, split) = attach_split(f, policy);
     f.app.transport_set(true);
     assert!(split.control.pump_prefetch() > 0);
     (f, split)
@@ -35,7 +47,7 @@ fn live_fixture(layout: PresetLayout, bind_gain: bool) -> (ProjectFixture, Sessi
 #[test]
 #[ignore = "requires locked VST3 artifact and runner"]
 fn rt_live_single_apply_undo_redo() {
-    transaction(PresetLayout::Single, None, true);
+    transaction(PresetLayout::Single, None, Playback::BoundClip);
 }
 
 #[test]
@@ -43,14 +55,14 @@ fn rt_live_single_apply_undo_redo() {
 fn rt_live_distributed_apply_undo_redo_during_callbacks() {
     super::super::gates::with_state_gate("live", "restore", |dir| {
         std::fs::write(dir.join("process-armed"), b"").unwrap();
-        transaction(PresetLayout::Distributed, Some(dir), true);
+        transaction(PresetLayout::Distributed, Some(dir), Playback::BoundClip);
     });
 }
 
 #[test]
 #[ignore = "requires locked VST3 artifact and runner"]
 fn rt_live_ui_pump_observes_replacement() {
-    transaction(PresetLayout::Single, None, false);
+    transaction(PresetLayout::Single, None, Playback::UnboundClip);
 }
 
 fn arm_restore(dir: &Path) {
@@ -177,14 +189,35 @@ fn activate(
             )
             .unwrap();
         assert!(tick.gated && tick.nodes_dispatched == 0 && tick.events == 0);
-        assert!(f.app.op_project_undo().is_err());
+        let controller = f.app.workspace().session().controller();
+        let lease = controller.revision_lease();
+        let redo = controller.redo_candidate().is_some();
+        let error = f.app.op_project_undo().unwrap_err();
+        assert!(error.message.contains("ActivationPending"));
+        if redo {
+            let error = f.app.op_project_redo().unwrap_err();
+            assert!(error.message.contains("ActivationPending"));
+        } else {
+            assert_eq!(f.app.op_project_redo().unwrap()["redone"], false);
+        }
+        assert!(lease.is_live());
         assert_eq!(control.receipt(), Some(pending));
     }
     assert!(matches!(
         host.borrow_mut().execute(HostCommand::SaveState { handle: next.handle }),
         Ok(HostReply::State {bytes}) if bytes == state
     ));
+    let submitted = |handle| {
+        host.borrow()
+            .audio_counters(handle)
+            .unwrap()
+            .submitted_blocks
+    };
+    let before = prior.map(|(_, old)| submitted(old));
+    assert_eq!(submitted(next.handle), 0);
     pump();
+    assert_eq!(submitted(next.handle), 1);
+    assert_eq!(prior.map(|(_, old)| submitted(old)), before);
     // An active UI tick on a bound target dispatches its base value.
     // The live preset lane requires no intervening parameter writes.
     if bind_gain {
@@ -209,8 +242,12 @@ fn activate(
     (generation, next.handle)
 }
 
-fn transaction(layout: PresetLayout, gate: Option<&Path>, bind_gain: bool) {
-    let (mut f, SessionRoutingSplit { control, callback }) = live_fixture(layout, bind_gain);
+fn transaction(layout: PresetLayout, gate: Option<&Path>, playback: Playback) {
+    let bind_gain = playback != Playback::UnboundClip;
+    let (mut f, SessionRoutingSplit { control, callback }) = match playback {
+        Playback::TwoTracks => multiple::fixture(layout),
+        _ => live_fixture(layout, bind_gain),
+    };
     let device = control.device_input().unwrap();
     let extra = if gate.is_some() { RESTORE_BLOCKS } else { 1 };
     let span = PRESET_SPAN + PRESET_BLOCK * extra;
@@ -224,6 +261,15 @@ fn transaction(layout: PresetLayout, gate: Option<&Path>, bind_gain: bool) {
         .history_states()
         .count();
     let host = f.app.plugin_state_capture.as_ref().unwrap().preset_host();
+    let assert_span = |handle| {
+        assert_eq!(
+            host.borrow()
+                .audio_counters(handle)
+                .unwrap()
+                .submitted_blocks,
+            (span / PRESET_BLOCK) as u64
+        );
+    };
     let callback = std::thread::scope(|scope| {
         let (request, rx) = channel();
         let (tx, progress) = channel();
@@ -239,7 +285,7 @@ fn transaction(layout: PresetLayout, gate: Option<&Path>, bind_gain: bool) {
             assert!(control.collect() > 0);
             assert_eq!(control.rt_status().fault_flags, 0);
         };
-        let mut prior = None;
+        let mut prior: Option<(u64, PluginHandle)> = None;
         for (index, gain) in [0.5, 0.25, 0.5, 0.25].into_iter().enumerate() {
             let revision = ProjectRevision(initial.0 + index as u64);
             let state = preset_blob(layout, gain);
@@ -259,6 +305,7 @@ fn transaction(layout: PresetLayout, gate: Option<&Path>, bind_gain: bool) {
                 if gate.is_some() {
                     wait();
                 }
+                assert_span(prior.unwrap().1);
             }
             let activated = activate(&mut f, &control, prior, revision, &state, bind_gain, pump);
             prior = Some(activated);
@@ -272,6 +319,7 @@ fn transaction(layout: PresetLayout, gate: Option<&Path>, bind_gain: bool) {
         }
         drop(request);
         let callback = thread.join().unwrap();
+        assert_span(prior.unwrap().1);
         settle_before_readback(&host.borrow(), prior.unwrap().1);
         callback
     });
@@ -279,7 +327,11 @@ fn transaction(layout: PresetLayout, gate: Option<&Path>, bind_gain: bool) {
     for (index, gain) in [0.5, 0.25, 0.5, 0.25].into_iter().enumerate() {
         let first = index * span;
         let segment = std::array::from_fn(|ch| pcm[ch][first..first + span].to_vec());
-        assert_preset_pcm(&segment, span, first, first, gain);
+        if playback == Playback::TwoTracks {
+            multiple::assert_pcm(&segment, span, first, |_| gain);
+        } else {
+            assert_preset_pcm(&segment, span, first, first, gain);
+        }
     }
     f.app.transport_set(false);
     f.app.project_save().unwrap();
@@ -287,19 +339,27 @@ fn transaction(layout: PresetLayout, gate: Option<&Path>, bind_gain: bool) {
     drop(callback);
     drop(control);
     drop(host);
+    reopen(f, playback);
+}
+
+fn reopen(mut f: ProjectFixture, playback: Playback) {
     f.app
         .project_open(f.root.0.join("project").to_str().unwrap())
         .unwrap();
-    let after = preset_blob(layout, 0.25);
+    let after = preset_blob(f.layout, 0.25);
     assert_eq!(
         saved_ref_digest(&f.app, f.processor),
         ContentDigest::sha256(&after)
     );
+    if playback == Playback::TwoTracks {
+        multiple::assert_reopened(&mut f);
+        return;
+    }
     check_adoption(
         &f.app,
         f.processor,
         None,
-        usize::from(bind_gain),
+        usize::from(playback != Playback::UnboundClip),
         &after,
         0.25,
         0,

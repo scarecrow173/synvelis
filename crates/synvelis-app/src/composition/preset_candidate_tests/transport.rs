@@ -53,16 +53,26 @@ struct ProjectFixture {
     root: PresetScratch,
 }
 
+fn gain_file(entry: &PluginRegistryEntry, layout: PresetLayout, gain: f64) -> Vec<u8> {
+    let class = PresetClassId::from_native_descriptor_id(entry.descriptor.id).unwrap();
+    encode_v1(&preset_blob(layout, gain), class, layout).unwrap()
+}
+
 impl ProjectFixture {
     fn new(label: &str, layout: PresetLayout) -> (Self, ProductRoutingReattachPolicy) {
-        let (mut fixture, policy) = Self::without_gain_target(label, layout);
+        let (mut fixture, policy) = Self::with_processor(label, layout, add_pcm_track);
         add_gain_target(&mut fixture.app, fixture.processor, 0);
         (fixture, policy)
     }
 
-    fn without_gain_target(
+    fn with_processor(
         label: &str,
         layout: PresetLayout,
+        insert: impl FnOnce(
+            &mut SynvelisApp,
+            &std::path::Path,
+            &PluginRegistryEntry,
+        ) -> (ProcessorId, PluginInstanceId),
     ) -> (Self, ProductRoutingReattachPolicy) {
         let (entry, policy) = registered_policy(match layout {
             PresetLayout::Single => "test_stateful_single",
@@ -77,9 +87,8 @@ impl ProjectFixture {
         let mut app = SynvelisApp::new(BackendReport::available("test", "sv1461".to_owned()));
         app.project_new(root.0.join("project").to_str().unwrap(), Some("transport"))
             .unwrap();
-        let (processor, selected) = add_pcm_track(&mut app, &root.0, &entry);
-        let class = PresetClassId::from_native_descriptor_id(entry.descriptor.id).unwrap();
-        let file = encode_v1(&preset_blob(layout, 0.5), class, layout).unwrap();
+        let (processor, selected) = insert(&mut app, &root.0, &entry);
+        let file = gain_file(&entry, layout, 0.5);
         (
             Self {
                 app,

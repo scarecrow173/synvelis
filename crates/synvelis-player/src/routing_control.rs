@@ -1428,6 +1428,13 @@ impl RoutingControlDispatch {
         self.surface.as_ref().map(|s| s.generation)
     }
 
+    /// Whether a published preset is waiting for the control owner to
+    /// observe its first completed block.
+    #[must_use]
+    pub const fn preset_activation_pending(&self) -> bool {
+        self.retiring_target.is_some()
+    }
+
     /// Release the old control after a completed block of its successor.
     /// A split owner polls activation without driving manual observation.
     #[doc(hidden)]

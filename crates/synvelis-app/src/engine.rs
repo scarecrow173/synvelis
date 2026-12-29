@@ -1098,8 +1098,8 @@ fn preset_inputs<B>(
     };
     let canonical_of: &dyn Fn(SourceId) -> Option<AudioFormat> = &canonical_of;
     let (plans, skipped) = plan_playbacks(candidate, canonical_of, &inner.config.engine);
-    // At most one ordinary audio clip. A comp, loop, fade, missing
-    // playback or hidden replacement would have different cursor state.
+    // The split owner retains the running consumers. Every clip must
+    // resolve directly so the Player can match each source and window.
     if !skipped.is_empty()
         || plans.len() != candidate.clips.len()
         || plans.iter().any(|plan| {
@@ -1109,7 +1109,7 @@ fn preset_inputs<B>(
         })
     {
         return Err(PresetPublicationError::Boundary(
-            "only zero or one directly playable non-looping audio clip is supported",
+            "every preset playback must be a directly playable non-looping audio clip",
         ));
     }
     let consulted: BTreeMap<SourceId, AudioFormat> = cache
@@ -1452,6 +1452,13 @@ impl SessionRoutingEngine<ProbeTraceBridge> {
         processor: ProcessorId,
     ) -> Result<PluginStateEndpoint, PresetPublicationError> {
         let targeted = RoutingControlDispatch::supports_stopped_targeted_preset(current, processor);
+        // Unlike split playback, the single-processor manual path seeks
+        // fresh decoders to the stopped cursor. Keep its one-clip limit.
+        if !targeted && current.clips.len() > 1 {
+            return Err(PresetPublicationError::Boundary(
+                "stopped single-processor preset adoption supports at most one clip",
+            ));
+        }
         if prior_generation == 0
             || inner.bridge.rt_status().active_generation != prior_generation
             || inner.bridge.engine().state() != DriverState::Stopped
@@ -2969,7 +2976,6 @@ fn validate_preset_project_scope(
                     synvelis_project::ProcessorBinding::Resolved(_)
                 )
             })
-        || current.clips.len() > 1
         || !current.smpte_smf_clips.is_empty()
         || !current.control.lanes.is_empty()
         || !current.control.sources.is_empty()
