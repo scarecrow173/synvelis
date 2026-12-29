@@ -9,7 +9,17 @@ use synvelis_project::preset_state::{
 };
 
 fn split_fixture(label: &str, layout: PresetLayout) -> (ProjectFixture, SessionRoutingSplit) {
-    let (mut f, policy) = ProjectFixture::new(label, layout);
+    let (f, policy) = ProjectFixture::new(label, layout);
+    attach_split(f, &policy)
+}
+
+#[path = "split/live.rs"]
+mod live;
+
+fn attach_split(
+    mut f: ProjectFixture,
+    policy: &ProductRoutingReattachPolicy,
+) -> (ProjectFixture, SessionRoutingSplit) {
     let routes = policy.rebuild_plugins().unwrap();
     let processors =
         processors_for_routes(routes.plugins, routes.out_of_process, routes.boundaries).unwrap();
@@ -69,10 +79,15 @@ fn real_split_callback_remains_playable_while_stopped_adoption_is_refused() {
         };
         let token = control.control_endpoint_detach_token(f.processor).unwrap();
         let preview = f.select();
-        // A stopped session must not issue even a preparatory host command.
+        // Neither a fresh playing instance with no verified predecessor
+        // nor a stopped split session may issue a preparatory host command.
         let host = f.app.plugin_state_capture.as_ref().unwrap().preset_host();
         let held = host.borrow_mut();
         wait_for(|| completed.load(Ordering::Acquire) > blocks);
+        assert!(matches!(
+            f.apply(&preview),
+            Err(Vst3PresetApplyError::UnsupportedBoundary)
+        ));
         f.app.transport_set(false);
         assert!(matches!(
             f.apply(&preview),
@@ -244,7 +259,7 @@ fn verify_check(
     }
 }
 
-fn split_pump(
+fn split_pump<const RESTORE_BLOCKS: usize>(
     mut callback: crate::SessionRoutingCallback,
     device: synvelis_player::PortId,
     pcm: &mut [Vec<f32>; 2],
@@ -254,13 +269,18 @@ fn split_pump(
     completed: &Sender<()>,
 ) -> crate::SessionRoutingCallback {
     drop(callback.rt().output_reader(device).unwrap());
-    for (block, attempt) in requests.iter().enumerate() {
+    let mut block = 0;
+    for attempt in requests {
         // Only the Distributed fixture exposes a barrier inside setState.
         let held = gate.filter(|_| attempt.is_some());
         if let Some(dir) = held {
             wait_for(|| std::fs::read(dir.join("armed")).is_ok_and(|data| data == b"restore"));
         }
-        measured_block(&mut callback, device, pcm, block);
+        let count = if held.is_some() { RESTORE_BLOCKS } else { 1 };
+        for _ in 0..count {
+            measured_block(&mut callback, device, pcm, block);
+            block += 1;
+        }
         if let Some(dir) = held {
             if attempt == Some(Attempt::CorruptDuringRestore) {
                 std::fs::write(cas_path, b"corrupt").unwrap();
@@ -312,7 +332,7 @@ fn check_split_graph(layout: PresetLayout, gate: Option<&std::path::Path>) {
         let (progress, completed) = channel();
         let (start, resume) = channel();
         let thread = scope.spawn(move || {
-            split_pump(
+            split_pump::<1>(
                 callback, device, planes, gate, &cas_path, &resume, &progress,
             )
         });
@@ -325,7 +345,12 @@ fn check_split_graph(layout: PresetLayout, gate: Option<&std::path::Path>) {
     assert_split_output(&mut f, &control, generation, token, &pcm, frames);
 }
 
-fn assert_old_state(host: &RefCell<PluginHost>, handle: PluginHandle, layout: PresetLayout) {
+fn assert_old_state(
+    host: &RefCell<PluginHost>,
+    handle: PluginHandle,
+    layout: PresetLayout,
+    gain: f64,
+) {
     settle_before_readback(&host.borrow(), handle);
     assert_eq!(
         host.borrow().lifecycle_state(handle),
@@ -338,7 +363,7 @@ fn assert_old_state(host: &RefCell<PluginHost>, handle: PluginHandle, layout: Pr
     else {
         panic!("old state")
     };
-    assert_eq!(bytes, preset_blob(layout, 1.0));
+    assert_eq!(bytes, preset_blob(layout, gain));
 }
 
 fn exercise_checks(
@@ -428,7 +453,7 @@ fn exercise_checks(
         assert_eq!(session.project(), &project);
         assert_eq!(session.revision(), revision);
         assert!(session.controller().history_states().eq(&history));
-        assert_old_state(&host, endpoint.handle, f.layout);
+        assert_old_state(&host, endpoint.handle, f.layout, 1.0);
     }
     for _ in 0..3 {
         pump();

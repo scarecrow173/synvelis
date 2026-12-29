@@ -1,4 +1,4 @@
-//! Split graph checks and stopped manual preset transactions.
+//! Split and stopped manual preset transactions.
 //! Neither restores or stops the active instance.
 
 use std::{
@@ -91,6 +91,11 @@ pub struct Vst3PresetApplyReceipt {
 type ApplyError = Vst3PresetApplyError;
 
 mod stopped_export;
+
+enum PresetOwner {
+    Manual(crate::SessionRoutingEngine),
+    Split(crate::SessionRoutingControl),
+}
 
 struct OldWitness {
     host: Rc<RefCell<PluginHost>>,
@@ -229,8 +234,8 @@ impl SynvelisApp {
     /// candidate is destroyed before return and the returned build generation
     /// is diagnostic only. No old state is captured, no history is committed
     /// and the callback continues to own the original plan and cursor.
-    /// The synchronous check occupies the control owner, so playback can
-    /// consume only audio already prefetched during that interval.
+    /// A non-RT helper services prefetch and retirement while the
+    /// control owner connects the isolated instance.
     ///
     /// # Errors
     /// Rejects a stale selection, unsupported project, missing or corrupt
@@ -317,6 +322,26 @@ impl SynvelisApp {
             active_generation: generation,
             discarded_generation,
         })
+    }
+
+    fn preset_owner(&self, processor: ProcessorId) -> Result<PresetOwner, ApplyError> {
+        let session = self.workspace.session();
+        if let Some(crate::control_route::AppControlRoute::Split(control)) = self.control_route() {
+            if self.recorder.active()
+                || !session.transport().playing
+                || session.controller().snapshot_id_watermark() != session.project().id_watermark
+                || session
+                    .project()
+                    .plugin_instances
+                    .instances
+                    .get(&processor)
+                    .is_none_or(|owner| owner.authored_state.is_none())
+            {
+                return Err(ApplyError::UnsupportedBoundary);
+            }
+            return Ok(PresetOwner::Split(control.clone()));
+        }
+        self.manual_preset_boundary().map(PresetOwner::Manual)
     }
 
     fn manual_preset_boundary(&self) -> Result<crate::engine::SessionRoutingEngine, ApplyError> {
@@ -477,11 +502,11 @@ impl SynvelisApp {
     }
 
     /// Apply an explicitly confirmed preview to the sole selected VST3
-    /// on the stopped manual graph at its current frame. An already
-    /// stable non-processing owner uses the existing exact capture; a
-    /// Processing owner requires explicit same-attach `HostQuiesced` proof.
-    /// Neither path stops processing to create a capture boundary or
-    /// restores the old instance. Native split/multi-owner remain separate.
+    /// at its current frame. Stopped manual owners capture an exact
+    /// predecessor. A playing split owner can replace an already restored
+    /// authored preset on a static graph with no intervening control plan.
+    /// Its Undo restores that authored state, not private playback history.
+    /// The callback starts the replacement's own latency warmup.
     ///
     /// # Errors
     /// Any stale preview, unsupported/non-quiescent boundary, invalid
@@ -520,7 +545,7 @@ impl SynvelisApp {
         input: impl Read,
         cancel: &AtomicBool,
     ) -> Result<Vst3PresetApplyReceipt, Vst3PresetApplyError> {
-        let engine = self.manual_preset_boundary()?;
+        let owner = self.preset_owner(preview.processor)?;
         if cancel.load(Ordering::Acquire) {
             return Err(ApplyError::QuiescedCapture(QuiescedCaptureError::Cancelled));
         }
@@ -542,6 +567,12 @@ impl SynvelisApp {
             decode_pinned_input(preview, input.as_slice()).map_err(ApplyError::Candidate)?;
         let endpoint = target.endpoint();
         let generation = target.binding.graph_generation;
+        let engine = match owner {
+            PresetOwner::Manual(engine) => engine,
+            PresetOwner::Split(control) => {
+                return self.apply_live_preset(&control, preview, &decoded, cancel);
+            }
+        };
         if synvelis_player::RoutingControlDispatch::supports_stopped_targeted_preset(
             self.workspace.session().project(),
             target.processor,
@@ -639,20 +670,11 @@ impl SynvelisApp {
         };
         check_provenance(&old.provenance, &authored)?;
         let mut store = self.preset_store()?;
-        let previous = PluginPresetStateRef::stage(&mut store, authored.clone(), &old.bytes)
-            .map_err(ApplyError::Blob)?;
-        let candidate = PluginPresetStateRef::stage(&mut store, authored, &decoded)
+        let previous = PluginPresetStateRef::stage(&mut store, authored, &old.bytes)
             .map_err(ApplyError::Blob)?;
         let previous_digest = previous.digest();
-        let adopted_digest = candidate.digest();
-        let prepared = PreparedPresetStateChange::prepare(
-            self.workspace.session().controller(),
-            preview.base_revision,
-            previous,
-            candidate,
-            &store,
-        )
-        .map_err(ApplyError::Domain)?;
+        let (prepared, adopted_digest) =
+            self.prepare_preset_change(&mut store, previous, preview, &decoded)?;
         let candidate = prepared.candidate().clone();
         let revision = prepared.next_revision();
         let graph = self.publish_preset_transaction(
@@ -676,6 +698,117 @@ impl SynvelisApp {
             revision,
             graph,
         })
+    }
+
+    fn prepare_preset_change(
+        &self,
+        store: &mut DirectoryPluginStateStore,
+        previous: PluginPresetStateRef,
+        preview: &Vst3PresetPreview,
+        decoded: &[u8],
+    ) -> Result<(PreparedPresetStateChange, ContentDigest), ApplyError> {
+        let target = previous.target();
+        if target.layout != preset_layout(preview.proposed_layout)?
+            || target.class_id != preview.component_class_id.0
+            || target.artifact_digest.to_string() != format!("sha256:{}", preview.artifact_digest)
+        {
+            return Err(ApplyError::SelectionChanged);
+        }
+        let state = PluginPresetStateRef::stage(store, target.clone(), decoded)
+            .map_err(ApplyError::Blob)?;
+        let adopted_digest = state.digest();
+        let prepared = PreparedPresetStateChange::prepare(
+            self.workspace.session().controller(),
+            preview.base_revision,
+            previous,
+            state,
+            store,
+        )
+        .map_err(ApplyError::Domain)?;
+        Ok((prepared, adopted_digest))
+    }
+
+    fn apply_live_preset(
+        &mut self,
+        control: &crate::SessionRoutingControl,
+        preview: &Vst3PresetPreview,
+        decoded: &[u8],
+        cancel: &AtomicBool,
+    ) -> Result<Vst3PresetApplyReceipt, ApplyError> {
+        let processor = preview.processor;
+        let controller = self.workspace.session().controller();
+        let previous = controller.live().plugin_instances.instances[&processor]
+            .authored_state
+            .clone()
+            .ok_or(ApplyError::UnsupportedBoundary)?;
+        let mut store = self.preset_store()?;
+        let (prepared, adopted_digest) =
+            self.prepare_preset_change(&mut store, previous.clone(), preview, decoded)?;
+        let revision = prepared.next_revision();
+        let graph = self.publish_live_preset(
+            control,
+            &previous,
+            &prepared.candidate().clone(),
+            |session| {
+                if cancel.load(Ordering::Acquire) {
+                    return Err(ProjectError::Validation(
+                        "preset transaction cancelled".into(),
+                    ));
+                }
+                session
+                    .commit_prepared_preset_state(prepared, &store)
+                    .map(|_| ())
+            },
+        )?;
+        Ok(Vst3PresetApplyReceipt {
+            processor,
+            previous_digest: previous.digest(),
+            adopted_digest,
+            revision,
+            graph,
+        })
+    }
+
+    fn publish_live_preset(
+        &mut self,
+        control: &crate::SessionRoutingControl,
+        previous: &PluginPresetStateRef,
+        candidate: &synvelis_project::Project,
+        commit: impl FnOnce(&mut synvelis_workspace::ProjectSession) -> Result<(), ProjectError>,
+    ) -> Result<RoutingActivationReceipt, ApplyError> {
+        let composition = self
+            .plugin_state_capture
+            .as_ref()
+            .ok_or(ApplyError::SelectionChanged)?;
+        let host = composition.preset_host();
+        let generation = control.rt_status().active_generation;
+        let [endpoint] = control.plugin_state_handles(generation)[..] else {
+            return Err(ApplyError::SelectionChanged);
+        };
+        if endpoint.processor != previous.target().processor
+            || composition.preset_target_lifecycle(generation, endpoint)
+                != Ok(LifecycleState::Processing)
+            || control.with_control_dispatch(|dispatch| {
+                dispatch
+                    .restored_preset_provenance(generation, endpoint, &host, previous)
+                    .is_some()
+            }) != Some(true)
+        {
+            return Err(ApplyError::SelectionChanged);
+        }
+        self.preset_editor_closed(endpoint.handle)?;
+        let graph = control
+            .publish_split_preset(
+                self.workspace.session_mut(),
+                generation,
+                endpoint,
+                candidate,
+                &host,
+                commit,
+            )
+            .map_err(|error| ApplyError::Publication(format!("{error:?}")))?;
+        self.finish_preset_publication();
+        Ok(graph)
     }
 
     #[expect(clippy::too_many_arguments)] // pins and prospective Project cross one commit boundary
@@ -735,12 +868,17 @@ impl SynvelisApp {
             )
         }
         .map_err(|error| ApplyError::Publication(format!("{error:?}")))?;
+        self.finish_preset_publication();
+        Ok(graph)
+    }
+
+    fn finish_preset_publication(&mut self) {
+        let session = self.workspace.session_mut();
         session.notify_preset_publication();
         self.ui.controls.resync(session);
         // Do not run generic post-Undo manifest restoration over the
         // state that was already attached in the prepared generation.
         self.clear_prior_plugin_state_restore();
-        Ok(graph)
     }
 
     pub(crate) fn adopt_preset_history(
@@ -755,7 +893,6 @@ impl SynvelisApp {
         {
             return Ok(None);
         }
-        let engine = self.manual_preset_boundary()?;
         let store = self.preset_store()?;
         let prepared = self
             .workspace
@@ -783,23 +920,24 @@ impl SynvelisApp {
             .ok_or(ApplyError::SelectionChanged)?
             .digest();
         let revision = prepared.next_revision();
-        let cancel = AtomicBool::new(false);
-        let (generation, witness) =
-            self.existing_preset_witness(&engine, &previous, &store, &cancel)?;
-        let graph = self.publish_preset_transaction(
-            &engine,
-            generation,
-            processor,
-            &candidate,
-            revision,
-            &witness,
-            &cancel,
-            |session| {
-                session
-                    .commit_prepared_preset_history(prepared, &store)
-                    .map(|_| ())
-            },
-        )?;
+        let commit = |session: &mut synvelis_workspace::ProjectSession| {
+            session
+                .commit_prepared_preset_history(prepared, &store)
+                .map(|_| ())
+        };
+        let graph = match self.preset_owner(processor)? {
+            PresetOwner::Split(control) => {
+                self.publish_live_preset(&control, &previous, &candidate, commit)?
+            }
+            PresetOwner::Manual(engine) => {
+                let cancel = AtomicBool::new(false);
+                let (generation, witness) =
+                    self.existing_preset_witness(&engine, &previous, &store, &cancel)?;
+                self.publish_preset_transaction(
+                    &engine, generation, processor, &candidate, revision, &witness, &cancel, commit,
+                )?
+            }
+        };
         Ok(Some(Vst3PresetApplyReceipt {
             processor,
             previous_digest,

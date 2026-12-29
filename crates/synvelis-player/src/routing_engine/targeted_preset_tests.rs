@@ -198,6 +198,77 @@ fn request(id: u64, revision: ProjectRevision) -> RoutingCompileRequest {
         device_clock_epoch: RuntimeClockEpochRef(1),
     }
 }
+
+#[test]
+fn rt_split_replacement_counts_only_completed_new_master_blocks() {
+    let project = Project::new(ProjectId::new(1440), "live replacement");
+    let revision = ProjectRevision(0);
+    let config = EngineConfig {
+        sample_rate: RATE,
+        channels: 2,
+        block_frames: BLOCK,
+    };
+    let (mut owner, mut rt) =
+        RoutingEngine::new(config, RuntimeInstanceId(1), RuntimeClockEpochRef(1))
+            .split_rt_ownership();
+    let stage = |engine: &mut RoutingEngine, id, retain| {
+        engine
+            .prepare_inner(
+                &request(id, revision),
+                &project,
+                revision,
+                RoutingDeps {
+                    canonical_of: &|_| None,
+                    clips: Vec::new(),
+                    inputs: Vec::new(),
+                    engine_config_generation: 1,
+                    source_format_generation: 1,
+                },
+                retain,
+            )
+            .unwrap()
+            .expect_built()
+    };
+
+    let old = stage(&mut owner.engine, 1, false);
+    let base = old.generation;
+    owner.publish(old, &project, revision).unwrap();
+    rt.process(11).unwrap();
+    assert_eq!(
+        owner.poll_activation().unwrap().observed_active_generation,
+        Some(base)
+    );
+    let replacement = stage(&mut owner.engine, 2, true);
+    let generation = replacement.generation;
+
+    // Stop at the actual callback edges: the old master has run when the
+    // control owner publishes, but its global progress is still outstanding.
+    let ticket = rt.callback_clock.begin();
+    rt.rt.process(13, &rt.ctx).unwrap();
+    let pending = owner
+        .engine
+        .publish_with_precommit(replacement, &project, revision, base, || Ok::<_, ()>(()))
+        .unwrap();
+    rt.processed_frames.fetch_add(13, Ordering::Relaxed);
+    rt.callback_clock.finish(ticket, true, 13);
+    assert_eq!(owner.poll_activation(), Some(&pending));
+    rt.process(0).unwrap();
+    assert_eq!(owner.poll_activation(), Some(&pending));
+
+    let ticket = rt.callback_clock.begin();
+    rt.rt.process(17, &rt.ctx).unwrap();
+    assert_eq!(owner.rt_status().active_generation, generation);
+    assert_eq!(owner.poll_activation(), Some(&pending));
+    rt.processed_frames.fetch_add(17, Ordering::Relaxed);
+    rt.callback_clock.finish(ticket, true, 17);
+    let receipt = owner.poll_activation().unwrap();
+    assert_eq!(receipt.frames_observed, 17);
+    assert_eq!(receipt.observed_active_generation, Some(generation));
+    assert!(
+        matches!(receipt.state, RoutingActivationState::Active { generation: g, .. } if g == generation)
+    );
+}
+
 #[expect(clippy::too_many_arguments)] // Exact current owner and independently resolved runner/module receipts.
 fn initial_engine(
     project: &Project,

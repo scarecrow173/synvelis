@@ -718,11 +718,15 @@ fn add_gain_target(app: &mut SynvelisApp, processor: ProcessorId, param_id: u32)
 }
 
 fn assert_control_bindings(app: &SynvelisApp, count: usize) {
-    let engine = app.routing_engine.as_ref().unwrap();
-    let report = engine.control_report().unwrap();
+    let route = app.control_route().unwrap();
+    let report = route.report().unwrap();
+    let receipt = match route {
+        crate::control_route::AppControlRoute::Legacy(engine) => engine.receipt(),
+        crate::control_route::AppControlRoute::Split(control) => control.receipt(),
+    };
     assert_eq!(
         Some(report.generation),
-        engine.receipt().unwrap().published_generation
+        receipt.unwrap().published_generation
     );
     assert_eq!(report.bound_targets, count);
     assert!(report.unbound.is_empty());
@@ -735,8 +739,8 @@ fn assert_control_bindings(app: &SynvelisApp, count: usize) {
         else {
             continue;
         };
-        let binding = engine
-            .with_control_dispatch(|dispatch| dispatch.binding(target.id))
+        let binding = route
+            .with_dispatch(|dispatch| dispatch.binding(target.id))
             .unwrap()
             .unwrap();
         let owner = &project.plugin_instances.instances[&id];

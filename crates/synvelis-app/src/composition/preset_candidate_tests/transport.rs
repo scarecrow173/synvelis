@@ -55,6 +55,15 @@ struct ProjectFixture {
 
 impl ProjectFixture {
     fn new(label: &str, layout: PresetLayout) -> (Self, ProductRoutingReattachPolicy) {
+        let (mut fixture, policy) = Self::without_gain_target(label, layout);
+        add_gain_target(&mut fixture.app, fixture.processor, 0);
+        (fixture, policy)
+    }
+
+    fn without_gain_target(
+        label: &str,
+        layout: PresetLayout,
+    ) -> (Self, ProductRoutingReattachPolicy) {
         let (entry, policy) = registered_policy(match layout {
             PresetLayout::Single => "test_stateful_single",
             PresetLayout::Distributed => "test_stateful",
@@ -69,7 +78,6 @@ impl ProjectFixture {
         app.project_new(root.0.join("project").to_str().unwrap(), Some("transport"))
             .unwrap();
         let (processor, selected) = add_pcm_track(&mut app, &root.0, &entry);
-        add_gain_target(&mut app, processor, 0);
         let class = PresetClassId::from_native_descriptor_id(entry.descriptor.id).unwrap();
         let file = encode_v1(&preset_blob(layout, 0.5), class, layout).unwrap();
         (
@@ -403,13 +411,39 @@ fn real_product_stop_distributed_preserves_cursor_across_apply_undo_redo() {
     product_stop_transaction(PresetLayout::Distributed);
 }
 
+fn assert_saved_preset_blob(app: &SynvelisApp, expected: ContentDigest) {
+    use synvelis_project::{
+        controller::history_provenance::ManifestCorrelation,
+        plugin_state::{PluginStateOutcome, PluginStateStore, parse_plugin_state_manifest},
+    };
+    let store = app.store.as_ref().unwrap().plugin_state_store().unwrap();
+    let correlation = app
+        .workspace()
+        .session()
+        .live_content_provenance()
+        .manifest_correlation();
+    let ManifestCorrelation::Selected {
+        manifest_name,
+        manifest_digest,
+    } = correlation
+    else {
+        panic!("expected a unique saved manifest: {correlation:?}");
+    };
+    let bytes = store.read_manifest(manifest_name).unwrap();
+    assert_eq!(ContentDigest::sha256(&bytes), *manifest_digest);
+    let manifest = parse_plugin_state_manifest(&bytes).unwrap();
+    assert!(
+        matches!(manifest.entries[0].outcome, PluginStateOutcome::Captured {
+        blob_digest, ..
+    } if blob_digest == expected),
+        "{manifest:?}"
+    );
+}
+
 #[test]
 #[ignore = "requires current-lock real VST3 runner and stateful_single"]
 fn real_preset_history_cannot_discard_a_different_correlated_save() {
-    use synvelis_project::{
-        controller::{PresetHistoryDirection, history_provenance::ManifestCorrelation},
-        plugin_state::{PluginStateOutcome, PluginStateStore, parse_plugin_state_manifest},
-    };
+    use synvelis_project::controller::PresetHistoryDirection;
     let mut f = ProjectFixture::manual("save", PresetLayout::Single);
     let old = f.play();
     f.app.transport_set(false);
@@ -446,28 +480,7 @@ fn real_preset_history_cannot_discard_a_different_correlated_save() {
     let audio = host.borrow().audio_counters(selected_handle).unwrap();
     assert_eq!(audio.submitted_blocks, audio.completed_blocks);
     assert_eq!(audio.child_rejected_completions, 0);
-    let correlation = f
-        .app
-        .workspace()
-        .session()
-        .live_content_provenance()
-        .manifest_correlation();
-    let ManifestCorrelation::Selected {
-        manifest_name,
-        manifest_digest,
-    } = correlation
-    else {
-        panic!("expected a unique saved manifest: {correlation:?}");
-    };
-    let bytes = store.read_manifest(manifest_name).unwrap();
-    assert_eq!(ContentDigest::sha256(&bytes), *manifest_digest);
-    let manifest = parse_plugin_state_manifest(&bytes).unwrap();
-    assert!(
-        matches!(manifest.entries[0].outcome, PluginStateOutcome::Captured {
-        blob_digest, ..
-    } if blob_digest == receipt.previous_digest),
-        "{manifest:?}"
-    );
+    assert_saved_preset_blob(&f.app, receipt.previous_digest);
     assert_eq!(
         saved_ref_digest(&f.app, f.processor),
         receipt.adopted_digest
@@ -537,7 +550,14 @@ fn real_product_stop_rejects_stale_selection_partial_restore_and_full_command_ba
     });
     f.app.transport_set(false);
     f.expect_retained(2 * PRESET_SPAN, |f| {
-        crate::engine::preset_publication_tests::OVERSIZE_NEXT_PRESET.set(true);
+        f.app
+            .routing_engine
+            .as_ref()
+            .unwrap()
+            .with_control_dispatch(
+                synvelis_player::RoutingControlDispatch::oversize_next_preset_for_test,
+            )
+            .unwrap();
         let result = f.apply(&preview);
         assert!(
             matches!(&result, Err(Vst3PresetApplyError::Publication(error))
