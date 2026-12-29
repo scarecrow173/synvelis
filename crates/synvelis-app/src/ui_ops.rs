@@ -3032,6 +3032,10 @@ impl SynvelisApp {
     }
 
     pub(crate) fn ui_pump_with_control<R>(&mut self, control: impl FnOnce(&mut Self) -> R) -> R {
+        if let Some(AppControlRoute::Split(split)) = self.control_route() {
+            let _ = split.poll_activation();
+            let _ = split.collect();
+        }
         self.poll_frozen_save_jobs();
         self.poll_directory_save_as_job();
         self.drain_plugin_catalog_work();

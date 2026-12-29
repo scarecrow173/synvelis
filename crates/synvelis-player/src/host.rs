@@ -782,8 +782,9 @@ pub struct PluginHostProcessors {
     registration_epoch: u64,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct ReadbackConnection {
+    restored: Option<Rc<preset_state::RestoredPreset>>,
     handle: PluginHandle,
     graph_generation: u64,
     max_frames: u32,
@@ -1067,8 +1068,13 @@ pub struct PluginParameterSnapshotEndpoint {
 }
 
 impl PluginParameterSnapshotEndpoint {
+    pub(crate) fn restored_preset(&self, generation: u64) -> Option<&preset_state::RestoredPreset> {
+        self.fresh_report_bound(generation)?;
+        self.fresh.as_ref()?.restored.as_deref()
+    }
+
     pub(crate) fn fresh_report_bound(&self, graph_generation: u64) -> Option<u32> {
-        let fresh = self.fresh?;
+        let fresh = self.fresh.as_ref()?;
         (fresh.handle == self.handle && fresh.graph_generation == graph_generation)
             .then_some(fresh.max_frames)
     }
@@ -1354,7 +1360,7 @@ impl PluginHostProcessors {
             },
         );
         match result {
-            Ok(attached) => {
+            Ok((attached, restored)) => {
                 let input_lease = match (input, attached.input_tx) {
                     (Some(_), Some(tx)) => {
                         if let Some(lease) = self.live_inputs.insert(
@@ -1377,6 +1383,8 @@ impl PluginHostProcessors {
                 };
                 let readback_connections = Rc::clone(&self.readback_connections);
                 readback_connections.borrow_mut().push(ReadbackConnection {
+                    // A live input pump can mutate the instance independently.
+                    restored: restored.filter(|_| input.is_none()).map(Rc::new),
                     handle,
                     graph_generation: request.generation,
                     max_frames: process_config.max_frames(),
@@ -1432,7 +1440,7 @@ impl ProcessorHost for PluginHostProcessors {
     ) -> Option<PluginParameterSnapshotEndpoint> {
         let matches = self.readback_connections.borrow();
         let mut entries = matches.iter().filter(|entry| entry.handle == handle);
-        let fresh = entries.next().copied().filter(|_| entries.next().is_none());
+        let fresh = entries.next().cloned().filter(|_| entries.next().is_none());
         Some(PluginParameterSnapshotEndpoint {
             host: Rc::clone(&self.host),
             handle,
@@ -1563,7 +1571,13 @@ fn connect_attached(
     request: &ProcessorConnectRequest,
     process_config: ProcessConfig,
     attachment: ConnectAttachmentInput<'_, '_>,
-) -> Result<ruviform_audio_plugin_bridge::Attached, ProcessorConnectError> {
+) -> Result<
+    (
+        ruviform_audio_plugin_bridge::Attached,
+        Option<preset_state::RestoredPreset>,
+    ),
+    ProcessorConnectError,
+> {
     let ConnectAttachmentInput {
         delivery,
         input,
@@ -1581,9 +1595,7 @@ fn connect_attached(
         },
     )
     .map_err(lifecycle)?;
-    if let Some(state) = state {
-        state.restore(host, handle)?;
-    }
+    let restored = state.map(|state| state.restore(host, handle)).transpose()?;
     let source = offline_attestation.filter(|_| request.mode == BuildMode::Offline);
     if source.is_none() {
         exec(host, HostCommand::StartProcessing { handle }).map_err(lifecycle)?;
@@ -1642,7 +1654,7 @@ fn connect_attached(
     if config.input.is_some() != attached.input_tx.is_some() {
         return Err(ProcessorConnectError::Invalid);
     }
-    Ok(attached)
+    Ok((attached, restored))
 }
 
 /// `Instantiate { plugin_id }` → handle. Unknown/exhausted plugin
