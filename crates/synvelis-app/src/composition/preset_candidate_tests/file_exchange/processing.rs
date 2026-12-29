@@ -2,7 +2,6 @@
 //! Capture+held publication must not stop or replace it to fabricate stability.
 
 use super::*;
-use std::time::Duration;
 use synvelis_player::driver::DriverState;
 
 struct Donor {
@@ -257,17 +256,8 @@ fn stopped_export(
     (path, receipt, preview)
 }
 
-fn resume(donor: &Donor) -> Vec<Vec<f32>> {
-    let engine = donor.app.routing_engine.as_ref().unwrap();
-    let mut pcm = vec![Vec::new(), Vec::new()];
-    for _ in 0..PRESET_LOOKAHEAD + 4 {
-        std::thread::sleep(Duration::from_millis(20));
-        let step = engine.run(1, PumpPolicy::Every(1)).unwrap();
-        assert_eq!(step.frames, PRESET_BLOCK as u64);
-        for (out, channel) in pcm.iter_mut().zip(step.pcm) {
-            out.extend(channel);
-        }
-    }
+fn resume(donor: &Donor) -> [Vec<f32>; 2] {
+    let pcm = render_preset_blocks(&donor.app);
     // Existing queued physical lookahead may contain pre-seek samples.
     // Compare that prefix to an actual no-export twin. The new origin
     // after lookahead is an independent known audio-source oracle.
@@ -328,7 +318,12 @@ fn apply_file_receiver(
     );
     let applied = receiver
         .apply_selected_vst3_preset(selected, &entry, &preview, File::open(path).unwrap())
-        .unwrap();
+        .unwrap_or_else(|error| {
+            panic!(
+                "receiver apply failed: {error:?}, outcomes: {:?}",
+                receiver.last_control_drain().process_outcomes
+            )
+        });
     assert_eq!(
         applied.previous_digest,
         ContentDigest::sha256(&preset_blob(layout, 0.5))

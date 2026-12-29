@@ -565,10 +565,11 @@ fn active_preset_endpoint(app: &SynvelisApp, processor: ProcessorId) -> (u64, Pl
     (generation, endpoints[0])
 }
 
-fn render_preset_blocks(app: &SynvelisApp) -> [Vec<f32>; 2] {
+fn preset_render_window(
+    app: &SynvelisApp,
+    generation: u64,
+) -> (PluginStateEndpoint, Rc<RefCell<PluginHost>>, u64) {
     let engine = app.routing_engine.as_ref().unwrap();
-    let prior = engine.receipt().unwrap();
-    let generation = prior.published_generation.unwrap();
     let [endpoint] = engine.plugin_state_handles(generation)[..] else {
         panic!("one real preset attachment required")
     };
@@ -578,6 +579,14 @@ fn render_preset_blocks(app: &SynvelisApp) -> [Vec<f32>; 2] {
         .audio_counters(endpoint.handle)
         .unwrap()
         .submitted_blocks;
+    (endpoint, host, initial)
+}
+
+fn render_preset_blocks(app: &SynvelisApp) -> [Vec<f32>; 2] {
+    let engine = app.routing_engine.as_ref().unwrap();
+    let prior = engine.receipt().unwrap();
+    let generation = prior.published_generation.unwrap();
+    let (endpoint, host, initial) = preset_render_window(app, generation);
     let mut pcm = [Vec::new(), Vec::new()];
     for block in 0..PRESET_LOOKAHEAD + 4 {
         // Deliberately leave the last reply in flight for the save tests.
@@ -684,7 +693,7 @@ fn await_submit(host: &PluginHost, handle: PluginHandle, expected: u64) {
         }
         assert!(
             Instant::now() < deadline,
-            "unsettled before save: {audio:?}"
+            "expected {expected} dedicated replies: {audio:?}"
         );
         std::thread::yield_now();
     }
@@ -692,6 +701,12 @@ fn await_submit(host: &PluginHost, handle: PluginHandle, expected: u64) {
 
 fn stop_at_origin(app: &SynvelisApp) {
     let engine = app.routing_engine.as_ref().unwrap();
+    // Seeking these clips pumps one extra physical drain block. Pace it
+    // like any other callback, including when render_preset_blocks left
+    // the last submit outstanding. Do not consume the App's reports.
+    let generation = engine.receipt().unwrap().published_generation.unwrap();
+    let (endpoint, host, before) = preset_render_window(app, generation);
+    await_submit(&host.borrow(), endpoint.handle, before);
     // This is explicit test-owner manipulation of the manually pumped
     // transport, performed before any attempt/qualification, not inside
     // the transaction or an RT callback.
@@ -705,6 +720,7 @@ fn stop_at_origin(app: &SynvelisApp) {
             synvelis_player::driver::DriverState::Stopped
         );
     });
+    await_submit(&host.borrow(), endpoint.handle, before + 1);
 }
 
 fn saved_ref_digest(app: &SynvelisApp, processor: ProcessorId) -> ContentDigest {
