@@ -676,7 +676,8 @@ fn settle_before_readback(host: &PluginHost, handle: PluginHandle) {
     );
 }
 
-// One Dedicated child, one submit per callback and no rejects or loss.
+// One submit per endpoint per callback and no rejects or loss. Counters
+// belong to each handle, including when two instances share a runner.
 // The reader handles replies in order. Waiting through N+1 before
 // pumping N+2 also fences staging of N, whose counter is bumped before
 // its result is enqueued. Only the actual RT report can certify output.
@@ -693,15 +694,15 @@ fn await_submit(host: &PluginHost, handle: PluginHandle, expected: u64) {
         }
         assert!(
             Instant::now() < deadline,
-            "expected {expected} dedicated replies: {audio:?}"
+            "expected {expected} replies for {handle:?}: {audio:?}"
         );
         std::thread::yield_now();
     }
 }
 
-// The reader counts the completion before staging its output. If there
-// will be no following audio call, order a real command behind it and
-// wait for the SDK's correlated answer on that same Dedicated runner.
+// The reader counts a completion before staging its output. To fence
+// staging without another audio call, order a real command behind it
+// and wait for the SDK's correlated answer on the same runner.
 fn await_staged(host: &mut PluginHost, handle: PluginHandle, expected: u64) {
     use ruviform_plugin_host::{LivenessProbeKind, LivenessProbePoll};
     await_submit(host, handle, expected);

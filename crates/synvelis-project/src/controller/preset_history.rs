@@ -8,8 +8,9 @@ use super::{
 use crate::{
     ProcessorId,
     plugin_state::PluginStateStore,
-    preset_state::{PluginPresetStateRef, PreparedPresetStateChange},
+    preset_state::{PluginPresetStateRef, PreparedPresetStateChange, verify_retained_presets},
 };
+use std::borrow::Cow;
 
 /// Which stored preset history edge to prepare for an engine transaction.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -47,12 +48,13 @@ fn state_at(project: &Project, processor: ProcessorId) -> Result<&PluginPresetSt
     Ok(state)
 }
 
-fn verify_pair(
+fn verified_history_image<'a>(
     controller: &ProjectController,
-    entry: &HistoryEntry,
+    entry: &'a HistoryEntry,
+    direction: PresetHistoryDirection,
     processor: ProcessorId,
     store: &dyn PluginStateStore,
-) -> Result<(), Error> {
+) -> Result<Cow<'a, Project>, Error> {
     let old = state_at(controller.live(), processor)?;
     let new = state_at(&entry.project, processor)?;
     if !old.same_binding(new) {
@@ -62,12 +64,47 @@ fn verify_pair(
         (old, controller.live_content_provenance()),
         (new, &entry.provenance),
     ] {
-        state.check_saved_state(provenance, store)?;
-        state
-            .read_verified(store)
-            .map_err(|error| Error::Validation(error.to_string()))?;
+        state.verify_for_adoption(Some(provenance), store)?;
     }
-    Ok(())
+    verify_retained_presets(controller, processor, store)?;
+
+    // The first Apply on B can qualify its predecessor after A's Undo
+    // image was recorded. Undoing A must keep that exact B attachment.
+    // Never replace a different authored state or change an owner.
+    let mut image = Cow::Borrowed(&entry.project);
+    for (&id, prior) in &entry.project.plugin_instances.instances {
+        if id == processor {
+            continue;
+        }
+        let live = controller
+            .live()
+            .plugin_instances
+            .instances
+            .get(&id)
+            .ok_or_else(|| Error::Validation("preset sibling absent".into()))?;
+        if let Some(state) = &live.authored_state {
+            state.validate_owner(entry.project.project_id, id, prior)?;
+            state.check_saved_state(&entry.provenance, store)?;
+        }
+        if live == prior {
+            continue;
+        }
+        if direction != PresetHistoryDirection::Undo
+            || prior.authored_state.is_some()
+            || live.authored_state.is_none()
+        {
+            return Err(Error::Validation("preset sibling changed".into()));
+        }
+        image
+            .to_mut()
+            .plugin_instances
+            .instances
+            .get_mut(&id)
+            .expect("sibling from this history image")
+            .authored_state
+            .clone_from(&live.authored_state);
+    }
+    Ok(image)
 }
 
 impl ProjectController {
@@ -135,6 +172,8 @@ impl ProjectController {
     }
 
     /// Prepare the next preset history edge without moving the history.
+    /// The prepared image can retain a verified sibling reference that
+    /// was first captured after the stored Undo image was recorded.
     /// Non-preset edges return `Ok(None)` for the regular undo/redo path.
     ///
     /// # Errors
@@ -150,7 +189,7 @@ impl ProjectController {
         let Some(processor) = entry.preset_processor else {
             return Ok(None);
         };
-        verify_pair(self, entry, processor, store)?;
+        let candidate = verified_history_image(self, entry, direction, processor, store)?;
         let next_revision =
             ProjectRevision(self.live_revision.checked_add(1).ok_or_else(|| {
                 Error::Validation("preset history project revision exhausted".into())
@@ -164,7 +203,7 @@ impl ProjectController {
             next_revision,
             watermark: self.snapshot_id_watermark(),
             original: self.live.clone(),
-            candidate: entry.project.clone(),
+            candidate: candidate.into_owned(),
         }))
     }
 
@@ -175,7 +214,6 @@ impl ProjectController {
     /// # Errors
     /// Stale controller/history, missing owner, modified blob or exhausted
     /// revision. The Project and both stacks remain unchanged on error.
-    #[expect(clippy::needless_pass_by_value)] // consumed one-shot history preparation
     pub fn commit_prepared_preset_history(
         &mut self,
         prepared: PreparedPresetHistoryStep,
@@ -190,13 +228,25 @@ impl ProjectController {
             || self.snapshot_id_watermark() != prepared.watermark
             || self.live != prepared.original
             || entry.preset_processor != Some(prepared.processor)
-            || entry.project != prepared.candidate
         {
             return Err(Error::Validation("prepared preset history changed".into()));
         }
-        verify_pair(self, entry, prepared.processor, store)?;
-        self.validate_recording_retirements(&entry.project)?;
-        let restored = match prepared.direction {
+        let image =
+            verified_history_image(self, entry, prepared.direction, prepared.processor, store)?;
+        if *image != prepared.candidate {
+            return Err(Error::Validation(
+                "prepared preset history image changed".into(),
+            ));
+        }
+        self.validate_recording_retirements(&prepared.candidate)?;
+        let provenance = match image {
+            Cow::Borrowed(_) => entry.provenance.clone(),
+            // The original saved image did not contain this sibling reference.
+            Cow::Owned(_) => {
+                HistoryContentProvenance::unsaved(&prepared.candidate, prepared.next_revision)
+            }
+        };
+        match prepared.direction {
             PresetHistoryDirection::Undo => self.undo.pop(),
             PresetHistoryDirection::Redo => self.redo.pop(),
         }
@@ -206,8 +256,8 @@ impl ProjectController {
             PresetHistoryDirection::Undo => &mut self.redo,
             PresetHistoryDirection::Redo => &mut self.undo,
         };
-        let current = std::mem::replace(&mut self.live, restored.project);
-        let current_provenance = std::mem::replace(&mut self.live_provenance, restored.provenance);
+        let current = std::mem::replace(&mut self.live, prepared.candidate);
+        let current_provenance = std::mem::replace(&mut self.live_provenance, provenance);
         to.push(HistoryEntry {
             project: current,
             provenance: current_provenance,
