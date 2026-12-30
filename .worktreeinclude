@@ -1,6 +1,7 @@
 # Local environment files (only existing, gitignored paths are copied)
 .env
 .env.local
+AGENTS.local.md
 
 # APM package sources and deployed agent assets — let worktree agents use
 # skills/hooks/commands immediately without re-running `apm install`
