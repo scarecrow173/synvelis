@@ -7,6 +7,7 @@ Desktop.ini
 .env
 .env.*
 !.env.example
+/AGENTS.local.md
 
 # Local verification output; attach results to the relevant Issue or PR.
 /evidence/
